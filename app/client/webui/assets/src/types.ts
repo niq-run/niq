@@ -269,6 +269,9 @@ export interface ContextInfo {
   mode: 'control' | 'project'
   project?: string
   bus_port?: number
+  // bus_url is the gateway-relative bus proxy base (…/p/<id>/bus), present in
+  // project mode when the request came through the gateway.
+  bus_url?: string
 }
 
 // ProjectInfo is a project's definition as exposed by the control-plane API.

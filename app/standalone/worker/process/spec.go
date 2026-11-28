@@ -38,4 +38,6 @@ type IdentitySpec struct {
 	// to bus patterns. Empty means the placement's default.
 	Subscriptions []event.EventPattern
 	Publish       []event.PublishPattern
+	// AcceptFrom is the inbound caller allowlist (empty = unrestricted).
+	AcceptFrom []string
 }

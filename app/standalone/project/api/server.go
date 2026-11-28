@@ -51,6 +51,11 @@ type ContextInfo struct {
 	Mode    string `json:"mode"`               // "control" | "project"
 	Project string `json:"project,omitempty"`  // project id in project mode
 	BusPort int    `json:"bus_port,omitempty"` // project event-bus port
+	// BusURL is the gateway-relative bus proxy URL (…/p/<id>/bus). It is filled
+	// per request from the forwarded host, so a worker reaches the bus through
+	// the one exposed port instead of the project's own loopback-adjacent bus
+	// port. Empty when the request did not come through the gateway.
+	BusURL string `json:"bus_url,omitempty"`
 }
 
 // programWorkerID is the bus address of the program worker — the data-plane
@@ -660,8 +665,22 @@ func (s *Server) handleSetArchived(w http.ResponseWriter, r *http.Request) {
 // handleContext reports the SPA mode context.
 func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 	s.ctxMu.RLock()
-	defer s.ctxMu.RUnlock()
-	json.NewEncoder(w).Encode(s.context)
+	ci := s.context
+	s.ctxMu.RUnlock()
+	// The bus URL is only meaningful when the request arrived through the
+	// gateway: derive it from the forwarded host, never from the project's own
+	// loopback port. Direct API access leaves it empty and falls back to
+	// bus_port.
+	if ci.Mode == "project" && ci.Project != "" {
+		if host := r.Header.Get("X-Forwarded-Host"); host != "" {
+			scheme := r.Header.Get("X-Forwarded-Proto")
+			if scheme == "" {
+				scheme = "http"
+			}
+			ci.BusURL = scheme + "://" + host + "/p/" + url.PathEscape(ci.Project) + "/bus"
+		}
+	}
+	json.NewEncoder(w).Encode(ci)
 }
 
 // ── SSE ──

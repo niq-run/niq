@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import { createWorker } from '../services/api'
+import { createWorker, busURL } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/PermissionPanel'
 import { formStyles, buttonStyles } from '../components/Form'
@@ -281,10 +281,10 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // niw's env block (the same NIQ_BUS_URL / NIQ_WORKER_ID / NIQ_WORKER_CREDENTIAL
   // convention the supervisor injects) and an @niq.run/interface-worker credential
   // file. Both describe the same identity.
-  const busBase = `${window.location.hostname || 'localhost'}:${busPort ?? 'PORT'}`
+  const busBase = busURL(busPort)
 
   const niwConfig = (): string => [
-    `NIQ_BUS_URL=http://${busBase}`,
+    `NIQ_BUS_URL=${busBase}`,
     `NIQ_WORKER_ID=${result?.id ?? ''}`,
     `NIQ_WORKER_CREDENTIAL=${result?.credential ?? ''}`,
     `# type=${result?.type ?? ''}`,
@@ -299,7 +299,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
       default_source: id,
       sources: {
         [id]: {
-          bus_url: `http://${busBase}`,
+          bus_url: busBase,
           worker_id: id,
           credential: result?.credential ?? '',
           ...(result?.type ? { type: result.type } : {}),

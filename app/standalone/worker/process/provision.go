@@ -69,6 +69,7 @@ func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
 		Type:           spec.Type,
 		PublishAllow:   pubAllow,
 		SubscribeAllow: subAllow,
+		AcceptFrom:     spec.AcceptFrom,
 		Remote:         true,
 	}
 }

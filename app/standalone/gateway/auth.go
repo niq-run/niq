@@ -116,7 +116,21 @@ func ParseAuthSpec(spec string) (user, pass string, ok bool) {
 // user/pass configured the handler is a straight pass-through. Works for both
 // the project WebUI and the control-plane SPA.
 func BasicAuth(user, pass string, next http.Handler) http.Handler {
+	return BasicAuthExempt(user, pass, nil, next)
+}
+
+// BasicAuthExempt is BasicAuth with an escape hatch: requests for which exempt
+// returns true skip the gate entirely. It exists for routes that carry their
+// own credential — the project bus proxy authenticates a worker with its signed
+// bus token, so forcing the gateway's basic auth as well would make one caller
+// hold two unrelated secrets. The exempt predicate decides by request, so the
+// rest of the surface keeps the normal gate.
+func BasicAuthExempt(user, pass string, exempt func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if exempt != nil && exempt(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !authGate(w, r, user, pass) {
 			return
 		}

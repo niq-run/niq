@@ -251,6 +251,15 @@ func runAssembly(opts assemblyOptions) error {
 	}
 	engine := eventbus.NewEngine(registry, evtStore)
 
+	// A temporary identity lives only as long as its connection. Revoking it on
+	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot: the
+	// next connection must provision a fresh credential.
+	engine.OnEvent(func(evt event.Event) {
+		if evt.Type == event.TypeWorkerGone {
+			registry.RevokeTemp(evt.WorkerId)
+		}
+	})
+
 	// EventLog: stream every routed event to SSE subscribers.
 	eventLog := eventbusapi.NewEventLog(engine, evtStore)
 	engine.OnEvent(eventLog.Hook())

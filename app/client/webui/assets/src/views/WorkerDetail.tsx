@@ -13,7 +13,7 @@ import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
 import { formStyles } from '../components/Form'
-import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams } from '../services/api'
+import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
 
 interface WorkerDetailProps {
   worker: WorkerInfo
@@ -183,9 +183,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   // remoteConfig renders the env-var block a remote worker consumes to reach
   // the bus on its own (same convention as supervisor-launched workers).
   const remoteConfig = (): string => {
-    const busBase = `${window.location.hostname || 'localhost'}:${busPort ?? 'PORT'}`
+    const busBase = busURL(busPort)
     return [
-      `NIQ_BUS_URL=http://${busBase}`,
+      `NIQ_BUS_URL=${busBase}`,
       `NIQ_WORKER_ID=${worker.id}`,
       `NIQ_WORKER_CREDENTIAL=${worker.credential || ''}`,
       `# type=${worker.type || ''}`,

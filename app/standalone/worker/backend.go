@@ -301,6 +301,9 @@ func (b *workerHostBackend) createManagedProcess(spec coreworker.WorkerSpec) (co
 // which is deliberately NOT part of the reply (it is read from the identity by
 // the UI).
 func (b *workerHostBackend) createUnmanagedProcess(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
+	if spec.Ephemeral {
+		return b.createEphemeral(spec)
+	}
 	m := b.manifestFromSpec(spec)
 	m.Placement = coreworker.PlacementUnmanagedProcess
 	if err := b.manifests.Add(&m); err != nil {
@@ -310,6 +313,43 @@ func (b *workerHostBackend) createUnmanagedProcess(spec coreworker.WorkerSpec) (
 		return coreworker.WorkerInfo{}, err
 	}
 	return b.infoFor(&m), nil
+}
+
+// createEphemeral declares no manifest and writes no durable identity: it mints
+// a credential into the in-memory identity tier and returns. The worker
+// disappears when its connection closes (the assembly revokes temp identities on
+// worker.gone), so session-scoped helpers do not accumulate.
+func (b *workerHostBackend) createEphemeral(spec coreworker.WorkerSpec) (coreworker.WorkerInfo, error) {
+	if spec.ID == "" {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker requires an id")
+	}
+	if b.signer == nil {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s: no token signer configured", spec.ID)
+	}
+	if spec.Placement != "" && spec.Placement != coreworker.PlacementUnmanagedProcess {
+		return coreworker.WorkerInfo{}, fmt.Errorf("ephemeral worker %s must use unmanaged-process", spec.ID)
+	}
+	tok, err := b.signer.Mint(spec.ID, 0) // no expiry: lifetime is the connection
+	if err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	idt := process.BuildRemoteIdentity(&process.IdentitySpec{
+		ID:            spec.ID,
+		Type:          spec.Type,
+		Publish:       spec.PublishAllow,
+		Subscriptions: spec.SubscribeAllow,
+		AcceptFrom:    spec.AcceptFrom,
+	})
+	idt.Credential = tok
+	if err := process.RegisterTempIdentity(b.registry, idt); err != nil {
+		return coreworker.WorkerInfo{}, err
+	}
+	return coreworker.WorkerInfo{
+		ID:        spec.ID,
+		Type:      spec.Type,
+		Placement: coreworker.PlacementUnmanagedProcess,
+		State:     "running",
+	}, nil
 }
 
 // Update applies a partial edit to a worker's manifest. Nothing is (re)started:
@@ -857,6 +897,7 @@ func identityFromSpec(spec coreworker.WorkerSpec) process.IdentitySpec {
 		Type:          spec.Type,
 		Subscriptions: spec.SubscribeAllow,
 		Publish:       spec.PublishAllow,
+		AcceptFrom:    spec.AcceptFrom,
 	}
 }
 

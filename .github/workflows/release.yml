@@ -151,7 +151,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release download "$GITHUB_REF_NAME" --dir dist --pattern 'niq_*' --clobber
 
+      - name: Fetch the ACP archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$GITHUB_REF_NAME" --dir dist --pattern 'niq-acp_*' --clobber
+
       - name: Publish
         run: ./app/publish/npm/publish-npm.sh "${GITHUB_REF_NAME#v}" ./dist
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish ACP
+        run: ./app/publish/npm-acp/publish-npm-acp.sh "${GITHUB_REF_NAME#v}" ./dist
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

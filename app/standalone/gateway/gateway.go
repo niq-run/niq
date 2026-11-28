@@ -25,6 +25,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -90,6 +91,10 @@ type Gateway struct {
 
 	// proxy serves /p/<id>/* from each project's own loopback WebUI.
 	proxy *httputil.ReverseProxy
+	// busProxy serves /p/<id>/bus/* from the project's own bus port. It is a
+	// second origin for remote workers, exempt from basic auth because the bus
+	// carries its own token.
+	busProxy *httputil.ReverseProxy
 
 	// ui is the mount table filled by the composition root (see Mount).
 	ui []UIMount
@@ -112,7 +117,19 @@ func New(addr string) *Gateway {
 	}
 	c := &Gateway{addr: addr, vault: vault.New(store.VaultDir())}
 	c.proxy = c.newProjectProxy()
+	c.busProxy = c.newBusProxy()
 	return c
+}
+
+// isBusRequest reports whether a request targets a project's bus proxy
+// (/p/{id}/bus/...). Those requests authenticate with the bus's own token, so
+// the gateway's basic auth must not demand a second, unrelated credential.
+// The check is exact about the segment position: /p/<id>/api/bus/... is NOT a
+// bus request.
+func isBusRequest(r *stdhttp.Request) bool {
+	rest := strings.TrimPrefix(r.URL.Path, projectPrefix)
+	parts := strings.SplitN(rest, "/", 3)
+	return len(parts) >= 2 && parts[1] == "bus"
 }
 
 // SetBasicAuth enables HTTP basic auth for requests from non-loopback peers
@@ -197,6 +214,10 @@ func (c *Gateway) Start(ctx context.Context) error {
 
 	// Project WebUIs are reached through the control plane (the only exposed
 	// port): /p/<id>/... is served from that project's own loopback WebUI.
+	// The bus is a second origin under /p/<id>/bus/; it is more specific than
+	// /p/<id>/ so the mux prefers it, and it is exempt from basic auth (the bus
+	// authenticates with its own token).
+	mux.HandleFunc(projectPrefix+"{id}/bus/", c.handleBusProxy)
 	mux.HandleFunc(projectPrefix+"{id}/", c.handleProjectProxy)
 
 	// Registered without a method so it cannot conflict with the all-methods
@@ -204,7 +225,7 @@ func (c *Gateway) Start(ctx context.Context) error {
 	// narrower method but a wider path).
 	mux.HandleFunc("/", c.handleUI)
 
-	c.server = &stdhttp.Server{Handler: cors(BasicAuth(c.authUser, c.authPass, mux))}
+	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, isBusRequest, mux))}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

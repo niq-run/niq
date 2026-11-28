@@ -21,6 +21,22 @@ builds:
     goarch:
       - amd64
       - arm64
+  # The ACP agent is its own binary an editor spawns; it shares the release but
+  # not the CLI's archives.
+  - id: niq-acp
+    main: ./app/client/acp/cmd
+    binary: niq-acp
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/niq-run/niq/app/client/acp.Version={{.Version}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
 
 archives:
   - id: niq
@@ -36,6 +52,17 @@ archives:
       - README.md
     name_template: >-
       {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
+  - id: niq-acp
+    ids: [niq-acp]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+    name_template: >-
+      niq-acp_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
 
 checksum:
   name_template: checksums.txt

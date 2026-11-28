@@ -41,6 +41,17 @@ export function projectPath(id: string): string {
   return '/p/' + encodeURIComponent(id) + '/'
 }
 
+// busURL is the base URL a remote worker uses to reach a project's bus. When
+// the SPA is served under /p/<id>/ it goes through the gateway's bus proxy
+// (/p/<id>/bus): the same origin and port as the UI, exempt from basic auth,
+// authenticated by the bus token. Outside that (control plane, template
+// editing) it falls back to the legacy host:busPort form.
+export function busURL(busPort?: number): string {
+  const m = window.location.pathname.match(/^\/p\/([^/]+)(?:\/|$)/)
+  if (m) return `${window.location.origin}/p/${m[1]}/bus`
+  return `http://${window.location.hostname || 'localhost'}:${busPort ?? 'PORT'}`
+}
+
 // fetchContext reports the SPA mode (control or project) and the control URL.
 export async function fetchContext(): Promise<ContextInfo> {
   const res = await fetch(p('/api/context'))

@@ -277,6 +277,10 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 	label, tags, desc := liftDisplayMeta(tc.Args)
 	placement, command, cwd := liftPlacement(tc.Args)
 	publish, subscribe := liftACL(tc.Args)
+	ephemeral, _ := tc.Args["ephemeral"].(bool)
+	delete(tc.Args, "ephemeral")
+	acceptFrom := baseworker.ArgStrings(tc.Args, "accept_from")
+	delete(tc.Args, "accept_from")
 	params, err := takeParams(tc.Args)
 	if err != nil {
 		return "", err
@@ -288,9 +292,11 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 	}
 
 	spec := worker.WorkerSpec{
-		Placement: placement,
-		Command:   command,
-		Cwd:       cwd,
+		Placement:  placement,
+		Command:    command,
+		Cwd:        cwd,
+		AcceptFrom: acceptFrom,
+		Ephemeral:  ephemeral,
 	}
 	spec.ID = id
 	spec.Type = typ

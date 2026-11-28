@@ -1,0 +1,197 @@
+package acp
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/niq-run/niq/app/standalone/contract"
+)
+
+func TestLoadConfigLocalDefault(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
+	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "")
+	t.Setenv("NIQ_ACP_PROJECT", "")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.Gateway.Mode != "local" {
+		t.Fatalf("mode = %q, want local", cfg.Gateway.Mode)
+	}
+	if cfg.Gateway.URL != "http://127.0.0.1:9527" {
+		t.Fatalf("url = %q", cfg.Gateway.URL)
+	}
+}
+
+func TestLoadConfigRemoteFromEnv(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "https://gw.example:9527/")
+	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "alice:s3cret")
+	t.Setenv("NIQ_ACP_PROJECT", "demo")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.Gateway.Mode != "remote" {
+		t.Fatalf("mode = %q, want remote", cfg.Gateway.Mode)
+	}
+	if cfg.Gateway.URL != "https://gw.example:9527" {
+		t.Fatalf("url = %q (trailing slash should be trimmed)", cfg.Gateway.URL)
+	}
+	if cfg.Gateway.Auth.User != "alice" || cfg.Gateway.Auth.Pass != "s3cret" {
+		t.Fatalf("auth = %+v", cfg.Gateway.Auth)
+	}
+	if cfg.Project != "demo" {
+		t.Fatalf("project = %q", cfg.Project)
+	}
+}
+
+func TestLoadConfigRemoteRequiresURL(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
+	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "")
+	t.Setenv("NIQ_ACP_PROJECT", "")
+
+	path := configPath()
+	if err := writeFile(path, `{"gateway":{"mode":"remote"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("remote mode without a url should fail")
+	}
+}
+
+func TestParseAuthSpec(t *testing.T) {
+	if got := parseAuthSpec("alice:s3cret"); got.User != "alice" || got.Pass != "s3cret" {
+		t.Fatalf("user:pass = %+v", got)
+	}
+	if got := parseAuthSpec("s3cret"); got.User != "niq" || got.Pass != "s3cret" {
+		t.Fatalf("bare password = %+v", got)
+	}
+}
+
+func TestEventText(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload map[string]any
+		want    string
+	}{
+		{"delta text", map[string]any{"text": "hello"}, "hello"},
+		{"response strings", map[string]any{"content": []any{"a", "b"}}, "ab"},
+		{"response blocks", map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "x"},
+		}}, "x"},
+		{"empty", map[string]any{}, ""},
+	}
+	for _, tc := range cases {
+		if got := eventText(contract.Event{Payload: tc.payload}); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestTransportRoundTrip(t *testing.T) {
+	var out bytes.Buffer
+	tr := newTransport(strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}`+"\n"), &out)
+
+	m, err := tr.read()
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(m.ID) != "7" || m.Method != "initialize" {
+		t.Fatalf("decoded %+v", m)
+	}
+	if err := tr.respond(m.ID, map[string]any{"protocolVersion": 1}); err != nil {
+		t.Fatalf("respond: %v", err)
+	}
+	if !strings.Contains(out.String(), `"id":7`) || !strings.Contains(out.String(), `"protocolVersion":1`) {
+		t.Fatalf("response = %s", out.String())
+	}
+}
+
+func TestInitializeOverStdio(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
+	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "")
+	t.Setenv("NIQ_ACP_PROJECT", "")
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	defer inW.Close()
+	defer outR.Close()
+
+	var errBuf bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- Run(inR, outW, &errBuf) }()
+
+	if _, err := fmt.Fprintln(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	line, err := bufio.NewReader(outR).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	var resp struct {
+		ID     int `json:"id"`
+		Result struct {
+			ProtocolVersion int `json:"protocolVersion"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("decode %s: %v", line, err)
+	}
+	if resp.ID != 1 || resp.Result.ProtocolVersion != 1 {
+		t.Fatalf("response = %s", line)
+	}
+
+	_ = inW.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v\n%s", err, errBuf.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after EOF")
+	}
+}
+
+func writeFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+func TestWorkspaceReminder(t *testing.T) {
+	sess := &session{ide: &ideWorker{id: "acp_workspace_worker_r_abcd"}}
+	blocks := []contract.Block{{Type: "text", Text: "hello"}}
+	got := sess.withWorkspaceReminder(blocks)
+	if len(got) != 2 {
+		t.Fatalf("blocks = %d, want 2", len(got))
+	}
+	if !strings.Contains(got[0].Text, "<system-reminder>") || !strings.Contains(got[0].Text, "acp_workspace_worker_r_abcd") {
+		t.Fatalf("reminder = %q", got[0].Text)
+	}
+	if got[1].Text != "hello" {
+		t.Fatalf("user block = %q", got[1].Text)
+	}
+	if plain := (&session{}).withWorkspaceReminder(blocks); len(plain) != 1 {
+		t.Fatalf("no-workspace blocks = %d, want 1", len(plain))
+	}
+}
