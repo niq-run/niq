@@ -368,8 +368,7 @@ func pickerTitle(header string) string {
 	}
 	return top + "\n\n" +
 		bracketed("projects") + "\n" +
-		term.Bold("↑/↓") + term.Dim(", ") + term.Bold("⌃n/⌃p") + term.Dim(" or ") + term.Bold("j/k") +
-		term.Dim(" move · enter select · q quit")
+		term.Dim("↑/↓, ⌃n/⌃p or j/k move · enter select · q quit")
 }
 
 // pickAction asks what to do with one instance. The actions are always listed in
