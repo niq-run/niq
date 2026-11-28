@@ -79,8 +79,8 @@ the third belongs to whoever runs it.
 
 ## How to use
 
-1. Prefer an existing worker over spawning a duplicate: ask the directory worker
-   with search / describe first.
+1. Prefer an existing worker over spawning a duplicate: search the directory,
+   then read the candidate's worker.readme / worker.help.
 2. Spawn when a new standing focus is needed, not for a one-off question — for
    that, use message/request to a worker that already exists.
 3. The lifecycle tools take the worker id returned by spawn (or from the

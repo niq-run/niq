@@ -70,11 +70,12 @@ export class BaseWorker {
     { ext: Extension; handler: ExtensionHandler }
   >();
 
-  /** The contract last announced, so a `worker.discover` can be answered. */
-  private announced: {
-    workerType: string;
+  /** Presence: type + description + declared publishes (presence only). */
+  private presence: {
+    type: string;
+    description: string;
     publishes?: Record<string, unknown>[];
-  } | null = null;
+  } = { type: "", description: "" };
 
   /** Writes this worker's declaration. Injected by the composing layer. */
   private configPatcher: ((patch: ConfigPatch) => Promise<void>) | null = null;
@@ -381,8 +382,19 @@ export class BaseWorker {
    */
   dispatchExtension(evt: Event): boolean {
     if (evt.type === EventType.WorkerDiscover) {
-      const asker = evt.worker_id;
-      if (asker && asker !== this.id) void this.announceReadyTo(asker);
+      if (!evt.request_id) return true; // presence uses worker.health
+      void this.replyCompleted(
+        evt.worker_id,
+        evt.request_id,
+        this.contract(),
+        evt.trace_id,
+      );
+      return true;
+    }
+    if (evt.type === EventType.WorkerHealth) {
+      if (evt.worker_id && evt.worker_id !== this.id) {
+        void this.announceReadyTo(evt.worker_id);
+      }
       return true;
     }
     for (const { ext, handler } of this.regs.values()) {
@@ -420,10 +432,9 @@ export class BaseWorker {
   }
 
   /**
-   * Render the registry into the `worker.ready` "watch" wire format.
-   * `includeInternal` controls whether Internal extensions are rendered: a
-   * peer-facing broadcast leaves them out (they are not advertised to peers;
-   * visibility only — the bus ACL, not this parameter, gates dispatch).
+   * Render the registry into the capability-contract wire format (`responds_to`).
+   * `includeInternal` controls whether Internal extensions are rendered: the
+   * peer-facing contract leaves them out; a worker's own view includes them.
    */
   watchEntries(includeInternal: boolean): Record<string, unknown>[] {
     const out: Record<string, unknown>[] = [];
@@ -445,22 +456,37 @@ export class BaseWorker {
   }
 
   /**
-   * Broadcast this worker's presence on the bus: the externally callable
-   * contract (Internal left out), self excluded via `exclude_worker_id`.
-   * `publishes` is the wire form of the events this worker declares it emits
-   * (`worker.ready` "publishes").
-   *
-   * The contract is remembered, so {@link dispatchExtension} can answer a
-   * `worker.discover` with it. The event is transient: presence is delivered
-   * live and never written to the durable event log (mirroring Go).
+   * Install this worker's presence config. Called once at construction, and
+   * again only when the type or publishes actually change.
    */
-  async announceReady(
-    workerType: string,
-    publishes?: Record<string, unknown>[],
-  ): Promise<void> {
-    this.announced = { workerType, publishes };
-    const presence = this.presenceEvent(this.announced);
+  setPresence(p: {
+    type: string;
+    description?: string;
+    publishes?: Record<string, unknown>[];
+  }): void {
+    this.presence = {
+      type: p.type,
+      description: p.description ?? this.presence.description,
+      publishes: p.publishes ?? this.presence.publishes,
+    };
+  }
+
+  /** Update the presence description without touching type/publishes. */
+  setDescription(text: string): void {
+    this.presence.description = text;
+  }
+
+  /**
+   * Broadcast this worker's presence: type + description only, self excluded.
+   * Capabilities are not part of ready — ask with worker.discover.
+   */
+  async announceReady(): Promise<void> {
+    const presence = createEvent(EventType.WorkerReady, {
+      type: this.presence.type,
+      description: this.presence.description,
+    });
     presence.exclude_worker_id = this.id;
+    presence.transient = true; // presence: live-only, not durable history
     try {
       await this.channel.broadcast(presence);
     } catch {
@@ -469,42 +495,34 @@ export class BaseWorker {
   }
 
   /**
-   * Send this worker's presence directly to one target instead of broadcasting
-   * it — the answer to a `worker.discover`, and the direct equivalent of Go's
-   * AnnounceReadyTo. Omitted arguments reuse the contract last announced with
-   * {@link announceReady}; with no contract announced yet, nothing is sent.
+   * Send this worker's presence (worker.ready) directly to one target — the
+   * answer to a worker.health probe.
    */
-  async announceReadyTo(
-    target: string,
-    workerType?: string,
-    publishes?: Record<string, unknown>[],
-  ): Promise<void> {
-    const announced = workerType !== undefined
-      ? { workerType, publishes }
-      : this.announced;
-    if (!announced) return;
+  async announceReadyTo(target: string): Promise<void> {
+    const ready = createEvent(EventType.WorkerReady, {
+      type: this.presence.type,
+      description: this.presence.description,
+    });
+    ready.transient = true;
     try {
-      await this.channel.send(this.presenceEvent(announced), target);
+      await this.channel.send(ready, target);
     } catch {
       // Presence announcements are best-effort, mirroring Go.
     }
   }
 
-  /** Render one `worker.ready` event from a declared contract. */
-  private presenceEvent(announced: {
-    workerType: string;
-    publishes?: Record<string, unknown>[];
-  }): Event {
-    const payload: Record<string, unknown> = {
-      type: announced.workerType,
-      watch: this.watchEntries(false),
+  /**
+   * Render the peer-facing capability contract, the payload of a
+   * request.completed answering a directed worker.discover. It is live (read
+   * from the registry on each call) and excludes Internal extensions.
+   */
+  contract(): Record<string, unknown> {
+    return {
+      worker_id: this.id,
+      type: this.presence.type,
+      responds_to: this.watchEntries(false),
+      publishes: this.presence.publishes ?? [],
     };
-    if (announced.publishes && announced.publishes.length > 0) {
-      payload["publishes"] = announced.publishes;
-    }
-    const presence = createEvent(EventType.WorkerReady, payload);
-    presence.transient = true; // presence: live-only, not durable history
-    return presence;
   }
 
   // ── Tool-serving helpers ──
@@ -668,4 +686,10 @@ function errorMessage(err: unknown): string {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
+}  /**
+   * `worker.discover` and `worker.health` are protocol traffic rather than
+   * extensions. Discover is a directed capability REQUEST: it must carry a
+   * request_id and is answered with request.completed + contract. Health is a
+   * presence probe: it is answered with a directed worker.ready. Both run
+   * before the registry, so an extension cannot shadow them.
+   */

@@ -213,8 +213,8 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	// Abort: interrupt a worker's current reasoning.
 	mux.HandleFunc("POST /api/abort", s.handleAbort)
 
-	// Send worker an event: publish one of the events the worker declared it
-	// responds to (its worker.ready "watch"), as HIW with a client-supplied
+	// Send worker an event: publish one of the events the worker declares it
+	// responds to (ask it with worker.discover), as HIW with a client-supplied
 	// payload. The bus ACL still applies (HIW must be granted the type).
 	mux.HandleFunc("POST /api/workers/{id}/event", s.handleWorkerEvent)
 
@@ -1690,7 +1690,7 @@ func (s *Server) handleWorkerEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "worker "+id+" is offline", http.StatusServiceUnavailable)
 		return
 	}
-	reqID, err := s.sendEvent(r.Context(), event.EventType(body.Type), id, body.Payload)
+	reqID, err := s.sendEvent(r.Context(), event.EventType(body.Type), id, body.Payload, body.Type == string(event.TypeWorkerDiscover))
 	if err != nil {
 		http.Error(w, "send event: "+err.Error(), http.StatusInternalServerError)
 		return

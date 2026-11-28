@@ -128,21 +128,9 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	prov := &rateLimitProvider{failures: 1}
 	w, ch, _ := startWorker(t, prov)
 
-	// The timer peer must be discovered before the 429, so the backoff can
-	// resolve the "elapse" capability by name (not a hardcoded worker id).
-	ch.in <- event.New(event.TypeWorkerReady, "timer", map[string]any{
-		"type":      "timer",
-		"worker_id": "timer",
-		"watch":     []map[string]any{{"event": "elapse", "desc": "reminder timer"}},
-	})
-	waitCond(t, testTimeout, func() bool {
-		// findProvider's contract is that the caller holds w.mu: the watch loop
-		// is writing w.discovered from another goroutine right here.
-		w.mu.Lock()
-		_, ok := w.findProvider(elapseTool)
-		w.mu.Unlock()
-		return ok
-	}, "elapse peer discovered")
+	// The timer worker is injected at assembly; the backoff resolves elapse
+	// through this id, not through a discovered capability.
+	announceElapse(w, "timer")
 
 	// First user input: the round hits a 429 and pauses quietly.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "hello"})
@@ -218,12 +206,7 @@ func transcriptHasText(msgs []llm.Message, sub string) bool {
 	return false
 }
 
-// announceElapse registers a peer offering the "elapse" capability, so the
-// rate-limit backoff has a provider to resolve by name.
+// announceElapse configures the timer worker id used by the rate-limit backoff.
 func announceElapse(w *BaseReasonWorker, id string) {
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, id, map[string]any{
-		"type":      "timer",
-		"worker_id": id,
-		"watch":     []map[string]any{{"event": "elapse", "desc": "reminder timer"}},
-	}))
+	w.timerWorkerID = id
 }

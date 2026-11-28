@@ -12,6 +12,19 @@ export const EventType = {
   // Worker presence and lifecycle.
   WorkerReady: "worker.ready",
   WorkerGone: "worker.gone",
+  /**
+   * Presence probe: "are you there?". Broadcast (or directed) as a
+   * notification; each worker answers with a directed worker.ready carrying
+   * type + description. There is no separate unhealthy reply: a worker that
+   * is not ready does not answer, and worker.gone covers departure.
+   */
+  WorkerHealth: "worker.health",
+  /**
+   * Capability discovery, answered with request.completed + contract
+   * ({worker_id, type, responds_to, publishes}). This is a directed REQUEST:
+   * it must carry a request_id; a discover without one is ignored. Presence
+   * is queried with worker.health, not worker.discover.
+   */
   WorkerDiscover: "worker.discover",
   WorkerInput: "worker.input",
   WorkerAbort: "worker.abort",

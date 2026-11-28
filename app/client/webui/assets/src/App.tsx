@@ -1362,16 +1362,16 @@ export default function App() {
     return map
   }, [workers])
 
-  // Latest worker.ready "watch" per worker: every announced capability
-  // (event type + parameter schema) the human UI can drive. Largely derived by
-  // taking the most recent worker.ready broadcast for each worker id.
+  // Latest capability contract per worker: the payload of a request.completed
+  // answering a directed worker.discover. Contract replies are live-only and
+  // can change at runtime, so this is a cache refreshed on each detail open.
   const workerWatch = useMemo(() => {
     const map: Record<string, WatchEntry[]> = {}
     for (const evt of events) {
-      if (evt.type !== 'worker.ready') continue
+      if (evt.type !== 'request.completed') continue
       const wid = evt.worker_id || (evt.payload?.worker_id as string | undefined)
       if (!wid) continue
-      const raw = evt.payload?.watch
+      const raw = evt.payload?.responds_to
       if (!Array.isArray(raw)) continue
       const entries = raw
         .map((e: any): WatchEntry | null => {
@@ -1384,25 +1384,16 @@ export default function App() {
     return map
   }, [events])
 
-  // When a worker detail opens and we don't yet know its capabilities
-  // (worker.ready is streamed live but not persisted, so a fresh detail has no
-  // watch history to read), ask that worker on demand with a *directed*
-  // worker.discover. It re-announces its worker.ready, which rides the SSE
-  // back and populates workerWatch[id] — one worker, on demand, no broadcast.
-  //
-  // The ask is retried (throttled) while the detail is open and the watch is
-  // still unknown: the reply is a live transient event, so one sent while the
-  // stream was still connecting would otherwise be lost forever. The talk view
-  // now keeps worker.ready on its scoped stream for exactly this reason.
+  // Ask the worker for its contract whenever a detail opens. The reply is a
+  // live request.completed (the request is sent transient), so it can be lost
+  // while the stream is still connecting; retry with a throttle. Unlike a
+  // presence snapshot, the contract may change at runtime, so a known entry is
+  // not a reason to skip the ask.
   const discoverAskedRef = useRef<Map<string, number>>(new Map())
   useEffect(() => {
     const id = detailOverlayId || selectedWorkerId
     if (!id) {
       discoverAskedRef.current.clear()
-      return
-    }
-    if (workerWatch[id]?.length) {
-      discoverAskedRef.current.delete(id) // learned it: a later open asks again
       return
     }
     const w = workers.find(x => x.id === id)
@@ -1411,7 +1402,7 @@ export default function App() {
     if (Date.now() - last < 2500) return
     discoverAskedRef.current.set(id, Date.now())
     sendWorkerEvent(id, 'worker.discover', {}).catch(() => {})
-  }, [detailOverlayId, selectedWorkerId, workerWatch, workers])
+  }, [detailOverlayId, selectedWorkerId, workers])
 
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined

@@ -17,8 +17,8 @@
 //
 // This registry is generic bus machinery: it knows nothing about LLMs. The
 // LLM-facing naming conventions built on top of it live in pkg/reason. The
-// discovery-side view of what other workers offer is pkg/reason's
-// DiscoveredCapability — the same fact, seen from outside.
+// peer-facing view of what this worker offers is Contract() — the same fact,
+// rendered on demand for a directed worker.discover.
 package baseworker
 
 import (
@@ -128,9 +128,10 @@ func (w *BaseWorker) Unregister(events ...event.EventType) {
 }
 
 // DispatchExtension routes an event to the registered extension matching its
-// event type. Returns whether a handler ran. The handler is looked up under the
-// registry lock but invoked outside it, so a handler may register further
-// extensions.
+// event type. Protocol events (worker.discover, worker.health) are handled
+// first and never reach the registry. Returns whether a handler ran. The
+// handler is looked up under the registry lock but invoked outside it, so a
+// handler may register further extensions.
 //
 // An Internal extension is self-scoped: a request from any other worker is
 // refused before the handler runs (request.rejected, or just logged when the
@@ -141,6 +142,9 @@ func (w *BaseWorker) Unregister(events ...event.EventType) {
 // than dropped: the caller's pending call would otherwise wait forever on a
 // worker that simply does not serve that event.
 func (w *BaseWorker) DispatchExtension(evt event.Event) bool {
+	if w.handleProtocol(evt) {
+		return true
+	}
 	if w.extensions == nil {
 		w.replyNoHandler(evt)
 		return false
@@ -163,6 +167,20 @@ func (w *BaseWorker) DispatchExtension(evt event.Event) bool {
 	}
 	reg.handler(evt)
 	return true
+}
+
+// handleProtocol answers the two universal presence protocol events. It runs
+// before the extension registry, so a registered extension cannot shadow them.
+func (w *BaseWorker) handleProtocol(evt event.Event) bool {
+	switch evt.Type {
+	case event.TypeWorkerDiscover:
+		w.AnswerDiscover(evt)
+		return true
+	case event.TypeWorkerHealth:
+		w.AnswerHealth(evt)
+		return true
+	}
+	return false
 }
 
 // isReplyEvent reports whether an event type ANSWERS a request rather than
@@ -235,14 +253,13 @@ func (w *BaseWorker) Extensions() []Extension {
 	return out
 }
 
-// WatchEntries renders the registry into the worker.ready "watch" wire format:
-// one entry per extension, {"event", "desc", "parameters" (when declared)}. The
-// event type identifies the capability; parameters are its argument schema. The
-// wire field is literally "watch" — see capability.go in pkg/reason for the
-// naming note.
+// WatchEntries renders the registry into the capability contract wire format:
+// one entry per extension, {"event", "desc", "parameters" (when declared),
+// "response" (when declared)}. The event type identifies the capability;
+// parameters/response are its request/reply schemas.
 //
-// includeInternal controls whether Internal extensions are rendered: a
-// peer-facing broadcast leaves them out (they are not advertised to peers),
+// includeInternal controls whether Internal extensions are rendered: the
+// peer-facing contract leaves them out (they are not advertised to peers),
 // while a worker's own view includes them. Visibility only — dispatch is gated
 // by the bus ACL, not by this parameter.
 func (w *BaseWorker) WatchEntries(includeInternal bool) []map[string]any {
@@ -264,73 +281,94 @@ func (w *BaseWorker) WatchEntries(includeInternal bool) []map[string]any {
 	return out
 }
 
-// AnnounceReady broadcasts this worker's presence on the bus: the externally
-// callable contract (Internal left out), self excluded. publishes is the wire
-// form of the events this worker declares it emits (worker.ready "publishes"),
-// nil if it publishes none. This is the generic announcement every worker uses
-// to tell PEERS what it serves — it is not for self, so there is no
-// self-directed half here. The reason worker additionally sends itself its
-// full contract (including Internal) so it can learn its own capabilities
-// through the same discovery pipeline as everyone else; that is its own extra,
-// not part of this helper.
-func (w *BaseWorker) AnnounceReady(workerType string, publishes []map[string]any) {
-	payload := map[string]any{
-		"type":  workerType,
-		"watch": w.WatchEntries(false),
+// Contract renders this worker's peer-facing capability contract: the payload
+// of a request.completed answering a directed worker.discover.
+//
+// It is NOT the LLM tool list and it is not cached. Every call reads the live
+// extension registry, so a dynamic Register/Unregister is visible on the next
+// discover without re-announcing anything. Internal extensions are excluded:
+// peers cannot see them. The result is:
+//
+//	{"worker_id", "type", "responds_to": [...], "publishes": [...]}
+//
+// "responds_to" is the list of events this worker answers (with their schemas),
+// not a list of LLM tools; "publishes" is the events it declares it emits. Both
+// arrays are always present so scripts get a stable shape.
+func (w *BaseWorker) Contract() map[string]any {
+	p := w.presenceSnapshot()
+	respondsTo := w.WatchEntries(false)
+	if respondsTo == nil {
+		respondsTo = []map[string]any{}
 	}
-	if len(publishes) > 0 {
-		payload["publishes"] = publishes
+	publishes := p.Publishes
+	if publishes == nil {
+		publishes = []map[string]any{}
+	}
+	return map[string]any{
+		"worker_id":   w.ID(),
+		"type":        p.Type,
+		"responds_to": respondsTo,
+		"publishes":   publishes,
+	}
+}
+
+// AnnounceReady broadcasts this worker's presence on the bus: type +
+// description, self excluded. Capabilities are NOT part of ready — a peer that
+// wants the contract asks for it with a directed worker.discover.
+func (w *BaseWorker) AnnounceReady() {
+	p := w.presenceSnapshot()
+	payload := map[string]any{
+		"type":        p.Type,
+		"description": p.Description,
 	}
 	presence := event.New(event.TypeWorkerReady, w.ID(), payload)
 	presence.ExcludeWorkerID = w.ID()
 	presence.Transient = true // presence: delivered live, not durable history
-	_ = w.Channel.Broadcast(context.Background(), presence)
+	if err := w.Channel.Broadcast(context.Background(), presence); err != nil {
+		log.Printf("[baseworker] announce ready for %s failed: %v", w.ID(), err)
+	}
 }
 
-// AnswerDiscover replies to a worker.discover with this worker's contract,
-// addressed to the asker. A discover is a question ("who is here?"), so the
-// answer goes to the asker alone: a broadcast re-announce would fan O(N²)
-// ready events across the fleet.
-//
-// The discover a worker broadcasts itself comes back to it (a broadcast
-// reaches the sender too, unless it excluded itself), and that self-echo is
-// not answered — the worker knows its own contract. A discover DIRECTED at
-// this worker is always answered, even when the sender is this worker
-// itself: the WebUI drives the bus through HIW's identity, so its ask about
-// HIW arrives carrying HIW's own id.
-//
-// includeInternal mirrors WatchEntries: false sends the peer-facing contract
-// (Internal left out, for replying to a peer discover); true sends the full
-// contract including Internal (for a worker learning its own capabilities).
-func (w *BaseWorker) AnswerDiscover(evt event.Event, workerType string, publishes []map[string]any, includeInternal bool) {
-	if evt.WorkerId == "" {
-		return // nobody to answer
-	}
-	if evt.TargetWorkerID == "" && evt.WorkerId == w.ID() {
-		return // our own broadcast, echoed back
-	}
-	w.AnnounceReadyTo(evt.WorkerId, workerType, publishes, includeInternal)
-}
-
-// AnnounceReadyTo sends this worker's presence (worker.ready) directly to a
-// single target, instead of broadcasting it. It is the reply to a
-// worker.discover: the discoverer asked who the fleet is, so each responder
-// answers just the asker — the complete answer the discoverer needs, at O(N)
-// total directed sends instead of an O(N²) broadcast re-announcement storm
-// (N workers each re-broadcasting to N subscribers).
-//
-// includeInternal mirrors WatchEntries: false sends the peer-facing contract
-// (Internal left out, for replying to a peer discover); true sends the full
-// contract including Internal (for a worker learning its own capabilities).
-func (w *BaseWorker) AnnounceReadyTo(target, workerType string, publishes []map[string]any, includeInternal bool) {
+// AnnounceReadyTo sends this worker's presence (worker.ready) directly to one
+// target. It is the answer to a worker.health probe: each worker answers the
+// prober alone, at O(N) total directed sends instead of an O(N²) broadcast.
+func (w *BaseWorker) AnnounceReadyTo(target string) {
+	p := w.presenceSnapshot()
 	payload := map[string]any{
-		"type":  workerType,
-		"watch": w.WatchEntries(includeInternal),
-	}
-	if len(publishes) > 0 {
-		payload["publishes"] = publishes
+		"type":        p.Type,
+		"description": p.Description,
 	}
 	ready := event.New(event.TypeWorkerReady, w.ID(), payload)
 	ready.Transient = true // presence: delivered live, not durable history
 	_ = w.Channel.Send(context.Background(), ready, target)
+}
+
+// AnswerDiscover answers a directed worker.discover with this worker's
+// capability contract, addressed to the asker. A discover is a capability
+// question, not a presence probe; it must carry a request id so the reply can
+// be a request.completed. A discover without a request id is ignored (with a
+// log) — presence is queried with worker.health.
+func (w *BaseWorker) AnswerDiscover(evt event.Event) {
+	if evt.WorkerId == "" {
+		return // nobody to answer
+	}
+	if evt.RequestId == "" {
+		log.Printf("[baseworker %s] ignoring worker.discover without request id from %s", w.ID(), evt.WorkerId)
+		return
+	}
+	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.Contract(), evt.TraceID)
+}
+
+// AnswerHealth answers a worker.health probe with a directed worker.ready.
+// A broadcast health carries no request id; the prober gets one ready per
+// responder. A directed self-probe (e.g. the WebUI asking HIW about HIW) is
+// answered; only the broadcast self-echo is ignored.
+func (w *BaseWorker) AnswerHealth(evt event.Event) {
+	if evt.WorkerId == "" {
+		return
+	}
+	if evt.TargetWorkerID == "" && evt.WorkerId == w.ID() {
+		return // our own broadcast, echoed back
+	}
+	w.AnnounceReadyTo(evt.WorkerId)
 }

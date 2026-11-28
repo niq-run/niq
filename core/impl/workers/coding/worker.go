@@ -28,12 +28,11 @@ import (
 // Tool-list modes.
 const (
 	// ToolModeNormal uses the reason worker's minimal surface unchanged:
-	// message, request, and the directory worker's discovery events.
+	// message, request, and run.
 	ToolModeNormal = "normal"
-	// ToolModePTC (Programmatic Tool Call) exposes only the program worker's
-	// tools (and this worker's own self tools). Other workers' tools are
-	// discovered via the directory worker from inside a script and executed by
-	// running that script (program.run).
+	// ToolModePTC (Programmatic Tool Call) exposes only message and run.
+	// Other workers are found from inside a script with directory search and
+	// asked for their contract with worker.help / worker.discover.
 	ToolModePTC = "ptc"
 )
 
@@ -67,13 +66,17 @@ type Config struct {
 	// = none). See reasonBase.Config.Collaborators.
 	Collaborators []string
 
+	// TimerWorkerID / ProgramWorkerID are the configured targets of the timer
+	// and run conventions (see reasonBase.Config).
+	TimerWorkerID   string
+	ProgramWorkerID string
+
 	// ToolMode selects the tool-list policy: ToolModeNormal (default) or
 	// ToolModePTC.
 	//
-	// Which peers PTC keeps is NOT configurable: the program worker is the
-	// invocation channel and the directory worker is discovery, both fixed by
-	// the PTC contract (see reasonBase.ProgramWorkerType /
-	// reasonBase.DirectoryWorkerType).
+	// PTC's tool surface is fixed: message + run. The program worker is the
+	// invocation channel; discovery is reached from inside the script with
+	// sdk.call, not as a listed tool.
 	ToolMode string
 }
 
@@ -120,6 +123,8 @@ func NewWorker(cfg Config) *Worker {
 		SeedMessages:    cfg.SeedMessages,
 		Readme:          cfg.Readme,
 		Collaborators:   cfg.Collaborators,
+		TimerWorkerID:   cfg.TimerWorkerID,
+		ProgramWorkerID: cfg.ProgramWorkerID,
 		ToolListBuilder: toolListBuilder(mode),
 		// Announce as "coding" (not the default "reason") so peers, the
 		// directory and the control plane see the accurate type.
@@ -152,7 +157,7 @@ var ptcScope = reasonBase.ToolScope{
 // dropping request (see ptcScope).
 func toolListBuilder(mode string) reasonBase.ToolListBuilder {
 	if mode != ToolModePTC {
-		return reasonBase.ScopedToolListBuilder(reasonBase.DefaultToolScope)
+		return reasonBase.DefaultToolListBuilder
 	}
 	return reasonBase.ScopedToolListBuilder(ptcScope)
 }
@@ -167,7 +172,7 @@ Your tool list holds just two tools: message, and run. There is no request tool 
 **Discover** from inside the script:
 - await sdk.call("directory", "search", {}) — the roster of workers;
 - await sdk.call("directory", "search", { query: "..." }) — narrow by keyword;
-- await sdk.call("directory", "describe", { worker: "<id>" }) — one worker's capability events, each with "parameters" (request schema), "response" (reply schema, when declared) and "desc".
+- await sdk.call(target, "worker.discover", {}) — one worker's capability events, each with "parameters" (request schema), "response" (reply schema, when declared) and "desc"; worker.help gives the event index, worker.readme the narrative.
 Discover once up front, then act; avoid re-listing tools you already looked up.
 
 **Execute** with run. Two modes:
@@ -175,7 +180,7 @@ Discover once up front, then act; avoid re-listing tools you already looked up.
 - path: store it first (touch + write) and run it by path to reuse.
 
 The script API (inside the script; the sandbox has no imports — no require/import/dynamic import() — and no filesystem, process or network access; only the JavaScript builtins plus sdk):
-- await sdk.call(target, event, args) — invoke a capability as a normal request and get its reply VALUE: a string for prose, a real JS object/array for a structured reply (check the target's "response" via the directory worker's describe event, then read the fields directly — no JSON.parse). A tool-level failure comes back as a result, not an exception (bash exiting 3 resolves "Exit code: 3"); only an unknown worker / failed / rejected request throws. Fan out with Promise.all — calls are concurrent.
+- await sdk.call(target, event, args) — invoke a capability as a normal request and get its reply VALUE: a string for prose, a real JS object/array for a structured reply (check the target's "response" via its worker.discover contract, then read the fields directly — no JSON.parse). A tool-level failure comes back as a result, not an exception (bash exiting 3 resolves "Exit code: 3"); only an unknown worker / failed / rejected request throws. Fan out with Promise.all — calls are concurrent.
 - await sdk.message(target, text) — the fire-and-forget sibling of call: sends a worker.input note (append mode) and resolves once it is on the bus. The recipient answers nothing; use it instead of sdk.call(target, "worker.input", {text}).
 - sdk.result(payload) — string verbatim, other values JSON; last call wins. A top-level return of a payload does the same when sdk.result is never called. With neither, the result is "".
 - sdk.log(text) — comes back to you after the result under "--- script log ---" (tail-capped); use it to trace a long run.

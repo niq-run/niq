@@ -27,9 +27,8 @@ func buildHostSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corew
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("worker.discover"),
 		},
-		[]event.EventPattern{event.NewPattern("worker.discover")})
+		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: p})
 	}

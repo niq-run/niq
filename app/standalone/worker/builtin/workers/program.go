@@ -56,7 +56,7 @@ func buildProgramSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (co
 		},
 		// No roster is tracked here: target validation asks the directory worker
 		// (see program.checkTarget), so only discovery is consumed.
-		[]event.EventPattern{event.NewPattern("worker.discover")})
+		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return programworker.New(programworker.Config{
 			ID:  id,

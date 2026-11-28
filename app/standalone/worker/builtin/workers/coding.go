@@ -38,6 +38,8 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			CompactDirective: in.compactDirective,
 			Readme:           in.readme,
 			Collaborators:    in.collaborators,
+			TimerWorkerID:    "timer",
+			ProgramWorkerID:  "program",
 			MaxPayloadBytes:  20 * 1024,
 			SeedMessages:     in.seedBrief,
 			ToolMode:         toolMode,

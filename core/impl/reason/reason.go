@@ -656,21 +656,13 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			})
 			continue
 		}
-		// Record the round's timeout timer if this call is the timeout
-		// capability (bare event "timeout", provider-agnostic). At most one is
-		// meaningful: the first timer to fire parks all pending tools; a second
-		// one in the same round overwrites the first (leak accepted).
-		if cap.Source != w.ID() && string(cap.Event) == timeoutTool {
-			w.activeTimeout = tc.ToolCallID
-			w.activeTimeoutProvider = cap.Source
-		}
 		// The worker's own "request" escape hatch: the model named a peer
 		// capability (target + event + arguments) instead of the tool being in
 		// the API list. Reuse the request call's own id as the forwarded
 		// invocation's RequestId, so the peer's request.completed resolves the
 		// model's request placeholder through the normal tracker — no extra tool
 		// is ever added to the list (stable LLMToolDefs → cache-friendly).
-		if w.isRequestCap(cap) {
+		if isRequestCap(cap) {
 			reqArgs := map[string]any{}
 			if tc.ToolArguments != "" {
 				if err := json.Unmarshal([]byte(tc.ToolArguments), &reqArgs); err != nil {
@@ -688,12 +680,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if args == nil {
 				args = map[string]any{}
 			}
-			// A generalized call is NOT gated on local discovery: the model learns
-			// (target, event, arguments) from the directory worker's
-			// describe and sends the event straight out. Discovery only
-			// decides what is listed as a tool; a capability the target serves but
-			// that was never announced here (a peer reason's worker.readme, a
-			// third-party worker that joined before this one) is still callable.
+			// A generalized call is NOT gated on a local capability table: the
+			// model learns (target, event, arguments) from the target's
+			// worker.help / worker.discover and sends the event straight out.
 			// The one gate is the collaboration scope: a reason peer outside the
 			// whitelist is not a valid target, however its id was learned.
 			if target == "" || eventType == "" {
@@ -738,17 +727,17 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		}
 		// The built-in run tool is request with target and event fixed:
 		// the model passes the program worker's own run arguments and the reply
-		// resolves this call through the normal tracker. The provider is resolved
-		// by announced type, so a program worker with a non-default id works.
-		if w.isRunProgramCap(cap) {
-			provider, ok := w.findProviderByType(ProgramWorkerType, programRunTool)
-			if !ok {
-				log.Printf("[reason %s] run: no %s worker serving %q", w.ID(), ProgramWorkerType, programRunTool)
+		// resolves this call through the normal tracker. The target is injected
+		// by the assembly, so a program worker with a non-default id works.
+		if isRunProgramCap(cap) {
+			provider := w.programWorkerID
+			if provider == "" {
+				log.Printf("[reason %s] run: no program worker configured", w.ID())
 				unavailable = append(unavailable, tc.ToolName)
 				w.transcript.Apply(transcript.ToolResultPatch{
 					CallID: tc.ToolCallID, Name: tc.ToolName,
 					Content: []llm.ContentBlock{{Type: llm.ContentText,
-						Text: "run: no program worker is available on the bus."}},
+						Text: "run: no program worker is configured."}},
 					IsErr: true,
 				})
 				continue
@@ -776,8 +765,8 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		if tc.ToolArguments != "" {
 			_ = json.Unmarshal([]byte(tc.ToolArguments), &argsMap)
 		}
-		w.requestTracker.Add(cap.Source, []llm.ContentBlock{tc})
-		w.invokeCapability(context.Background(), cap.Event, cap.Source, argsMap, tc.ToolCallID, traceID)
+		w.requestTracker.Add(w.ID(), []llm.ContentBlock{tc})
+		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)
 		dispatched++
 	}
 

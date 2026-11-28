@@ -12,8 +12,9 @@ import (
 
 // stubChannel satisfies corebus.WorkerSideChannel; it records replies.
 type stubChannel struct {
-	mu   sync.Mutex
-	sent []event.Event
+	mu         sync.Mutex
+	sent       []event.Event
+	broadcasts []event.Event
 }
 
 func (s *stubChannel) ID() string { return "stub" }
@@ -23,7 +24,12 @@ func (s *stubChannel) Send(_ context.Context, e event.Event, _ ...string) error 
 	s.sent = append(s.sent, e)
 	return nil
 }
-func (s *stubChannel) Broadcast(_ context.Context, _ event.Event) error { return nil }
+func (s *stubChannel) Broadcast(_ context.Context, e event.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcasts = append(s.broadcasts, e)
+	return nil
+}
 func (s *stubChannel) Receive(context.Context) (<-chan event.Event, error) {
 	return make(chan event.Event), nil
 }
@@ -43,9 +49,7 @@ func (s *stubChannel) lastError() string {
 	return ""
 }
 
-// result renders the last completed reply as JSON text. A structured reply
-// carries its value directly (the worker no longer pre-encodes it), so both
-// shapes are normalized here for assertions.
+// result renders the last completed reply as JSON text.
 func (s *stubChannel) result() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -53,8 +57,6 @@ func (s *stubChannel) result() string {
 		if s.sent[i].Type != event.TypeRequestCompleted {
 			continue
 		}
-		// An object reply IS the payload; a string/array reply is wrapped in
-		// "result". event.ReplyText normalizes both for assertions.
 		return event.ReplyText(s.sent[i].Payload)
 	}
 	return ""
@@ -79,37 +81,34 @@ func recall(w *DirectoryWorker, typ event.EventType, workerID string, payload ma
 	w.process(event.New(typ, workerID, payload))
 }
 
-// TestDirectoryCollectsFromBus verifies the roster is built from worker.ready
-// on the BUS — including third-party/external workers the host never created
-// and peer reason workers — not from anything directory spawned.
-// TestReadmeText verifies worker.readme's guide names the worker's tools.
+// TestReadmeText verifies worker.readme's guide names the worker's tool.
 func TestReadmeText(t *testing.T) {
 	w := New(Config{ID: "dir", Bus: &stubChannel{}})
 	text := w.readmeText()
-	for _, want := range []string{"search", "describe", "roster"} {
+	for _, want := range []string{"search", "roster", "worker.discover"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("readme missing %q", want)
 		}
 	}
+	if strings.Contains(text, "describe") {
+		t.Errorf("readme still mentions describe: %q", text)
+	}
 }
 
+// TestDirectoryCollectsFromBus verifies the roster is built from worker.ready
+// presence (type + description) and that search can match descriptions.
 func TestDirectoryCollectsFromBus(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
 
 	recall(w, event.TypeWorkerReady, "workspace", map[string]any{
-		"worker_id": "workspace", "type": "workspace",
-		"watch": []map[string]any{{"event": "bash"}},
+		"type": "workspace", "description": "files and commands",
 	})
-	// A THIRD-PARTY worker connecting directly (not host-created).
 	recall(w, event.TypeWorkerReady, "lark", map[string]any{
-		"worker_id": "lark", "type": "lark",
-		"watch": []map[string]any{{"event": "lark.send"}},
+		"type": "lark", "description": "third-party chat connector",
 	})
-	// A peer reason worker (present in roster, not callable as a tool).
 	recall(w, event.TypeWorkerReady, "peer-reason", map[string]any{
-		"worker_id": "peer-reason", "type": "reason",
-		"watch": []map[string]any{{"event": "program.query"}},
+		"type": "reason", "description": "a thinking peer",
 	})
 
 	invoke(w, TypeSearch, map[string]any{})
@@ -120,76 +119,28 @@ func TestDirectoryCollectsFromBus(t *testing.T) {
 	if err := json.Unmarshal([]byte(ch.result()), &res); err != nil {
 		t.Fatalf("search not JSON object: %v", err)
 	}
-	roster := res.Workers
-	if len(roster) != 3 {
-		t.Fatalf("expected 3 (incl third-party lark + peer reason), got %d: %s", len(roster), ch.result())
+	if res.Total != 3 {
+		t.Fatalf("expected 3, got %d: %s", res.Total, ch.result())
 	}
-	byID := map[string]map[string]any{}
-	for _, r := range roster {
-		byID[r["worker_id"].(string)] = r
-	}
-	if byID["lark"]["type"] != "lark" || byID["peer-reason"]["type"] != "reason" {
-		t.Fatalf("lark/peer-reason missing: %v", byID)
-	}
-	// list must be MINIMAL: identity only — no tool schemas, no published events
-	// (both belong to describe).
-	for _, r := range roster {
-		if _, hasTools := r["tools"]; hasTools {
-			t.Fatalf("search must NOT carry tool details, got %v", roster)
-		}
-		if _, hasPublishes := r["publishes"]; hasPublishes {
-			t.Fatalf("search must NOT carry published events, got %v", roster)
+	for _, r := range res.Workers {
+		if _, has := r["responds_to"]; has {
+			t.Fatalf("search must not carry a contract: %v", res.Workers)
 		}
 	}
 
-	// describe known → full record (tools included); unknown → fail.
-	invoke(w, TypeDescribe, map[string]any{"worker": "workspace"})
-	var rec map[string]any
-	if err := json.Unmarshal([]byte(ch.result()), &rec); err != nil {
-		t.Fatalf("describe not JSON: %v", err)
-	}
-	if rec["type"] != "workspace" {
-		t.Fatalf("describe type=%v", rec["type"])
-	}
-	if _, hasTools := rec["tools"]; !hasTools {
-		t.Fatalf("describe must carry full tool detail, got %s", ch.result())
-	}
-	invoke(w, TypeDescribe, map[string]any{"worker": "ghost"})
-	if ch.lastType() != event.TypeRequestFailed {
-		t.Fatalf("unknown worker should fail")
+	// Description is searchable.
+	total, ids := searchIDs(t, w, ch, map[string]any{"query": "connector"})
+	if total != 1 || len(ids) != 1 || ids[0] != "lark" {
+		t.Fatalf("description search → total=%d ids=%v, want lark", total, ids)
 	}
 }
 
-// TestDirectoryParsesRemoteReadyWatch verifies a remote worker's worker.ready —
-// whose watch/publishes decode across HTTP to []any of maps, not []map[string]any —
-// still populates the roster's tool list, so a third-party/remote worker is not
-// listed with 0 tools.
-func TestDirectoryParsesRemoteReadyWatch(t *testing.T) {
-	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
-	w.process(event.New(event.TypeWorkerReady, "niq-a", map[string]any{
-		"worker_id": "niq-a", "type": "niq",
-		"watch": []any{map[string]any{"event": "niq.recipient.set"}, map[string]any{"event": "niq.recipient.unset"}},
-	}))
-
-	invoke(w, TypeDescribe, map[string]any{"worker": "niq-a"})
-	var rec map[string]any
-	if err := json.Unmarshal([]byte(ch.result()), &rec); err != nil {
-		t.Fatalf("describe not JSON: %v", err)
-	}
-	tools, ok := rec["tools"].([]any)
-	if !ok || len(tools) != 2 {
-		t.Fatalf("remote worker tools not parsed: %s", ch.result())
-	}
-}
-
-// TestDirectoryForgetsOnGone verifies worker.gone removes a departed worker —
-// including a third-party one.
+// TestDirectoryForgetsOnGone verifies worker.gone removes a departed worker.
 func TestDirectoryForgetsOnGone(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
-	recall(w, event.TypeWorkerReady, "lark", map[string]any{"worker_id": "lark", "type": "lark"})
-	recall(w, event.TypeWorkerReady, "workspace", map[string]any{"worker_id": "workspace", "type": "workspace"})
+	recall(w, event.TypeWorkerReady, "lark", map[string]any{"type": "lark"})
+	recall(w, event.TypeWorkerReady, "workspace", map[string]any{"type": "workspace"})
 	recall(w, event.TypeWorkerGone, "lark", map[string]any{"worker_id": "lark"})
 
 	invoke(w, TypeSearch, map[string]any{})
@@ -197,8 +148,7 @@ func TestDirectoryForgetsOnGone(t *testing.T) {
 		Workers []map[string]any `json:"workers"`
 	}
 	_ = json.Unmarshal([]byte(ch.result()), &res)
-	roster := res.Workers
-	if len(roster) != 1 || roster[0]["worker_id"] != "workspace" {
+	if len(res.Workers) != 1 || res.Workers[0]["worker_id"] != "workspace" {
 		t.Fatalf("after gone, roster should be just workspace: %s", ch.result())
 	}
 }
@@ -226,80 +176,52 @@ func searchIDs(t *testing.T, w *DirectoryWorker, ch *stubChannel, args map[strin
 	return out.Total, ids
 }
 
-// TestSearchWorkers verifies keyword search: AND across terms, case-insensitive
-// matching over id/type/tool events and descriptions, id hits ranked first,
-// limit, and an empty result set.
+// TestSearchWorkers verifies keyword search over id/type/description: AND across
+// terms, case-insensitive, id hits ranked first, limit, and empty results.
 func TestSearchWorkers(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
 
 	recall(w, event.TypeWorkerReady, "test_mcp_fish", map[string]any{
-		"type": "mcp",
-		"watch": []map[string]any{
-			{"event": "worker.readme", "desc": "Read this worker readme"},
-			{"event": "mcp.tiny-fish.search", "desc": "Search the web for pages"},
-			{"event": "mcp.tiny-fish.fetch_content", "desc": "Fetch a web page"},
-			{"event": "mcp.tiny-fish.get_wallet", "desc": "Wallet balance"},
-		},
+		"type": "mcp", "description": "web search for tiny fish pages",
 	})
 	recall(w, event.TypeWorkerReady, "oncall", map[string]any{
-		"type": "reason",
-		"watch": []map[string]any{
-			{"event": "worker.readme", "desc": "Read this worker readme"},
-			{"event": "send_message", "desc": "Send a message to a specific worker"},
-		},
+		"type": "reason", "description": "on-call engineer for incidents",
 	})
 	recall(w, event.TypeWorkerReady, "web-crawler", map[string]any{
-		"type":  "reason",
-		"watch": []map[string]any{{"event": "worker.readme"}},
+		"type": "reason", "description": "crawl the web and index pages",
 	})
 
-	// Case-insensitive tool-description match; the id hit ranks first.
 	total, ids := searchIDs(t, w, ch, map[string]any{"query": "WEB"})
 	if total != 2 || len(ids) != 2 || ids[0] != "web-crawler" || ids[1] != "test_mcp_fish" {
 		t.Fatalf("query WEB → total=%d ids=%v, want web-crawler then test_mcp_fish", total, ids)
 	}
 
-	// AND: every term must match somewhere, so web-crawler drops out.
 	total, ids = searchIDs(t, w, ch, map[string]any{"query": "web search"})
 	if total != 1 || len(ids) != 1 || ids[0] != "test_mcp_fish" {
 		t.Fatalf("query 'web search' → total=%d ids=%v, want only test_mcp_fish", total, ids)
 	}
 
-	// Id match ranks first even when another worker matches a description.
 	total, ids = searchIDs(t, w, ch, map[string]any{"query": "fish"})
 	if total != 1 || ids[0] != "test_mcp_fish" {
 		t.Fatalf("query fish → total=%d ids=%v", total, ids)
 	}
 
-	// A tool name (not just its description) is searchable.
-	total, ids = searchIDs(t, w, ch, map[string]any{"query": "get_wallet"})
-	if total != 1 || ids[0] != "test_mcp_fish" {
-		t.Fatalf("query get_wallet → total=%d ids=%v", total, ids)
-	}
-
-	// limit caps the returned list but not the reported total.
 	total, ids = searchIDs(t, w, ch, map[string]any{"query": "web", "limit": float64(1)})
 	if total != 2 || len(ids) != 1 {
 		t.Fatalf("limit=1 → total=%d len=%d, want 2 and 1", total, len(ids))
 	}
 
-	// No match is an empty list, not an error.
 	total, ids = searchIDs(t, w, ch, map[string]any{"query": "nope"})
 	if total != 0 || len(ids) != 0 {
 		t.Fatalf("query nope → total=%d ids=%v, want empty", total, ids)
 	}
 
-	// A missing query is the roster: every worker, no matched labels. This is
-	// the list-half of the merged tool, not an error.
 	total, ids = searchIDs(t, w, ch, map[string]any{})
 	if total != 3 || len(ids) != 3 {
 		t.Fatalf("roster → total=%d ids=%v, want all 3", total, ids)
 	}
 
-	// Type filters. exclude_types drops the other thinkers; types keeps only
-	// them; an excluded type wins over an included one; both compose with a
-	// query and apply to the roster too.
 	total, ids = searchIDs(t, w, ch, map[string]any{"query": "web", "exclude_types": []string{"reason"}})
 	if total != 1 || ids[0] != "test_mcp_fish" {
 		t.Fatalf("exclude_types=reason → total=%d ids=%v, want only test_mcp_fish", total, ids)
@@ -314,11 +236,8 @@ func TestSearchWorkers(t *testing.T) {
 	}
 }
 
-// TestDirectoryListsAndDescribesItself verifies the directory is a member of its
-// own roster: a caller asking "who is here" sees it, and describe returns its
-// contract (type + the two tools it serves). Peers learn it from its ready
-// broadcast, which excludes the sender, so this entry is added at start.
-func TestDirectoryListsAndDescribesItself(t *testing.T) {
+// TestDirectoryListsItself verifies the directory is a member of its own roster.
+func TestDirectoryListsItself(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
 	if err := w.Start(context.Background()); err != nil {
@@ -343,31 +262,6 @@ func TestDirectoryListsAndDescribesItself(t *testing.T) {
 	if roster.Workers[0].WorkerID != "directory" || roster.Workers[0].Type != "directory" {
 		t.Fatalf("roster entry = %+v, want the directory itself", roster.Workers[0])
 	}
-
-	invoke(w, TypeDescribe, map[string]any{"worker": "directory"})
-	var rec struct {
-		WorkerID string           `json:"worker_id"`
-		Type     string           `json:"type"`
-		Tools    []map[string]any `json:"tools"`
-	}
-	if err := json.Unmarshal([]byte(ch.result()), &rec); err != nil {
-		t.Fatalf("describe not JSON: %v", err)
-	}
-	if rec.Type != "directory" {
-		t.Fatalf("describe type = %q", rec.Type)
-	}
-	events := map[string]bool{}
-	for _, tool := range rec.Tools {
-		if e, ok := tool["event"].(string); ok {
-			events[e] = true
-		}
-	}
-	if !events["search"] || !events["describe"] {
-		t.Fatalf("describe should list the directory's own tools: %v", events)
-	}
-	if events["worker.readme"] != true {
-		t.Fatalf("the peer-facing contract should include worker.readme: %v", events)
-	}
 }
 
 // TestDirectoryGoneOfSelfIsIgnored verifies a stray worker.gone naming the
@@ -381,41 +275,15 @@ func TestDirectoryGoneOfSelfIsIgnored(t *testing.T) {
 	t.Cleanup(func() { _ = w.Stop() })
 
 	recall(w, event.TypeWorkerGone, "directory", map[string]any{"worker_id": "directory"})
-
-	invoke(w, TypeDescribe, map[string]any{"worker": "directory"})
-	if ch.lastType() != event.TypeRequestCompleted {
-		t.Fatalf("directory should still describe itself after a stray gone: %s", ch.lastType())
+	total, _ := searchIDs(t, w, ch, map[string]any{})
+	if total != 1 {
+		t.Fatalf("directory should still be in its roster, total=%d", total)
 	}
 }
 
-// TestUnknownWorkerMessageNamesASend pins a real confusion: the old text said
-// "call search", which reads as if search were a worker to address (and answers
-// "target is not online"). The message must say who to send what.
-func TestUnknownWorkerMessageNamesASend(t *testing.T) {
-	ch := &stubChannel{}
-	w := New(Config{ID: "directory", Bus: ch})
-
-	invoke(w, TypeDescribe, map[string]any{"worker": "ghost"})
-	if ch.lastType() != event.TypeRequestFailed {
-		t.Fatalf("unknown worker should fail, got %s", ch.lastType())
-	}
-	msg := ch.lastError()
-	if !strings.Contains(msg, "ghost") || !strings.Contains(msg, "search") {
-		t.Fatalf("message should name the id and the search event: %q", msg)
-	}
-	if !strings.Contains(msg, `send "search" to "directory"`) {
-		t.Fatalf("message should say what to send and to whom: %q", msg)
-	}
-	if strings.Contains(msg, "call search") {
-		t.Fatalf("message must not phrase an event as a worker: %q", msg)
-	}
-}
-
-// TestWorkerHelpServesGuides verifies the directory answers worker.help: a named
-// event returns its long-form guide, and no event_name returns the index of
-// everything it serves. Without this the prompt's "send worker.help for more
-// detail" step would dead-end on the very worker every discovery starts at.
-func TestWorkerHelpServesGuides(t *testing.T) {
+// TestWorkerHelpServesSearchGuide verifies the directory answers worker.help
+// for search and lists only its real events.
+func TestWorkerHelpServesSearchGuide(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
 
@@ -427,14 +295,8 @@ func TestWorkerHelpServesGuides(t *testing.T) {
 		t.Fatalf("search guide should explain both modes and the filters: %q", guide)
 	}
 
-	invoke(w, event.TypeWorkerHelp, map[string]any{"event_name": "describe"})
-	if guide := ch.result(); !strings.Contains(guide, "parameters") {
-		t.Fatalf("describe guide should explain the reply schema: %q", guide)
-	}
-
-	// No event_name: the index of everything this worker serves.
 	invoke(w, event.TypeWorkerHelp, map[string]any{})
-	if index := ch.result(); !strings.Contains(index, "search") || !strings.Contains(index, "describe") {
-		t.Fatalf("help index should list both events: %q", index)
+	if index := ch.result(); !strings.Contains(index, "search") || strings.Contains(index, "describe") {
+		t.Fatalf("help index should list search and not describe: %q", index)
 	}
 }

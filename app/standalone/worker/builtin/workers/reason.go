@@ -33,6 +33,8 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			CompactDirective: in.compactDirective,
 			Readme:           in.readme,
 			Collaborators:    in.collaborators,
+			TimerWorkerID:    "timer",
+			ProgramWorkerID:  "program",
 			// Fixed per-message payload cap for tool results / inputs.
 			MaxPayloadBytes: 20 * 1024,
 			SeedMessages:    in.seedBrief,

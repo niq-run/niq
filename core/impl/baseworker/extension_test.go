@@ -174,23 +174,54 @@ func TestReplyIsNeverAnswered(t *testing.T) {
 	}
 }
 
-// TestAnswerDiscoverRepliesToTheAsker verifies a worker.discover is answered
-// with a ready addressed to the asker, and that the worker's own broadcast
-// echo is left alone.
-func TestAnswerDiscoverRepliesToTheAsker(t *testing.T) {
+// TestAnswerDiscoverRepliesWithContract verifies a directed discover with a
+// request id gets a request.completed carrying the contract, and a discover
+// without one is ignored.
+func TestAnswerDiscoverRepliesWithContract(t *testing.T) {
 	ch := &recordingChannel{}
 	w := NewBaseWorker("w1", ch)
+	w.SetPresence(Presence{Type: "test", Description: "a test worker"})
+	w.Register(Extension{Event: "echo", Description: "echo"}, func(event.Event) {})
 
-	w.AnswerDiscover(event.New(event.TypeWorkerDiscover, "peer", nil), "w1", nil, false)
-	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeWorkerReady {
-		t.Fatalf("sent = %+v, want one worker.ready", ch.sent)
+	evt := event.New(event.TypeWorkerDiscover, "peer", nil)
+	evt.RequestId = "r1"
+	w.AnswerDiscover(evt)
+	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeRequestCompleted {
+		t.Fatalf("sent = %+v, want one request.completed", ch.sent)
+	}
+	if ch.sent[0].RequestId != "r1" {
+		t.Fatalf("request id = %q, want r1", ch.sent[0].RequestId)
+	}
+	responds, _ := ch.sent[0].Payload["responds_to"].([]map[string]any)
+	if len(responds) != 1 || responds[0]["event"] != "echo" {
+		t.Fatalf("responds_to = %+v, want echo", ch.sent[0].Payload["responds_to"])
 	}
 
-	// Our own discover, echoed back: we know our own contract.
 	ch.sent = nil
-	echo := event.New(event.TypeWorkerDiscover, "w1", nil)
-	w.AnswerDiscover(echo, "w1", nil, false)
+	w.AnswerDiscover(event.New(event.TypeWorkerDiscover, "peer", nil))
 	if len(ch.sent) != 0 {
-		t.Fatalf("our own discover echo was answered: %+v", ch.sent)
+		t.Fatalf("discover without a request id was answered: %+v", ch.sent)
+	}
+}
+
+// TestAnswerHealthSendsDirectedReady verifies the health probe is answered with
+// a directed ready and the broadcast self-echo is ignored.
+func TestAnswerHealthSendsDirectedReady(t *testing.T) {
+	ch := &recordingChannel{}
+	w := NewBaseWorker("w1", ch)
+	w.SetPresence(Presence{Type: "test", Description: "a test worker"})
+
+	w.AnswerHealth(event.New(event.TypeWorkerHealth, "peer", nil))
+	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeWorkerReady {
+		t.Fatalf("sent = %+v, want one directed ready", ch.sent)
+	}
+	if ch.sent[0].Payload["description"] != "a test worker" {
+		t.Fatalf("ready payload = %+v", ch.sent[0].Payload)
+	}
+
+	ch.sent = nil
+	w.AnswerHealth(event.New(event.TypeWorkerHealth, "w1", nil))
+	if len(ch.sent) != 0 {
+		t.Fatalf("self echo was answered: %+v", ch.sent)
 	}
 }

@@ -84,6 +84,10 @@ func New(cfg Config) *Worker {
 		backend:     cfg.Backend,
 		directoryID: directoryID,
 	}
+	w.SetPresence(baseworker.Presence{
+		Type:        "program",
+		Description: "Program store and runner: search, read, touch, update, write, edit, and run script programs.",
+	})
 	w.registerExtensions()
 	return w
 }
@@ -111,7 +115,7 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
-	w.AnnounceReady("program", nil)
+	w.AnnounceReady()
 
 	w.started = true
 	log.Printf("[program] started with %d programs", len(progs))
@@ -248,8 +252,6 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *Worker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		w.AnswerDiscover(evt, "program", nil, false)
 	case event.TypeRequestCompleted, event.TypeRequestFailed, event.TypeRequestRejected:
 		// A reply is never a request, so it is never answered. resolveReply
 		// consumes the ones that belong to a script call still waiting on its

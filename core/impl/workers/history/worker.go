@@ -80,13 +80,18 @@ func New(cfg Config) *Worker {
 	if mib <= 0 {
 		mib = DefaultMaxListItemBytes
 	}
-	return &Worker{
+	w := &Worker{
 		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
 		store:            cfg.Store,
 		maxListEvents:    me,
 		maxListItemBytes: mib,
 		params:           cfg.Params,
 	}
+	w.SetPresence(baseworker.Presence{
+		Type:        "history",
+		Description: "Event history: query and read past events from the bus store, across restarts.",
+	})
+	return w
 }
 
 // ── Lifecycle ──
@@ -105,7 +110,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.registerTools()
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
-	w.AnnounceReady("history", nil)
+	w.AnnounceReady()
 	w.started = true
 	return nil
 }
@@ -146,11 +151,6 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *Worker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		// A discoverer asked who the fleet is — answer it directly, not by a
-		// broadcast re-announce (a discover storm would otherwise fan O(N²)
-		// ready broadcasts across every online worker).
-		w.AnswerDiscover(evt, "history", nil, false)
 	default:
 		if !w.DispatchExtension(evt) {
 			log.Printf("[history %s] no extension for event %s", w.ID(), evt.Type)
@@ -178,7 +178,7 @@ func (w *Worker) registerTools() {
 				"description": "pass it back as the next_cursor_param argument to fetch the next page; absent when the page is not full"},
 			"next_cursor_param": map[string]any{"type": "string", "enum": []string{"before", "after"}},
 		}),
-		Description: "Recall PAST events from the event bus store (your own or another worker's) across time and restarts. USE this only to recover/verify historical facts NOT already in your current context — e.g. after a restart you lost your working memory, or you need a tool result you sent/ran turns ago. Each call the store returns any number of events, so always narrow with worker + types + limit (default 50) and keep the page small; the bus also appends continuously, so don't page through a whole history you only cursor-checked once. DON'T use it for present state (send the directory worker its search / describe event), for anything your current context already answers, or to satisfy idle curiosity — it costs tokens and a large listing wastes them. Events come back with the payload as an object; one that exceeds the per-item budget is left out (payload_omitted, plus a payload_preview) — history.get returns it in full, in the same shape. A page that comes back full carries next_cursor — pass it back as next_cursor_param to continue in the same direction.",
+		Description: "Recall PAST events from the event bus store (your own or another worker's) across time and restarts. USE this only to recover/verify historical facts NOT already in your current context — e.g. after a restart you lost your working memory, or you need a tool result you sent/ran turns ago. Each call the store returns any number of events, so always narrow with worker + types + limit (default 50) and keep the page small; the bus also appends continuously, so don't page through a whole history you only cursor-checked once. DON'T use it for present state (send the directory worker search, or ask the worker itself), for anything your current context already answers, or to satisfy idle curiosity — it costs tokens and a large listing wastes them. Events come back with the payload as an object; one that exceeds the per-item budget is left out (payload_omitted, plus a payload_preview) — history.get returns it in full, in the same shape. A page that comes back full carries next_cursor — pass it back as next_cursor_param to continue in the same direction.",
 		Parameters: obj(map[string]any{
 			"worker": map[string]any{"type": "string",
 				"description": "Worker ID to filter by source, target, or recipient. Use \"*\" (default) for all workers."},

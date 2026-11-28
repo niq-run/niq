@@ -106,10 +106,16 @@ type Config struct {
 	WorkerType string
 
 	// ToolListBuilder is the LLM tool-list policy (what the model sees). nil
-	// uses DefaultToolListBuilder (all discovered capabilities). A reason-family
-	// worker supplies its own to narrow the surface — e.g. a coding worker's
-	// "ptc" mode exposing only the program worker's tools.
+	// uses DefaultToolListBuilder (the default Own whitelist). A reason-family
+	// worker supplies its own to change the surface — e.g. a coding worker's
+	// "ptc" mode exposing only message + run.
 	ToolListBuilder ToolListBuilder
+
+	// TimerWorkerID is the worker that serves the elapse/timeout conventions.
+	// Empty disables mechanism reminders and the round watchdog.
+	TimerWorkerID string
+	// ProgramWorkerID is the worker that serves run. Empty makes run fail.
+	ProgramWorkerID string
 
 	// Collaborators, when non-nil, is the whitelist of reason-family workers
 	// this worker may collaborate with. nil (the default) means every reason
@@ -150,7 +156,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		}
 	}
 
-	toolListBuilder := defaultToolListBuilder
+	toolListBuilder := DefaultToolListBuilder
 	if cfg.ToolListBuilder != nil {
 		toolListBuilder = cfg.ToolListBuilder
 	}
@@ -183,10 +189,14 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		workerType:      workerTypeOrDefault(cfg.WorkerType),
 		collaborators:   collaborators,
 		excludedPeers:   make(map[string]bool),
+		peers:           make(map[string]string),
+		timerWorkerID:   cfg.TimerWorkerID,
+		programWorkerID: cfg.ProgramWorkerID,
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleSetLLMProvider).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetPresence(baseworker.Presence{Type: w.workerType, Description: w.readme})
 	if len(cfg.SeedMessages) > 0 {
 		w.transcript.Apply(transcript.InputPatch{Messages: cfg.SeedMessages})
 	}
@@ -286,11 +296,9 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
 
-	// Disclose both directions on startup: BroadcastReady reaches whoever is
-	// already up, BroadcastDiscover makes those workers reply DIRECTLY (see
-	// process.go), so this worker also learns those that predate it.
-	w.BroadcastReady()
-	w.BroadcastDiscover()
+	// Presence only: who else is online is learned on demand, not by a
+	// startup broadcast.
+	w.AnnounceReady()
 
 	w.started = true
 	return nil
@@ -487,6 +495,7 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 	// (older snapshots) keeps the seed.
 	if s.Readme != nil {
 		w.readme = *s.Readme
+		w.SetDescription(w.readme)
 	}
 	// Re-applying the selection rebuilds the provider, so the worker really
 	// uses it rather than only reporting it. A stale selection (the provider or
@@ -524,8 +533,17 @@ type BaseReasonWorker struct {
 	providerName    string // active provider name (status reporting)
 	providerModel   string // active provider model (status reporting)
 	transcript      transcript.Transcript
-	discovered      []DiscoveredCapability // unified capability universe (bus announcements only; the self-ready round-trip includes this worker's own capabilities)
-	toolListBuilder ToolListBuilder        // LLM tool list policy (extension point)
+	toolListBuilder ToolListBuilder // LLM tool list policy (extension point)
+
+	// peers is the presence table learned from worker.ready: worker id -> type.
+	// It exists for collaboration-scope decisions, not for capabilities.
+	// Guarded by mu (written from process()).
+	peers map[string]string
+
+	// timerWorkerID / programWorkerID are the configured targets of the
+	// mechanism's timer and run conventions; empty disables them.
+	timerWorkerID   string
+	programWorkerID string
 
 	// Collaboration scope. collaborators is nil when unrestricted; excludedPeers
 	// accumulates reason peers that announced outside it, so a later directed

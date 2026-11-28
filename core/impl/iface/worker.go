@@ -18,8 +18,11 @@ type Config struct {
 	// ID is the worker's identity on the bus (required).
 	ID string
 	// Type is the identity's type label, announced to peers through
-	// worker.ready and discover (e.g. "niq", "interface").
+	// worker.ready (e.g. "niq", "interface").
 	Type string
+	// Description is the worker's one-line presence description, shown in the
+	// directory roster. Empty falls back to a generic interface description.
+	Description string
 	// Bus is the worker-side channel, provided by the assembly layer exactly like
 	// any other managed worker.
 	Bus corebus.WorkerSideChannel
@@ -95,6 +98,11 @@ func New(cfg Config) *Worker {
 		state:      state,
 		timeout:    timeout,
 	}
+	desc := cfg.Description
+	if desc == "" {
+		desc = "Interface worker bridging bus events to its backends."
+	}
+	w.SetPresence(baseworker.Presence{Type: cfg.Type, Description: desc, Publishes: cfg.Publishes})
 	if cfg.PatchConfig != nil {
 		w.BaseWorker.SetConfigPatcher(cfg.PatchConfig)
 	}
@@ -168,10 +176,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.cancel = cancel
 	w.started = true
 
-	w.AnnounceReady(w.typ, w.pubs)
-	disc := event.New(event.TypeWorkerDiscover, w.ID(), nil)
-	disc.Transient = true // presence: live-only, not durable history
-	_ = w.Channel.Broadcast(runCtx, disc)
+	w.AnnounceReady()
+	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
+	probe.ExcludeWorkerID = w.ID()
+	probe.Transient = true // presence: live-only, not durable history
+	_ = w.Channel.Broadcast(runCtx, probe)
 
 	w.StartDurableLoop(runCtx)
 	go w.serve(runCtx, busCh)
@@ -207,11 +216,10 @@ func (w *Worker) dispatch(ctx context.Context, evt event.Event) {
 	}
 
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		// Answer a discover directly rather than through the extension registry:
-		// the question can arrive after the asker's roster changed, and answering
-		// it is the worker's own presence contract.
-		w.AnswerDiscover(evt, w.typ, w.pubs, false)
+	case event.TypeWorkerDiscover, event.TypeWorkerHealth:
+		// Protocol events are answered by BaseWorker before any backend sees
+		// them; a backend must not be able to swallow a discover/health.
+		w.DispatchExtension(evt)
 		return
 	}
 	// Order matters. A served tool is answered by the extension registry; any other

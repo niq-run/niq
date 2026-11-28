@@ -62,7 +62,7 @@ const client = new HTTPWorkerClient(readBusEnv());
 
 **What the contract accepts.** `parameters` (the request) and `response` (the
 reply) are typed `SchemaSource` (`object`): registration normalizes whatever you
-pass to plain JSON Schema, and that plain schema is what rides `worker.ready`.
+pass to plain JSON Schema, and that plain schema is what rides the `responds_to` contract (worker.discover).
 Accepted sources, all verified against the built SDK:
 
 | You pass | Accepted | Why |
@@ -100,8 +100,8 @@ worker.register(
 Properties are required unless wrapped in `s.optional(...)`; arrays, enums and
 free-form values are `s.array(...)`, `s.enumOf([...])`, `s.any()`.
 
-Both schemas ride `worker.ready`, so peers and the directory worker see them
-(`describe` → `parameters` / `response`). `response` is what lets an agent
+Both schemas ride the capability contract (worker.discover → `responds_to`),
+so a caller sees `parameters` / `response` before invoking the event. `response` is what lets an agent
 — in particular a PTC script, written before anything runs — plan how to parse a
 reply; declare it whenever the reply is structured.
 
@@ -163,9 +163,10 @@ const line = replyText(evt.payload);     // string verbatim, else JSON
 
 `BaseWorker` (mirrors Go `pkg/baseworker`) layers the shared worker plumbing
 on top of a `WorkerSideChannel`: an extension registry (what the worker
-responds to and how), tool-request reply plumbing, and the `worker.ready`
-presence announcement. Presence is transient (live-only, never persisted), and
-a `worker.discover` is answered automatically with a directed `worker.ready`.
+responds to and how), tool-request reply plumbing, and presence. Presence is
+transient (live-only, never persisted): `worker.ready` carries type +
+description, `worker.health` is answered with a directed ready, and a directed
+`worker.discover` request is answered with `request.completed` + contract.
 
 ```ts
 import { BaseWorker, HTTPWorkerClient, parseToolCall, EventType } from "@niq.run/worker-sdk";
@@ -191,9 +192,10 @@ worker.register(
 );
 
 await worker.channel.connect();
-// Broadcast worker.ready (transient, self excluded) and remember the contract,
-// so a later worker.discover is answered directly — no extra code needed here.
-await worker.announceReady("echo");
+// Broadcast presence (type + description, transient, self excluded). The
+// contract is rendered live from the registry when a peer asks with discover.
+worker.setPresence({ type: "echo", description: "Echoes messages" });
+await worker.announceReady();
 
 for await (const evt of worker.channel.events()) {
   if (!worker.dispatchExtension(evt)) {
@@ -205,8 +207,9 @@ for await (const evt of worker.channel.events()) {
 #### Meta capabilities (`worker.readme` / `worker.help`)
 
 `registerReadme` and `registerHelp` add the two generic self-description
-capabilities. Both are ordinary extensions, so they ride `worker.ready` and are
-reached through the normal request/reply path:
+capabilities. Both are ordinary extensions: they appear in the worker.discover
+contract and are reached through the normal request/reply path (they are not
+LLM tools unless a tool-list policy names them).
 
 ```ts
 // worker.readme — this worker's own guide. A declaration may replace it with
@@ -421,7 +424,7 @@ await session.close();
 | | `InterfaceWorker` (stateful) | `InterfaceSession` (stateless) |
 |---|---|---|
 | Lifetime | process | one command/scope |
-| Presence | `worker.ready` + discover | none |
+| Presence | `worker.ready` + health + discover | none |
 | Backends/tools | yes | no |
 | Request correlation | yes | yes |
 | Reconnect | caller-owned (currently) | no; fail fast |

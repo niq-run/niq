@@ -126,7 +126,9 @@ export interface InterfaceWorkerOptions {
   backends?: Backend[];
   /** Type label announced via `worker.ready` (e.g. "interface"). */
   type?: string;
-  /** Presence contract: the events this worker declares it emits. */
+  /** One-line presence description for the directory roster. */
+  description?: string;
+  /** Events this worker declares it emits (presence publishes). */
   publishes?: Record<string, unknown>[];
   /** Default request timeout in ms (default 30s, mirroring Go). */
   requestTimeoutMs?: number;
@@ -157,7 +159,6 @@ interface Subscription {
 export class InterfaceWorker extends BaseWorker {
   private readonly backends: Backend[];
   private readonly typ: string;
-  private readonly publishes?: Record<string, unknown>[];
   private readonly requestTimeoutMs: number;
 
   private readonly handler: Handler;
@@ -175,7 +176,11 @@ export class InterfaceWorker extends BaseWorker {
     });
     this.backends = opts.backends ?? [];
     this.typ = opts.type ?? "interface";
-    this.publishes = opts.publishes;
+    this.setPresence({
+      type: this.typ,
+      description: opts.description ?? "Interface worker bridging bus events to its backends.",
+      publishes: opts.publishes,
+    });
     this.requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.handler = this.newHandler();
   }
@@ -199,7 +204,7 @@ export class InterfaceWorker extends BaseWorker {
         await runnable.start();
       }
     }
-    await this.announceReady(this.typ, this.publishes);
+    await this.announceReady();
     this.loop = this.serve();
   }
 

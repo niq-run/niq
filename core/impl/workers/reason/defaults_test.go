@@ -130,55 +130,49 @@ func keysOf(m map[string]bool) []string {
 	return ks
 }
 
-// TestBroadcastReadyExcludesInternal verifies the two-part announcement: the
-// presence broadcast excludes this worker and omits Internal extensions,
-// while the directed announcement to itself carries the full contract. The
-// worker therefore receives exactly one self-sourced ready (its complete view),
-// which keeps HandleWorkerReady's whole-source replacement semantics valid.
-func TestBroadcastReadyExcludesInternal(t *testing.T) {
+// TestPresenceAndContractSplit verifies ready is presence only (type +
+// description, no watch) while Contract renders the peer-facing extension list.
+func TestPresenceAndContractSplit(t *testing.T) {
 	ch := newMockChannel()
 	w := NewWorker(Config{ID: "w1", Bus: ch})
 
-	w.BroadcastReady()
+	w.AnnounceReady()
 
-	watchHasEvent := func(evt event.Event, typ string) bool {
-		watch, ok := evt.Payload["watch"].([]map[string]any)
-		if !ok {
-			return false
-		}
-		for _, e := range watch {
-			if e["event"] == typ {
+	ready := ch.eventsOf(event.TypeWorkerReady)
+	if len(ready) != 1 {
+		t.Fatalf("expected one ready announcement, got %d", len(ready))
+	}
+	if ready[0].ExcludeWorkerID != w.ID() {
+		t.Fatal("presence broadcast must exclude the sender")
+	}
+	if _, has := ready[0].Payload["watch"]; has {
+		t.Fatalf("ready must not carry a contract: %+v", ready[0].Payload)
+	}
+	if ready[0].Payload["type"] != "reason" {
+		t.Fatalf("ready type = %v, want reason", ready[0].Payload["type"])
+	}
+	if _, has := ready[0].Payload["description"]; !has {
+		t.Fatalf("ready must carry a description: %+v", ready[0].Payload)
+	}
+
+	contract := w.Contract()
+	responds, _ := contract["responds_to"].([]map[string]any)
+	has := func(evt string) bool {
+		for _, e := range responds {
+			if e["event"] == evt {
 				return true
 			}
 		}
 		return false
 	}
-
-	// Two ready announcements: a presence broadcast (self excluded) and a
-	// directed full contract.
-	ready := ch.eventsOf(event.TypeWorkerReady)
-	if len(ready) != 2 {
-		t.Fatalf("expected 2 ready announcements, got %d", len(ready))
+	if !has("provider.switch") {
+		t.Fatal("contract must include peer-facing provider.switch")
 	}
-	var presence, directed *event.Event
-	for i := range ready {
-		if ready[i].ExcludeWorkerID == w.ID() {
-			presence = &ready[i]
-		} else {
-			directed = &ready[i]
-		}
+	if has("message") {
+		t.Fatal("contract must exclude Internal message")
 	}
-	if presence == nil || directed == nil {
-		t.Fatal("expected one presence broadcast (self excluded) and one directed announcement")
-	}
-	if watchHasEvent(*presence, "message") {
-		t.Fatal("presence broadcast must not carry the Internal core tools")
-	}
-	if !watchHasEvent(*presence, "provider.switch") {
-		t.Fatal("presence broadcast must keep advertised extensions")
-	}
-	if !watchHasEvent(*directed, "message") {
-		t.Fatal("directed announcement must carry the full contract, Internal included")
+	if contract["worker_id"] != "w1" || contract["type"] != "reason" {
+		t.Fatalf("contract identity = %+v", contract)
 	}
 }
 

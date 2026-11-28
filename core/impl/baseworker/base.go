@@ -16,11 +16,41 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 
 	"github.com/niq-run/niq/core/itfs/event"
 )
+
+// Presence is a worker's self-description on the bus: the type label it
+// announces, a short description for the directory roster, and the events it
+// declares it publishes. It is presence, not capability — the capability
+// contract is rendered from the extension registry on demand (see Contract).
+type Presence struct {
+	Type        string
+	Description string
+	Publishes   []map[string]any
+}
+
+// presenceState holds the current Presence behind a pointer so BaseWorker
+// remains copyable by value and copies share one announcement.
+type presenceState struct {
+	mu          sync.RWMutex
+	typ         string
+	description string
+	publishes   []map[string]any
+}
+
+func (p *presenceState) snapshot() Presence {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return Presence{
+		Type:        p.typ,
+		Description: p.description,
+		Publishes:   p.publishes,
+	}
+}
 
 // BaseWorker provides a partial implementation of the worker contract
 // (core/worker.Worker) that other workers embed. It stores an id and the
@@ -36,6 +66,11 @@ import (
 type BaseWorker struct {
 	id      string
 	Channel corebus.WorkerSideChannel
+
+	// presence is the announcement config (type / description / publishes).
+	// Behind a pointer for the same reason as extensions: copies share one
+	// state, and BaseWorker stays copyable by value.
+	presence *presenceState
 
 	// extensions is the registry filled by Register. Held behind a pointer
 	// (see extensionRegistry): the lock lives in the registry, not here, so
@@ -62,12 +97,49 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 	return BaseWorker{
 		id:         id,
 		Channel:    ch,
+		presence:   &presenceState{},
 		extensions: &extensionRegistry{regs: make(map[string]registeredExtension)},
 		durability: &durability{ch: make(chan struct{}, 1)},
 	}
 }
 
 func (w *BaseWorker) ID() string { return w.id }
+
+// SetPresence installs this worker's announcement config. Called once at
+// construction (and again only when the type/publishes actually change).
+func (w *BaseWorker) SetPresence(p Presence) {
+	if w.presence == nil {
+		w.presence = &presenceState{}
+	}
+	w.presence.mu.Lock()
+	w.presence.typ = p.Type
+	w.presence.description = p.Description
+	w.presence.publishes = p.Publishes
+	w.presence.mu.Unlock()
+}
+
+// SetDescription updates the description snapshot without touching the type or
+// publishes. It is safe to call from any goroutine and never touches w.mu —
+// reason calls it from worker.readme.update, whose handler already holds w.mu.
+func (w *BaseWorker) SetDescription(text string) {
+	if w.presence == nil {
+		w.presence = &presenceState{}
+	}
+	w.presence.mu.Lock()
+	w.presence.description = text
+	w.presence.mu.Unlock()
+}
+
+func (w *BaseWorker) presenceSnapshot() Presence {
+	if w.presence == nil {
+		return Presence{}
+	}
+	return w.presence.snapshot()
+}
+
+// PresenceInfo returns the current announcement config. It is a snapshot: a
+// later SetDescription/SetPresence does not mutate it.
+func (w *BaseWorker) PresenceInfo() Presence { return w.presenceSnapshot() }
 
 // ErrConfigUnavailable reports that the host did not wire a declaration writer,
 // so PatchConfig cannot persist anything. Callers that can degrade (keep the

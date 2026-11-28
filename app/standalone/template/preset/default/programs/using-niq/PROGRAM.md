@@ -33,12 +33,12 @@ emerges from events flowing over the bus.
 Answer three questions before calling anything:
 
 1. **Who is here?** — `request(directory, "search")` with no query (minimal
-   roster: id + type) or with a query (keyword over id / type / tools).
-2. **What can it do?** — `request(directory, "describe", {"worker": <id>})`
-   (its capability events with parameters and reply schema), plus
-   `request(<id>, "worker.readme")` for most
-   workers (their own usage guide; for a peer reason worker it is what it is
-   responsible for and what it has been working on).
+   roster: id + type) or with a query (keyword over id / type / description).
+2. **What can it do?** — ask the worker itself:
+   `request(<id>, "worker.help")` for its event index (or one event's guide),
+   `request(<id>, "worker.discover")` for the full machine-readable contract,
+   and `request(<id>, "worker.readme")` for what it is responsible for and
+   what it has been working on.
 3. **How do I talk to it?** — see §3.
 
 Never guess a capability from a worker's name. A similar name may hide a
@@ -105,8 +105,8 @@ Therefore:
   should not use the shared provider config, and so on. Anything outside `params`
   (other than the fixed fields above) is rejected rather than ignored.
 
-After creating it: check its contract with `request(directory, "describe", {worker})` and its
-self-description with `request(<id>, "worker.readme")`, then hand it a first,
+After creating it: check its contract with `request(<id>, "worker.discover", {})` and its
+self-description with `request(<id>, "worker.readme", {})`, then hand it a first,
 small task. A
 spawned worker joins `project.json`, so it survives a project restart;
 `host__suspend` a temporary one when its work is done.
@@ -137,7 +137,7 @@ spawned worker joins `project.json`, so it survives a project restart;
 ## 8. Behaviour
 
 1. **Goal first** — restate the outcome and confirm the boundary before acting.
-2. **Discover before acting** — search / describe / readme. Do not
+2. **Discover before acting** — search / help / readme. Do not
    guess.
 3. **Targeted over broadcast** — do not wake workers that have nothing to do with
    the goal.

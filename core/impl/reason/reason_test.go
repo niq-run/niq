@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/core/impl/baseworker"
 	"github.com/niq-run/niq/core/impl/reason/transcript"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -49,14 +50,10 @@ func TestHandleToolCallsDispatches(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
 
-	// A peer worker announces a "bash" tool via the watch channel.
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "workspace", map[string]any{
-		"worker_id": "workspace",
-		"watch":     []map[string]any{{"event": "bash", "desc": "Run a command"}},
-	}))
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
 
 	calls := []llm.ContentBlock{
-		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "workspace__bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	}
 	w.mu.Lock()
 	w.handleToolCalls(context.Background(), calls, "trace1")
@@ -81,13 +78,7 @@ func TestHandleToolCallsDispatches(t *testing.T) {
 func TestRequestToolForwards(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
-	// Announce this worker's own "request" tool and a peer workspace's "bash".
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "r1", map[string]any{
-		"watch": []map[string]any{{"event": "request", "desc": "forward a call"}},
-	}))
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "workspace", map[string]any{
-		"watch": []map[string]any{{"event": "bash", "desc": "Run a command"}},
-	}))
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 	args, _ := json.Marshal(map[string]any{
 		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
@@ -130,12 +121,7 @@ func TestRequestRouteDoesNotForceFollowupRound(t *testing.T) {
 	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(func() { close(prov.release) })
 	w := newTestWorker(prov, ch)
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "r1", map[string]any{
-		"watch": []map[string]any{{"event": "request", "desc": "forward a call"}},
-	}))
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, "workspace", map[string]any{
-		"watch": []map[string]any{{"event": "bash", "desc": "Run a command"}},
-	}))
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 	args, _ := json.Marshal(map[string]any{
 		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "ls"},
 	})
@@ -205,9 +191,7 @@ func TestRequestToolMissingTargetFails(t *testing.T) {
 			ch := newTestChannel()
 			prov := &staticProvider{msg: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 			w := newTestWorker(prov, ch)
-			w.HandleWorkerReady(event.New(event.TypeWorkerReady, "r1", map[string]any{
-				"watch": []map[string]any{{"event": "request"}},
-			}))
+			w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
 
 			args, _ := json.Marshal(tc.args)
 			calls := []llm.ContentBlock{

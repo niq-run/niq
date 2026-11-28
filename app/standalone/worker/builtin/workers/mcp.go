@@ -27,7 +27,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			event.NewPublishPattern("worker.ready"),
 		},
 		[]event.EventPattern{
-			event.NewPattern("worker.discover"),
+			event.NewPattern("worker.health"),
 			event.NewPattern("worker.ready"),
 			event.NewPattern("worker.gone"),
 		})

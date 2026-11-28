@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/niq-run/niq/core/impl/baseworker"
 	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
 )
@@ -19,13 +21,9 @@ func TestContextBreakdownParts(t *testing.T) {
 		instrProgram("rule", strings.Repeat("rule ", 50)),
 		playbookProgram("pb", "a procedure"),
 	}
-	w.discovered = []DiscoveredCapability{
-		{Source: w.ID(), SourceType: "reason", Event: TypeMessage, Description: "send a note"},
-		{Source: w.ID(), SourceType: "reason", Event: TypeRequest, Description: "request"},
-		{Source: "prog-1", SourceType: ProgramWorkerType, Event: "run", Description: "run a script"},
-		{Source: "mcp-1", SourceType: "mcp", Event: "fetch", Description: "fetch a url"},
-		{Source: "ws-1", SourceType: "workspace", Event: "read_file", Description: "read a file"},
-	}
+	w.Register(baseworker.Extension{Event: TypeMessage, Internal: true, Description: "send a note"}, func(event.Event) {})
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "request"}, func(event.Event) {})
+	w.Register(baseworker.Extension{Event: TypeRunProgram, Internal: true, Description: "run a script"}, func(event.Event) {})
 	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("u", 400)}}},
 	}})
@@ -34,13 +32,13 @@ func TestContextBreakdownParts(t *testing.T) {
 		Content: []llm.ContentBlock{
 			{Type: llm.ContentThinking, Text: strings.Repeat("t", 400)},
 			{Type: llm.ContentText, Text: strings.Repeat("a", 400)},
-			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "prog-1__run", ToolArguments: `{"code":"x"}`},
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message", ToolArguments: `{"code":"x"}`},
 		},
 	}})
 	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{
-		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "prog-1__run"},
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message"},
 	}})
-	w.transcript.Apply(transcript.ToolResultPatch{CallID: "c1", Name: "prog-1__run",
+	w.transcript.Apply(transcript.ToolResultPatch{CallID: "c1", Name: "message",
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("r", 400)}}})
 
 	_, _ = w.prepareReasoning()
@@ -55,9 +53,6 @@ func TestContextBreakdownParts(t *testing.T) {
 		breakdownProgramInstructions,
 		breakdownProgramPlaybooks,
 		breakdownToolsBuiltin,
-		breakdownToolsProgram,
-		breakdownToolsMCP,
-		breakdownToolsWorkers,
 		breakdownMessagesUser,
 		breakdownMessagesAssistant,
 		breakdownMessagesToolCalls,

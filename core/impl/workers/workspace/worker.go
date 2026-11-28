@@ -75,6 +75,10 @@ func New(cfg Config) *WorkspaceWorker {
 	// mechanism only decides when to raise it (see handleMountAdd /
 	// handleModeSet / requestApproval).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetPresence(baseworker.Presence{
+		Type:        "workspace",
+		Description: "Filesystem and terminal access: read, write, edit, glob, grep, and bash.",
+	})
 	return w
 }
 
@@ -95,7 +99,7 @@ func (w *WorkspaceWorker) Start(ctx context.Context) error {
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
-	w.AnnounceReady("workspace", nil)
+	w.AnnounceReady()
 	w.started = true
 	return nil
 }
@@ -214,8 +218,6 @@ func (w *WorkspaceWorker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		w.AnswerDiscover(evt, "workspace", nil, false)
 	case event.TypeRequestCancel:
 		callID := evt.RequestId
 		log.Printf("[workspace %s] cancel requested for %s (best-effort)", w.ID(), callID)

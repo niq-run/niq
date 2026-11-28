@@ -527,6 +527,7 @@ func joinWebUIWorker(
 			event.NewPattern(event.TypeWorkerInput),
 			event.NewPattern(event.TypeApprovalRequest),
 			event.NewPattern(event.TypeApprovalDecision),
+			event.NewPattern("worker.health"),
 			event.NewPattern("worker.discover"),
 		},
 	}
@@ -566,10 +567,11 @@ func joinWebUIWorker(
 		}
 	}
 	w = iface.New(iface.Config{
-		ID:       id,
-		Type:     projbuiltin.TypeInterface,
-		Bus:      ch,
-		Backends: []iface.Backend{app},
+		ID:          id,
+		Type:        projbuiltin.TypeInterface,
+		Description: "Human interface worker: WebUI input, approvals, and conversation.",
+		Bus:         ch,
+		Backends:    []iface.Backend{app},
 		// The human answers approvals here: the worker declares the capability in
 		// its watch contract and parks requests for the app to render.
 		Approvals:       true,
