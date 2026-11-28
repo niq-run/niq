@@ -3,8 +3,8 @@
 // The actual ANSI codes, palette and cell maths live in ../term so they can be
 // reused by the renderer/widget packages. The chat view keeps reading as `dim(…)`,
 // `brand(…)`, `displayWidth(…)` through these forwarders, which keeps the diff of
-// the extraction to this one file. (The `niq i` picker's own wording lives in
-// ../picker, not here.)
+// the extraction to this one file. (The bare-`niq` picker's own wording lives
+// in ../picker, not here.)
 package tui
 
 import "github.com/niq-run/niq/app/client/tui/term"

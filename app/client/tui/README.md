@@ -1,6 +1,6 @@
 # `app/client/tui`
 
-The terminal client: a picker (`niq i`) and a full-screen conversation view
+The terminal client: a picker (bare `niq`) and a full-screen conversation view
 (`niq c <project>`).
 
 Everything here is hand-written escape codes over `golang.org/x/term`. There is
@@ -23,7 +23,7 @@ The reusable layers are subpackages, each with its own tests:
 | `layout/` | the layout layer: the transcript's scroll viewport |
 | `render/` | the renderers: the markdown viewer (with GFM tables) and the code highlighter |
 | `ui/` | the reusable small controls: the modal card the pickers drape over |
-| `picker/` | the `niq i` picker app: its own menu, key reader and table output |
+| `picker/` | the bare-`niq` picker app: its own menu, key reader and table output |
 | `live/` | the live subscription pump and its reconnect backoff |
 | `stdin/` | the stdin pump and its userspace read deadlines |
 | `text/` | event-payload reading, control/ANSI sanitising |
@@ -47,7 +47,7 @@ The conversation view itself, grouped by responsibility:
 The split is a convention, not a compile boundary. The genuinely reusable pieces
 are lifted into `term/` (styling + cells), `screen/` (framebuffer), `keys/`
 (input decoding), `render/` (markdown + highlight), `layout/` (scroll viewport),
-`ui/` (the modal card) and `picker/` (the whole `niq i` app). The one stateful
+`ui/` (the modal card) and `picker/` (the whole bare-`niq` app). The one stateful
 widget left in this package — `selection` — is app plumbing: the session pokes its
 fields directly. It moves only when a second consumer wants it.
 

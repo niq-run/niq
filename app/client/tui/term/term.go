@@ -35,6 +35,11 @@ var Truecolor = strings.Contains(os.Getenv("COLORTERM"), "truecolor") ||
 
 var color256 = Truecolor || strings.Contains(os.Getenv("TERM"), "256color")
 
+// brandRGB is the one niq blue, #3C78B4 — the square of the web UI logo. The
+// wordmark, the modal frames and the menu selection all use it, so there is one
+// value to change when the palette moves.
+const brandRGB = "60;120;180"
+
 func paint(code, s string) string {
 	if !Ansi {
 		return s
@@ -62,6 +67,22 @@ func Reverse(s string) string {
 		return s
 	}
 	return "\x1b[7m" + s + "\x1b[27m"
+}
+
+// Selected paints a menu's selected row: white ink on the niq blue. Both
+// colours are explicit rather than inherited from the terminal, so unlike
+// Reverse the same chip reads on a dark and a light terminal.
+func Selected(s string) string {
+	if !Ansi {
+		return s
+	}
+	if Truecolor {
+		return "\x1b[48;2;" + brandRGB + ";38;2;255;255;255m" + s + "\x1b[0m"
+	}
+	if color256 {
+		return "\x1b[48;5;67;38;5;231m" + s + "\x1b[0m"
+	}
+	return "\x1b[44;37m" + s + "\x1b[0m"
 }
 
 // Gray is a muted foreground for thinking: readable but clearly secondary, and
@@ -110,7 +131,7 @@ func Brand(s string) string {
 		return s
 	}
 	if Truecolor {
-		return "\x1b[38;2;60;120;180m" + s + "\x1b[0m"
+		return "\x1b[38;2;" + brandRGB + "m" + s + "\x1b[0m"
 	}
 	return "\x1b[38;5;67m" + s + "\x1b[0m"
 }
@@ -120,7 +141,7 @@ func BrandBold(s string) string {
 		return s
 	}
 	if Truecolor {
-		return "\x1b[1;38;2;60;120;180m" + s + "\x1b[0m"
+		return "\x1b[1;38;2;" + brandRGB + "m" + s + "\x1b[0m"
 	}
 	return "\x1b[1;38;5;67m" + s + "\x1b[0m"
 }
@@ -132,7 +153,7 @@ func BrandBg() string {
 		return ""
 	}
 	if Truecolor {
-		return "\x1b[48;2;60;120;180m"
+		return "\x1b[48;2;" + brandRGB + "m"
 	}
 	if color256 {
 		return "\x1b[48;5;67m"

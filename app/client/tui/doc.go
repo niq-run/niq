@@ -1,6 +1,6 @@
 // Package tui is the conversation view (`niq c <project>`): the chat screen, its
-// composers and dock, and the shared styling forwarders. The `niq i` picker is a
-// sibling subpackage (../picker).
+// composers and dock, and the shared styling forwarders. The picker behind bare
+// `niq` is a sibling subpackage (../picker).
 //
 // It is hand-written escape codes and a diff renderer, with no TUI dependency.
 //
@@ -17,7 +17,7 @@
 //	render/     the renderers: the markdown viewer (with GFM tables) and the code
 //	            highlighter it hands fenced blocks to
 //	ui/         the reusable small controls: the modal card the pickers drape over
-//	picker/     the `niq i` picker app, with its own key reader and table output
+//	picker/     the bare-`niq` picker app, with its own key reader and table output
 //	live/       the live subscription pump and its reconnect backoff
 //	stdin/      the stdin pump and its userspace read deadlines
 //	text/       event-payload reading and the control/ANSI sanitising of text

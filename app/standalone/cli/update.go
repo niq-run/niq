@@ -154,9 +154,9 @@ func cachedLatest(timeout time.Duration) (string, error) {
 }
 
 // checkForUpdate prints one line when a newer release is published. It runs at
-// the end of a bare `niq` — after the report, so the delay (once a day, at most
-// a second and a half) never sits between the user and the answer they asked
-// for.
+// the end of `niq status` / `niq s` — after the report, so the delay (once a
+// day, at most a second and a half) never sits between the user and the answer
+// they asked for.
 func checkForUpdate() {
 	if os.Getenv("NIQ_NO_UPDATE_CHECK") != "" {
 		return

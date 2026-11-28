@@ -43,14 +43,17 @@ func dim(s string) string   { return paint("2", s) }
 func green(s string) string { return paint("32", s) }
 func red(s string) string   { return paint("31", s) }
 
-// brand is the product's theme colour, #3C78B4 — the square of the web UI logo.
-// Anything that is "niq" rather than a state uses it.
+// brandRGB is the one niq blue, #3C78B4 — the same value the web UI's accent
+// and the TUI's brand styles use. Anything that is "niq" rather than a state
+// uses it.
+const brandRGB = "60;120;180"
+
 func brand(s string) string {
 	if !ansi {
 		return s
 	}
 	if truecolor {
-		return "\x1b[38;2;60;120;180m" + s + "\x1b[0m"
+		return "\x1b[38;2;" + brandRGB + "m" + s + "\x1b[0m"
 	}
 	return "\x1b[38;5;67m" + s + "\x1b[0m"
 }
@@ -63,7 +66,7 @@ func brandBold(s string) string {
 		return s
 	}
 	if truecolor {
-		return "\x1b[1;38;2;60;120;180m" + s + "\x1b[0m"
+		return "\x1b[1;38;2;" + brandRGB + "m" + s + "\x1b[0m"
 	}
 	return "\x1b[1;38;5;67m" + s + "\x1b[0m"
 }
@@ -75,7 +78,7 @@ func logoChip() string {
 	if !ansi {
 		return ""
 	}
-	bg, fg, rule := "\x1b[48;2;60;120;180m", "\x1b[38;2;238;238;238m", "\x1b[38;2;169;205;235m"
+	bg, fg, rule := "\x1b[48;2;"+brandRGB+"m", "\x1b[38;2;238;238;238m", "\x1b[38;2;169;205;235m"
 	if !truecolor {
 		bg, fg, rule = "\x1b[48;5;67m", "\x1b[38;5;255m", "\x1b[38;5;153m"
 	}
@@ -163,11 +166,11 @@ func portCell(n int) string {
 }
 
 // versionTag is the one place the CLI prints its identity: `niq status`, the
-// start banner, --Version, --help and the picker all lead with it. It is the
-// mark followed by the Version (and the build time when the build injected
+// start banner, --version, --help and the picker all lead with it. It is the
+// mark followed by the version (and the build time when the build injected
 // one), and without colour (no mark) the name stands in for the mark.
 func versionTag() string {
-	tag := dim("Version: ") + brand(versionNumber())
+	tag := dim("version: ") + brand(versionNumber())
 	if buildTime != "" {
 		tag += dim(" · build: ") + bold(buildTime)
 	}
