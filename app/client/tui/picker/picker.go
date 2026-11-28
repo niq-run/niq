@@ -358,18 +358,18 @@ func RunPicker(baseURL, header string) error {
 
 // pickerTitle is the block's header: the control-plane identity block the caller
 // passed in (the same basic information `niq status` prints — or just the version
-// line when none was given), the keys, then the [projects] heading the rows sit
-// under. The list keeps that heading in the interactive view just as the plain
-// status table does.
+// line when none was given), then the [projects] heading and the key hint on the
+// line right under it. The list keeps that heading in the interactive view just
+// as the plain status table does.
 func pickerTitle(header string) string {
 	top := strings.TrimRight(header, "\n")
 	if top == "" {
 		top = versionTag()
 	}
 	return top + "\n\n" +
+		bracketed("projects") + "\n" +
 		term.Bold("↑/↓") + term.Dim(", ") + term.Bold("⌃n/⌃p") + term.Dim(" or ") + term.Bold("j/k") +
-		term.Dim(" move · enter select · q quit") + "\n\n" +
-		bracketed("projects")
+		term.Dim(" move · enter select · q quit")
 }
 
 // pickAction asks what to do with one instance. The actions are always listed in

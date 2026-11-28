@@ -14,6 +14,11 @@ func TestPickerTitleHeader(t *testing.T) {
 			t.Fatalf("picker title missing %q:\n%s", want, title)
 		}
 	}
+	// The key hint sits on the line right under [projects], not above it.
+	head, keys := strings.Index(title, "projects"), strings.Index(title, "enter select")
+	if head < 0 || keys < 0 || keys < head || strings.Contains(title[head:keys], "\n\n") {
+		t.Fatalf("[projects] and the key hint are not on adjacent lines:\n%s", title)
+	}
 	if strings.Contains(strings.ToLower(title), "version:") {
 		t.Fatalf("a provided header should not also get the version line:\n%s", title)
 	}
