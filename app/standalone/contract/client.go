@@ -12,11 +12,14 @@ import (
 )
 
 // Client talks to a niq gateway's project endpoints. It holds no session: a
-// caller can point one at any instance, local or remote, and the two fields are
-// just the base URL and the transport it uses.
+// caller can point one at any instance, local or remote, and the fields are
+// just the base URL, the transport it uses, and the optional basic-auth
+// credentials a remote gateway requires.
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
+	User    string
+	Pass    string
 }
 
 // New returns a client for baseURL (e.g. "http://127.0.0.1:9527").
@@ -73,6 +76,7 @@ func (c *Client) do(method, path string, body io.Reader, out any) error {
 	if err != nil {
 		return err
 	}
+	c.authorize(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("gateway %s: %w", c.BaseURL, err)
@@ -96,4 +100,13 @@ func (c *Client) do(method, path string, body io.Reader, out any) error {
 		return fmt.Errorf("gateway %s: decode response: %w", c.BaseURL, err)
 	}
 	return nil
+}
+
+// authorize attaches the client's basic-auth credentials, when configured. A
+// gateway on another machine is protected by basic auth; the same client also
+// reaches a loopback gateway, which ignores the header.
+func (c *Client) authorize(req *http.Request) {
+	if c.User != "" || c.Pass != "" {
+		req.SetBasicAuth(c.User, c.Pass)
+	}
 }

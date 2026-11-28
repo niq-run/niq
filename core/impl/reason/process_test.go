@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/core/impl/baseworker"
 	"github.com/niq-run/niq/core/impl/reason/requesttracker"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -244,13 +245,14 @@ func TestLateToolResult(t *testing.T) {
 // forever with nothing to wake it.
 func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 	w, ch, _ := startWorker(t, &staticProvider{})
-	announceCaps(w, "timer", "timer", "timeout")
-	announceCaps(w, "workspace", "workspace", "bash")
+	w.timerWorkerID = "timer"
+	w.Register(baseworker.Extension{Event: TypeMessage, Internal: true, Description: "message"}, func(event.Event) {})
 
-	// Dispatch a call that will never be answered.
+	// Dispatch an own call that will never be answered.
 	w.mu.Lock()
 	w.handleToolCalls(context.Background(), []llm.ContentBlock{
-		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "workspace__bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message",
+			ToolArguments: `{"target":"peer","text":"hi"}`},
 	}, "trace1")
 	watchdog := w.activeTimeout
 	if watchdog == "" {

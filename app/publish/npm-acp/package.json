@@ -1,0 +1,27 @@
+{
+  "name": "@niq.run/niq-acp",
+  "version": "0.1.0",
+  "description": "niq agent for Agent Client Protocol (ACP) editors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/niq-run/niq.git"
+  },
+  "bin": {
+    "niq-acp": "./bin/niq-acp.js"
+  },
+  "files": [
+    "bin/"
+  ],
+  "optionalDependencies": {
+    "@niq.run/niq-acp-darwin-arm64": "0.0.0",
+    "@niq.run/niq-acp-darwin-x64": "0.0.0",
+    "@niq.run/niq-acp-linux-arm64": "0.0.0",
+    "@niq.run/niq-acp-linux-x64": "0.0.0",
+    "@niq.run/niq-acp-win32-x64": "0.0.0",
+    "@niq.run/niq-acp-win32-arm64": "0.0.0"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}

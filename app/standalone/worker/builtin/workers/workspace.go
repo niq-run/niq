@@ -52,7 +52,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 			event.NewPublishPattern("worker.ready"),
 			event.NewPublishPattern("approval.request"),
 		},
-		[]event.EventPattern{event.NewPattern("worker.discover")})
+		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		// The default mount ({project}/workspace) is seeded from a template
 		// but never created on disk, so ensure each mount exists before the

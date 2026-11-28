@@ -251,6 +251,15 @@ func runAssembly(opts assemblyOptions) error {
 	}
 	engine := eventbus.NewEngine(registry, evtStore)
 
+	// A temporary identity lives only as long as its connection. Revoking it on
+	// worker.gone is what makes a session-scoped (ephemeral) worker one-shot: the
+	// next connection must provision a fresh credential.
+	engine.OnEvent(func(evt event.Event) {
+		if evt.Type == event.TypeWorkerGone {
+			registry.RevokeTemp(evt.WorkerId)
+		}
+	})
+
 	// EventLog: stream every routed event to SSE subscribers.
 	eventLog := eventbusapi.NewEventLog(engine, evtStore)
 	engine.OnEvent(eventLog.Hook())
@@ -527,6 +536,7 @@ func joinWebUIWorker(
 			event.NewPattern(event.TypeWorkerInput),
 			event.NewPattern(event.TypeApprovalRequest),
 			event.NewPattern(event.TypeApprovalDecision),
+			event.NewPattern("worker.health"),
 			event.NewPattern("worker.discover"),
 		},
 	}
@@ -566,10 +576,11 @@ func joinWebUIWorker(
 		}
 	}
 	w = iface.New(iface.Config{
-		ID:       id,
-		Type:     projbuiltin.TypeInterface,
-		Bus:      ch,
-		Backends: []iface.Backend{app},
+		ID:          id,
+		Type:        projbuiltin.TypeInterface,
+		Description: "Human interface worker: WebUI input, approvals, and conversation.",
+		Bus:         ch,
+		Backends:    []iface.Backend{app},
 		// The human answers approvals here: the worker declares the capability in
 		// its watch contract and parks requests for the app to render.
 		Approvals:       true,

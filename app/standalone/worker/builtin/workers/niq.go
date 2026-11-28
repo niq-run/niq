@@ -57,10 +57,11 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			event.NewPublishPattern("worker.input"),
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
+			event.NewPublishPattern("worker.health"),
 		},
 		[]event.EventPattern{
 			event.NewPattern("worker.input"),
-			event.NewPattern("worker.discover"),
+			event.NewPattern("worker.health"),
 		})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		// A re-bound recipient must survive a restart; the assembly layer
@@ -93,6 +94,7 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		w := iface.New(iface.Config{
 			ID:          id,
 			Type:        niq.Type,
+			Description: "Remote niq link: bridges input and tools between two niq instances.",
 			Bus:         ch,
 			Backends:    []iface.Backend{backend},
 			PatchConfig: patchConfig,

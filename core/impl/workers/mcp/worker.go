@@ -73,6 +73,10 @@ func New(cfg WorkerConfig) *Worker {
 		toolEvents: make(map[string][]event.EventType),
 	}
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetPresence(baseworker.Presence{
+		Type:        "mcp",
+		Description: "MCP proxy: list configured servers and their tools, and call remote MCP tools.",
+	})
 	w.seedStaticServers()
 	w.registerExtensions()
 	return w
@@ -234,12 +238,10 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
-	// Announce outside the lock: the ready contract renders the in-memory tool
-	// surface (ready mode), which reads under this same lock.
-	w.AnnounceReady("mcp", nil)
+	w.AnnounceReady()
 
 	// Ready mode exposes one capability per remote tool; the lists are fetched
-	// off the start path and announced once known.
+	// off the start path and registered once known.
 	if expose == ExposeReady {
 		go w.primeReadyTools(runCtx)
 	}
@@ -346,8 +348,6 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *Worker) process(evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		w.AnswerDiscover(evt, "mcp", nil, false)
 	default:
 		if !w.DispatchExtension(evt) {
 			log.Printf("[mcp %s] no extension for event %s", w.ID(), evt.Type)
@@ -485,7 +485,6 @@ func (w *Worker) handleToolList(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", err.Error())
 		return
 	}
-	w.announceIfReady()
 	list := make([]map[string]any, 0, len(info))
 	for _, t := range info {
 		entry := map[string]any{"name": t.Name, "description": t.Description, "schema": t.Schema}
@@ -568,7 +567,6 @@ func (w *Worker) handleServerAdd(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", err.Error())
 		return
 	}
-	w.announceIfReady()
 	w.NotifyDurableChange()
 	w.reply(tc, fmt.Sprintf("added server %s (%d tools)", sc.Name, w.toolsForCached(sc.Name)), "")
 }
@@ -594,7 +592,6 @@ func (w *Worker) handleServerRemove(ctx context.Context, evt event.Event) {
 	// loop no longer has to wait for it either.
 	cl.Close()
 	w.NotifyDurableChange()
-	w.announceIfReady()
 	w.reply(tc, fmt.Sprintf("removed server %s", name), "")
 }
 
@@ -628,13 +625,12 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	cl.Close()
 
 	w.NotifyDurableChange()
-	// Re-list against the new endpoint off the reply path, then re-announce;
+	// Re-list against the new endpoint off the reply path, then register the refreshed tools;
 	// best-effort — an unreachable server simply has no tools until it recovers.
 	go func() {
 		if _, err := w.toolsFor(ctx, name); err != nil {
 			log.Printf("[mcp %s] refresh tools for %s: %v", w.ID(), name, err)
 		}
-		w.announceIfReady()
 	}()
 	w.reply(tc, fmt.Sprintf("updated server %s", name), "")
 }
@@ -677,7 +673,6 @@ func (w *Worker) applyExpose(mode string) {
 	}
 
 	w.NotifyDurableChange()
-	w.announce()
 	if mode == ExposeReady && started {
 		go w.primeReadyTools(w.ctx())
 	}
@@ -688,18 +683,6 @@ func (w *Worker) applyExpose(mode string) {
 func (w *Worker) withdrawToolsLocked() {
 	for server := range w.toolEvents {
 		w.unregisterToolEvents(server)
-	}
-}
-
-// announce re-broadcasts the current contract, when started. Unlike
-// announceIfReady it does not gate on the mode, so switching to agentic can
-// make peers drop the withdrawn tools.
-func (w *Worker) announce() {
-	w.mu.Lock()
-	started := w.started
-	w.mu.Unlock()
-	if started {
-		w.AnnounceReady("mcp", nil)
 	}
 }
 
@@ -832,22 +815,8 @@ func toolEventName(server, tool string) event.EventType {
 	return event.EventType("mcp." + sanitizeEvent(server) + "." + sanitizeEvent(tool))
 }
 
-// announceIfReady re-broadcasts the ready contract after the in-memory tool
-// surface changed. Only ready mode's contract is data-driven; agentic mode
-// advertises a fixed set, so there is nothing to update.
-func (w *Worker) announceIfReady() {
-	w.mu.Lock()
-	expose := w.cfg.Expose
-	started := w.started
-	w.mu.Unlock()
-	if expose == ExposeReady && started {
-		w.AnnounceReady("mcp", nil)
-	}
-}
-
-// primeReadyTools fetches every server's tool list so the ready contract
-// carries the per-tool surface, then announces. Runs off the start path because
-// listing is a network call.
+// primeReadyTools fetches every server's tool list so the per-tool surface is
+// registered. Runs off the start path because listing is a network call.
 func (w *Worker) primeReadyTools(ctx context.Context) {
 	w.mu.Lock()
 	names := sortedKeys(w.clients)
@@ -860,7 +829,6 @@ func (w *Worker) primeReadyTools(ctx context.Context) {
 			log.Printf("[mcp %s] prime %s: %v", w.ID(), name, err)
 		}
 	}
-	w.announceIfReady()
 }
 
 func (w *Worker) handleDirectCall(ctx context.Context, evt event.Event, server, tool string) {

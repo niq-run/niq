@@ -17,19 +17,17 @@ func buildDirectorySpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 		id = "directory"
 	}
 	// The directory LEARNS the fleet from worker.ready/gone broadcasts and
-	// serves search/describe as callable tools to peers. It
-	// never touches lifecycle (no WorkerService): a neutral observer.
-	// PublishAllow: replies + presence. SubscribeAllow: worker.discover (so it
-	// re-announces and answers joiners) plus worker.ready/worker.gone to build
-	// the roster.
+	// serves search as a callable tool to peers. It never touches lifecycle
+	// (no WorkerService): a neutral observer.
+	// PublishAllow: replies + presence + the health probe. SubscribeAllow:
+	// worker.ready/worker.gone to build the roster.
 	connect := specConnect(ctx, id, "directory", cfg,
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("worker.discover"),
+			event.NewPublishPattern("worker.health"),
 		},
 		[]event.EventPattern{
-			event.NewPattern("worker.discover"),
 			event.NewPattern("worker.ready"),
 			event.NewPattern("worker.gone"),
 		})

@@ -80,7 +80,7 @@ func (s *Server) sendInput(ctx context.Context, content []map[string]any, target
 // event's own id) so the caller can pair the worker's reply with the card that
 // raised it. The bus ACL still gates it — this identity may only publish what it
 // has been granted.
-func (s *Server) sendEvent(ctx context.Context, evtType event.EventType, target string, payload map[string]any) (string, error) {
+func (s *Server) sendEvent(ctx context.Context, evtType event.EventType, target string, payload map[string]any, transient bool) (string, error) {
 	h, err := s.busHandler()
 	if err != nil {
 		return "", err
@@ -88,6 +88,7 @@ func (s *Server) sendEvent(ctx context.Context, evtType event.EventType, target 
 	evt := event.New(evtType, h.ID(), payload)
 	evt.TraceID = evt.ID
 	evt.RequestId = evt.ID
+	evt.Transient = transient
 	if err := h.Send(ctx, evt, target); err != nil {
 		return "", err
 	}

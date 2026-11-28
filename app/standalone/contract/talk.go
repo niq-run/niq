@@ -203,6 +203,7 @@ func (c *Client) Upload(ctx context.Context, projectID, name string, data []byte
 	if err != nil {
 		return UploadedFile{}, err
 	}
+	c.authorize(req)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -286,6 +287,7 @@ func (c *Client) EventsBefore(ctx context.Context, projectID, anchor string, q H
 	if err != nil {
 		return nil, err
 	}
+	c.authorize(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("gateway %s: %w", c.BaseURL, err)
@@ -345,6 +347,7 @@ func (c *Client) Follow(ctx context.Context, projectID string) (*Stream, error) 
 	if err != nil {
 		return nil, err
 	}
+	c.authorize(req)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := (&http.Client{Transport: transport}).Do(req)
@@ -452,4 +455,61 @@ func (s *Stream) Close() error {
 		return nil
 	}
 	return s.body.Close()
+}
+
+// Context is what GET /p/<id>/api/context reports in project mode: the project
+// it is attached to, its bus port, and — when the request came through the
+// gateway — the bus proxy URL a remote worker should dial.
+type Context struct {
+	Mode    string `json:"mode"`
+	Project string `json:"project,omitempty"`
+	BusPort int    `json:"bus_port,omitempty"`
+	BusURL  string `json:"bus_url,omitempty"`
+}
+
+// Context reads the project's context block.
+func (c *Client) Context(projectID string) (Context, error) {
+	var out Context
+	path := projectPath(projectID, "/api/context")
+	if err := c.do("GET", path, nil, &out); err != nil {
+		return Context{}, err
+	}
+	return out, nil
+}
+
+// WorkerCreated is the effective result of POST /api/workers/create: the
+// identity the host resolved, its placement, and (for a dial-in worker) the
+// credential the caller uses to reach the bus.
+type WorkerCreated struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Placement  string `json:"placement,omitempty"`
+	Managed    bool   `json:"managed,omitempty"`
+	Remote     bool   `json:"remote,omitempty"`
+	Credential string `json:"credential,omitempty"`
+}
+
+// CreateWorker declares and starts a worker through the host worker's spawn
+// tool. spec is the spawn argument object (type, id, placement, params, …).
+func (c *Client) CreateWorker(projectID string, spec map[string]any) (WorkerCreated, error) {
+	body, err := json.Marshal(spec)
+	if err != nil {
+		return WorkerCreated{}, err
+	}
+	var out WorkerCreated
+	path := projectPath(projectID, "/api/workers/create")
+	if err := c.do("POST", path, bytes.NewReader(body), &out); err != nil {
+		return WorkerCreated{}, err
+	}
+	return out, nil
+}
+
+// Abort sends a worker.abort to target (a single worker) or broadcasts it when
+// target is empty.
+func (c *Client) Abort(projectID, target string) error {
+	body, err := json.Marshal(map[string]string{"target": target})
+	if err != nil {
+		return err
+	}
+	return c.do("POST", projectPath(projectID, "/api/abort"), bytes.NewReader(body), nil)
 }

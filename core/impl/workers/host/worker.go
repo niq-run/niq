@@ -68,6 +68,10 @@ func New(cfg Config) *HostWorker {
 		engine:     cfg.Engine,
 		params:     cfg.Params,
 	}
+	w.SetPresence(baseworker.Presence{
+		Type:        "host",
+		Description: "Worker lifecycle and declarations: spawn, suspend, resume, restart, destroy, update, archive.",
+	})
 	w.registerExtensions()
 	w.registerReadme()
 	w.registerHelp()
@@ -88,7 +92,7 @@ func (w *HostWorker) Start(ctx context.Context) error {
 
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
-	w.AnnounceReady("host", nil)
+	w.AnnounceReady()
 
 	w.started = true
 	log.Println("[host] started")
@@ -137,11 +141,6 @@ func (w *HostWorker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *HostWorker) process(evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		// Answer the discoverer directly (no broadcast re-announce — a
-		// discover storm must not fan O(N²) ready broadcasts). The
-		// directory worker owns the roster; host only says what it serves.
-		w.AnswerDiscover(evt, "host", nil, false)
 	case event.TypeRequestCancel:
 		callID := evt.RequestId
 		log.Printf("[host %s] cancel requested for %s (best-effort)", w.ID(), callID)

@@ -205,6 +205,12 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 					fmt.Sprintf("publish denied: %s may not send %s to %s", from, evt.Type, target))
 				continue
 			}
+			if !e.acceptsFrom(target, from) {
+				log.Printf("[eventbus] send: %s rejected by %s (accept_from)", from, target)
+				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestRejected,
+					fmt.Sprintf("worker %s does not accept calls from %s", target, from))
+				continue
+			}
 			ch, ok := e.channels[target]
 			if !ok {
 				log.Printf("[eventbus] send: target %s not online (from %s)", target, from)
@@ -476,6 +482,21 @@ func (e *Engine) OnlineWorkers() []string {
 // Lookup returns the identity for a worker ID, or false if not found.
 func (e *Engine) Lookup(workerID string) (corebus.Identity, bool) {
 	return e.registry.Lookup(workerID)
+}
+
+// acceptsFrom enforces a target's inbound allowlist. An identity with no
+// AcceptFrom accepts anyone the sender-side publish ACL already admits.
+func (e *Engine) acceptsFrom(target, from string) bool {
+	id, ok := e.registry.Lookup(target)
+	if !ok || len(id.AcceptFrom) == 0 {
+		return true
+	}
+	for _, allowed := range id.AcceptFrom {
+		if allowed == from {
+			return true
+		}
+	}
+	return false
 }
 
 // publishSendAllowed reports whether from may directed-send an event of typ to

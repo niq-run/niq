@@ -1,0 +1,29 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: niq-cluster
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agent
+                port:
+                  number: 8080
+          - path: /events
+            pathType: Prefix
+            backend:
+              service:
+                name: events-api
+                port:
+                  number: 8080
+          - path: /bus
+            pathType: Prefix
+            backend:
+              service:
+                name: bus-gateway
+                port:
+                  number: 8080

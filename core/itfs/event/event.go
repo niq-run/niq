@@ -19,11 +19,23 @@ type EventType string
 // owning worker.
 const (
 	// Worker presence and lifecycle.
-	TypeWorkerReady    EventType = "worker.ready"
-	TypeWorkerGone     EventType = "worker.gone"
+	// TypeWorkerReady is presence: type + description, broadcast on start and
+	// on description changes, or directed as the answer to worker.health.
+	TypeWorkerReady EventType = "worker.ready"
+	TypeWorkerGone  EventType = "worker.gone"
+	// TypeWorkerDiscover is a directed capability request. It must carry a
+	// request id; the answer is request.completed with the contract
+	// {worker_id, type, responds_to, publishes}. Presence is worker.health.
 	TypeWorkerDiscover EventType = "worker.discover"
-	TypeWorkerInput    EventType = "worker.input"
-	TypeWorkerAbort    EventType = "worker.abort"
+	// TypeWorkerHealth is a presence probe: "are you there?". It is a
+	// notification (no request id), sent broadcast by the directory to learn
+	// workers that started before it subscribed. Each worker answers with a
+	// directed worker.ready (type + description). There is no separate
+	// unhealthy reply: a worker that is not ready does not answer, and
+	// worker.gone covers departure.
+	TypeWorkerHealth EventType = "worker.health"
+	TypeWorkerInput  EventType = "worker.input"
+	TypeWorkerAbort  EventType = "worker.abort"
 	// TypeWorkerReadme asks a worker to describe itself — an agent-facing usage
 	// guide (what it does, its events, how to call them). Directed to the
 	// worker; the reply is the usual request.completed. It is the generic

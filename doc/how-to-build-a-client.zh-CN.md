@@ -341,11 +341,14 @@ sequenceDiagram
 **把凭证交给你的 worker。** 对于**远程（unmanaged）** worker，WebUI 会给出一段*连接配置*交给你：
 
 ```
-NIQ_BUS_URL=http://host:port
+NIQ_BUS_URL=http://<gateway>/p/<id>/bus
 NIQ_WORKER_ID=<id>
 NIQ_WORKER_CREDENTIAL=<token>
 # type=<type>
 ```
+
+默认走网关的 `/p/<id>/bus` 代理：与 UI 同一个 origin/端口，**不做 basic auth**，认证只靠这条总线 token。
+直连项目的 bus 端口（`host:<busPort>`）仍然可用，但不再是对外推荐路径。
 
 SDK 用 `readBusEnv()` 读它们；现成的 `@niq.run/interface-worker` 读同一段（`niq-interface config
 import`）或一个 JSON 凭证文件。token 是一个身份的凭证 —— 请妥善保管。

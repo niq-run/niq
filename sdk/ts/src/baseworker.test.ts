@@ -244,47 +244,30 @@ describe("replies", () => {
   });
 });
 
-describe("announceReady", () => {
-  it("broadcasts worker.ready with the peer-facing contract, self excluded", async () => {
+describe("presence", () => {
+  it("broadcasts worker.ready with type + description, self excluded", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
-    w.register(
-      { event: "tool.invoke", description: "Echo" },
-      () => {},
-    );
-    w.register(
-      { event: "self.x", internal: true, description: "hidden" },
-      () => {},
-    );
+    w.setPresence({ type: "echo", description: "echoes things" });
 
-    await w.announceReady("echo", [{ event: "echo.done" }]);
+    await w.announceReady();
 
     expect(ch.broadcasts).toHaveLength(1);
     const presence = ch.broadcasts[0];
     expect(presence.type).toBe(EventType.WorkerReady);
     expect(presence.exclude_worker_id).toBe("echo.0");
-    // Presence is live-only: it must not land in the durable event log.
     expect(presence.transient).toBe(true);
     expect(presence.payload).toEqual({
       type: "echo",
-      watch: [{ event: "tool.invoke", desc: "Echo" }],
-      publishes: [{ event: "echo.done" }],
+      description: "echoes things",
     });
+    expect("watch" in presence.payload).toBe(false);
   });
 
-  it("omits publishes when empty", async () => {
+  it("announceReadyTo sends presence to one target, transiently", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
-    await w.announceReady("echo");
-    expect("publishes" in ch.broadcasts[0].payload).toBe(false);
-  });
-
-  it("announceReadyTo sends the contract to one target, transiently", async () => {
-    const ch = new FakeChannel();
-    const w = makeWorker(ch);
-    w.register({ event: "tool.invoke", description: "Echo" }, () => {});
-    await w.announceReady("echo", [{ event: "echo.done" }]);
-    ch.broadcasts = [];
+    w.setPresence({ type: "echo", description: "echoes things" });
 
     await w.announceReadyTo("asker.0");
 
@@ -294,66 +277,47 @@ describe("announceReady", () => {
     expect(targets).toEqual(["asker.0"]);
     expect(evt.type).toBe(EventType.WorkerReady);
     expect(evt.transient).toBe(true);
-    // Directed presence is not a broadcast, so nothing is excluded.
-    expect(evt.exclude_worker_id).toBeUndefined();
-    expect(evt.payload).toMatchObject({
-      type: "echo",
-      watch: [{ event: "tool.invoke", desc: "Echo" }],
-    });
+    expect(evt.payload).toEqual({ type: "echo", description: "echoes things" });
   });
 });
 
 describe("worker.discover", () => {
   const tick = () => new Promise((r) => setImmediate(r));
 
-  it("is answered with a directed worker.ready to the asker", async () => {
+  it("answers a directed request with request.completed + contract", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
-    w.register(
-      { event: "tool.invoke", description: "Echo" },
-      () => {},
-    );
-    await w.announceReady("echo", [{ event: "echo.done" }]);
-    ch.broadcasts = [];
+    w.setPresence({ type: "echo", description: "echoes things", publishes: [{ type: "echo.done" }] });
+    w.register({ event: "tool.invoke", description: "Echo" }, () => {});
+    w.register({ event: "self.x", internal: true, description: "hidden" }, () => {});
 
-    const handled = w.dispatchExtension(
-      makeEvent({ type: EventType.WorkerDiscover, worker_id: "webui-hiw" }),
-    );
+    const evt = makeEvent({
+      type: EventType.WorkerDiscover,
+      worker_id: "webui-hiw",
+      request_id: "r1",
+    });
+    const handled = w.dispatchExtension(evt);
     await tick();
 
     expect(handled).toBe(true);
     expect(ch.broadcasts).toHaveLength(0);
     expect(ch.sent).toHaveLength(1);
-    const { evt, targets } = ch.sent[0];
-    expect(targets).toEqual(["webui-hiw"]);
-    expect(evt.type).toBe(EventType.WorkerReady);
-    expect(evt.transient).toBe(true);
-    expect(evt.payload).toMatchObject({
+    const reply = ch.sent[0];
+    expect(reply.targets).toEqual(["webui-hiw"]);
+    expect(reply.evt.type).toBe(EventType.RequestCompleted);
+    expect(reply.evt.request_id).toBe("r1");
+    expect(reply.evt.payload).toEqual({
+      worker_id: "echo.0",
       type: "echo",
-      watch: [{ event: "tool.invoke", desc: "Echo" }],
-      publishes: [{ event: "echo.done" }],
+      responds_to: [{ event: "tool.invoke", desc: "Echo" }],
+      publishes: [{ type: "echo.done" }],
     });
   });
 
-  it("is not answered for itself", async () => {
+  it("ignores a discover without a request id", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
-    await w.announceReady("echo");
-    ch.broadcasts = [];
-
-    expect(
-      w.dispatchExtension(
-        makeEvent({ type: EventType.WorkerDiscover, worker_id: "echo.0" }),
-      ),
-    ).toBe(true);
-    await tick();
-
-    expect(ch.sent).toHaveLength(0);
-  });
-
-  it("is not answered before a contract is announced", async () => {
-    const ch = new FakeChannel();
-    const w = makeWorker(ch);
+    w.setPresence({ type: "echo" });
 
     expect(
       w.dispatchExtension(
@@ -361,7 +325,6 @@ describe("worker.discover", () => {
       ),
     ).toBe(true);
     await tick();
-
     expect(ch.sent).toHaveLength(0);
   });
 
@@ -372,15 +335,40 @@ describe("worker.discover", () => {
     w.register({ event: EventType.WorkerDiscover }, () => {
       hits.push("extension");
     });
-    await w.announceReady("echo");
+    w.setPresence({ type: "echo" });
 
     w.dispatchExtension(
-      makeEvent({ type: EventType.WorkerDiscover, worker_id: "asker.0" }),
+      makeEvent({ type: EventType.WorkerDiscover, worker_id: "asker.0", request_id: "r1" }),
     );
     await tick();
 
     expect(hits).toEqual([]);
-    expect(ch.sent.map((s) => s.evt.type)).toEqual([EventType.WorkerReady]);
+    expect(ch.sent.map((s) => s.evt.type)).toEqual([EventType.RequestCompleted]);
+  });
+});
+
+describe("worker.health", () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it("answers with a directed worker.ready and ignores the self echo", async () => {
+    const ch = new FakeChannel();
+    const w = makeWorker(ch);
+    w.setPresence({ type: "echo", description: "echoes things" });
+
+    w.dispatchExtension(
+      makeEvent({ type: EventType.WorkerHealth, worker_id: "prober" }),
+    );
+    await tick();
+    expect(ch.sent).toHaveLength(1);
+    expect(ch.sent[0].targets).toEqual(["prober"]);
+    expect(ch.sent[0].evt.type).toBe(EventType.WorkerReady);
+
+    ch.sent = [];
+    w.dispatchExtension(
+      makeEvent({ type: EventType.WorkerHealth, worker_id: "echo.0" }),
+    );
+    await tick();
+    expect(ch.sent).toHaveLength(0);
   });
 });
 
@@ -409,11 +397,11 @@ describe("ready contract", () => {
       properties: { echoed: { type: "string" } },
     });
 
-    await w.announceReady("echo");
-    const presence = ch.broadcasts[ch.broadcasts.length - 1];
-    const watch = presence.payload["watch"] as Record<string, unknown>[];
-    expect(watch[0]["response"]).toBeDefined();
-    expect(presence.exclude_worker_id).toBe(w.id);
+    w.setPresence({ type: "echo" });
+    const contract = w.contract();
+    const responds = contract["responds_to"] as Record<string, unknown>[];
+    expect(responds).toHaveLength(1);
+    expect(responds[0]["response"]).toBeDefined();
   });
 });
 

@@ -44,13 +44,19 @@ _niq() {
 	COMPREPLY=()
 
 	if (( COMP_CWORD == 1 )); then
-		COMPREPLY=( $(compgen -W "start stop restart status update i c chat w completion help version" -- "$cur") )
+		COMPREPLY=( $(compgen -W "start stop restart status s update w completion help version -p --project" -- "$cur") )
 		return
 	fi
 
 	case "${COMP_WORDS[1]}" in
+	-p|--project)
+		COMPREPLY=( $(compgen -W "$(niq status --ids 2>/dev/null)" -- "$cur") )
+		;;
 	stop|restart)
 		COMPREPLY=( $(compgen -W "-p --projects" -- "$cur") )
+		;;
+	status|s)
+		COMPREPLY=( $(compgen -W "--json --ids" -- "$cur") )
 		;;
 	completion|complete)
 		COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
@@ -72,11 +78,12 @@ _niq() {
 	local -a commands
 	commands=(
 		'w:open the browser UI, starting the gateway if needed'
-		'i:open the interactive terminal UI'
-		'c:chat with a project in the terminal'
+		'-p:enter a project directly in the terminal'
+		'--project:enter a project directly in the terminal'
 		'stop:stop the gateway'
 		'restart:restart the gateway'
 		'status:show the gateway and its projects'
+		's:alias for status'
 		'update:install the latest release with npm'
 		'completion:print a completion script'
 		'help:print usage'
@@ -88,10 +95,13 @@ _niq() {
 	fi
 
 	case $words[2] in
+	-p|--project)
+		_values 'project' ${(f)"$(niq status --ids 2>/dev/null)"}
+		;;
 	stop|restart)
 		_values 'option' '-p[also act on the running projects]' '--projects[also act on the running projects]'
 		;;
-	status)
+	status|s)
 		_values 'option' '--json[machine-readable snapshot]' '--ids[print project ids only]'
 		;;
 	w)
@@ -113,10 +123,11 @@ const fishCompletion = `# niq completion for fish — niq completion fish | sour
 complete -c niq -f
 
 complete -c niq -n '__fish_use_subcommand' -a w -d 'open the browser UI, starting the gateway if needed'
-complete -c niq -n '__fish_use_subcommand' -a i -d 'open the interactive terminal UI'
+complete -c niq -s p -l project -d 'enter a project directly in the terminal' -a '(niq status --ids 2>/dev/null)'
 complete -c niq -n '__fish_use_subcommand' -a stop -d 'stop the gateway'
 complete -c niq -n '__fish_use_subcommand' -a restart -d 'restart the gateway'
 complete -c niq -n '__fish_use_subcommand' -a status -d 'show the gateway and its projects'
+complete -c niq -n '__fish_use_subcommand' -a s -d 'alias for status'
 complete -c niq -n '__fish_use_subcommand' -a update -d 'install the latest release with npm'
 complete -c niq -n '__fish_use_subcommand' -a completion -d 'print a completion script'
 complete -c niq -n '__fish_use_subcommand' -a help -d 'print usage'

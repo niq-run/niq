@@ -36,7 +36,7 @@ Division between the loop and dispatch:
 | `worker.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
 | `reason.go` | the reasoning round: prepareReasoning / consumeStream / finishReasoning + the worker's own event-type constants (lifecycle `reason.*` broadcasts + the generated self tools `message` / `request`) + tool dispatch handleToolCalls + `handleContextBudget` (context-window pressure) + tool-call id synthesis |
 | `process.go` | event dispatch `process` + handlers (abort/timeout/tool-result/input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
-| `capability.go` | **capability**, both directions plus its applications. Inbound `worker.ready` / `worker.gone` handling + the `DiscoveredCapability` universe; outbound `BroadcastReady` (two-batch: peers then self) / `BroadcastDiscover` (via `WatchEntries`); resolution over the universe — `toolNameOfCapability` / `capabilityByToolName` / `findProvider` / `isRequestCap`; the convention capabilities the mechanism itself invokes — the `invokeCapability` primitive with `invokeContextCompress` (self) / `invokeElapseReminder` (peer) and their names; and applying the universe to the LLM — `ToolListBuilder` / `LLMToolDefs` (what the model sees) |
+| `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeElapseReminder` (configured timer); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
 | `provider.go` | provider management, exposed through the extension mechanism: `ProviderSources` / `ProviderInfo` + `registerBaseExtensions` (provider.switch/list/current) + `setActiveProvider` / `resolveContextWindow` |
 | `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.readme`, with runtime updates persisted in the snapshot |
 | `llmerror.go` | LLM error policy: context overflow → compression request, rate limit → backoff reminder, 4xx → fail, else retry |
@@ -64,12 +64,11 @@ registry (`Register` / `DispatchExtension` / `Extensions`) — lives in
 **`core/impl/baseworker`**, not here. `core/itfs/worker` remains contracts only
 (`Worker` / `ManagedWorker` + the `Tool` / `ToolFunc` data types).
 
-Vocabulary split by perspective: **`Extension`** (core/impl/baseworker) is the
-declaration side — how a worker extends itself, "what it responds to and how".
-**`DiscoveredCapability`** (this package, capability.go) is the observation
-side — what other workers offer on the bus, as learned from worker.ready.
-The same fact, two names: extension is the mechanism, capability is the
-interface. The wire format bridges them and is unchanged.
+**`Extension`** (core/impl/baseworker) is the mechanism — how a worker extends
+itself, "what it responds to and how". **`Capability`** (this package,
+capability.go) is the same fact projected for the LLM tool list; it is own-only.
+Peers are not a capability source: a worker that wants a peer's contract asks
+the peer with `worker.discover`.
 
 The generic tools (`send_message`, `request`) and the context meta op
 (`context.compress`) are **not** here — they are the default reason worker's own
@@ -111,10 +110,10 @@ Other events are dispatched by `process`:
 
 | event | effect | sets needReason? |
 |---|---|---|
-| worker.discover | reply worker.ready | no |
+| worker.discover | reply request.completed + contract | no |
 | worker.abort | park + recall + record | no |
 | timer.timeout | park leftover tools (cause=timeout) + schedule | yes |
-| worker.ready/gone | learn/forget the worker's tools | no |
+| worker.ready/gone | record/forget the peer's type (presence only) | no |
 | request.completed/failed/rejected | resolve or park-late + update transcript | when resolved |
 | capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); an async meta op schedules a round when done | no (meta op: when done) |
 | worker.input | handle per the three input_mode levels (a reminder timer's fire is delivered here too) | depends on level |
@@ -123,11 +122,11 @@ Other events are dispatched by `process`:
 
 A reason worker serves tools through the extension registry (core/impl/baseworker):
 each registered extension declares the event it responds to and the handler
-that serves it. The LLM-facing tool list is the builder's view over the
-discovered capability universe (core/impl/reason/capability.go) — own and peer tools
-alike, named `provider__name` for peers. Each capability is invoked under its
-own event type (the old `tool.request` dispatch event is retired); invoking
-any capability is answered with the one request-response convention:
+that serves it. The LLM-facing tool list is the builder's view over the worker's
+own registry (core/impl/reason/capability.go), narrowed by `ToolScope.Own`.
+Each capability is invoked under its own event type (the old `tool.request`
+dispatch event is retired); invoking any capability is answered with the one
+request-response convention:
 `request.completed` (result) / `request.failed` / `request.rejected`,
 echoing the request's `RequestId` (empty id = notification, no reply).
 
@@ -201,8 +200,8 @@ status line, refreshed when the focus moves on — it is not a work log, and it
 must not turn into one.
 
 - `worker.readme` (peer-facing) returns the current text, so the recall flow is:
-  search the roster (directory), describe the candidates, then read their readmes
-  to confirm which worker is the right one — and what it is busy with right now.
+  search the roster (directory), then read the candidates' readmes / ask their
+  worker.help to confirm which worker is the right one — and what it is busy with right now.
 - `worker.readme.update { readme }` replaces it. It is advertised like the
   read half: the WebUI and authorized peers can discover it in the roster, and
   the bus ACL — not the announcement — decides who may send the update.
@@ -278,12 +277,11 @@ and merged on commit, so the event loop never blocks.
 
 ### Tool-call timeout
 
-reason recognizes the timeout tool by a bare-name contract: if any peer provides
-a capability whose bare name is `timeout`, reason treats it as this round's
-tool-call timeout (provider-agnostic — the timer worker need not be named
-"timer"). If no such capability exists the feature is disabled. The provider is
-resolved from the discovered universe, recorded as `activeTimeoutProvider` at
-set time, and cancelled on completion (or acted on when the timeout fires).
+reason arms the round timeout on the timer worker configured by the assembly
+(`Config.TimerWorkerID`); if none is configured the feature is disabled. A
+model-routed `request(target, "timeout")` still arms the same timer and records
+`activeTimeoutProvider` at set time; it is cancelled on completion (or acted on
+when the timeout fires).
 
 The model is expected to arm that timer itself (the tool appears as
 `provider__timeout`, and a `request` routed to event `timeout` arms it too). It
@@ -323,5 +321,5 @@ surfaced to the LLM as a late-result message carrying its cause.
 6. **No internal queue.** process consumes at microsecond level; the bus
    channel drains in real time.
 7. **Focus on one worker's attention.** Transcript = workbench notes; tools =
-   own call-and-answer built-ins plus discovered external workers; programs are
-   the educable source of behavior.
+   own call-and-answer built-ins (message / request / run); programs are the
+   educable source of behavior.

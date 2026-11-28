@@ -28,7 +28,7 @@ func buildTimerSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (core
 			event.NewPublishPattern("worker.input"),
 			event.NewPublishPattern("worker.ready"),
 		},
-		[]event.EventPattern{event.NewPattern("worker.discover")})
+		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return timer.New(timer.Config{ID: id, Bus: ch, Params: p,
 			// A scheduled/cancelled timer must survive a restart, so the worker

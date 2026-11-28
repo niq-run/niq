@@ -132,24 +132,14 @@ func toolDefTokens(def llm.ToolDef) int {
 	return n
 }
 
-// toolSectionKey maps a tool definition to the breakdown section its provider
-// belongs to. The LLM tool list carries no source metadata, so the capability is
-// resolved back by name (the same lookup dispatch uses).
+// toolSectionKey maps a tool definition to the breakdown section it belongs to.
+// The tool list is own-only now, so every listed tool is a builtin; unknown
+// names fall into "other".
 func (w *BaseReasonWorker) toolSectionKey(name string) string {
-	cap, ok := w.capabilityByToolName(name)
-	if !ok {
-		return breakdownToolsOther
-	}
-	switch {
-	case cap.Source == w.ID():
+	if _, ok := w.capabilityByToolName(name); ok {
 		return breakdownToolsBuiltin
-	case cap.SourceType == ProgramWorkerType:
-		return breakdownToolsProgram
-	case cap.SourceType == "mcp":
-		return breakdownToolsMCP
-	default:
-		return breakdownToolsWorkers
 	}
+	return breakdownToolsOther
 }
 
 // messageSectionKey maps a transcript message kind to its breakdown section.

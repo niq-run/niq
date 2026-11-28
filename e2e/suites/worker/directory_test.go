@@ -38,18 +38,18 @@ func TestE2EDirectorySearchFindsByKeyword(t *testing.T) {
 	}
 }
 
-// TestE2EDirectoryDescribeExplainsOneWorker: describe is the follow-up to a
-// search hit — the one worker's tools and events, not the whole fleet.
-func TestE2EDirectoryDescribeExplainsOneWorker(t *testing.T) {
+// TestE2EWorkerDiscoverReturnsContract: the follow-up to a search hit is a
+// directed discover to the worker itself — its responds_to list, not the fleet.
+func TestE2EWorkerDiscoverReturnsContract(t *testing.T) {
 	t.Parallel()
 	_, g, project := newProject(t)
 	stream := g.Watch(t, project, "")
 
-	reqID := sendEvent(t, g, project, "directory", "describe", map[string]any{"worker": "timer"})
-	reply := stream.Await(t, "the describe reply", 15*time.Second, repliesTo(reqID))
+	reqID := sendEvent(t, g, project, "timer", "worker.discover", nil)
+	reply := stream.Await(t, "the contract reply", 15*time.Second, repliesTo(reqID))
 
-	mustContain(t, reply, "timer")
+	mustContain(t, reply, "responds_to")
 	if got := payloadOf(reply); !containsText(got, "elapse") {
-		t.Fatalf("describe does not mention the timer's tools: %s", got)
+		t.Fatalf("contract does not mention the timer's events: %s", got)
 	}
 }

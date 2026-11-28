@@ -58,6 +58,11 @@ type Config struct {
 	// this value on restore.
 	Readme string
 
+	// TimerWorkerID / ProgramWorkerID are the configured targets of the timer
+	// and run conventions (see reasonBase.Config).
+	TimerWorkerID   string
+	ProgramWorkerID string
+
 	// Collaborators is the reason-worker collaboration whitelist: nil (default)
 	// means every reason peer is visible, a non-nil slice is an allowlist (empty
 	// = none). See reasonBase.Config.Collaborators.
@@ -105,9 +110,11 @@ func NewWorker(cfg Config) *Worker {
 		SeedMessages:    cfg.SeedMessages,
 		Readme:          cfg.Readme,
 		Collaborators:   cfg.Collaborators,
-		// The model sees the minimal surface: message, request and the
-		// directory's whole discovery surface. Everything else is request-only.
-		ToolListBuilder: reasonBase.ScopedToolListBuilder(reasonBase.DefaultToolScope),
+		TimerWorkerID:   cfg.TimerWorkerID,
+		ProgramWorkerID: cfg.ProgramWorkerID,
+		// The default tool surface is the shared Own whitelist
+		// (message / request / run); everything else is request-only.
+		ToolListBuilder: reasonBase.DefaultToolListBuilder,
 	})
 
 	// The default worker layers its own toolkit on top of the base

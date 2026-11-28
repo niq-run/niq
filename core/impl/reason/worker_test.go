@@ -158,22 +158,30 @@ func TestRestoreSnapshotWithoutTrackerFields(t *testing.T) {
 	}
 }
 
-// TestDiscoverReplyIsDirected verifies that receiving a foreign worker.discover
-// produces EXACTLY ONE ready event — a directed reply to the source — and not
-// a broadcast re-announcement plus a self-ready. With the old broadcast logic
-// that was two events (peer broadcast + self-directed), which under a discover
-// storm fanned O(N²) across many reason workers.
-func TestDiscoverReplyIsDirected(t *testing.T) {
+// TestDiscoverReplyIsContract verifies a directed worker.discover with a
+// request id is answered with exactly one request.completed carrying the
+// contract, and a discover without a request id is ignored.
+func TestDiscoverReplyIsContract(t *testing.T) {
 	w, ch := newTestWorker2()
-	discover := event.New(event.TypeWorkerDiscover, "peer", map[string]any{"worker_id": "peer"})
+	discover := event.New(event.TypeWorkerDiscover, "peer", nil)
+	discover.RequestId = "r1"
 	w.process(context.Background(), discover)
 
-	readys := ch.eventsOf(event.TypeWorkerReady)
-	if len(readys) != 1 {
-		t.Fatalf("expected exactly one directed ready reply, got %d", len(readys))
+	replies := ch.eventsOf(event.TypeRequestCompleted)
+	if len(replies) != 1 {
+		t.Fatalf("expected exactly one contract reply, got %d", len(replies))
 	}
-	if readys[0].WorkerId != w.ID() {
-		t.Fatalf("ready reply source = %q, want %q", readys[0].WorkerId, w.ID())
+	if replies[0].RequestId != "r1" {
+		t.Fatalf("reply request id = %q, want r1", replies[0].RequestId)
+	}
+	if _, ok := replies[0].Payload["responds_to"]; !ok {
+		t.Fatalf("reply has no responds_to: %+v", replies[0].Payload)
+	}
+
+	ch.out = nil
+	w.process(context.Background(), event.New(event.TypeWorkerDiscover, "peer", nil))
+	if n := len(ch.eventsOf(event.TypeRequestCompleted)); n != 0 {
+		t.Fatalf("discover without request id was answered: %d", n)
 	}
 }
 

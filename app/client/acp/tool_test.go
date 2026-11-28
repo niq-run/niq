@@ -1,0 +1,99 @@
+package acp
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log"
+	"strings"
+	"testing"
+
+	"github.com/niq-run/niq/app/standalone/contract"
+)
+
+func decodeUpdate(t *testing.T, buf *bytes.Buffer) map[string]any {
+	t.Helper()
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			SessionID string         `json:"sessionId"`
+			Update    map[string]any `json:"update"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &frame); err != nil {
+		t.Fatalf("decode %s: %v", buf.String(), err)
+	}
+	if frame.Method != "session/update" || frame.Params.SessionID != "demo:r" {
+		t.Fatalf("frame = %s", buf.String())
+	}
+	buf.Reset()
+	return frame.Params.Update
+}
+
+func TestToolCallAndUpdateTranslation(t *testing.T) {
+	var buf bytes.Buffer
+	srv := &server{tr: newTransport(strings.NewReader(""), &buf), log: log.New(io.Discard, "", 0)}
+	sess := &session{id: "demo:r", srv: srv, workerID: "r", turnStarted: true, trace: "t1"}
+
+	sess.handleEvent(contract.Event{
+		Type: "ide.read_text_file", WorkerID: "r", TargetWorkerID: "ide",
+		RequestID: "call1", TraceID: "t1",
+		Payload: map[string]any{"path": "/tmp/x"},
+	})
+	call := decodeUpdate(t, &buf)
+	if call["sessionUpdate"] != "tool_call" || call["toolCallId"] != "t1:call1" {
+		t.Fatalf("tool_call = %v", call)
+	}
+	if call["kind"] != "read" || call["status"] != "pending" {
+		t.Fatalf("tool_call kind/status = %v", call)
+	}
+	if call["title"] != "ide.read_text_file → ide" {
+		t.Fatalf("tool_call title = %v", call["title"])
+	}
+	locs, _ := call["locations"].([]any)
+	if len(locs) != 1 || locs[0].(map[string]any)["path"] != "/tmp/x" {
+		t.Fatalf("tool_call locations = %v", call["locations"])
+	}
+
+	sess.handleEvent(contract.Event{
+		Type: "request.completed", WorkerID: "ide", TargetWorkerID: "r",
+		RequestID: "call1", TraceID: "t1",
+		Payload: map[string]any{"content": "file body"},
+	})
+	update := decodeUpdate(t, &buf)
+	if update["sessionUpdate"] != "tool_call_update" || update["toolCallId"] != "t1:call1" {
+		t.Fatalf("tool_call_update = %v", update)
+	}
+	if update["status"] != "completed" {
+		t.Fatalf("tool_call_update status = %v", update["status"])
+	}
+	raw, _ := update["rawOutput"].(map[string]any)
+	if raw["content"] != "file body" {
+		t.Fatalf("rawOutput = %v", update["rawOutput"])
+	}
+	content, _ := update["content"].([]any)
+	if len(content) != 1 {
+		t.Fatalf("content = %v", update["content"])
+	}
+	inner, _ := content[0].(map[string]any)["content"].(map[string]any)
+	if inner["text"] != "file body" {
+		t.Fatalf("content text = %v", inner)
+	}
+}
+
+func TestToolKind(t *testing.T) {
+	cases := map[string]string{
+		"ide.read_text_file":  "read",
+		"ide.write_text_file": "edit",
+		"ide.exec":            "execute",
+		"workspace.search":    "search",
+		"workspace.delete":    "delete",
+		"run_program":         "execute",
+		"timer.set":           "other",
+	}
+	for name, want := range cases {
+		if got := toolKind(name); got != want {
+			t.Fatalf("toolKind(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

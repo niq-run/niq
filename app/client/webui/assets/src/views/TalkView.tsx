@@ -1,9 +1,10 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
+import ViewSettingsControl from '../components/ViewSettingsControl'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -32,6 +33,10 @@ interface TalkViewProps {
   collapseEvents: boolean
   streamingMode: boolean
   responseOnly: boolean
+  // Talk view settings move into the header popover; the four flags above are
+  // read from the same settings object that the popover toggles.
+  viewSettings: ViewSettings
+  onToggleViewSetting: (k: ViewSettingKey) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -53,7 +58,7 @@ interface TalkViewProps {
   onFollowChange?: (following: boolean) => void
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -261,28 +266,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
-      right={
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 4, fontSize: fontSizes.sm, color: colors.textMuted }}>
-          {t('talk.watching')}
-          {talkWorkers.size > 0 ? (
-            // One token per watched worker, matching how recipients are drawn
-            // (a comma-joined string hides how many there are at a glance).
-            [...talkWorkers].map(id => (
-              <span
-                key={id}
-                style={{
-                  background: colors.bgChip, borderRadius: 2, padding: '0 6px',
-                  lineHeight: '18px', color: colors.accent, whiteSpace: 'nowrap',
-                }}
-              >
-                {id}
-              </span>
-            ))
-          ) : (
-            <strong style={{ color: colors.textDim }}>{t('events.allWorkers')}</strong>
-          )}
-        </span>
-      }
+      right={<ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} />}
     />
   ) : null
 

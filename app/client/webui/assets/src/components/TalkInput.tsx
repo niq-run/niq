@@ -806,7 +806,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       }}
       // flexShrink 0: a taller input box takes its room from the message
       // list above, never from the input itself.
-      style={{ padding: '0 24px', borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
+      style={{ padding: '0 24px', background: colors.inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
     >
       {/* Drag overlay: a full-area hint shown while files hover over the
           input, so dropping is discoverable. Sits above the text. */}

@@ -397,11 +397,16 @@ sequenceDiagram
 the WebUI shows a *connect block* you hand to the third party:
 
 ```
-NIQ_BUS_URL=http://host:port
+NIQ_BUS_URL=http://<gateway>/p/<id>/bus
 NIQ_WORKER_ID=<id>
 NIQ_WORKER_CREDENTIAL=<token>
 # type=<type>
 ```
+
+The default is the gateway's `/p/<id>/bus` proxy: the same origin/port as the
+UI, **without basic auth** — the bus token is the only credential. Dialing the
+project's own bus port (`host:<busPort>`) still works, but it is no longer the
+recommended path.
 
 The SDK reads these with `readBusEnv()`; the ready-made
 `@niq.run/interface-worker` reads the same block (`niq-interface config import`)

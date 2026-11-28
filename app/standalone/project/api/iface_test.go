@@ -12,7 +12,7 @@ func TestBusWriteRequiresTheWorker(t *testing.T) {
 	if err := s.sendInput(context.Background(), nil, []string{"a"}, ""); err == nil {
 		t.Fatal("sendInput succeeded without a bus handler")
 	}
-	if _, err := s.sendEvent(context.Background(), "worker.abort", "a", nil); err == nil {
+	if _, err := s.sendEvent(context.Background(), "worker.abort", "a", nil, false); err == nil {
 		t.Fatal("sendEvent succeeded without a bus handler")
 	}
 	if _, err := s.callHost(context.Background(), "resume", map[string]any{"worker_id": "x"}); err == nil {

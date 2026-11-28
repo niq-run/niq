@@ -98,7 +98,15 @@ func (w *BaseReasonWorker) handleReadmeUpdate(evt event.Event) {
 		w.ReplyFailed(tc.CallerID, tc.CallID, "readme must be a string", tc.TraceID)
 		return
 	}
-	w.readme = strings.TrimSpace(text)
+	text = strings.TrimSpace(text)
+	changed := text != w.readme
+	w.readme = text
+	w.SetDescription(text)
 	w.NotifyDurableChange()
 	w.ReplyCompleted(tc.CallerID, tc.CallID, "readme updated", tc.TraceID)
+	if changed {
+		// Refresh the directory roster's description. A re-announce is presence,
+		// not a capability change; the contract is read live on discover.
+		w.AnnounceReady()
+	}
 }

@@ -64,6 +64,11 @@ func New(cfg Config) *Worker {
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see arm / handleCancel).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetPresence(baseworker.Presence{
+		Type:        "timer",
+		Description: "Timers and reminders: one-shot timeouts, delayed and absolute reminders, repeating timers, list and cancel.",
+		Publishes:   timerPublishes,
+	})
 	w.registerExtensions()
 	return w
 }
@@ -235,7 +240,7 @@ func (w *Worker) readmeText() string {
 // via search. A reminder is not listed: it is delivered as a directed
 // worker.input to the caller, not a timer-domain event.
 var timerPublishes = []map[string]any{
-	{"type": "timer.timeout", "description": "A tool-call timeout timer has fired"},
+	{"type": "timer.timeout", "desc": "A tool-call timeout timer has fired"},
 }
 
 // Start subscribes to the bus and begins watching for timer requests.
@@ -253,7 +258,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
 	w.StartDurableLoop(runCtx)
-	w.AnnounceReady("timer", timerPublishes)
+	w.AnnounceReady()
 	w.started = true
 	return nil
 }
@@ -335,8 +340,6 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 
 func (w *Worker) process(evt event.Event) {
 	switch evt.Type {
-	case event.TypeWorkerDiscover:
-		w.AnswerDiscover(evt, "timer", timerPublishes, false)
 	case event.TypeRequestCancel:
 		w.handleCancelEvent(evt)
 	default:

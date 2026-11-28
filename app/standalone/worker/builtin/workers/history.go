@@ -26,7 +26,7 @@ func buildHistorySpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (co
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
 		},
-		[]event.EventPattern{event.NewPattern("worker.discover")})
+		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return history.New(history.Config{
 			ID:               id,

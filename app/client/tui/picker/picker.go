@@ -1,7 +1,7 @@
-// Project views and the interactive picker: `niq i` lists every project (state,
-// ports, directory), lets you move with the arrow keys, then offers the actions
-// that make sense for that instance — chat when it is running, start when it is
-// stopped, stop or restart while it is up.
+// Project views and the interactive picker: bare `niq` lists every project
+// (state, ports, directory), lets you move with the arrow keys, then offers the
+// actions that make sense for that instance — chat when it is running, start
+// when it is stopped, stop or restart while it is up.
 //
 // Everything here goes through the gateway's HTTP API, so the terminal is just
 // another client: no domain package is imported, and the gateway's address is
@@ -67,7 +67,7 @@ type menu struct {
 	// stays up while the action it opens is chosen.
 	keep bool
 	// refresh rebuilds the options when the cursor moves: the selection is part
-	// of the row text (brackets plus the theme colour), so moving means
+	// of the row text (brackets plus the selection chip), so moving means
 	// repainting the rows, not just a marker beside them.
 	refresh func(cursor int) []string
 	drawn   bool // the block is on screen; only then is the cursor-up meaningful
@@ -272,10 +272,10 @@ func readEscape(in *bufio.Reader, setDeadline func(time.Time) error) key {
 	}
 }
 
-// RunPicker is `niq i`: pick an instance, then an action. baseURL is the
-// gateway the caller resolved, and the address of every project link this
+// RunPicker is the bare `niq` command: pick an instance, then an action. baseURL
+// is the gateway the caller resolved, and the address of every project link this
 // prints comes from it. header is the control-plane identity block the caller
-// renders (the same one a bare `niq` prints); it leads the screen so the picker
+// renders (the same one `niq status` prints); it leads the screen so the picker
 // shows the service's basic information above the list. Empty falls back to the
 // version line. Without a terminal it degrades to the plain table, so piping the
 // command still means something.
@@ -357,17 +357,18 @@ func RunPicker(baseURL, header string) error {
 }
 
 // pickerTitle is the block's header: the control-plane identity block the caller
-// passed in (the same basic information a bare `niq` prints — or just the version
-// line when none was given), a blank line, then the keys and a standing note that
-// quitting only closes this shell.
+// passed in (the same basic information `niq status` prints — or just the version
+// line when none was given), then the [projects] heading and the key hint on the
+// line right under it. The list keeps that heading in the interactive view just
+// as the plain status table does.
 func pickerTitle(header string) string {
 	top := strings.TrimRight(header, "\n")
 	if top == "" {
 		top = versionTag()
 	}
 	return top + "\n\n" +
-		term.Bold("↑/↓") + term.Dim(", ") + term.Bold("⌃n/⌃p") + term.Dim(" or ") + term.Bold("j/k") +
-		term.Dim(" move · enter select · q quit")
+		bracketed("projects") + "\n" +
+		term.Dim("↑/↓, ⌃n/⌃p or j/k move · enter select · q quit")
 }
 
 // pickAction asks what to do with one instance. The actions are always listed in
@@ -411,7 +412,7 @@ func pickAction(p contract.View) (string, error) {
 
 // actionRows renders the actions the way the project list renders projects:
 // the cursor dot, then the bracketed name, with the one under the cursor in the
-// theme colour. A disabled row is dim throughout and carries a ring instead of
+// selection chip. A disabled row is dim throughout and carries a ring instead of
 // the filled dot, so it reads as listed-but-unavailable.
 func actionRows(options []string, disabled []bool, cursor int) []string {
 	rows := make([]string, len(options))
@@ -420,7 +421,7 @@ func actionRows(options []string, disabled []bool, cursor int) []string {
 		case i < len(disabled) && disabled[i]:
 			rows[i] = term.Dim("○ ") + term.Dim("["+opt+"]")
 		case i == cursor:
-			rows[i] = cursorDot(true) + term.Reverse("["+opt+"]")
+			rows[i] = cursorDot(true) + term.Selected("["+opt+"]")
 		default:
 			rows[i] = cursorDot(false) + term.Bold("["+opt+"]")
 		}
@@ -464,11 +465,12 @@ func projectRow(p contract.View, idWidth int, trailing string, cursor int, selec
 		dot = cursorDot(selected)
 	}
 	// Every name is bracketed — the brackets are part of the row, not a cursor
-	// — and the selected one alone takes the theme colour. The cell is
-	// idWidth+2 wide either way, so the state and ports stay in one column.
+	// — and the selected one alone takes the selection chip, the same one the
+	// action menu uses. The cell is idWidth+2 wide either way, so the state and
+	// ports stay in one column.
 	name := term.Bold("["+p.ID+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(p.ID))
 	if selected {
-		name = term.BrandBold("["+p.ID+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(p.ID))
+		name = term.Selected("["+p.ID+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(p.ID))
 	}
 	row := fmt.Sprintf("%s%s  %s  %s %-5s  %s %-5s  %s",
 		dot,

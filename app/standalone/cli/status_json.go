@@ -1,7 +1,7 @@
-// `niq status --json` is the same snapshot the report draws, for callers that
-// render their own UI — the macOS app needs the gateway's state,
-// the address that actually reaches it, and one entry per project with the
-// things that can be done to it.
+// `niq status` / `niq s` report the gateway and every project. `--json` is the
+// same snapshot the report draws, for callers that render their own UI — the
+// macOS app needs the gateway's state, the address that actually reaches it,
+// and one entry per project with the things that can be done to it.
 package cli
 
 import (
@@ -43,7 +43,7 @@ func runStatus(args []string) error {
 	asJSON := fs.Bool("json", false, "Print the status as JSON")
 	asIDs := fs.Bool("ids", false, "Print project ids, one per line")
 	fs.Usage = func() {
-		fmt.Println(bold("niq status") + dim(" — the gateway and every project instance"))
+		fmt.Println(bold("niq s, niq status") + dim(" — the gateway and every project instance"))
 		fmt.Println()
 		fmt.Println(bold("  --json") + dim("  the same facts, machine-readable"))
 	}
@@ -57,7 +57,11 @@ func runStatus(args []string) error {
 		return nil
 	}
 	if !*asJSON {
-		return printStatus()
+		if err := printStatus(); err != nil {
+			return err
+		}
+		checkForUpdate()
+		return nil
 	}
 	out, err := json.MarshalIndent(takeStatus(), "", "  ")
 	if err != nil {

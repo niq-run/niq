@@ -60,7 +60,6 @@ func (w *WorkspaceWorker) handleModeSet(evt event.Event) {
 	w.mu.Lock()
 	w.mode = target
 	w.mu.Unlock()
-	w.AnnounceReady("workspace", nil)
 	w.NotifyDurableChange()
 	log.Printf("[workspace %s] mode set to %s", w.ID(), modeName)
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{"mode": modeName}, evt.TraceID)

@@ -26,8 +26,8 @@ func TestBuildRemoteIdentityDefaults(t *testing.T) {
 	}
 
 	peer := BuildRemoteIdentity(&IdentitySpec{ID: "far", Type: "niq"})
-	if len(peer.SubscribeAllow) != 2 {
-		t.Fatalf("niq subscribe = %+v, want worker.input + worker.discover", peer.SubscribeAllow)
+	if len(peer.SubscribeAllow) != 3 {
+		t.Fatalf("niq subscribe = %+v, want worker.input + worker.health + worker.discover", peer.SubscribeAllow)
 	}
 	if len(peer.PublishAllow) != 3 {
 		t.Fatalf("niq publish = %+v, want worker.input + request.* + worker.ready", peer.PublishAllow)

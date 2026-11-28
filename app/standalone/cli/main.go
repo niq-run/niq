@@ -2,16 +2,14 @@
 //
 // Usage:
 //
-//	niq                     — start the control plane in the background (loopback by
-//	                          default, or the remembered address), or show its status
-//	                          when it is already running
-//	niq w [-f]        — start it in the foreground instead
-//	niq status              — report whether it is running and where
+//	niq                     — open the interactive terminal shell (starting the
+//	                          control plane in the background if needed)
+//	niq w [-f]              — open the browser shell (foreground with -f)
+//	niq s, niq status       — report whether the control plane is running and where
 //	niq stop [-p]           — stop the background control plane (-p: the projects too)
 //	niq restart [-p]        — stop and start it again (-p: the projects too)
+//	niq -p <project>        — enter a project directly in the terminal
 //	niq update              — install the latest release with npm
-//	niq i                   — open the interactive terminal shell
-//	niq w                   — start the browser shell (same as bare niq)
 package cli
 
 import (
@@ -70,22 +68,21 @@ func Main(spec Spec) {
 		}
 	}
 
-	// Dispatch subcommands. Everything else (bare "niq", flags, the explicit
-	// "control" word) is a control-plane start.
+	// Dispatch subcommands. Bare "niq" is the interactive shell; flags and
+	// unrecognised verbs still go through the control-plane start path.
 	var err error
 	switch {
-	case len(os.Args) > 1 && os.Args[1] == "i":
-		err = runInteractive()
-	case len(os.Args) > 1 && (os.Args[1] == "c" || os.Args[1] == "chat"):
-		err = runChat(os.Args[2:])
+	case len(os.Args) > 1 && (os.Args[1] == "s" || os.Args[1] == "status"):
+		err = runStatus(os.Args[2:])
+	case len(os.Args) > 1 && (os.Args[1] == "-p" || os.Args[1] == "--project" ||
+		strings.HasPrefix(os.Args[1], "-p=") || strings.HasPrefix(os.Args[1], "--project=")):
+		err = runProject(os.Args[1:])
 	case len(os.Args) > 1 && os.Args[1] == "w":
 		err = runShell(os.Args[2:], true)
 	case len(os.Args) > 1 && os.Args[1] == "stop":
 		err = runStop(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "restart":
 		err = runRestart(os.Args[2:])
-	case len(os.Args) > 1 && os.Args[1] == "status":
-		err = runStatus(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "update":
 		err = runUpdate(os.Args[2:])
 	case len(os.Args) > 1 && (os.Args[1] == "completion" || os.Args[1] == "complete"):
@@ -93,7 +90,7 @@ func Main(spec Spec) {
 	case len(os.Args) > 1:
 		err = runShell(os.Args[1:], false)
 	default:
-		err = runDefault()
+		err = runInteractive()
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -101,10 +98,11 @@ func Main(spec Spec) {
 	}
 }
 
-// runInteractive opens the terminal shell. Like every other face it needs the
-// gateway: the picker is a client, not a second control path. It leads with the
-// same control-plane header a bare `niq` prints, so `niq i` shows the service's
-// basic information above the interactive project list.
+// runInteractive is the bare `niq` command: it opens the terminal shell. Like
+// every other face it needs the gateway, which it starts if nothing is up — the
+// picker is a client, not a second control path. It leads with the same
+// control-plane header `niq status` prints, so the shell shows the service's
+// basic information above the project list.
 func runInteractive() error {
 	baseURL, err := ensureGatewayForUI()
 	if err != nil {
@@ -119,8 +117,8 @@ func runInteractive() error {
 
 // ensureGatewayForUI resolves a running gateway and returns its address, starting
 // one when nothing is up. It is shared by the terminal faces so they agree on
-// how the gateway is reached; the picker's chat action and `niq c` both need the
-// same answer as `niq i` itself.
+// how the gateway is reached; the picker's chat action and `niq -p` both need
+// the same answer as bare `niq` itself.
 func ensureGatewayForUI() (string, error) {
 	st, ok := readShellState()
 	if !ok || !isRunning(st) {
@@ -144,39 +142,6 @@ func ensureGatewayForUI() (string, error) {
 		return "", fmt.Errorf("the gateway did not report an address")
 	}
 	return store.LocalhostURL(st.Bound), nil
-}
-
-// runDefault makes a bare `niq` idempotent: it starts the control plane when
-// nothing is running, and reports on it (exactly what `niq status` prints) when
-// it is. Repeating the command is therefore how you check on the service, and
-// no flags means "the remembered or default address", never "a second
-// instance".
-func runDefault() error {
-	if st, ok := readShellState(); ok && isRunning(st) {
-		err := printStatus()
-		printInteractiveHint()
-		checkForUpdate()
-		return err
-	}
-	addr, err := resolveStartAddr(startRequest{}, askOnTerminalBind(), authConfigured())
-	if err != nil {
-		return err
-	}
-	st, err := ensureGateway(addr, "", askOnTerminal())
-	if err != nil {
-		return err
-	}
-	if st != nil {
-		printShellStarted(st)
-	}
-	checkForUpdate()
-	return nil
-}
-
-// printInteractiveHint ends a bare `niq` run with the way into the interactive
-// shell, mirroring the picker's own dim ctrl+c footer.
-func printInteractiveHint() {
-	fmt.Printf("\n%s\n", dim("`niq i` opens the interactive terminal UI"))
 }
 
 func runShell(args []string, openBrowser bool) error {
@@ -305,14 +270,13 @@ func printUsage() {
 	fmt.Println()
 	fmt.Printf("%s\n", bracketed("usage"))
 	printUsageRows([][2]string{
-		{"niq", "start the control plane in the background, or report on it when it is already running"},
+		{"niq", "open the interactive terminal shell (starts the control plane if needed)"},
 		{"niq w [-f]", "start the browser shell (foreground with -f)"},
-		{"niq status", "the control plane and every project instance"},
+		{"niq s, niq status", "the control plane and every project instance"},
 		{"niq stop [-p]", "stop the control plane; -p also stops the running projects"},
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
-		{"niq i", "open the interactive terminal shell"},
-		{"niq c [project]", "chat with a project in the terminal (the only project by default)"},
+		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
 		{"niq completion <shell>", "print a completion script: bash, zsh or fish"},
 		{"niq --version", "print the version"},
 	})

@@ -79,7 +79,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		[]event.EventPattern{
 			event.NewPattern("worker.ready"),
 			event.NewPattern("worker.gone"),
-			event.NewPattern("worker.discover"),
+			event.NewPattern("worker.health"),
 			event.NewPattern("worker.abort"),
 			event.NewPattern("worker.input"),
 		})

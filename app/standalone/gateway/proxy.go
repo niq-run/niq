@@ -12,6 +12,7 @@ import (
 	"log"
 	stdhttp "net/http"
 	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -131,4 +132,74 @@ func (c *Gateway) handleProjectProxy(w stdhttp.ResponseWriter, r *stdhttp.Reques
 		prefix: prefix,
 	}
 	c.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyTargetKey{}, t)))
+}
+
+// busPathPrefix is the mount for a project's bus: /p/<id>/bus. The transport's
+// two endpoints live under it (/events, /publish).
+func busPathPrefix(id string) string { return projectPrefix + id + "/bus" }
+
+// newBusProxy builds the reverse proxy serving /p/{id}/bus/* from the project's
+// own bus port. Unlike the WebUI proxy it never falls back to the SPA: the bus
+// speaks JSON/SSE only. FlushInterval -1 keeps the SSE stream live.
+func (c *Gateway) newBusProxy() *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		FlushInterval: -1,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			t, _ := pr.In.Context().Value(proxyTargetKey{}).(proxyTarget)
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = t.addr
+			pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, t.prefix)
+			pr.Out.URL.RawPath = ""
+			pr.SetXForwarded()
+		},
+		ErrorHandler: func(w stdhttp.ResponseWriter, r *stdhttp.Request, err error) {
+			t, _ := r.Context().Value(proxyTargetKey{}).(proxyTarget)
+			log.Printf("[gateway] bus proxy %s p=%s %s: %v", t.addr, t.id, redactURI(r.URL), err)
+			stdhttp.Error(w, fmt.Sprintf("project bus at %s is unreachable: %v", t.addr, err), stdhttp.StatusBadGateway)
+		},
+	}
+}
+
+// handleBusProxy serves /p/{id}/bus/{events,publish} from the project's own bus
+// port. Only those two endpoints are exposed: the gateway is not a general
+// proxy for the bus. The bus authenticates each request with its signed token
+// (query for /events, body for /publish), so this route is exempt from basic
+// auth and the gateway never inspects the credential.
+func (c *Gateway) handleBusProxy(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	id := r.PathValue("id")
+	p, err := project.LoadProject(id)
+	if err != nil {
+		stdhttp.Error(w, "project not found: "+id, stdhttp.StatusNotFound)
+		return
+	}
+	if p.Ports.Bus == 0 {
+		stdhttp.Error(w, "project "+id+" is not running: no bus port assigned yet", stdhttp.StatusBadGateway)
+		return
+	}
+	prefix := busPathPrefix(id)
+	rel := strings.TrimPrefix(r.URL.Path, prefix)
+	if rel != "/events" && rel != "/publish" {
+		stdhttp.NotFound(w, r)
+		return
+	}
+	t := proxyTarget{
+		id:     id,
+		addr:   "127.0.0.1:" + strconv.Itoa(p.Ports.Bus),
+		prefix: prefix,
+	}
+	c.busProxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyTargetKey{}, t)))
+}
+
+// redactURI removes a credential query value before a URI is logged. The bus
+// carries its token as ?credential=..., so logging the raw URI would leak it.
+func redactURI(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	q := u.Query()
+	if q.Get("credential") == "" {
+		return u.RequestURI()
+	}
+	q.Set("credential", "REDACTED")
+	return u.Path + "?" + q.Encode()
 }

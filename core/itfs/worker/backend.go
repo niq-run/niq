@@ -45,6 +45,14 @@ type WorkerSpec struct {
 	Command []string `json:"command,omitempty"`
 	// Cwd is the child's working directory for a managed-process worker.
 	Cwd string `json:"cwd,omitempty"`
+	// AcceptFrom is an inbound allowlist for this worker's identity: when set,
+	// only those worker ids may directed-send to it. Empty means unrestricted.
+	AcceptFrom []string `json:"accept_from,omitempty"`
+	// Ephemeral makes an unmanaged worker's identity process-memory only: no
+	// manifest, no durable identity; its credential is minted at create and the
+	// identity is revoked when the connection closes. Used for session-scoped
+	// workers that must not accumulate.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // WorkerPatch is a partial edit of the DECLARED half of a worker: what it is

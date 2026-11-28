@@ -17,7 +17,7 @@ is why it is also the only place that holds process/port policy.
 ```
 publish/cmd ──► cli ──► gateway ──► launcher ──► project
                  │
-                 ├──► client/tui   (only for the `niq i` picker)
+                 ├──► client/tui   (only for the bare-`niq` picker)
                  └──► helper, store, contract
 ```
 
@@ -26,7 +26,7 @@ code:
 
 | Role | Who | May it prompt the user? |
 |---|---|---|
-| **Front-end** (short-lived) | `runDefault`, `runShell`, `runInteractive`, `runRestart`, `runStop` | Yes — it owns the terminal. |
+| **Front-end** (short-lived) | `runInteractive`, `runShell`, `runStatus`, `runRestart`, `runStop` | Yes — it owns the terminal. |
 | **Daemon start path** (long-lived) | `runShellForeground` → `gateway.Run` | No — `startBackground` spawns it with the null device as stdio. |
 
 The port-conflict choice (below) belongs to the front-end for exactly that
@@ -80,7 +80,7 @@ The gateway only **detects** a taken address (`gateway.PortInUseError`). What to
 do about it is a lifecycle decision that needs a terminal, so it lives here in
 `ensure.go` and runs *before* the daemon is spawned.
 
-Every start path (bare `niq`, `niq w`, `niq i`, `niq restart`) goes through
+Every start path (bare `niq`, `niq w`, `niq restart`) goes through
 `ensureGateway`/`resolvePortConflict`:
 
 1. **Our own gateway first.** If `shell.json` names a live gateway, the request
@@ -116,15 +116,16 @@ through injected `portOps` (no real socket or process).
 
 | File | Responsibility |
 |---|---|
-| `main.go` | Entry point (`Main`), verb dispatch (`w`, `i`, `status`, `stop`, `restart`, `update`, `completion`), `--help` text, and the start path shared by bare `niq` and `niq w`. |
+| `main.go` | Entry point (`Main`), verb dispatch (bare `niq`, `w`, `s`/`status`, `-p`/`--project`, `stop`, `restart`, `update`, `completion`), `--help` text, and the browser-shell start path. |
 | `daemon.go` | Background lifecycle: the `shell.json` record, `startBackground`/`runShellForeground`, liveness probing, stop/restart, and the status report (gateway + project table). |
 | `ensure.go` | Port-conflict resolution before starting the daemon: pre-flight probe, the injected asker, and the non-interactive actionable error. |
 | `startpref.go` | Where to listen: the remembered bind preference (`common/config.json`), its resolution order, and the one-time terminal question (with the auth precondition for a remote bind). |
+| `project.go` | `niq -p <project>` / `niq --project <project>`: resolve the gateway, then enter that project's TUI directly rather than through the picker. |
 | `status_json.go` | `niq status --json`: the same snapshot as the human report, for clients that render their own UI (the macOS app). |
 | `ui.go` | Terminal presentation only: colour detection, the banner, rows, labels, path shortening. No lifecycle logic. |
 | `complete.go` | `niq completion <shell>`: generates bash/zsh/fish completion scripts. |
 | `completion_install.go` | `niq completion install`: writes that script into a directory the shell already scans (idempotent). |
-| `update.go` | The npm-backed updater: `niq update`, plus the timid once-a-day passive check behind a bare `niq`. |
+| `update.go` | The npm-backed updater: `niq update`, plus the timid once-a-day passive check behind `niq status` / `niq s`. |
 | `detach_unix.go` | Unix platform primitives: `Setsid` detach, `SIGTERM` to stop, signal-0 liveness. |
 | `detach_windows.go` | Windows equivalents: detached process creation flags, hard kill, `FindProcess` liveness. |
 | `ensure_test.go` | The conflict decision table, driven through fake `portOps` and askers (no sockets, no signals). |
@@ -140,4 +141,4 @@ through injected `portOps` (no real socket or process).
 - A stale `shell.json` never reads as "running": liveness needs both a live pid
   and an answering address.
 - Nothing in this package imports `app/client` except `main.go`/`daemon.go`
-  reaching for the `niq i` picker; the reverse never happens.
+  reaching for the bare-`niq` picker; the reverse never happens.

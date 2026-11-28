@@ -128,6 +128,31 @@ describe("reconnect on session loss", () => {
   });
 });
 
+describe("gateway bus proxy", () => {
+  it("keeps the /p/<id>/bus path when appending transport endpoints", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      seen.push(String(url));
+      if (String(url).includes("/events")) {
+        return new Response(sseStream(["{}"]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+    }) as typeof fetch;
+
+    const client = new HTTPWorkerClient({
+      baseURL: "http://gw.example/p/demo/bus/",
+      workerID: "w1",
+      credential: "secret",
+      fetchImpl,
+    });
+    await client.connect();
+
+    expect(seen[0]).toBe(
+      "http://gw.example/p/demo/bus/events?worker_id=w1&credential=secret",
+    );
+  });
+});
+
 describe("SSE parsing", () => {
   it("parses JSON events from the event stream", async () => {
     const fetchImpl = (async () =>

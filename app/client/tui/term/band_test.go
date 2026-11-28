@@ -1,6 +1,53 @@
 package term
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+// TestSelectedIsNiqBlueWithWhiteInk pins the menu selection chip: the niq blue
+// as its fill, white ink, and the same chip in both themes.
+func TestSelectedIsNiqBlueWithWhiteInk(t *testing.T) {
+	oldAnsi, oldTrue, oldLight := Ansi, Truecolor, lightTheme
+	defer func() { Ansi, Truecolor, lightTheme = oldAnsi, oldTrue, oldLight }()
+
+	Ansi, Truecolor = true, true
+	lightTheme = false
+	dark := Selected("[Chat]")
+	want := "\x1b[48;2;" + brandRGB + ";38;2;255;255;255m[Chat]\x1b[0m"
+	if dark != want {
+		t.Fatalf("dark selection chip = %q, want %q", dark, want)
+	}
+
+	lightTheme = true
+	if light := Selected("[Chat]"); light != want {
+		t.Fatalf("light selection chip = %q, want %q", light, want)
+	}
+
+	Ansi = false
+	if got := Selected("[Chat]"); got != "[Chat]" {
+		t.Fatalf("no-colour selection = %q, want the plain text", got)
+	}
+}
+
+// TestBrandUsesOneBlue pins that every truecolor brand surface — ink, bold ink,
+// panel background and the selection chip — is built from the same niq blue.
+func TestBrandUsesOneBlue(t *testing.T) {
+	oldAnsi, oldTrue := Ansi, Truecolor
+	defer func() { Ansi, Truecolor = oldAnsi, oldTrue }()
+	Ansi, Truecolor = true, true
+
+	for _, got := range []string{
+		Brand("niq"), BrandBold("niq"), BrandBg(), Selected("niq"),
+	} {
+		if !strings.Contains(got, brandRGB) {
+			t.Fatalf("brand surface %q does not use the niq blue %q", got, brandRGB)
+		}
+	}
+	if brandRGB != "60;120;180" {
+		t.Fatalf("niq blue = %q, want 60;120;180 (rgb(60, 120, 180))", brandRGB)
+	}
+}
 
 // TestParseOSCRGB pins the reply forms a terminal uses: 1-4 hex digits per
 // channel, and the #rrggbb spelling some report.

@@ -441,8 +441,8 @@ func printControlRunning(st *shellState) {
 
 // controlHeader renders the running control plane's identity block — the banner,
 // the gateway state, and the webui/remote/log/stop/restart lines — as text. The
-// picker leads with it so `niq i` shows the same basic information as a bare
-// `niq`, rather than only the project list.
+// picker leads with it so bare `niq` shows the same basic information as
+// `niq status`, rather than only the project list.
 func controlHeader(st *shellState) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
@@ -503,8 +503,15 @@ func printControlStopped() {
 	printBanner(banner{
 		state: bracketed("gateway") + " " + stateWord(false),
 	})
-	fmt.Printf("%s %s  %s\n", label("start", 8), "niq", dim("background"))
-	fmt.Printf("%s %s  %s\n", label("", 8), "niq -f", dim("this terminal"))
+	// Status never starts anything, so say plainly what does: the first two
+	// open a UI and bring the gateway up with them, the last two only start it.
+	row := func(name, cmd, desc string) {
+		fmt.Printf("%s%-9s  %s\n", label(name, 8), cmd, dim(desc))
+	}
+	row("start", "niq", "interactive terminal shell")
+	row("", "niq w", "browser UI")
+	row("", "niq start", "gateway in the background")
+	row("", "niq -f", "gateway in this terminal")
 }
 
 // printProjectStatus lists every project with the state of its instance, so
@@ -536,9 +543,11 @@ func printProjectStatus(controlURL string) {
 		return brand(target)
 	}
 	fmt.Println()
-	// The list reports state; acting on it is the picker's job, so the heading
-	// says where that is.
-	picker.PrintTable(views, url, bold("niq i")+dim(" to start, stop or restart one"))
+	picker.PrintTable(views, url, "")
+	// The list reports state; acting on it is the picker's job. The hint sits
+	// after the table, like the interactive shell's note after its menu, so
+	// the [projects] heading stays just a heading.
+	fmt.Printf("\n%s\n", dim("niq to start, stop or restart one"))
 }
 
 // openInBrowser is best-effort: the address is always printed, so a failed
@@ -554,7 +563,7 @@ func openInBrowser(url string) {
 func printShellStarted(st *shellState) {
 	printControlRunning(st)
 	printProjectStatus(store.LocalhostURL(st.Bound))
-	fmt.Printf("\n%s\n", dim("`niq i` opens the interactive UI · `niq -f` runs it in this terminal"))
+	fmt.Printf("\n%s\n", dim("`niq` opens the interactive UI · `niq s` reports status"))
 }
 
 // logTail returns the last n lines of the control-plane log, so a failed start

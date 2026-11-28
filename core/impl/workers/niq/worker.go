@@ -459,12 +459,14 @@ func (b *Backend) watchRemote(ctx context.Context, remoteCh <-chan event.Event) 
 				b.handleRemoteSet(evt)
 			case TypeRecipientUnset:
 				b.handleRemoteUnset(evt)
-			case event.TypeWorkerDiscover:
-				// The far side's directory asks who is here: answer so its roster
-				// sees us as a peer.
+			case event.TypeWorkerHealth:
+				// Presence probe: answer with a directed ready.
 				if evt.WorkerId != "" {
 					b.announceRemoteTo(evt.WorkerId)
 				}
+			case event.TypeWorkerDiscover:
+				// Capability probe: answer with request.completed + contract.
+				b.replyRemoteContract(evt)
 			default:
 				b.deliverToLocalRecipient(evt)
 			}
@@ -512,23 +514,62 @@ func (b *Backend) replyRemote(tc baseworker.ToolCall, ok bool, msg string) {
 	}
 }
 
-// remoteReadyPayload is the worker.ready this remote identity announces on the
-// far side: the controls the FAR side may use on us.
+// remoteDescription is the presence description this remote identity announces
+// on the far side.
+const remoteDescription = "Remote niq link: accepts recipient control events and forwards input to the linked instance."
+
+// remoteRespondsTo is the far-side contract: the controls the FAR side may use
+// on us. It is rendered on demand for worker.discover.
+func (b *Backend) remoteRespondsTo() []map[string]any {
+	return []map[string]any{
+		{"event": string(TypeRecipientSet), "desc": "Bind which of our workers receives the far side's input.",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"worker_id": map[string]any{"type": "string", "description": "Far-side worker id to bind as the remote recipient."},
+				},
+				"required": []any{"worker_id"},
+			},
+		},
+		{"event": string(TypeRecipientUnset), "desc": "Clear who receives the far side's input."},
+	}
+}
+
+// remoteReadyPayload is the presence this remote identity announces on the far
+// side: type + description only.
 func (b *Backend) remoteReadyPayload() map[string]any {
 	return map[string]any{
-		"type": Type,
-		"watch": []map[string]any{
-			{"event": string(TypeRecipientSet), "desc": "Bind which of our workers receives the far side's input.",
-				"parameters": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"worker_id": map[string]any{"type": "string", "description": "Far-side worker id to bind as the remote recipient."},
-					},
-					"required": []any{"worker_id"},
-				},
-			},
-			{"event": string(TypeRecipientUnset), "desc": "Clear who receives the far side's input."},
-		},
+		"type":        Type,
+		"description": remoteDescription,
+	}
+}
+
+// remoteContract is the peer-facing contract payload answered to a far-side
+// worker.discover.
+func (b *Backend) remoteContract() map[string]any {
+	return map[string]any{
+		"worker_id":   b.cfg.RemoteWorkerID,
+		"type":        Type,
+		"responds_to": b.remoteRespondsTo(),
+		"publishes":   []map[string]any{},
+	}
+}
+
+// replyRemoteContract answers a far-side worker.discover with request.completed.
+func (b *Backend) replyRemoteContract(evt event.Event) {
+	if evt.WorkerId == "" || evt.RequestId == "" {
+		log.Printf("[niq %s] ignoring far-side discover without worker/request id", b.id)
+		return
+	}
+	remote := b.remoteNow()
+	if remote == nil {
+		return
+	}
+	out := event.New(event.TypeRequestCompleted, b.cfg.RemoteWorkerID, b.remoteContract())
+	out.RequestId = evt.RequestId
+	out.TraceID = evt.TraceID
+	if err := remote.Send(context.Background(), out, evt.WorkerId); err != nil {
+		log.Printf("[niq %s] contract reply to %s: %v", b.id, evt.WorkerId, err)
 	}
 }
 
@@ -545,8 +586,8 @@ func (b *Backend) announceRemoteNow(remote corebus.WorkerSideChannel) {
 	log.Printf("[niq %s] announced ready on far side as %s", b.id, b.cfg.RemoteWorkerID)
 }
 
-// announceRemoteTo replies to a far-side worker.discover by sending our ready
-// directly to the asker.
+// announceRemoteTo replies to a far-side worker.health by sending our ready
+// directly to the prober.
 func (b *Backend) announceRemoteTo(target string) {
 	remote := b.remoteNow()
 	if remote == nil || target == "" {

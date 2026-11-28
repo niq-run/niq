@@ -1,4 +1,4 @@
-// The conversation view: `niq c <project>`, or the picker's Chat action.
+// The conversation view: `niq -p <project>`, or the picker's Chat action.
 //
 // It is a full-screen alternate-buffer view in the shape pi uses: the transcript
 // fills the frame and scrolls in a viewport, while the bottom two rows (a hint

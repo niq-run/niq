@@ -145,10 +145,10 @@ func TestBackendIsInjectedBeforeStart(t *testing.T) {
 	if h.ID() != "w1" {
 		t.Fatalf("handler id = %q", h.ID())
 	}
-	// Presence is announced on start; the id the backend speaks as is the worker's.
+	// Presence is announced on start; a health probe is the catch-up path.
 	first, ok := p.lastSent()
-	if !ok || first.Type != event.TypeWorkerDiscover {
-		t.Fatalf("no presence announce: %v", ok)
+	if !ok || first.Type != event.TypeWorkerHealth {
+		t.Fatalf("no presence probe: %v", ok)
 	}
 	if w.Type() != "interface" {
 		t.Fatalf("type = %q", w.Type())

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode, type ViewSettings, type ViewSettingKey } from '../types'
+import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
@@ -26,20 +26,14 @@ interface SidebarProps {
   talkWorkers: Set<string>
   onToggleWorker: (id: string) => void
   onClearWorkers: () => void
-  viewSettings: ViewSettings
-  onToggleViewSetting: (k: ViewSettingKey) => void
   mode: 'control' | 'project'
   project?: string
-  // Attached project lifecycle for the footer menu: running state from the
-  // control-plane poll, in-flight stop/restart op, the banner's start op, and
-  // the three actions (same semantics as the projects page rows).
-  projRunning?: boolean
-  projBusy?: '' | 'stop' | 'restart'
-  projStarting?: boolean
-  projActionErr?: string
-  onProjectStart?: () => void
-  onProjectStop?: () => void
-  onProjectRestart?: () => void
+  // Footer's project block: jump to the root route's resource-management
+  // surface instead of opening a lifecycle menu in place. On that surface the
+  // same slot becomes a "back to <project>" button when ?from= is present.
+  onOpenResources: () => void
+  fromProject?: string
+  onReturnToProject: () => void
   archived: Set<string>
   panel: Panel | null
   onSelectPanel: (p: Panel) => void
@@ -103,7 +97,7 @@ function loadSelectorHeight(): number | null {
   return Number.isNaN(v) ? null : Math.max(v, MIN_SELECTOR_HEIGHT)
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onClearWorkers, viewSettings, onToggleViewSetting, mode, project, projRunning, projBusy, projStarting, projActionErr, onProjectStart, onProjectStop, onProjectRestart, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onClearWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
   const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -222,7 +216,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           onBlur={() => { if (!renamingRef.current) setRenaming(null) }}
           style={{
             minWidth: 0, flexShrink: 1, width: 90, outline: 'none',
-            background: colors.bg, color: colors.text, fontSize: optSize, lineHeight: optLine,
+            background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
             border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
             borderRadius: 3, padding: '0 4px',
           }}
@@ -250,12 +244,19 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       </span>
     )
   }
-  // Left-clicking the logo swaps the wordmark for the current project name
-  // (and back), cross-faded. The pin still toggles the palette.
+  // Left-clicking the top-left logo swaps its wordmark for the current project
+  // name (and back), cross-faded. This is a top-left-only toggle now: the
+  // bottom-left slot always reads "resource management". The pin still toggles
+  // the palette.
   const [projectLogo, setProjectLogo] = useState(false)
   // The project-name view only exists while a project is attached; otherwise
   // fall back to the wordmark even if the toggle was left on.
   const showProjectName = !!project && projectLogo
+  // Bottom-left slot: plain text links, tinted to the accent on hover.
+  const [footerHover, setFooterHover] = useState(false)
+  // Right-side footer controls use the same hover treatment, tracked per
+  // control so hovering one does not tint the other.
+  const [footerControlHover, setFooterControlHover] = useState<'theme' | 'lang' | null>(null)
   // Expanded picker modal for the worker selector (open on the expand button).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // Free-text filter for the inline selector list. A search box beats the tag
@@ -575,21 +576,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     return ordered
   })()
 
-  // Footer project menu: opened by clicking the project name in the bottom
-  // row; closes on any click outside the menu and its trigger.
-  const [projMenuOpen, setProjMenuOpen] = useState(false)
-  // Hover state of the project block, for the hover-only border (a transparent
-  // border is laid out in the resting state so the block never shifts).
-  const [projBlockHover, setProjBlockHover] = useState(false)
-
-  // Close the footer project menu on any click outside it and its trigger.
-  useEffect(() => {
-    if (!projMenuOpen) return
-    const close = () => setProjMenuOpen(false)
-    window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
-  }, [projMenuOpen])
-
   // Desktop: a fixed left column. Mobile: an off-canvas drawer (fixed,
   // translated off-screen when closed) that overlays the main area.
   // The right divider turns accent-colored and glows while the logo is dragged
@@ -622,7 +608,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     boxShadow: open
       ? '2px 0 10px rgba(0,0,0,0.2)' + (hittingEdge ? ', ' + dividerGlow : '')
       : dividerGlow,
-    background: colors.bg,
+    background: colors.inputBg,
     borderRight: '1px solid ' + dividerColor,
     padding: '0 24px 16px',
     display: 'flex',
@@ -633,6 +619,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     minWidth: MIN_SIDEBAR_WIDTH,
     flexShrink: 0,
     position: 'relative',
+    background: colors.inputBg,
     borderRight: '1px solid ' + dividerColor,
     boxShadow: dividerGlow,
     transition: glowTransition,
@@ -955,7 +942,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 // Sit on the sidebar's own background like the expand button
                 // next to it (a native input would otherwise paint the UA's
                 // default field background, which ignores the theme).
-                background: colors.bg,
+                background: colors.inputBg,
                 color: colors.text,
                 fontSize: optSize,
                 outline: 'none',
@@ -1065,157 +1052,64 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           </div>
           </>)}
 
-          {/* View Settings — talk view only */}
-          {view === 'talk' && (
-            <>
-              {selectorDivider}
-              {sectionHeader('viewSettings', t('sidebar.viewSettings'), 0)}
-              {sectionOpen('viewSettings') && (
-                // The toggles are shorter than the nav rows and the search box
-                // that open the other sections, so they need a few extra pixels
-                // to land at the same distance below their title. Row spacing
-                // is a gap, not a per-row margin, so the section ends flush
-                // with the divider below like every other module.
-                <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: isMobile ? 14 : 8 }}>
-                  <ToggleRow label={t('view.toggle.streamingMode')} on={viewSettings.streamingMode} onToggle={() => onToggleViewSetting('streamingMode')} colors={colors} dark={dark} mobile={isMobile} size={optSize} />
-                  <ToggleRow label={t('view.toggle.expandThinking')} on={viewSettings.thinkingExpanded} onToggle={() => onToggleViewSetting('thinkingExpanded')} colors={colors} dark={dark} mobile={isMobile} size={optSize} />
-                  <ToggleRow label={t('view.toggle.collapseEvents')} on={viewSettings.collapseEvents} onToggle={() => onToggleViewSetting('collapseEvents')} colors={colors} dark={dark} mobile={isMobile} size={optSize} />
-                  <ToggleRow label={t('view.toggle.responseOnly')} on={viewSettings.responseOnly} onToggle={() => onToggleViewSetting('responseOnly')} colors={colors} dark={dark} mobile={isMobile} size={optSize} />
-                </div>
-              )}
-            </>
-          )}
         </>
       )}
       </>)}
 
-      {/* Resources — the management category: project + template + provider +
-          program browsing. For a project instance the first rows are a
-          jump/start hop to other projects; in control mode this is the only
-          usable section. In control mode no section precedes it, so the leading
-          divider is skipped. */}
-      {mode === 'project' && (view === 'talk' ? (
-        <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-      ) : selectorDivider ?? (
-        <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-      ))}
-      {sectionHeader('resources', t('sidebar.resources'), mode === 'project' ? 0 : 16)}
-      {sectionOpen('resources') && (<>
-      {PANELS.map((p, i, all) => (
-        <div
-          key={p}
-          onClick={() => { onSelectPanel(p); onNavigate() }}
-          onMouseEnter={() => setHoverId(p)}
-          onMouseLeave={() => setHoverId(null)}
-          style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: -6 } : null), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
-        >
-          <span style={{ flex: 1 }}>{PANEL_LABELS[p]}{activePanel === p ? ' \u25C9' : ''}</span>
-        </div>
-      ))}
-      </>)}
+      {/* Resources — the control/root route's only section. Inside a project
+          it is deliberately hidden: the footer's project block is the explicit
+          jump to the root route's resource-management surface instead. */}
+      {mode !== 'project' && (
+        <>
+          {sectionHeader('resources', t('sidebar.resources'), 16)}
+          {sectionOpen('resources') && PANELS.map((p, i, all) => (
+            <div
+              key={p}
+              onClick={() => { onSelectPanel(p); onNavigate() }}
+              onMouseEnter={() => setHoverId(p)}
+              onMouseLeave={() => setHoverId(null)}
+              style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: -6 } : null), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
+            >
+              <span style={{ flex: 1 }}>{PANEL_LABELS[p]}{activePanel === p ? ' \u25C9' : ''}</span>
+            </div>
+          ))}
+        </>
+      )}
 
       </div>
 
-      {/* Fixed footer: current project on the left, theme + language toggles
-          on the right — stays put when the options scroll. The row reads as
-          two blocks: hovering the project name lights up the left half only.
-          A top border separates this pinned area from the scrolling options
-          above it, so it reads as a distinct region in every mode. */}
+      {/* Fixed footer: a bottom-left navigation link (resource management, or
+          back to the project we came from) and theme + language + notification
+          toggles on the right — stays put when the options scroll. The link is
+          plain text that tints to the accent on hover; the toggles are separate
+          siblings, so they don't trigger it. A top border separates this pinned
+          area from the scrolling options above it. */}
       <div style={{ flexShrink: 0, margin: '16px -' + edgePadX + 'px 0', padding: '16px ' + contentPadX + 'px 0', borderTop: '1px solid ' + colors.border, display: 'flex', alignItems: 'center', gap: 12 }}>
-        {mode === 'project' && project && (
-          <div style={{ flex: 1, minWidth: 0, position: 'relative', alignSelf: 'stretch', display: 'flex',
-            // The trigger below draws its own 1px border + 8px horizontal padding,
-            // which would inset the project NAME ~9px past the options' text line
-            // above. Shift the whole block left by exactly that inset so the text
-            // — not the hover outline — lines up with the items above, idle and on
-            // hover alike (the border is always laid out, just transparent at rest).
-            marginLeft: -9 }}>
-            <div
-              onClick={(e) => {
-                e.stopPropagation()
-                setProjMenuOpen(v => !v)
-              }}
-              onMouseEnter={() => setProjBlockHover(true)}
-              onMouseLeave={() => setProjBlockHover(false)}
-              title={projRunning === false ? t('projects.stopped') : project}
-              className="btn-hover"
-              style={{
-                flex: 1, minWidth: 0, display: 'flex', alignItems: 'center',
-                padding: '2px 8px', lineHeight: '20px',
-                // Border appears on hover / while the menu is open; it is laid
-                // out transparently otherwise so nothing shifts.
-                border: '1px solid ' + (projBlockHover || projMenuOpen ? colors.border : 'transparent'),
-                color: colors.textMuted, fontSize: fontSizes.sm + 1,
-                cursor: 'pointer', userSelect: 'none',
-                // While the menu is open the block fuses with it: same panel
-                // background — the block's own top border becomes the separator
-                // between menu and handle.
-                ...(projMenuOpen ? { background: colors.bgLight } : {}),
-              }}
-            >
-              {/* One box for both states: the wordmark is larger type than the
-                  name, and a bigger inline-block grows the line box it sits in,
-                  so switching the logo used to change the height of the whole
-                  footer row. A fixed-height flex row keeps the trigger the same
-                  size whichever of the two is showing. */}
-              <span style={{ display: 'flex', alignItems: 'center', height: 20, minWidth: 0 }}>
-                {showProjectName ? (
-                  <span style={{
-                    flexShrink: 0, whiteSpace: 'nowrap',
-                    fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace",
-                    fontSize: fontSizes.lg, fontWeight: 'bold', lineHeight: 1,
-                    color: colors.accent,
-                  }}>
-                    <LogoWordmark />
-                  </span>
-                ) : (
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{project}</span>
-                )}
-              </span>
-            </div>
-            {/* Lifecycle menu, opening upward from the footer. Mirrors the
-                projects page rows: running → restart/stop, stopped → start,
-                with a spinner while an op is in flight and inline errors. Before
-                the control-plane poll has answered, restart/stop stay available
-                and the menu simply claims no state. */}
-            {projMenuOpen && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                  position: 'absolute', left: 0, right: 0, bottom: '100%', zIndex: 60,
-                  background: colors.bgLight, border: '1px solid ' + colors.border,
-                  borderBottom: 'none',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.15)', padding: 8,
-                  display: 'flex', flexDirection: 'column', gap: 4,
-                }}
-              >
-                {projBusy ? (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fontSizes.sm, color: colors.textMuted, padding: '3px 8px' }}>
-                    <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-                    {projBusy === 'stop' ? t('projects.stopping') : t('projects.restarting')}
-                  </span>
-                ) : projRunning === false ? (
-                  <span onClick={onProjectStart} className="btn-hover" style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, borderRadius: 2, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 6, userSelect: 'none' }}>
-                    {projStarting && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />}
-                    {projStarting ? t('projects.starting') : t('projects.start')}
-                  </span>
-                ) : (
-                  <>
-                    <span onClick={onProjectRestart} className="btn-hover" style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, borderRadius: 2, padding: '3px 8px', userSelect: 'none' }}>
-                      {t('projects.restart')}
-                    </span>
-                    <span onClick={onProjectStop} className="btn-hover" style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.toolFailed, borderRadius: 2, padding: '3px 8px', userSelect: 'none' }}>
-                      {t('projects.stop')}
-                    </span>
-                  </>
-                )}
-                {projActionErr && (
-                  <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs, padding: '0 8px', wordBreak: 'break-all' }}>{projActionErr}</span>
-                )}
-              </div>
-            )}
+        {mode === 'project' && project ? (
+          // The whole footer-left slot is the hit area. A plain text link — no
+          // hover background, just a tint to the theme colour. The theme /
+          // language / notify controls are separate siblings, so hovering them
+          // leaves this block idle. Independent of the top-left logo toggle.
+          <div
+            onClick={onOpenResources}
+            onMouseEnter={() => setFooterHover(true)}
+            onMouseLeave={() => setFooterHover(false)}
+            title={t('sidebar.resourceManagement')}
+            style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', marginLeft: -8, padding: '2px 8px', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, cursor: 'pointer', userSelect: 'none', transition: 'color 0.12s' }}
+          >
+            {t('sidebar.resourceManagement')}
           </div>
-        )}
+        ) : mode !== 'project' && fromProject ? (
+          <div
+            onClick={onReturnToProject}
+            onMouseEnter={() => setFooterHover(true)}
+            onMouseLeave={() => setFooterHover(false)}
+            title={t('sidebar.backToProject', { name: fromProject })}
+            style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', marginLeft: -8, padding: '2px 8px', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+          >
+            {t('sidebar.backToProject', { name: fromProject })}
+          </div>
+        ) : null}
         {/* Approval notifications: a bell that turns the browser
             notifications on. Clicking it asks the browser for permission
             (only a user gesture can), and once granted the bell switches
@@ -1226,7 +1120,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             title={notifyPermission === 'denied'
               ? t('sidebar.notify.denied')
               : notifyOn ? t('sidebar.notify.off') : t('sidebar.notify.on')}
-            className="btn-hover"
             style={{
               cursor: notifyPermission === 'denied' ? 'default' : 'pointer',
               display: 'inline-flex', alignItems: 'center',
@@ -1249,14 +1142,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         )}
         <div
           onClick={toggle}
-          style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm + 1 }}
+          onMouseEnter={() => setFooterControlHover('theme')}
+          onMouseLeave={() => setFooterControlHover(null)}
+          style={{ cursor: 'pointer', color: footerControlHover === 'theme' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, userSelect: 'none', transition: 'color 0.12s' }}
         >
           {dark ? t('theme.light') : t('theme.dark')}
         </div>
         <div
           onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
+          onMouseEnter={() => setFooterControlHover('lang')}
+          onMouseLeave={() => setFooterControlHover(null)}
           title={t('sidebar.lang.tooltip')}
-          style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm + 1, userSelect: 'none' }}
+          style={{ cursor: 'pointer', color: footerControlHover === 'lang' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, userSelect: 'none', transition: 'color 0.12s' }}
         >
           {lang === 'en' ? t('lang.zh') : t('lang.en')}
         </div>
@@ -1426,42 +1323,5 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         </svg>
       )}
     </strong>
-  )
-}
-
-// A labeled switch row (the pill toggle), shared by the view settings.
-function ToggleRow({ label, on, onToggle, colors, dark, mobile = false, size = fontSizes.sm }: { label: string; on: boolean; onToggle: () => void; colors: Palette; dark: boolean; mobile?: boolean; size?: number }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: mobile ? '4px 0' : undefined }}>
-      <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
-      <div
-        onClick={onToggle}
-        style={{
-          width: 32,
-          height: 18,
-          borderRadius: 9,
-          background: on ? colors.accent : colors.textDim,
-          cursor: 'pointer',
-          position: 'relative',
-          transition: 'background 0.15s',
-          flexShrink: 0,
-        }}
-      >
-        <div
-          style={{
-            width: 14,
-            height: 14,
-            borderRadius: 7,
-            // Knob: soft off-white in light mode (not harsh pure white) and a
-            // dark grey in dark mode so it sits on the track instead of glaring.
-            background: dark ? '#3a3a3a' : '#ececec',
-            position: 'absolute',
-            top: 2,
-            left: on ? 16 : 2,
-            transition: 'left 0.15s',
-          }}
-        />
-      </div>
-    </div>
   )
 }

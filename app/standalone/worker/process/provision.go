@@ -40,6 +40,7 @@ func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
 		if spec.Type == "niq" {
 			subAllow = []event.EventPattern{
 				event.NewPattern(event.TypeWorkerInput),
+				event.NewPattern("worker.health"),
 				event.NewPattern("worker.discover"),
 			}
 		} else {
@@ -68,6 +69,7 @@ func BuildRemoteIdentity(spec *IdentitySpec) corebus.Identity {
 		Type:           spec.Type,
 		PublishAllow:   pubAllow,
 		SubscribeAllow: subAllow,
+		AcceptFrom:     spec.AcceptFrom,
 		Remote:         true,
 	}
 }

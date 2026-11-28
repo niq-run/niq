@@ -45,17 +45,20 @@ func serveDirectory(t *testing.T, w *Worker, ch *stubChannel, known ...string) {
 			case <-time.After(2 * time.Millisecond):
 			}
 			for _, e := range ch.snapshot() {
-				if e.Type != directory.TypeDescribe || e.RequestId == "" || seen[e.RequestId] {
+				if e.Type != directory.TypeSearch || e.RequestId == "" || seen[e.RequestId] {
 					continue
 				}
 				seen[e.RequestId] = true
-				id, _ := e.Payload["worker"].(string)
-				var reply event.Event
+				id, _ := e.Payload["query"].(string)
+				workers := []map[string]any{}
 				if present[id] {
-					reply = event.New(event.TypeRequestCompleted, "directory", map[string]any{"result": "{}"})
-				} else {
-					reply = event.New(event.TypeRequestFailed, "directory", map[string]any{"error": "unknown worker " + id})
+					workers = append(workers, map[string]any{"worker_id": id, "type": "workspace"})
 				}
+				reply := event.New(event.TypeRequestCompleted, "directory", map[string]any{
+					"query":   id,
+					"total":   len(workers),
+					"workers": workers,
+				})
 				reply.RequestId = e.RequestId
 				w.resolveReply(reply)
 			}

@@ -57,6 +57,13 @@ type Identity struct {
 	// Each pattern may restrict by type ("*", "Prefix.*", exact) and by
 	// optional source worker.
 	SubscribeAllow []event.EventPattern `json:"subscribe_allow"`
+
+	// AcceptFrom, when non-empty, is an inbound allowlist: only these worker ids
+	// may directed-send an event to this identity. Empty means "anyone the
+	// publish ACL already admits". It is the target-side complement to
+	// PublishAllow (the sender-side grant), used for session-scoped workers that
+	// must not be callable by the rest of the fleet.
+	AcceptFrom []string `json:"accept_from,omitempty"`
 }
 
 // IdentityRegistry is the control-plane interface for managing identities.

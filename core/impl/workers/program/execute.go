@@ -297,14 +297,26 @@ func (w *Worker) checkTarget(ctx context.Context, target string) error {
 
 	probeCtx, cancel := context.WithTimeout(ctx, directoryProbeWait)
 	defer cancel()
-	_, err := w.relay(probeCtx, w.directoryID, directory.TypeDescribe, map[string]any{"worker": target})
+	reply, err := w.relay(probeCtx, w.directoryID, directory.TypeSearch, map[string]any{
+		"query": target,
+		"limit": 100,
+	})
 	if err == nil {
+		// Search always succeeds; the roster is the answer. A parseable reply
+		// that lacks an exact id is definitive "no such worker". An
+		// unparseable one is indeterminate and must not block the call.
+		if found, parsed := rosterHasWorker(reply, target); parsed {
+			if found {
+				return nil
+			}
+			return fmt.Errorf("unknown worker: %s (the directory worker's search event lists the roster)", target)
+		}
 		return nil
 	}
 	var re *remoteError
 	if errors.As(err, &re) {
-		// The directory answered: it does not know this worker. Say where the
-		// roster comes from — "search" alone reads like a worker id to call.
+		// The directory answered with an error. Say where the roster comes
+		// from — "search" alone reads like a worker id to call.
 		return fmt.Errorf("unknown worker: %s (the directory worker's search event lists the roster)", target)
 	}
 	// Timeout / transport / ctx cancelled: we cannot tell. Remember it so the
@@ -316,6 +328,41 @@ func (w *Worker) checkTarget(ctx context.Context, target string) error {
 	log.Printf("[program %s] directory probe for %q indeterminate (%v) - target checks paused for %s",
 		w.ID(), target, err, probeBackoffWindow)
 	return nil
+}
+
+// rosterHasWorker inspects a directory search reply for an exact worker id.
+// parsed=false means the reply did not have the expected {workers:[...]} shape.
+func rosterHasWorker(reply any, target string) (found, parsed bool) {
+	obj, ok := reply.(map[string]any)
+	if !ok {
+		return false, false
+	}
+	raw, ok := obj["workers"]
+	if !ok {
+		return false, false
+	}
+	var items []any
+	switch list := raw.(type) {
+	case []map[string]any:
+		items = make([]any, 0, len(list))
+		for _, m := range list {
+			items = append(items, m)
+		}
+	case []any:
+		items = list
+	default:
+		return false, false
+	}
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id, _ := m["worker_id"].(string); id == target {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // ── reply shaping ──
