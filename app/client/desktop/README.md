@@ -76,7 +76,7 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 - **Menu**: 重新加载 / 在浏览器中打开 / 停止网关 / 退出.
 
 Quitting the shell does **not** stop the gateway: it is the CLI's daemon and the
-user's terminal (bare `niq`, `niq c`) shares it. 停止网关 is explicit.
+user's terminal (bare `niq`, `niq -p <project>`) shares it. 停止网关 is explicit.
 
 ## Layout
 

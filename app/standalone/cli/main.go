@@ -8,7 +8,7 @@
 //	niq s, niq status       — report whether the control plane is running and where
 //	niq stop [-p]           — stop the background control plane (-p: the projects too)
 //	niq restart [-p]        — stop and start it again (-p: the projects too)
-//	niq c [project]         — chat with a project in the terminal
+//	niq -p <project>        — enter a project directly in the terminal
 //	niq update              — install the latest release with npm
 package cli
 
@@ -74,8 +74,9 @@ func Main(spec Spec) {
 	switch {
 	case len(os.Args) > 1 && (os.Args[1] == "s" || os.Args[1] == "status"):
 		err = runStatus(os.Args[2:])
-	case len(os.Args) > 1 && (os.Args[1] == "c" || os.Args[1] == "chat"):
-		err = runChat(os.Args[2:])
+	case len(os.Args) > 1 && (os.Args[1] == "-p" || os.Args[1] == "--project" ||
+		strings.HasPrefix(os.Args[1], "-p=") || strings.HasPrefix(os.Args[1], "--project=")):
+		err = runProject(os.Args[1:])
 	case len(os.Args) > 1 && os.Args[1] == "w":
 		err = runShell(os.Args[2:], true)
 	case len(os.Args) > 1 && os.Args[1] == "stop":
@@ -116,8 +117,8 @@ func runInteractive() error {
 
 // ensureGatewayForUI resolves a running gateway and returns its address, starting
 // one when nothing is up. It is shared by the terminal faces so they agree on
-// how the gateway is reached; the picker's chat action and `niq c` both need the
-// same answer as bare `niq` itself.
+// how the gateway is reached; the picker's chat action and `niq -p` both need
+// the same answer as bare `niq` itself.
 func ensureGatewayForUI() (string, error) {
 	st, ok := readShellState()
 	if !ok || !isRunning(st) {
@@ -275,7 +276,7 @@ func printUsage() {
 		{"niq stop [-p]", "stop the control plane; -p also stops the running projects"},
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
-		{"niq c [project]", "chat with a project in the terminal (the only project by default)"},
+		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
 		{"niq completion <shell>", "print a completion script: bash, zsh or fish"},
 		{"niq --version", "print the version"},
 	})

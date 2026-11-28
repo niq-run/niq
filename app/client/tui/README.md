@@ -1,7 +1,7 @@
 # `app/client/tui`
 
 The terminal client: a picker (bare `niq`) and a full-screen conversation view
-(`niq c <project>`).
+(`niq -p <project>`).
 
 Everything here is hand-written escape codes over `golang.org/x/term`. There is
 no TUI framework — no bubbletea, no tcell — because the two screens are small and

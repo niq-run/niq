@@ -1,4 +1,4 @@
-// Package tui is the conversation view (`niq c <project>`): the chat screen, its
+// Package tui is the conversation view (`niq -p <project>`): the chat screen, its
 // composers and dock, and the shared styling forwarders. The picker behind bare
 // `niq` is a sibling subpackage (../picker).
 //

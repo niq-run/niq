@@ -116,10 +116,11 @@ through injected `portOps` (no real socket or process).
 
 | File | Responsibility |
 |---|---|
-| `main.go` | Entry point (`Main`), verb dispatch (bare `niq`, `w`, `s`/`status`, `c`, `stop`, `restart`, `update`, `completion`), `--help` text, and the browser-shell start path. |
+| `main.go` | Entry point (`Main`), verb dispatch (bare `niq`, `w`, `s`/`status`, `-p`/`--project`, `stop`, `restart`, `update`, `completion`), `--help` text, and the browser-shell start path. |
 | `daemon.go` | Background lifecycle: the `shell.json` record, `startBackground`/`runShellForeground`, liveness probing, stop/restart, and the status report (gateway + project table). |
 | `ensure.go` | Port-conflict resolution before starting the daemon: pre-flight probe, the injected asker, and the non-interactive actionable error. |
 | `startpref.go` | Where to listen: the remembered bind preference (`common/config.json`), its resolution order, and the one-time terminal question (with the auth precondition for a remote bind). |
+| `project.go` | `niq -p <project>` / `niq --project <project>`: resolve the gateway, then enter that project's TUI directly rather than through the picker. |
 | `status_json.go` | `niq status --json`: the same snapshot as the human report, for clients that render their own UI (the macOS app). |
 | `ui.go` | Terminal presentation only: colour detection, the banner, rows, labels, path shortening. No lifecycle logic. |
 | `complete.go` | `niq completion <shell>`: generates bash/zsh/fish completion scripts. |
