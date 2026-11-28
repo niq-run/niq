@@ -23,15 +23,23 @@ import type {
 // own port — so its API always lives at the origin root.
 export const CONTROL = ''
 
-// API_BASE is the base all project-resource calls (talk/workers, events, SSE,
-// context) target. A project page is served at /p/<id>/ and must talk to
-// /p/<id>/api/… so the control plane forwards it to that project; anywhere else
-// (the control plane's own page, a project WebUI opened directly on its loopback
-// port) stays same-origin at the root.
-const pagePath = window.location.pathname.replace(/\/+$/, '')
-let API_BASE = /^\/p\/[^/]+$/.test(pagePath) ? pagePath : ''
-export function getApiBase(): string { return API_BASE }
-function p(path: string): string { return API_BASE + path }
+// The project API base is derived from the CURRENT pathname at call time, not
+// captured once at module load. The control and project surfaces are one SPA:
+// switching between / and /p/<id>/ uses history.pushState, so every call must
+// follow the new path. A project page talks to /p/<id>/api/… (the control plane
+// forwards it); the control plane's own page stays at the origin root.
+function apiBase(): string {
+  const pagePath = window.location.pathname.replace(/\/+$/, '')
+  return /^\/p\/[^/]+$/.test(pagePath) ? pagePath : ''
+}
+export function getApiBase(): string { return apiBase() }
+function p(path: string): string { return apiBase() + path }
+
+// SPA link to a project WebUI. Kept here so the href and the pushState target
+// cannot drift apart.
+export function projectPath(id: string): string {
+  return '/p/' + encodeURIComponent(id) + '/'
+}
 
 // fetchContext reports the SPA mode (control or project) and the control URL.
 export async function fetchContext(): Promise<ContextInfo> {

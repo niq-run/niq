@@ -12,6 +12,7 @@ import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
+import ViewSettingsControl from './components/ViewSettingsControl'
 import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
@@ -24,7 +25,7 @@ import { useIsMobile } from './hooks/useIsMobile'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import { nearTopPx } from './views/talk/useChatScroll'
-import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, stopProject, restartProject, sendWorkerEvent, fetchProviders, providersUsable } from './services/api'
+import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
@@ -250,16 +251,35 @@ export default function App() {
     // project's talk view.
     return panelFromLocation()
   })
+  // Ask /api/context which surface the current URL is: the control plane's own
+  // page answers "control", a project page (/p/<id>/) answers "project". The
+  // base is read from the CURRENT pathname, so this also resolves after an
+  // in-SPA mode switch done with history.pushState.
+  const refreshContext = useCallback(() => {
+    fetchContext().then(setContext).catch(() => {
+      // A stopped project's own API is unreachable, but the control plane still
+      // serves the shell — fall back to the pathname (control has no match).
+      const m = window.location.pathname.match(/^\/p\/([^/]+)/)
+      setContext(m
+        ? { mode: 'project', project: decodeURIComponent(m[1]) }
+        : { mode: 'control' })
+    })
+  }, [])
+
+  useEffect(() => { refreshContext() }, [refreshContext])
+
   // Back/Forward walk the panel history: the URL is the source of truth, so a
-  // popstate re-derives the open tab instead of leaving the view behind.
+  // popstate re-derives the open tab — and the surface — instead of leaving the
+  // view behind.
   useEffect(() => {
     const onPop = () => {
       setPanel(panelFromLocation())
       setView(viewFromLocation() ?? 'talk')
+      refreshContext()
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [refreshContext])
   const [archived, setArchived] = useState<Set<string>>(new Set())
   const [input, setInput] = useState('')
   // Input mode is remembered per reason worker (the @ target the message is
@@ -411,9 +431,35 @@ export default function App() {
     setPanel(next)
     pushLocation(next, null)
   }
+
   const projectBase = getApiBase()
   const projectName = context.project
+  // Where the control page came from, if any: carried in ?from= by the footer
+  // jump so its own footer can offer a direct way back.
+  const fromProject = new URLSearchParams(window.location.search).get('from')
 
+  // Surface switches stay inside this SPA: pushState moves the URL between the
+  // control route and a project route, then context is re-read so mode, API
+  // base and all the mode-keyed polling/SSE follow the new path. No reload.
+  const openResources = useCallback(() => {
+    // Carry the project we came from so the control page can offer a direct
+    // way back in its footer.
+    const from = projectName ? '?from=' + encodeURIComponent(projectName) : ''
+    window.history.pushState({ spa: true }, '', CONTROL + '/' + from)
+    setPanel(null)
+    refreshContext()
+  }, [refreshContext, projectName])
+
+  const openProject = useCallback((id: string) => {
+    window.history.pushState({ spa: true }, '', projectPath(id))
+    setPanel(null)
+    setView('talk')
+    refreshContext()
+  }, [refreshContext])
+
+  const returnToProject = useCallback(() => {
+    if (fromProject) openProject(fromProject)
+  }, [fromProject, openProject])
   // Page title: append the attached project name when there is one.
   useEffect(() => {
     document.title = projectName ? `niq · ${projectName}` : 'niq'
@@ -449,50 +495,6 @@ export default function App() {
     }
     setStartingProj(false)
   }
-
-  // Sidebar footer project menu: restart / stop the attached project from the
-  // control plane, same semantics as the projects page. Restart just reloads
-  // the page in place once the call returns; no port-hop is needed.
-  // Stop intentionally leaves the page stale — the stopped banner offers the
-  // way back. Errors surface inside the menu.
-  const [projBusy, setProjBusy] = useState<'' | 'stop' | 'restart'>('')
-  const [projActionErr, setProjActionErr] = useState('')
-  const restartCurrentProject = async () => {
-    if (!projectName || projBusy) return
-    setProjBusy('restart')
-    setProjActionErr('')
-    try {
-      await restartProject(projectName)
-      window.location.reload()
-    } catch (e) {
-      setProjActionErr((e as Error)?.message || 'restart failed')
-      setProjBusy('')
-    }
-  }
-  const stopCurrentProject = async () => {
-    if (!projectName || projBusy) return
-    setProjBusy('stop')
-    setProjActionErr('')
-    try {
-      await stopProject(projectName)
-    } catch (e) {
-      setProjActionErr((e as Error)?.message || 'stop failed')
-    }
-    setProjBusy('')
-  }
-
-  useEffect(() => {
-    // Ask /api/context which mode this page is in: the control plane's own page
-    // answers "control", a project page (served under /p/<id>/) answers
-    // "project" with its id.
-    fetchContext().then(setContext).catch(() => {
-      // The project's own API is unreachable because the instance is stopped,
-      // but the control plane still serves the shell at /p/<id>/ so the page
-      // can offer a start. Keep project mode and take the id from the path.
-      const m = window.location.pathname.match(/^\/p\/([^/]+)/)
-      if (m) setContext({ mode: 'project', project: decodeURIComponent(m[1]) })
-    })
-  }, [])
 
   // Provider onboarding: a project cannot start without a usable provider and a
   // fresh install has none, so the control plane says so up front and offers the
@@ -1199,6 +1201,14 @@ export default function App() {
     pushLocation(null, 'events')
   }, [])
 
+  // Same jump, but from the detail drawer's Info tab: clear any open panel
+  // first so the events list isn't covered by the drawer that launched it.
+  const openWorkerEvents = useCallback((id: string) => {
+    setDetailOverlayId(null)
+    setSelectedWorkerId(null)
+    handleSelectWorker(id)
+  }, [handleSelectWorker])
+
   // Toggle one traffic role (sent/received) in the events filter. Both roles
   // checked is the default and matches the unfiltered-by-role behavior.
   const toggleFilterRole = useCallback((role: string) => {
@@ -1418,17 +1428,11 @@ export default function App() {
       	  talkWorkers={talkWorkers}
         onToggleWorker={toggleWorker}
         onClearWorkers={clearWorkerFilter}
-        viewSettings={viewSettings}
-        onToggleViewSetting={toggleViewSetting}
         mode={mode}
         project={projectName}
-        projRunning={projRunning}
-        projBusy={projBusy}
-        projStarting={startingProj}
-        projActionErr={projActionErr}
-        onProjectStart={startCurrentProject}
-        onProjectStop={stopCurrentProject}
-        onProjectRestart={restartCurrentProject}
+        onOpenResources={openResources}
+        fromProject={fromProject ?? undefined}
+        onReturnToProject={returnToProject}
         panel={panel}
         onSelectPanel={selectPanel}
         archived={archived}
@@ -1476,6 +1480,11 @@ export default function App() {
                 : view === 'programs' ? t('sidebar.programs')
                 : t('nav.workers')}
             </strong>
+            {mode === 'project' && !panel && view === 'talk' && (
+              <span style={{ marginLeft: 'auto' }}>
+                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} />
+              </span>
+            )}
           </div>
         )}
         {mode === 'project' && !panel && projectName && projRunning === false && (
@@ -1528,7 +1537,7 @@ export default function App() {
           </div>
         )}
         {mode !== 'project' ? (
-          panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onGoToProviders={() => selectPanel('providers')} />
+          panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
         ) : panel === 'templates' ? (
           <TemplatesView isMobile={isMobile} />
         ) : panel === 'vault' ? (
@@ -1536,7 +1545,7 @@ export default function App() {
         ) : panel === 'providers' ? (
           <ProvidersView />
         ) : panel === 'projects' ? (
-          <ProjectsView />
+          <ProjectsView onOpenProject={openProject} />
         ) : view === 'programs' ? (
           <div key="programs" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <ProgramsView project={projectName} isMobile={isMobile} />
@@ -1564,6 +1573,8 @@ export default function App() {
               collapseEvents={viewSettings.collapseEvents}
               streamingMode={viewSettings.streamingMode}
               responseOnly={viewSettings.responseOnly}
+              viewSettings={viewSettings}
+              onToggleViewSetting={toggleViewSetting}
               isMobile={isMobile}
               onDecide={handleDecide}
               pendingApprovals={pendingApprovalCount}
@@ -1609,7 +1620,6 @@ export default function App() {
               archived={archived}
               selectedId={selectedWorkerId}
               onSelect={selectWorker}
-              onOpenEvents={handleSelectWorker}
               isMobile={isMobile}
               onRefresh={refreshWorkers}
                 busPort={context.bus_port}
@@ -1626,6 +1636,7 @@ export default function App() {
                   						onToggleArchived={toggleArchived}
                   						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
                   						onRefresh={refreshWorkers}
+                  						onOpenEvents={openWorkerEvents}
                 busPort={context.bus_port}
                   					/>
                   				</MobileDetailPanel>
@@ -1640,6 +1651,7 @@ export default function App() {
                   						onToggleArchived={toggleArchived}
                   						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
                   						onRefresh={refreshWorkers}
+                  						onOpenEvents={openWorkerEvents}
                 busPort={context.bus_port}
                   					/>
                 </ResizablePanel>
@@ -1783,6 +1795,7 @@ export default function App() {
                 onToggleArchived={toggleArchived}
                 onDeleted={(id) => { setDetailOverlayId(null); refreshWorkers() }}
                 onRefresh={refreshWorkers}
+                onOpenEvents={openWorkerEvents}
                 busPort={context.bus_port}
               />
             </div>

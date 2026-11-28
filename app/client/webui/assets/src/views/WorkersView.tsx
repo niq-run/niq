@@ -11,14 +11,13 @@ interface WorkersViewProps {
   workers: WorkerInfo[]
   selectedId: string | null
   onSelect: (id: string) => void
-  onOpenEvents: (id: string) => void
   archived: Set<string>
   isMobile: boolean
   onRefresh?: () => void
   busPort?: number
 }
 
-export default function WorkersView({ workers, selectedId, onSelect, onOpenEvents, archived, isMobile, onRefresh, busPort }: WorkersViewProps) {
+export default function WorkersView({ workers, selectedId, onSelect, archived, isMobile, onRefresh, busPort }: WorkersViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [showCreate, setShowCreate] = useState(false)
@@ -200,13 +199,7 @@ export default function WorkersView({ workers, selectedId, onSelect, onOpenEvent
                 style={{ cursor: 'pointer', userSelect: 'none', opacity: isArchived ? 0.55 : 1 }}
               >
                 <td style={cell}>
-                  <span
-                    onClick={(e) => { e.stopPropagation(); onOpenEvents(w.id) }}
-                    title={t('workers.viewEvents.tooltip', { id: w.id })}
-                    style={{ color: colors.text, textDecoration: 'underline dotted', cursor: 'pointer' }}
-                  >
-                    {w.id}
-                  </span>
+                  <span style={{ color: colors.text }}>{w.id}</span>
                 </td>
                 {/* Display name (备注名): what the UI shows in place of the id. */}
                 <td style={cell}>

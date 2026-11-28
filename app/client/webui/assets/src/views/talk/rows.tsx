@@ -2,7 +2,7 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo } from 'react'
+import { memo, type CSSProperties } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
@@ -26,6 +26,13 @@ import type { RowCtx } from './RowCtx'
 // and the two per-row facts (alignment + whether to show the avatar), so the
 // main render loop in TalkView reduces to "pick a row component and hand it
 // the context" instead of an inline wall of JSX per event type.
+
+// Right-side cards used to be inline-block and shrink-wrap to their content,
+// so consecutive messages had ragged widths. Give them the same fixed width as
+// the left-side cards instead, pinned to the right edge with an auto margin.
+function cardBox(ctx: RowCtx, alignRight: boolean): CSSProperties {
+  return alignRight ? { width: ctx.bubbleMax, marginLeft: 'auto' } : {}
+}
 
 // RowBadge is the shared "avatar row for a speaker switch" wrapper used by
 // most row components. Returns null when no badge is warranted.
@@ -64,9 +71,11 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         style={{
           maxWidth: ctx.bubbleMax,
           minWidth: 0,
-          display: 'inline-block',
+          ...(alignRight ? cardBox(ctx, true) : { display: 'inline-block' }),
           textAlign: 'left',
-          background: colors.bgLight,
+          // A right-side message is the user's own input, so it wears the same
+          // surface as the composer at the bottom of the talk view.
+          background: alignRight ? colors.inputBg : colors.bgLight,
           border: '1px solid ' + colors.border,
           padding: alignRight ? '10px 14px' : '6px 10px',
           fontSize: alignRight ? fontSizes.base : fontSizes.sm,
@@ -127,10 +136,11 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
       <div
         style={{
           maxWidth: ctx.bubbleMax,
-          display: alignRight ? 'inline-block' : undefined,
+          ...cardBox(ctx, alignRight),
           textAlign: 'left',
           boxSizing: 'border-box',
-          background: colors.bgLight,
+          // Same "this is my input" surface as the composer (see InputRow).
+          background: alignRight ? colors.inputBg : colors.bgLight,
           border: '1px solid ' + colors.border,
           padding: ctx.tPad,
           fontSize: ctx.tFontSize,
@@ -232,7 +242,7 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
   return (
     <div key={evt.id} style={{ marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div style={{ maxWidth: ctx.bubbleMax, display: alignRight ? 'inline-block' : undefined, textAlign: 'left', boxSizing: 'border-box', background: colors.bgLight, border: '1px solid ' + colors.border, padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
+      <div style={{ maxWidth: ctx.bubbleMax, ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', background: colors.bgLight, border: '1px solid ' + colors.border, padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ color: colors.text }}>{t('talk.timeout')}</span>
           {evt.target_worker_id && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(evt.target_worker_id)}</span>}
@@ -258,7 +268,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={{ maxWidth: ctx.bubbleMax, display: alignRight ? 'inline-block' : undefined, textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + colors.accent, padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim }}>
+      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={{ maxWidth: ctx.bubbleMax, ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + colors.accent, padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim }}>
         <div onClick={() => ctx.toggleExpanded(evt.id)} style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.text, fontWeight: 600 }}>{t('talk.approval.title')}</span>
@@ -340,7 +350,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, ctx }: { 
         className={!isExpanded ? 'block-card' : undefined}
         style={{
           maxWidth: ctx.bubbleMax,
-          display: alignRight ? 'inline-block' : undefined,
+          ...cardBox(ctx, alignRight),
           textAlign: 'left',
           boxSizing: 'border-box',
           border: '1px solid ' + (isExpanded ? colors.accent : colors.border),

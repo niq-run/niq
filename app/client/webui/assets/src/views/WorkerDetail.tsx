@@ -28,6 +28,9 @@ interface WorkerDetailProps {
   // Called after a display-metadata edit so the caller refreshes the worker
   // list and this detail reflects the change immediately.
   onRefresh?: () => void
+  // Jumps to this worker's event stream. Kept as an explicit button in the
+  // Info tab: clicking the worker id in the list used to navigate by accident.
+  onOpenEvents?: (id: string) => void
   // Event-bus port, used to render a remote worker's connect configuration.
   busPort?: number
   // Tab to open on mount. Deep links (the talk badge's Readme entry) use it to
@@ -36,7 +39,7 @@ interface WorkerDetailProps {
   initialTab?: WorkerDetailTab
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, onClose, archived, onToggleArchived, onDeleted, onRefresh, busPort, initialTab }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -374,6 +377,18 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                 {paramsSaved && (
                   <div style={{ fontSize: fontSizes.sm, color: colors.accent, marginTop: 8, lineHeight: 1.5 }}>{paramsSaved}</div>
                 )}
+              </div>
+            )}
+            {onOpenEvents && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid ' + colors.border }}>
+                <span
+                  onClick={() => onOpenEvents(worker.id)}
+                  className="btn-hover"
+                  title={t('workers.viewEvents.tooltip', { id: worker.id })}
+                  style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 3, padding: '4px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                >
+                  {t('wd.viewEvents')}
+                </span>
               </div>
             )}
           </div>

@@ -76,7 +76,7 @@ export default function EventRow({
       className={"event-row" + (selected ? " selected" : "")}
       style={{ cursor: "pointer", userSelect: "none" }}
     >
-      <td style={{ ...cell, color: colors.eventRowTime, fontSize: fontSizes.md, whiteSpace: "nowrap" }}>{time}</td>
+      <td style={{ ...cell, color: colors.textDimmed, fontSize: fontSizes.md, whiteSpace: "nowrap" }}>{time}</td>
       <td style={{ ...cell, fontSize: fontSizes.md }} title={evt.type}>
         <span style={tag}>{evt.type}</span>
       </td>

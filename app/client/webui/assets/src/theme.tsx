@@ -24,6 +24,10 @@ export interface Palette {
   bgLight: string
   bgLighter: string
   bgChip: string
+  // The calm counterpart to the main content: sidebar, composer and the
+  // right-side (user input) messages. Currently the neutral surface while the
+  // main content carries the stronger one — the two are deliberately swappable.
+  inputBg: string
   border: string
   borderLight: string
   text: string
@@ -71,12 +75,8 @@ export interface Palette {
     coding: string
     external: string
   }
-  // Worker / target labels
-  workerId: string
+  // Event table
   eventRowBorder: string
-  eventRowTime: string
-  eventRowTarget: string
-  eventRowSummary: string
   // Detail panel
   detailBg: string
   detailLabel: string
@@ -97,10 +97,11 @@ export interface Palette {
 }
 
 const dark: Palette = {
-  bg: '#2a2a2a',
+  bg: '#1f1f1f',
   bgLight: '#383838',
   bgLighter: '#404040',
   bgChip: '#303030',
+  inputBg: '#2a2a2a',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
@@ -128,11 +129,7 @@ const dark: Palette = {
     coding: '#67b953',
     external: '#c4a26e',
   },
-  workerId: '#1f7c22',
   eventRowBorder: '#383838',
-  eventRowTime: '#707070',
-  eventRowTarget: '#1f7c22',
-  eventRowSummary: '#1f7c22',
   detailBg: '#383838',
   detailLabel: '#777',
   detailValue: '#ccc',
@@ -149,10 +146,11 @@ const dark: Palette = {
 }
 
 const light: Palette = {
-  bg: '#ebebeb',
+  bg: '#f2f2f2',
   bgLight: '#dbdbdb',
   bgLighter: '#d1d1d1',
   bgChip: '#e0e0e0',
+  inputBg: '#ebebeb',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
   text: '#1a1a1a',
@@ -180,11 +178,7 @@ const light: Palette = {
     coding: '#336627',
     external: '#73562b',
   },
-  workerId: '#1b5e20',
   eventRowBorder: '#d0d0d0',
-  eventRowTime: '#909090',
-  eventRowTarget: '#1b5e20',
-  eventRowSummary: '#1b5e20',
   detailBg: '#e3e3e3',
   detailLabel: '#888',
   detailValue: '#444',

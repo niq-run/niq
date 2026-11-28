@@ -3,7 +3,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
-import { CONTROL, fetchProjects, fetchTemplates, createProject, linkProject, fetchDirs, startProject, stopProject, restartProject, fetchProviders, providersUsable } from '../services/api'
+import { CONTROL, fetchProjects, fetchTemplates, createProject, linkProject, fetchDirs, startProject, stopProject, restartProject, fetchProviders, providersUsable, projectPath } from '../services/api'
 import type { DirEntry } from '../services/api'
 import type { ProjectInfo } from '../types'
 
@@ -12,10 +12,11 @@ import type { ProjectInfo } from '../types'
 // into the project's WebUI. Control-plane calls are same-origin (CONTROL), since
 // the control plane serves both this page and every /p/<id>/ project page.
 interface ProjectsViewProps {
+  onOpenProject?: (id: string) => void
   onGoToProviders?: () => void
 }
 
-export default function ProjectsView({ onGoToProviders }: ProjectsViewProps) {
+export default function ProjectsView({ onOpenProject, onGoToProviders }: ProjectsViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [projects, setProjects] = useState<ProjectInfo[]>([])
@@ -356,7 +357,15 @@ export default function ProjectsView({ onGoToProviders }: ProjectsViewProps) {
               <>
                 {p.ports?.webui && (
                   <a
-                    href={`/p/${encodeURIComponent(p.id)}/`}
+                    href={projectPath(p.id)}
+                    onClick={(e) => {
+                      // Plain click stays in the SPA; let the browser handle a
+                      // modified click (new tab, copy link) the usual way.
+                      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                      if (!onOpenProject) return
+                      e.preventDefault()
+                      onOpenProject(p.id)
+                    }}
                     style={{ color: colors.accent, fontSize: fontSizes.sm, textDecoration: 'none' }}
                   >
                     {t('projects.jump')}
