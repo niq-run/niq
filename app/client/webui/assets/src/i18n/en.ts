@@ -9,7 +9,7 @@ export const en = {
   'nav.mcp': 'MCP Workers',
   'sidebar.projectViews': 'Project views',
   'sidebar.projectResources': 'Project resources',
-  'sidebar.resourceManagement': 'Resource management',
+  'sidebar.resourceManagement': 'Resources',
   'sidebar.backToProject': 'Back to {name} project',
   'sidebar.section.collapse': 'click to collapse',
   'sidebar.section.expand': 'click to expand',
