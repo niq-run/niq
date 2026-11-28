@@ -1,0 +1,6 @@
+apiVersion: v2
+name: niq-cluster
+description: Distributed deployment form of niq
+type: application
+version: 0.0.0
+appVersion: "0.0.0"

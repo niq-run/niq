@@ -1,16 +1,17 @@
 # app/cluster
 
-Placeholder for the **cluster deployment variant** of niq. There is no
-implementation here yet.
+Distributed deployment form of niq. This is a skeleton: services, shared
+packages and a Helm chart are in place; individual service logic is still TODO.
 
-This is where the distributed form will live: a deployable multi-node
-implementation, shipped with a Helm chart, including
+- Architecture: [doc/architecture.zh-CN.md](doc/architecture.zh-CN.md)
+- Build: `go build ./app/cluster/...`
+- Run one service: `go run ./app/cluster/cmd/cluster <service>`
 
-- a distributed event bus,
-- the worker control-plane services that place and manage workers across nodes
-  and containers,
-- the storage adapters that keep manifests, runtime state and bus identities on
-  shared storage.
+Services: `agent`, `bus-gateway`, `console`, `event-router`, `events-api`,
+`reaper`, `worker-control`, `worker-runtime`.
+
+Configuration comes from `NIQ_CLUSTER_*` environment variables (see
+`pkg/config/config.go`); the chart under `helm/niq` sets them per service.
 
 `app/cluster` sits beside `app/standalone`, the single-machine variant. The two
 are separate builds: neither imports the other, and both are built on the

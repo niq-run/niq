@@ -1,0 +1,51 @@
+provider: memory
+
+peers:
+  workerControl: "worker-control:8080"
+  workerRuntime: "worker-runtime:8080"
+  eventRouter: "event-router:8080"
+
+image:
+  repository: niq-cluster
+  tag: dev
+  pullPolicy: IfNotPresent
+
+middleware:
+  rocketmqEndpoint: "rocketmq:8081"
+  parentTopic: "niq"
+  redisAddr: "redis:6379"
+  postgresDSN: ""
+
+services:
+  - name: console
+    replicas: 2
+    http: true
+    port: 8080
+  - name: worker-control
+    replicas: 2
+    http: false
+    port: 8080
+  - name: reaper
+    replicas: 2
+    http: false
+    port: 8080
+  - name: worker-runtime
+    replicas: 3
+    http: false
+    port: 8080
+  - name: event-router
+    replicas: 2
+    http: true
+    port: 8080
+  - name: events-api
+    replicas: 2
+    http: true
+    port: 8080
+  - name: bus-gateway
+    replicas: 2
+    http: true
+    port: 8080
+  - name: agent
+    replicas: 2
+    http: true
+    port: 8080

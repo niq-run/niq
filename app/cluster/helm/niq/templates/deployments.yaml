@@ -1,0 +1,45 @@
+{{- range .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels:
+    app: {{ .name }}
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .name }}
+    spec:
+      containers:
+        - name: {{ .name }}
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["{{ .name }}"]
+          env:
+            - name: NIQ_CLUSTER_ADDR
+              value: ":{{ .port }}"
+            - name: NIQ_CLUSTER_PROVIDER
+              value: {{ $.Values.provider | quote }}
+            - name: NIQ_CLUSTER_WORKER_CONTROL_ADDR
+              value: {{ $.Values.peers.workerControl | quote }}
+            - name: NIQ_CLUSTER_WORKER_RUNTIME_ADDRS
+              value: {{ $.Values.peers.workerRuntime | quote }}
+            - name: NIQ_CLUSTER_EVENT_ROUTER_ADDR
+              value: {{ $.Values.peers.eventRouter | quote }}
+            - name: NIQ_CLUSTER_ROCKETMQ_ENDPOINT
+              value: {{ $.Values.middleware.rocketmqEndpoint | quote }}
+            - name: NIQ_CLUSTER_PARENT_TOPIC
+              value: {{ $.Values.middleware.parentTopic | quote }}
+            - name: NIQ_CLUSTER_REDIS_ADDR
+              value: {{ $.Values.middleware.redisAddr | quote }}
+            - name: NIQ_CLUSTER_POSTGRES_DSN
+              value: {{ $.Values.middleware.postgresDSN | quote }}
+          ports:
+            - containerPort: {{ .port }}
+{{- end }}
