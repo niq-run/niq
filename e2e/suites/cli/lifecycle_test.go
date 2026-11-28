@@ -57,7 +57,9 @@ func TestE2EStartIsIdempotent(t *testing.T) {
 	if second.PID != first {
 		t.Fatalf("second start changed the pid: %d -> %d", first, second.PID)
 	}
-	res.RequireContains(t, "gateway")
+	// Bare `niq` is now the picker: with the gateway up it shows the project
+	// list (here the empty state) instead of a start report.
+	res.RequireContains(t, "(no projects)")
 }
 
 // TestE2EStopClearsTheRecordAndTheProcess checks both halves of "stopped":

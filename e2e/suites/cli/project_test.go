@@ -133,8 +133,8 @@ func TestE2EStopProjectsStopsTheInstancesAndTheGateway(t *testing.T) {
 	}
 }
 
-// TestE2EPickerDegradesWithoutATerminal: `niq i` piped into something prints the
-// list instead of waiting for arrow keys.
+// TestE2EPickerDegradesWithoutATerminal: bare `niq` piped into something prints
+// the list instead of waiting for arrow keys.
 func TestE2EPickerDegradesWithoutATerminal(t *testing.T) {
 	t.Parallel()
 	s := harness.NewSandbox(t)
@@ -142,7 +142,7 @@ func TestE2EPickerDegradesWithoutATerminal(t *testing.T) {
 	g := s.Start(t)
 	g.CreateProject(t, "demo")
 
-	res := s.Run("i").RequireExit(t, 0)
+	res := s.Run().RequireExit(t, 0)
 	res.RequireContains(t, "[demo]")
 	if strings.Contains(res.Stdout, "↑/↓") {
 		t.Fatalf("the picker drew its interactive block without a terminal:\n%s", res)
@@ -151,7 +151,7 @@ func TestE2EPickerDegradesWithoutATerminal(t *testing.T) {
 
 // TestE2EPickerWithoutProjectsSaysSo: an empty installation gets a next step,
 // not an empty screen. The gateway is started first on an ephemeral port
-// because `niq i` has no --addr: it adopts a running gateway, and only falls
+// because bare `niq` has no --addr: it adopts a running gateway, and only falls
 // back to the default address when there is none (which would collide with
 // whatever else is on this machine).
 func TestE2EPickerWithoutProjectsSaysSo(t *testing.T) {
@@ -159,7 +159,7 @@ func TestE2EPickerWithoutProjectsSaysSo(t *testing.T) {
 	s := harness.NewSandbox(t)
 	s.Start(t)
 
-	res := s.Run("i").RequireExit(t, 0).RequireContains(t, "(no projects)")
+	res := s.Run().RequireExit(t, 0).RequireContains(t, "(no projects)")
 	res.RequireContains(t, "niq w")
 }
 

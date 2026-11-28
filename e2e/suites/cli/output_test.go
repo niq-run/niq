@@ -15,7 +15,7 @@ func TestE2EVersionIsTheSameInEverySpelling(t *testing.T) {
 	t.Parallel()
 	s := harness.NewSandbox(t)
 
-	long := s.Run("--version").RequireExit(t, 0).RequireContains(t, "Version:")
+	long := s.Run("--version").RequireExit(t, 0).RequireContains(t, "version:")
 	short := s.Run("-v").RequireExit(t, 0)
 	word := s.Run("version").RequireExit(t, 0)
 
@@ -37,7 +37,7 @@ func TestE2EHelpListsTheRealCommands(t *testing.T) {
 			"niq status",
 			"niq stop",
 			"niq restart",
-			"niq i",
+			"niq -p <project>",
 		)
 		if strings.Contains(res.Stdout, "niq project") {
 			t.Fatalf("%v still documents the removed `niq project` verb:\n%s", args, res)
