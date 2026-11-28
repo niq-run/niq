@@ -83,18 +83,25 @@ func tokenUb64(s string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(s)
 }
 
-// Mint issues a signed token for workerID valid for ttl. Each token carries a
-// fresh jti so it can be individually revoked.
+// Mint issues a signed token for workerID valid for ttl. ttl == 0 means "no
+// expiry": the token lives until the identity is revoked (used for
+// connection-scoped workers, whose real lifetime is the connection). A negative
+// ttl still yields an already-expired token (used by tests). Each token carries
+// a fresh jti so it can be individually revoked.
 func (s *TokenSigner) Mint(workerID string, ttl time.Duration) (string, error) {
 	jtiBytes := make([]byte, 12)
 	if _, err := rand.Read(jtiBytes); err != nil {
 		return "", err
 	}
 	now := time.Now()
+	exp := int64(0) // 0 = never expires
+	if ttl != 0 {
+		exp = now.Add(ttl).Unix()
+	}
 	cl := TokenClaims{
 		WorkerID: workerID,
 		IAT:      now.Unix(),
-		EXP:      now.Add(ttl).Unix(),
+		EXP:      exp,
 		JTI:      hex.EncodeToString(jtiBytes),
 	}
 	payload, err := json.Marshal(cl)
