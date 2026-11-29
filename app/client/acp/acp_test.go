@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,5 +283,32 @@ func TestIsWatchdogNoise(t *testing.T) {
 	anon := contract.Event{Type: "timeout"}
 	if isWatchdogNoise(anon) {
 		t.Fatal("request-less event flagged as watchdog noise")
+	}
+}
+
+// TestReplayDropsWatchdogNoise pins the history path: worker.readme.update-era
+// stores still hold watchdog `timeout` events persisted before the transient
+// change; a session/load replay must not turn them into tool cards.
+func TestReplayDropsWatchdogNoise(t *testing.T) {
+	var buf bytes.Buffer
+	srv := &server{tr: newTransport(strings.NewReader(""), &buf), log: log.New(io.Discard, "", 0), sessions: map[string]*session{}}
+	sess := &session{id: "demo:r", srv: srv, workerID: "r", turnStarted: true, trace: "t1"}
+	srv.sessions[sess.id] = sess
+
+	sess.replayEvent(contract.Event{
+		Type: "timeout", WorkerID: "r", RequestID: "niq_wd_1795926212", TraceID: "t1",
+		Payload: map[string]any{"duration_ms": 600000},
+	})
+	if buf.Len() != 0 {
+		t.Fatalf("watchdog replay emitted %s", buf.String())
+	}
+
+	// A real tool call in the same replay still shows.
+	sess.replayEvent(contract.Event{
+		Type: "run", WorkerID: "r", RequestID: "call_1", TraceID: "t1",
+		Payload: map[string]any{"source": "print(1)"},
+	})
+	if buf.Len() == 0 {
+		t.Fatal("real tool call was dropped too")
 	}
 }
