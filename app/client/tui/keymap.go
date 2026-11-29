@@ -200,6 +200,9 @@ func (c *chat) handleKey(ctx context.Context, p press, histories chan<- historyR
 		// picks the mode by where it landed: the transcript is normal, the composer
 		// insert.
 		c.sel.clear()
+		if c.expandClick(p.Y - 1) {
+			return false
+		}
 		if y, x := p.Y-1, p.X-1; y == c.ctxRow && x >= c.ctxModelX0 && x < c.ctxModelX1 {
 			c.openModelMenu(ctx)
 			return false

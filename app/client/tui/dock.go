@@ -31,7 +31,7 @@ func (c *chat) viewHeight() int {
 // It is the only place that walks the event list, so live events and filter
 // changes cost one render rather than one per event.
 func (c *chat) rebuild() {
-	c.lines, c.userLines = renderTranscript(c.events, c.filter, c.width, c.liveThinking, c.liveThinkingWorker)
+	c.lines, c.userLines, c.toggles = renderTranscriptState(c.events, c.filter, c.width, c.liveThinking, c.liveThinkingWorker, c.expanded)
 	c.linesDirty = false
 	c.vp.Resize(c.viewHeight())
 	c.vp.SetTotal(len(c.lines))
