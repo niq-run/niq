@@ -542,9 +542,18 @@ export function formatCompact(n: number): string {
 // "0": below 10% it keeps one decimal (0.3), otherwise it rounds (15). Exact
 // zero is just "0" (a provider that reports no cache hits should not read
 // "0.0%").
+//
+// Near the top it keeps one decimal too, capped at 99.9: a whole-number round
+// would turn 99.88% into "100%", claiming a full cache hit (or a full window)
+// for a round that still had fresh tokens to send.
 export function formatPercent(p: number): string {
   if (p === 0) return '0'
-  return p < 10 ? p.toFixed(1) : String(Math.round(p))
+  if (p < 10) return p.toFixed(1)
+  if (p < 100 && p >= 99) {
+    const v = Math.min(99.9, Math.round(p * 10) / 10)
+    return v === Math.round(v) ? String(Math.round(v)) : v.toFixed(1)
+  }
+  return String(Math.round(p))
 }
 
 // UsageParts is the usage label split ready for rendering with a drawn
