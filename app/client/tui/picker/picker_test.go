@@ -238,3 +238,18 @@ func TestPickerCursorReachesGateways(t *testing.T) {
 		t.Fatalf("gateway row style differs from project rows: %q", row)
 	}
 }
+
+// TestGatewayManagerRowStyle pins the manager rows to the picker's table
+// grammar: a cursor dot, a bracketed name with the selection chip, and an
+// active marker that does not double as a cursor.
+func TestGatewayManagerRowStyle(t *testing.T) {
+	o := GatewayOption{ID: "work", Label: "work", Active: true}
+	selected := gatewayOptionRow(o, 0, 0)
+	idle := gatewayOptionRow(o, 0, -1)
+	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[work]")) {
+		t.Fatalf("selected row = %q", selected)
+	}
+	if strings.Contains(idle, cursorDot(true)) || !strings.Contains(idle, "active") {
+		t.Fatalf("idle row = %q", idle)
+	}
+}

@@ -4,16 +4,16 @@
 package cli
 
 import (
-	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/niq-run/niq/app/client/gateways"
+	"github.com/niq-run/niq/app/client/tui/picker"
 	"github.com/niq-run/niq/app/standalone/contract"
 	"github.com/niq-run/niq/app/standalone/gateway"
 	"github.com/niq-run/niq/app/standalone/store"
@@ -21,7 +21,7 @@ import (
 
 func runGateway(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: niq gateway list | add <id> [--url] [--token|--auth user:pass] [--use] | use <id> | export <id> | import [file|-]")
+		return runGatewayManager()
 	}
 	switch args[0] {
 	case "list", "ls":
@@ -274,85 +274,6 @@ func clientForGatewayEntry(entry gateways.Entry) (*contract.Client, error) {
 	return cl, nil
 }
 
-// runGatewaySelect is `niq -g`: pick a gateway, persist it, then open the
-// shell on it. No prompt on ordinary starts.
-func runGatewaySelect() error {
-	f, err := gateways.Load()
-	if err != nil {
-		return err
-	}
-	_, _, err = promptGateway(f)
-	if err != nil {
-		return err
-	}
-	return runInteractive()
-}
-
-// promptGateway lists the configured gateways (plus the built-in local one)
-// and returns the choice, saving it as active.
-func promptGateway(f *gateways.File) (gateways.Entry, bool, error) {
-	type option struct {
-		entry  gateways.Entry
-		active bool // built-in local: no entry
-	}
-	options := []option{}
-	for _, e := range f.Entries {
-		options = append(options, option{entry: e})
-	}
-	hasLocalEntry := false
-	for _, e := range f.Entries {
-		if e.URL == "" {
-			hasLocalEntry = true
-		}
-	}
-	if !hasLocalEntry {
-		options = append([]option{{active: true}}, options...)
-	}
-	if len(options) == 1 {
-		return options[0].entry, options[0].active, nil
-	}
-	fmt.Println(bold("who do you want to talk to?"))
-	for i, o := range options {
-		where := o.entry.URL
-		if o.active || where == "" {
-			where = "(local gateway on this machine)"
-		}
-		mark := ""
-		if (o.active && f.Active == "") || (!o.active && o.entry.ID == f.Active) {
-			mark = " *"
-		}
-		fmt.Printf("  [%d] %s  %s%s\n", i+1, o.entry.ID, where, dim(mark))
-	}
-	fmt.Print("choice [Enter=current]: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
-		return gateways.Entry{}, false, err
-	}
-	line = strings.TrimSpace(line)
-	if line == "" {
-		if e, ok := f.ActiveEntry(); ok {
-			return e, true, nil
-		}
-		return gateways.Entry{}, false, nil
-	}
-	n, err := strconv.Atoi(line)
-	if err != nil || n < 1 || n > len(options) {
-		return gateways.Entry{}, false, fmt.Errorf("invalid gateway choice %q", line)
-	}
-	choice := options[n-1]
-	if choice.active {
-		f.Active = ""
-		if err := f.Save(); err != nil {
-			return gateways.Entry{}, false, err
-		}
-		return gateways.Entry{}, false, nil
-	}
-	if err := f.Use(choice.entry.ID); err != nil {
-		return gateways.Entry{}, false, err
-	}
-	return choice.entry, true, nil
-}
-
 // switchGateway persists the choice and returns a client for it. The TUI
 // picker calls this when the cursor moves into the gateway group.
 func switchGateway(id string) (*contract.Client, error) {
@@ -369,4 +290,87 @@ func switchGateway(id string) (*contract.Client, error) {
 		return nil, err
 	}
 	return clientForGatewayID(id)
+}
+
+// runGatewayManager is `niq g`: the interactive screen for switching the
+// active gateway and generating a remote-ready config for the local one.
+func runGatewayManager() error {
+	f, err := gateways.Load()
+	if err != nil {
+		return err
+	}
+	opts := []picker.GatewayOption{{ID: "", Label: "local", Active: f.Active == ""}}
+	for _, e := range f.Entries {
+		opts = append(opts, picker.GatewayOption{
+			ID: e.ID, Label: e.ID, Active: e.ID == f.Active,
+		})
+	}
+	return picker.RunGatewayManager(opts,
+		func(id string) error {
+			_, err := switchGateway(id)
+			return err
+		},
+		generateRemoteGatewayConfig,
+	)
+}
+
+// generateRemoteGatewayConfig writes a one-entry gateways.json for another
+// machine from this machine's running gateway and its basic-auth credentials.
+// Tokens cannot be recovered (only digests are stored), so basic auth is the
+// supported path here.
+func generateRemoteGatewayConfig() (string, error) {
+	st, ok := readShellState()
+	if !ok || !isRunning(st) {
+		return "", fmt.Errorf("no local gateway is running — start it first: niq w")
+	}
+	return writeRemoteGatewayConfig("niq-gateway.json", st.Bound)
+}
+
+func writeRemoteGatewayConfig(out, bound string) (string, error) {
+	_, port, err := net.SplitHostPort(bound)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("local gateway has no usable address (%q)", bound)
+	}
+	auth, err := gateway.LoadAuth(store.AuthConfigPath())
+	if err != nil {
+		return "", err
+	}
+	if auth.User == "" || auth.Pass == "" {
+		return "", fmt.Errorf("the local gateway has no credentials — set them first: niq --auth user:pass --remote")
+	}
+	ip := localAddress()
+	file := &gateways.File{
+		Active: "remote",
+		Entries: []gateways.Entry{{
+			ID: "remote", URL: "http://" + net.JoinHostPort(ip, port),
+			Auth: gateways.Auth{User: auth.User, Pass: auth.Pass},
+		}},
+	}
+	b, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	b = append(b, '\n')
+	if err := os.WriteFile(out, b, 0o600); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// localAddress picks a non-loopback IPv4 for the generated URL. If none is
+// available (a machine with only loopback), the operator can still edit the
+// generated file by hand.
+func localAddress() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return "<host>"
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok {
+			if ip := ipnet.IP.To4(); ip != nil && !ip.IsLoopback() {
+				return ip.String()
+			}
+		}
+	}
+	return "<host>"
 }

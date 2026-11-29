@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestGatewayClientForUIActiveRemote(t *testing.T) {
 	}
 }
 
-func TestPromptGatewaySelectsAndPersists(t *testing.T) {
+func TestSwitchGatewayPersistsActive(t *testing.T) {
 	gatewayHome(t)
 	f, err := gateways.Load()
 	if err != nil {
@@ -144,36 +145,68 @@ func TestPromptGatewaySelectsAndPersists(t *testing.T) {
 	if err := f.Add(gateways.Entry{ID: "a", URL: "https://a.example"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Add(gateways.Entry{ID: "b", URL: "https://b.example"}); err != nil {
+	if err := f.Add(gateways.Entry{ID: "b", URL: "https://b.example", Auth: gateways.Auth{Token: "niq_b"}}); err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stdin
-	r, w, err := os.Pipe()
+	cl, err := switchGateway("b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Stdin = r
-	defer func() { os.Stdin = old; r.Close() }()
-	if _, err := w.WriteString("3\n"); err != nil {
-		t.Fatal(err)
+	if cl.BaseURL != "https://b.example" || cl.Token != "niq_b" {
+		t.Fatalf("client = %+v", cl)
 	}
-	w.Close()
-
-	captureStdout(t, func() error {
-		e, active, err := promptGateway(f)
-		if err != nil {
-			return err
-		}
-		if !active || e.ID != "b" {
-			t.Fatalf("selected %+v active=%v", e, active)
-		}
-		return nil
-	})
 	fresh, err := gateways.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fresh.Active != "b" {
 		t.Fatalf("active = %q, want b", fresh.Active)
+	}
+	if _, err := switchGateway("missing"); err == nil {
+		t.Fatal("unknown gateway accepted")
+	}
+}
+
+func TestWriteRemoteGatewayConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("NIQ_HOME", home)
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	t.Setenv("NIQ_AUTH_CONFIG", "")
+	common := filepath.Join(home, "common")
+	if err := os.MkdirAll(common, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(common, "auth.json"),
+		[]byte(`{"user":"alice","pass":"s3cret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "niq-gateway.json")
+	path, err := writeRemoteGatewayConfig(out, "127.0.0.1:9527")
+	if err != nil || path != out {
+		t.Fatalf("generate: %q %v", path, err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	if !strings.Contains(text, `"user": "alice"`) || !strings.Contains(text, `"pass": "s3cret"`) || !strings.Contains(text, ":9527") {
+		t.Fatalf("generated config = %s", text)
+	}
+	info, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
+	}
+
+	// Without credentials generation refuses instead of writing an unusable
+	// loopback config.
+	if err := os.Remove(filepath.Join(common, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeRemoteGatewayConfig(out, "127.0.0.1:9527"); err == nil {
+		t.Fatal("generation without credentials should fail")
 	}
 }

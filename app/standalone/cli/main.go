@@ -74,8 +74,6 @@ func Main(spec Spec) {
 	switch {
 	case len(os.Args) > 1 && (os.Args[1] == "s" || os.Args[1] == "status"):
 		err = runStatus(os.Args[2:])
-	case len(os.Args) > 1 && (os.Args[1] == "-g" || os.Args[1] == "--gateway"):
-		err = runGatewaySelect()
 	case len(os.Args) > 1 && (os.Args[1] == "-p" || os.Args[1] == "--project" ||
 		strings.HasPrefix(os.Args[1], "-p=") || strings.HasPrefix(os.Args[1], "--project=")):
 		err = runProject(os.Args[1:])
@@ -89,7 +87,7 @@ func Main(spec Spec) {
 		err = runUpdate(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = runToken(os.Args[2:])
-	case len(os.Args) > 1 && (os.Args[1] == "gateway" || os.Args[1] == "gw"):
+	case len(os.Args) > 1 && (os.Args[1] == "gateway" || os.Args[1] == "gw" || os.Args[1] == "g"):
 		err = runGateway(os.Args[2:])
 	case len(os.Args) > 1 && (os.Args[1] == "completion" || os.Args[1] == "complete"):
 		err = runCompletion(os.Args[2:])
@@ -254,7 +252,7 @@ func printUsage() {
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
 		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
-		{"niq -g", "choose a gateway, then open the interactive shell"},
+		{"niq g", "open the gateway manager (switch active, generate a remote config)"},
 		{"niq gateway list / add / use / export / import", "manage the shared gateway list (local and remote, with credentials)"},
 		{"niq token new <name>", "mint an API token for a programmatic caller; plaintext shown once"},
 		{"niq token list / revoke <name>", "manage existing API tokens"},
