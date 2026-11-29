@@ -74,6 +74,8 @@ func Main(spec Spec) {
 	switch {
 	case len(os.Args) > 1 && (os.Args[1] == "s" || os.Args[1] == "status"):
 		err = runStatus(os.Args[2:])
+	case len(os.Args) > 1 && (os.Args[1] == "-g" || os.Args[1] == "--gateway"):
+		err = runGatewaySelect()
 	case len(os.Args) > 1 && (os.Args[1] == "-p" || os.Args[1] == "--project" ||
 		strings.HasPrefix(os.Args[1], "-p=") || strings.HasPrefix(os.Args[1], "--project=")):
 		err = runProject(os.Args[1:])
@@ -108,7 +110,7 @@ func Main(spec Spec) {
 // control-plane header `niq status` prints, so the shell shows the service's
 // basic information above the project list.
 func runInteractive() error {
-	cl, err := gatewayClientForUI(true)
+	cl, err := gatewayClientForUI()
 	if err != nil {
 		return err
 	}
@@ -116,7 +118,7 @@ func runInteractive() error {
 	if st, ok := readShellState(); ok && isRunning(st) && cl.BaseURL == store.LocalhostURL(st.Bound) {
 		header = controlHeader(st)
 	}
-	return picker.RunPicker(cl, header)
+	return picker.RunPicker(cl, header, switchGateway)
 }
 
 func runShell(args []string, openBrowser bool) error {
@@ -252,6 +254,7 @@ func printUsage() {
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
 		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
+		{"niq -g", "choose a gateway, then open the interactive shell"},
 		{"niq gateway list / add / use / export / import", "manage the shared gateway list (local and remote, with credentials)"},
 		{"niq token new <name>", "mint an API token for a programmatic caller; plaintext shown once"},
 		{"niq token list / revoke <name>", "manage existing API tokens"},

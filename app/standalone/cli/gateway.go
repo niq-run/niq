@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/term"
-
 	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/standalone/contract"
 	"github.com/niq-run/niq/app/standalone/gateway"
@@ -210,24 +208,46 @@ func gatewayImport(args []string) error {
 	return nil
 }
 
-// gatewayClientForUI resolves a gateway entry into an authenticated client.
-// With pick=true and a terminal it asks which gateway to use first (persisting
-// the answer as the active entry); scripts and `niq -p` use the active entry.
-// An entry with no URL is the built-in local gateway, which keeps the existing
-// auto-start path unchanged.
-func gatewayClientForUI(pick bool) (*contract.Client, error) {
+// gatewayClientForUI resolves the active gateway entry into an authenticated
+// client. The choice is remembered: bare `niq` never asks again — use `niq -g`
+// to open the gateway selector explicitly. An entry with no URL is the
+// built-in local gateway, which keeps the existing auto-start path unchanged.
+func gatewayClientForUI() (*contract.Client, error) {
 	f, err := gateways.Load()
 	if err != nil {
 		return nil, err
 	}
 	entry, active := f.ActiveEntry()
-	if pick && term.IsTerminal(int(os.Stdin.Fd())) {
-		entry, active, err = promptGateway(f)
-		if err != nil {
-			return nil, err
-		}
+	if !active {
+		entry = gateways.Entry{}
 	}
-	if !active || entry.URL == "" {
+	return clientForGatewayEntry(entry)
+}
+
+// ensureGatewayForUI is the seam used by `niq -p`: the remembered gateway.
+func ensureGatewayForUI() (*contract.Client, error) {
+	return gatewayClientForUI()
+}
+
+// clientForGatewayID builds a client for one named entry (empty id = built-in
+// local). The picker and the menu paths share it.
+func clientForGatewayID(id string) (*contract.Client, error) {
+	if id == "" {
+		return clientForGatewayEntry(gateways.Entry{})
+	}
+	f, err := gateways.Load()
+	if err != nil {
+		return nil, err
+	}
+	entry, err := f.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	return clientForGatewayEntry(entry)
+}
+
+func clientForGatewayEntry(entry gateways.Entry) (*contract.Client, error) {
+	if entry.URL == "" {
 		st, ok := readShellState()
 		if !ok || !isRunning(st) {
 			addr, err := resolveStartAddr(startRequest{}, nil, authConfigured())
@@ -254,9 +274,18 @@ func gatewayClientForUI(pick bool) (*contract.Client, error) {
 	return cl, nil
 }
 
-// ensureGatewayForUI is the non-interactive seam used by `niq -p`.
-func ensureGatewayForUI() (*contract.Client, error) {
-	return gatewayClientForUI(false)
+// runGatewaySelect is `niq -g`: pick a gateway, persist it, then open the
+// shell on it. No prompt on ordinary starts.
+func runGatewaySelect() error {
+	f, err := gateways.Load()
+	if err != nil {
+		return err
+	}
+	_, _, err = promptGateway(f)
+	if err != nil {
+		return err
+	}
+	return runInteractive()
 }
 
 // promptGateway lists the configured gateways (plus the built-in local one)
@@ -322,4 +351,22 @@ func promptGateway(f *gateways.File) (gateways.Entry, bool, error) {
 		return gateways.Entry{}, false, err
 	}
 	return choice.entry, true, nil
+}
+
+// switchGateway persists the choice and returns a client for it. The TUI
+// picker calls this when the cursor moves into the gateway group.
+func switchGateway(id string) (*contract.Client, error) {
+	f, err := gateways.Load()
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		f.Active = ""
+		if err := f.Save(); err != nil {
+			return nil, err
+		}
+	} else if err := f.Use(id); err != nil {
+		return nil, err
+	}
+	return clientForGatewayID(id)
 }

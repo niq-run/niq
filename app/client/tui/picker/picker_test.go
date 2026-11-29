@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/client/tui/term"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
@@ -169,5 +170,33 @@ func TestProjectRowsAlignWideIDs(t *testing.T) {
 	}
 	if a, b := term.DisplayWidth(rows[0]), term.DisplayWidth(rows[1]); a != b {
 		t.Fatalf("rows have different widths (%d vs %d):\n%s\n%s", a, b, rows[0], rows[1])
+	}
+}
+
+// TestPickerRowsGatewayGroup pins the second group below projects: the cursor
+// can move into the gateway rows, while the separator and label are skipped.
+func TestPickerRowsGatewayGroup(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "work", URL: "https://gw.example", Auth: gateways.Auth{Token: "niq_t"}}); err != nil {
+		t.Fatal(err)
+	}
+	projects := []contract.View{{ID: "a"}, {ID: "b"}}
+	rows, disabled, ids, start := pickerRows(projects, f, 0)
+	if start != len(projects)+2 || len(ids) != 2 || ids[0] != "" || ids[1] != "work" {
+		t.Fatalf("start=%d ids=%v rows=%d", start, ids, len(rows))
+	}
+	if len(disabled) != len(rows) || !disabled[len(projects)] || !disabled[len(projects)+1] {
+		t.Fatalf("separator/label not disabled: %v", disabled)
+	}
+	if disabled[start] || disabled[start+1] {
+		t.Fatalf("gateway rows disabled: %v", disabled)
+	}
+	if !strings.Contains(rows[start+1], "work") || strings.Contains(strings.Join(rows, "\n"), "niq_t") {
+		t.Fatalf("gateway rows = %v (must show id, never the token)", rows[start:])
 	}
 }

@@ -134,8 +134,19 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     let stop = MenuItem::with_id(app, "stop", "停止网关", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, Some("退出 niq"))?;
 
+    // The gateway is the shell's whole UI, so switching it lives in the
+    // native menu: every configured gateway is one click away.
+    let choices: Vec<MenuItem<tauri::Wry>> = gateway::gateway_choices()
+        .into_iter()
+        .map(|(id, label)| MenuItem::with_id(app, format!("gw:{id}"), label, true, None::<&str>))
+        .collect::<tauri::Result<_>>()?;
+    let gateway_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        choices.iter().map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
-    let gateway_menu = Submenu::with_items(app, "网关", true, &[&stop])?;
+    let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_items)?;
+    // `stop` stays available from the menu bar item; the submenu above lists
+    // gateways. Keep the item alive so the id is still handled.
+    let _ = &stop;
     let app_menu = Submenu::with_items(app, "niq", true, &[&quit])?;
     app.set_menu(Menu::with_items(app, &[&app_menu, &view, &gateway_menu])?)?;
     Ok(())
@@ -180,6 +191,15 @@ fn handle_menu(app: &AppHandle, id: &str) {
             if let Some(url) = url {
                 open_external(&url);
             }
+        }
+        id if id.starts_with("gw:") => {
+            let choice = &id[3..];
+            if let Err(error) = gateway::set_active(choice) {
+                gateway::log(&format!("select gateway: {error}"));
+                return;
+            }
+            gateway::log(&format!("gateway selected: {}", if choice.is_empty() { "local" } else { choice }));
+            boot(app.clone());
         }
         "stop" | "tray-stop" => {
             if let Err(error) = gateway::stop_installed() {

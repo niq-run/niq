@@ -599,9 +599,12 @@ Everything lives under `~/.niq` unless `NIQ_HOME` says otherwise:
 
 `niq gateway list|add|use|export|import` manages `common/gateways.json`, the
 shared list of local and remote gateways. ACP's `acp.json` references an entry
-by id; bare `niq` prompts for a gateway before the project picker. `export`
-prints a single-entry config (with plaintext credentials) for another machine
-— treat it like the token itself.
+by id. The **active** entry is remembered: bare `niq` goes straight to the
+project picker; `niq -g` opens the gateway selector first. The TUI picker also
+has a gateway group below the projects (arrow down to switch), and the desktop
+shell lists gateways in its native 网关 menu. `export` prints a single-entry
+config (with plaintext credentials) for another machine — treat it like the
+token itself.
 
 `--auth` writes `common/auth.json`; the gateway never writes project files, and
 a project only writes its own state, logs, and identity registry. The full

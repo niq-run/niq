@@ -162,6 +162,84 @@ fn active_gateway_entry_from(root: &Path) -> Option<(String, bool)> {
     Some((url, has_token))
 }
 
+/// The choices shown in the native Gateway menu: (id, label). An empty id is
+/// the built-in local gateway.
+pub fn gateway_choices() -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), "本机网关 (local)".to_string())];
+    let root = match std::env::var("NIQ_HOME") {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home),
+        _ => match std::env::var("HOME") {
+            Ok(home) => PathBuf::from(home).join(".niq"),
+            Err(_) => return out,
+        },
+    };
+    let Ok(text) = std::fs::read_to_string(root.join("common").join("gateways.json")) else {
+        return out;
+    };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return out;
+    };
+    let Some(entries) = file.get("entries").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for e in entries {
+        let Some(id) = e.get("id").and_then(|v| v.as_str()) else { continue };
+        let url = e.get("url").and_then(|v| v.as_str()).unwrap_or("local");
+        out.push((id.to_string(), format!("{id} — {url}")));
+    }
+    out
+}
+
+/// Persist the selected gateway as active (empty id = built-in local).
+pub fn set_active(id: &str) -> Result<(), String> {
+    let root = match std::env::var("NIQ_HOME") {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home),
+        _ => PathBuf::from(std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?).join(".niq"),
+    };
+    let path = root.join("common").join("gateways.json");
+    let mut file: serde_json::Value = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("parse gateways.json: {e}"))?,
+        Err(_) => serde_json::json!({"entries": []}),
+    };
+    if !id.is_empty() {
+        let exists = file
+            .get("entries")
+            .and_then(|v| v.as_array())
+            .map(|entries| entries.iter().any(|e| e.get("id").and_then(|v| v.as_str()) == Some(id)))
+            .unwrap_or(false);
+        if !exists {
+            return Err(format!("gateway {id} is not in the list"));
+        }
+    }
+    let obj = file.as_object_mut().ok_or_else(|| "gateways.json is not an object".to_string())?;
+    if id.is_empty() {
+        obj.remove("active");
+    } else {
+        obj.insert("active".to_string(), serde_json::Value::String(id.to_string()));
+    }
+    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        // mode() only applies when creating; an existing file may be 0644.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn is_loopback_url(url: &str) -> bool {
     ["http://127.0.0.1", "http://localhost", "http://[::1]"]
         .iter()
@@ -293,5 +371,36 @@ mod tests {
         assert!(is_loopback_url("http://127.0.0.1:9527"));
         assert!(!is_loopback_url(&url));
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    #[test]
+    fn set_active_persists_choice() {
+        let home = std::env::temp_dir().join(format!("niq-desktop-active-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("common")).unwrap();
+        std::env::set_var("NIQ_HOME", &home);
+        std::env::set_var("NIQ_GATEWAYS_CONFIG", "");
+        let path = home.join("common").join("gateways.json");
+        std::fs::write(
+            &path,
+            r#"{"entries":[{"id":"a","url":"https://a"},{"id":"b","url":"https://b"}]}"#,
+        )
+        .unwrap();
+        set_active("b").unwrap();
+        let (url, _) = active_gateway_entry().unwrap();
+        assert_eq!(url, "https://b");
+        set_active("").unwrap();
+        assert!(active_gateway_entry().is_none());
+        assert!(set_active("missing").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(home);
     }
 }
