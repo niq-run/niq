@@ -164,7 +164,10 @@ func TestToolUpdateCarriesCardMetadata(t *testing.T) {
 		Payload: map[string]any{"source": "print(2+2)"},
 	})
 	call := decodeUpdate(t, &buf)
-	if call["title"] != "run → program" || call["kind"] != "execute" {
+	// A program run deliberately uses kind "other" and a script-preview title:
+	// Zed renders kind "execute" as a Run Command card and parses the title as
+	// a shell command, which a sandboxed script is not.
+	if call["title"] != "run: print(2+2)" || call["kind"] != "other" {
 		t.Fatalf("tool_call title/kind = %v/%v", call["title"], call["kind"])
 	}
 
@@ -177,7 +180,7 @@ func TestToolUpdateCarriesCardMetadata(t *testing.T) {
 	if update["sessionUpdate"] != "tool_call_update" {
 		t.Fatalf("update = %v", update["sessionUpdate"])
 	}
-	if update["title"] != "run → program" || update["kind"] != "execute" {
+	if update["title"] != "run: print(2+2)" || update["kind"] != "other" {
 		t.Fatalf("update lost the card title/kind: %v/%v", update["title"], update["kind"])
 	}
 	if ri, ok := update["rawInput"].(map[string]any); !ok || ri["source"] != "print(2+2)" {

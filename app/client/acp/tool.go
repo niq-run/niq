@@ -24,7 +24,7 @@ func toolCallID(ev contract.Event) string {
 
 func (s *server) sendToolCall(sessionID string, ev contract.Event) {
 	id := toolCallID(ev)
-	title, kind := toolTitle(ev), toolKind(string(ev.Type))
+	title, kind := toolPresentation(ev)
 	update := map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    id,
@@ -130,6 +130,33 @@ func toolTitle(ev contract.Event) string {
 		return name + " → " + target
 	}
 	return name
+}
+
+// toolPresentation picks a card's title and kind. The generic mapping is
+// toolTitle + toolKind, with one exception: a program run. Zed renders kind
+// "execute" as a Run Command card and treats the title as a shell command —
+// a sandboxed script is neither, so it gets kind "other" and a title
+// previewing the script instead.
+func toolPresentation(ev contract.Event) (string, string) {
+	title, kind := toolTitle(ev), toolKind(string(ev.Type))
+	if ev.Type == "run" {
+		kind = "other"
+		if src := payloadString(ev.Payload, "source"); src != "" {
+			line := strings.TrimSpace(strings.SplitN(src, "\n", 2)[0])
+			if line == "" {
+				line = strings.TrimSpace(src)
+			}
+			if len(line) > 60 {
+				line = line[:60] + "…"
+			}
+			title = "run: " + line
+		} else if p := payloadString(ev.Payload, "path"); p != "" {
+			title = "run " + p
+		} else {
+			title = "run program"
+		}
+	}
+	return title, kind
 }
 
 // toolKind maps a niq event name to ACP's coarse presentation category.
