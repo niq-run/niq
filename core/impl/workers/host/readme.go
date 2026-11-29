@@ -6,7 +6,7 @@ package host
 func (w *HostWorker) registerReadme() {
 	w.RegisterReadme(
 		"Read this worker's usage guide: lifecycle tools (spawn/suspend/resume/restart/destroy), "+
-			"declaration edits (update/archive), the placements a worker can run in, worker.help, "+
+			"declaration edits (update/archive), the placements a worker can run in, worker.discover, "+
 			"and what host deliberately does not own.",
 		w.readmeText, w.params)
 }
@@ -73,14 +73,15 @@ the third belongs to whoever runs it.
 - archive { worker_id, archived } — move a worker into or out of the archived
   set. Archiving stops it and drops its bus identity but keeps its declaration,
   so it can be restored unchanged. Not a delete.
-- worker.help { event_name, params? } — per-event help for THIS worker, like a
-  CLI's ` + "`-h`" + `. Call it before a non-trivial spawn, e.g.
-  ` + "`{event_name: \"spawn\", params: {worker: \"reason\"}}`" + `.
+- worker.discover { cap?, detail?, params? } — this worker's capability
+  catalogue: no arguments for the index, ` + "`{detail: true}`" + ` for every schema,
+  ` + "`{cap: \"spawn\", params: {worker: \"reason\"}}`" + ` for one capability's schema and
+  guide. Call it before a non-trivial spawn.
 
 ## How to use
 
 1. Prefer an existing worker over spawning a duplicate: search the directory,
-   then read the candidate's worker.readme / worker.help.
+   then read the candidate's worker.readme / worker.discover.
 2. Spawn when a new standing focus is needed, not for a one-off question — for
    that, use message/request to a worker that already exists.
 3. The lifecycle tools take the worker id returned by spawn (or from the
@@ -102,6 +103,6 @@ the third belongs to whoever runs it.
 - Spawn parameters are checked per type: a key the type does not read fails the
   call and the error lists what it accepts. ` + "`prompt`" + ` is not a reason
   argument — a reason worker's standing instructions are ` + "`instruction`" + `, its
-  mission ` + "`goal`" + `. Ask worker.help for the type before a non-trivial spawn.
-- worker.readme (this text) and worker.help (one event's guide) are generic bus
-  conventions: every worker may serve either.`
+  mission ` + "`goal`" + `. Ask worker.discover ({cap: "spawn", params: {worker: "reason"}}) for the type before a non-trivial spawn.
+- worker.readme (this text) and worker.discover (the capability catalogue) are
+  generic bus conventions: every worker may serve either.`

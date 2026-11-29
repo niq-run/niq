@@ -1,6 +1,6 @@
 // Package host provides the HostWorker — the bus-facing worker that owns other
-// workers' lifecycles, plus the generic worker.readme and worker.help
-// capabilities.
+// workers' lifecycles. It serves the generic worker.readme capability; the
+// capability catalogue (worker.discover) is protocol-level in BaseWorker.
 //
 // HostWorker is deliberately thin: it handles the bus protocol (tool
 // invocation events and replies) and forwards lifecycle operations to a
@@ -74,7 +74,7 @@ func New(cfg Config) *HostWorker {
 	})
 	w.registerExtensions()
 	w.registerReadme()
-	w.registerHelp()
+	w.registerNotes()
 	return w
 }
 

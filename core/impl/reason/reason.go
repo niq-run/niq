@@ -682,7 +682,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			}
 			// A generalized call is NOT gated on a local capability table: the
 			// model learns (target, event, arguments) from the target's
-			// worker.help / worker.discover and sends the event straight out.
+			// worker.discover and sends the event straight out.
 			// The one gate is the collaboration scope: a reason peer outside the
 			// whitelist is not a valid target, however its id was learned.
 			if target == "" || eventType == "" {

@@ -35,10 +35,10 @@ Answer three questions before calling anything:
 1. **Who is here?** — `request(directory, "search")` with no query (minimal
    roster: id + type) or with a query (keyword over id / type / description).
 2. **What can it do?** — ask the worker itself:
-   `request(<id>, "worker.help")` for its event index (or one event's guide),
-   `request(<id>, "worker.discover")` for the full machine-readable contract,
-   and `request(<id>, "worker.readme")` for what it is responsible for and
-   what it has been working on.
+   `request(<id>, "worker.discover")` with no arguments for its capability
+   index, `{"detail": true}` for every schema, or `{"cap": "<event>"}` for one
+   capability; and `request(<id>, "worker.readme")` for what it is responsible
+   for and what it has been working on.
 3. **How do I talk to it?** — see §3.
 
 Never guess a capability from a worker's name. A similar name may hide a

@@ -281,7 +281,7 @@ describe("presence", () => {
   });
 });
 
-describe("worker.discover", () => {
+describe("worker.discover (protocol)", () => {
   const tick = () => new Promise((r) => setImmediate(r));
 
   it("answers a directed request with request.completed + contract", async () => {
@@ -311,6 +311,7 @@ describe("worker.discover", () => {
       type: "echo",
       responds_to: [{ event: "tool.invoke", desc: "Echo" }],
       publishes: [{ type: "echo.done" }],
+      detail: false,
     });
   });
 
@@ -444,35 +445,19 @@ describe("worker.readme", () => {
   });
 });
 
-describe("worker.help", () => {
-  const helpEvent = (
+describe("worker.discover", () => {
+  const discoverEvent = (
     payload: Record<string, unknown>,
     workerID = "caller.0",
   ): Event =>
     makeEvent({
-      type: EventType.WorkerHelp,
+      type: EventType.WorkerDiscover,
       worker_id: workerID,
       request_id: "r1",
       payload,
     });
 
-  it("lists served events when event_name is omitted", async () => {
-    const ch = new FakeChannel();
-    const w = makeWorker(ch);
-    w.register({ event: "spawn", description: "Create a new worker." }, () => {});
-    w.registerHelp();
-
-    w.dispatchExtension(helpEvent({}));
-    await tick();
-
-    const text = ch.sent[0].evt.payload["result"] as string;
-    expect(text).toContain("# echo.0 — help");
-    expect(text).toContain("`spawn`");
-    expect(text).toContain("Create a new worker.");
-    expect(text).toContain("`worker.help`");
-  });
-
-  it("renders the generic contract for a named event", async () => {
+  it("returns a thin index by default", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.register(
@@ -484,72 +469,99 @@ describe("worker.help", () => {
       },
       () => {},
     );
-    w.registerHelp();
+    w.register({ event: "my.op", internal: true }, () => {});
 
-    w.dispatchExtension(helpEvent({ event_name: "spawn" }));
+    w.dispatchExtension(discoverEvent({}));
     await tick();
 
-    const text = ch.sent[0].evt.payload["result"] as string;
-    expect(text).toContain("# spawn");
-    expect(text).toContain("Create a new worker.");
-    expect(text).toContain("## Arguments");
-    expect(text).toContain('"type": "string"');
-    expect(text).toContain("## Reply");
+    const reply = ch.sent[0];
+    expect(reply.evt.type).toBe(EventType.RequestCompleted);
+    expect(reply.evt.payload["detail"]).toBe(false);
+    expect(reply.evt.payload["responds_to"]).toEqual([
+      { event: "spawn", desc: "Create a new worker." },
+    ]);
   });
 
-  it("selects a custom guide by params, and falls back when unmatched", async () => {
+  it("carries schemas with detail:true", async () => {
+    const ch = new FakeChannel();
+    const w = makeWorker(ch);
+    w.register(
+      {
+        event: "spawn",
+        description: "Create a new worker.",
+        parameters: { type: "object", properties: { type: { type: "string" } } },
+        response: { type: "string" },
+      },
+      () => {},
+    );
+
+    w.dispatchExtension(discoverEvent({ detail: true }));
+    await tick();
+
+    const payload = ch.sent[0].evt.payload;
+    expect(payload["detail"]).toBe(true);
+    const entries = payload["responds_to"] as Record<string, unknown>[];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]["parameters"]).toBeDefined();
+    expect(entries[0]["response"]).toBeDefined();
+  });
+
+  it("returns one capability plus its note in cap mode", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.register({ event: "spawn", description: "Create a new worker." }, () => {});
-    w.registerHelp({
+    w.register({ event: "archive", description: "Archive a worker." }, () => {});
+    w.registerCapabilityNotes({
       spawn: (params) =>
-        params["worker"] === "reason" ? "# Spawn a reason worker" : undefined,
+        params["worker"] === "reason" ? "# Spawn a reason worker" : "# Spawn",
     });
 
     w.dispatchExtension(
-      helpEvent({ event_name: "spawn", params: { worker: "reason" } }),
+      discoverEvent({ cap: "spawn", params: { worker: "reason" } }),
     );
     await tick();
-    expect(ch.sent[0].evt.payload["result"]).toBe("# Spawn a reason worker");
 
-    w.dispatchExtension(
-      helpEvent({ event_name: "spawn", params: { worker: "timer" } }),
-    );
+    const payload = ch.sent[0].evt.payload;
+    expect(payload["cap"]).toBe("spawn");
+    expect(payload["detail"]).toBe(true);
+    const entries = payload["responds_to"] as Record<string, unknown>[];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]["notes"]).toBe("# Spawn a reason worker");
+
+    // A capability without a note carries no notes field.
+    w.dispatchExtension(discoverEvent({ cap: "archive" }));
     await tick();
-    const fallback = ch.sent[1].evt.payload["result"] as string;
-    expect(fallback).toContain("# spawn");
-    expect(fallback).toContain("No event-specific guide matched");
+    const archive = (ch.sent[1].evt.payload["responds_to"] as Record<string, unknown>[])[0];
+    expect("notes" in archive).toBe(false);
   });
 
-  it("fails an unknown event, naming what the worker serves", async () => {
+  it("fails an unknown capability, naming what the worker serves", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.register({ event: "spawn" }, () => {});
-    w.registerHelp();
 
-    w.dispatchExtension(helpEvent({ event_name: "nope" }));
+    w.dispatchExtension(discoverEvent({ cap: "nope" }));
     await tick();
 
     expect(ch.sent[0].evt.type).toBe(EventType.RequestFailed);
     const error = ch.sent[0].evt.payload["error"] as string;
-    expect(error).toContain('does not serve event "nope"');
+    expect(error).toContain('does not serve capability "nope"');
     expect(error).toContain("spawn");
   });
 
-  it("hides internal capabilities from peers but shows them to the owner", async () => {
+  it("hides internal capabilities from peers", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.register({ event: "my.op", internal: true }, () => {});
-    w.registerHelp();
 
-    w.dispatchExtension(helpEvent({}));
+    w.dispatchExtension(discoverEvent({}));
     await tick();
-    const peerIndex = ch.sent[0].evt.payload["result"] as string;
-    expect(peerIndex).not.toContain("my.op");
+    expect(
+      (ch.sent[0].evt.payload["responds_to"] as Record<string, unknown>[]).length,
+    ).toBe(0);
 
-    w.dispatchExtension(helpEvent({}, w.id));
+    w.dispatchExtension(discoverEvent({ cap: "my.op" }));
     await tick();
-    const ownerIndex = ch.sent[1].evt.payload["result"] as string;
-    expect(ownerIndex).toContain("my.op");
+    expect(ch.sent[1].evt.type).toBe(EventType.RequestFailed);
   });
 });

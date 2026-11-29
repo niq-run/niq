@@ -225,7 +225,7 @@ func (w *Worker) registerTools() {
 		w.handleGet(tc)
 	})
 
-	w.registerHelp()
+	w.registerNotes()
 }
 
 // historyReadme is the agent-facing usage guide returned by worker.readme.

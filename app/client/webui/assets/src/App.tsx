@@ -33,12 +33,12 @@ import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalE
 const HISTORY_PAGE = 100
 
 // Events the talk view keeps even though the worker.* family is hidden: the
-// conversation-bearing kinds plus the callable meta capabilities (worker.help,
-// worker.readme, worker.readme.update). worker.ready rides along so the worker
-// detail can derive its watch contract. ONE list for the live stream and both
+// conversation-bearing kinds plus the callable meta capabilities (worker.readme,
+// worker.readme.update). worker.ready rides along so the worker detail can
+// derive its watch contract. ONE list for the live stream and both
 // history queries — a keep override that only covers the stream makes a row
 // appear live and vanish on refresh.
-const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.help', 'worker.readme', 'worker.readme.update']
+const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -1430,7 +1430,7 @@ export default function App() {
     const last = discoverAskedRef.current.get(id) ?? 0
     if (Date.now() - last < 2500) return
     discoverAskedRef.current.set(id, Date.now())
-    sendWorkerEvent(id, 'worker.discover', {}).catch(() => {})
+    sendWorkerEvent(id, 'worker.discover', { detail: true }).catch(() => {})
   }, [detailOverlayId, selectedWorkerId, workers])
 
   // Worker currently shown in the right-hand detail panel (workers view only).

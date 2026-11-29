@@ -7,39 +7,38 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// registerHelp declares worker.help on the host: asking for "spawn" returns
-// either the general spawn reference or, when params.worker names a worker
-// type, a guide specialized for that type. The lifecycle verbs share one
-// reference, since the placement rules that matter are common to them.
-func (w *HostWorker) registerHelp() {
-	w.RegisterHelp(map[event.EventType]baseworker.HelpFunc{
-		TypeSpawn:   spawnHelp,
-		TypeSuspend: staticHelp(lifecycleHelp),
-		TypeResume:  staticHelp(lifecycleHelp),
-		TypeRestart: staticHelp(lifecycleHelp),
-		TypeDestroy: staticHelp(lifecycleHelp),
-		TypeUpdate:  staticHelp(updateHelp),
-		TypeArchive: staticHelp(archiveHelp),
+// registerNotes attaches the optional prose that discover({"cap": ...})
+// renders as "notes". The spawn note selects a guide by params.worker (a note
+// selector, not a spawn argument); the lifecycle verbs share one reference,
+// since the placement rules that matter are common to them.
+func (w *HostWorker) registerNotes() {
+	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
+		TypeSpawn:   spawnNote,
+		TypeSuspend: staticNote(lifecycleHelp),
+		TypeResume:  staticNote(lifecycleHelp),
+		TypeRestart: staticNote(lifecycleHelp),
+		TypeDestroy: staticNote(lifecycleHelp),
+		TypeUpdate:  staticNote(updateHelp),
+		TypeArchive: staticNote(archiveHelp),
 	})
 }
 
-// staticHelp adapts a fixed guide to a HelpFunc.
-func staticHelp(text string) baseworker.HelpFunc {
-	return func(map[string]any) (string, bool) { return text, true }
+// staticNote adapts a fixed guide to a CapabilityNoteFunc.
+func staticNote(text string) baseworker.CapabilityNoteFunc {
+	return func(map[string]any) string { return text }
 }
 
-// spawnHelp answers worker.help for spawn. params.worker selects the guide —
-// it is a HELP selector, not a spawn argument: spawn itself takes `type`, not
-// `worker`. An unrecognized selector still returns the general reference, with
-// a note that no type-specific guide exists yet.
-func spawnHelp(params map[string]any) (string, bool) {
+// spawnNote renders the spawn guide. params.worker selects a type-specific
+// reference; an unrecognized selector still returns the general reference with
+// an honest note.
+func spawnNote(params map[string]any) string {
 	switch strings.ToLower(strings.TrimSpace(baseworker.ArgString(params, "worker"))) {
 	case "reason":
-		return spawnReasonHelp, true
+		return spawnReasonHelp
 	case "":
-		return spawnGeneralHelp, true
+		return spawnGeneralHelp
 	default:
-		return spawnGeneralHelp + noTypeHelp, true
+		return spawnGeneralHelp + noTypeHelp
 	}
 }
 
@@ -180,10 +179,10 @@ initialised anything.
 
 ## Type-specific guides
 
-Ask again with ` + "`params.worker`" + ` set to the type you are about to spawn:
+Ask for a type-specific guide with discover's cap mode:
 
 ` + "```json" + `
-{"event_name": "spawn", "params": {"worker": "reason"}}
+{"cap": "spawn", "params": {"worker": "reason"}}
 ` + "```" + `
 
 Currently documented: ` + "`reason`" + `.
@@ -285,8 +284,8 @@ Stripped before the builder sees them; they land in the worker declaration:
 
 ## Note on the selector
 
-` + "`params.worker: \"reason\"`" + ` is only how you asked for this guide. The actual
-spawn argument is ` + "`type: \"reason\"`" + `, not ` + "`worker`" + `.
+` + "`params.worker: \"reason\"`" + ` only selects this guide. The actual spawn
+argument is ` + "`type: \"reason\"`" + `, not ` + "`worker`" + `.
 `
 
 // noTypeHelp appends an honest note when params.worker names a type with no

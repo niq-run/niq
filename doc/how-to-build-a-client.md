@@ -433,7 +433,7 @@ SDK code — CLI one-shots (`say`, `send`, `request`, `listen`) and stdio MCP
 (`mcp --persistent`). Install it, import the connect block, and an agent or
 script is on the bus. The canonical *reference worker* is `@niq.run/hello-worker`
 (`workers/hello`), which demonstrates state, two extensions, a declared
-broadcast, `worker.readme`/`worker.help`, and fake-bus tests.
+broadcast, `worker.readme`/`worker.discover`, and fake-bus tests.
 
 ## 4. What a client can do
 

@@ -367,7 +367,7 @@ worker 自身的代码（基类、扩展注册表、连接/宣告顺序、回复
 SDK 代码就能把总线暴露给一个本地进程 —— CLI 一次性命令（`say`、`send`、`request`、`listen`）与
 stdio MCP（`mcp --persistent`）。装上它、导入连接配置，一个 agent 或脚本就上了总线。最经典的
 *参考 worker* 是 `@niq.run/hello-worker`（`workers/hello`），它演示了状态、两个扩展、一个声明的
-广播、`worker.readme`/`worker.help`，以及基于假总线的测试。
+广播、`worker.readme`/`worker.discover`，以及基于假总线的测试。
 
 ## 4. 客户端能实现什么
 

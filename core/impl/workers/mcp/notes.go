@@ -5,26 +5,26 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// registerHelp declares worker.help on the mcp worker. Every fixed event gets a
-// static usage guide: the way an MCP event is used does not depend on which
-// server or tool is involved, so params never changes the answer. Ready-mode
-// tools fall back to the generic contract-derived guide, which carries the
-// remote tool's own description and argument schema.
-func (w *Worker) registerHelp() {
-	w.RegisterHelp(map[event.EventType]baseworker.HelpFunc{
-		EvtServerList:   staticHelp(serverListHelp),
-		EvtServerAdd:    staticHelp(serverAddHelp),
-		EvtServerRemove: staticHelp(serverRemoveHelp),
-		EvtServerUpdate: staticHelp(serverUpdateHelp),
-		EvtToolList:     staticHelp(toolListHelp),
-		EvtToolCall:     staticHelp(toolCallHelp),
-		EvtExpose:       staticHelp(exposeHelp),
+// registerNotes attaches the optional prose that discover({"cap": ...})
+// renders as "notes". Every fixed event gets a static usage guide: the way an
+// MCP event is used does not depend on which server or tool is involved. Ready-
+// mode tools have no note; their entry carries the remote tool's own
+// description and argument schema.
+func (w *Worker) registerNotes() {
+	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
+		EvtServerList:   staticNote(serverListHelp),
+		EvtServerAdd:    staticNote(serverAddHelp),
+		EvtServerRemove: staticNote(serverRemoveHelp),
+		EvtServerUpdate: staticNote(serverUpdateHelp),
+		EvtToolList:     staticNote(toolListHelp),
+		EvtToolCall:     staticNote(toolCallHelp),
+		EvtExpose:       staticNote(exposeHelp),
 	})
 }
 
-// staticHelp adapts a fixed usage guide to HelpFunc.
-func staticHelp(text string) baseworker.HelpFunc {
-	return func(map[string]any) (string, bool) { return text, true }
+// staticNote adapts a fixed usage guide to a CapabilityNoteFunc.
+func staticNote(text string) baseworker.CapabilityNoteFunc {
+	return func(map[string]any) string { return text }
 }
 
 const serverListHelp = `# mcp.server.list

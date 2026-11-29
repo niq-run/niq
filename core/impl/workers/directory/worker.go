@@ -220,7 +220,7 @@ func (w *DirectoryWorker) registerExtensions() {
 					"matched":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "where the query matched (absent for the unfiltered roster)"},
 				})},
 		}),
-		Description: "Look up workers on the bus. With no query it is the roster: every worker as worker_id + type — the cheap answer to who exists, including peer reason workers and third-party workers that connected directly. With a query it is a keyword search over ids, types, and descriptions (case-insensitive; every whitespace-separated term must match somewhere). Hits are slim — id, type, where it matched — so read the candidate's worker.readme or ask it worker.help / worker.discover for its contract. Peer reason workers are listed but are NOT callable tools; reach them with message.",
+		Description: "Look up workers on the bus. With no query it is the roster: every worker as worker_id + type — the cheap answer to who exists, including peer reason workers and third-party workers that connected directly. With a query it is a keyword search over ids, types, and descriptions (case-insensitive; every whitespace-separated term must match somewhere). Hits are slim — id, type, where it matched — so read the candidate's worker.readme or ask it worker.discover for its contract. Peer reason workers are listed but are NOT callable tools; reach them with message.",
 		Parameters: obj(map[string]any{
 			"query": map[string]any{"type": "string",
 				"description": "Optional keywords, e.g. \"fish\", \"web search\". Omit for the full roster."},
@@ -236,7 +236,7 @@ func (w *DirectoryWorker) registerExtensions() {
 		w.handleSearch(evt, tc)
 	})
 
-	w.registerHelp()
+	w.registerNotes()
 }
 
 // directoryReadme is the agent-facing usage guide returned by worker.readme.
@@ -259,9 +259,9 @@ worker.gone; it has no lifecycle authority.
    id; search {} returns the whole roster.
 2. worker.readme on a candidate — read what it is responsible for and what it
    has recently been working on.
-3. worker.help on a candidate — ask it which events it serves, and how to call
-   one. For the full machine-readable contract, ask the worker itself with
-   worker.discover.
+3. worker.discover on a candidate — no arguments for its capability index,
+   {"detail": true} for every schema, {"cap": "<event>"} for one capability and
+   its notes.
 
 ## Notes
 

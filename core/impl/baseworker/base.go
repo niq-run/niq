@@ -78,6 +78,12 @@ type BaseWorker struct {
 	// including at runtime from within a handler.
 	extensions *extensionRegistry
 
+	// notes is the optional per-capability prose table (see catalog.go). It is
+	// documentation attached to an existing capability, not an event, so it is
+	// separate from the registry. Behind a pointer for the same reason as
+	// extensions: copies share one table and BaseWorker stays copyable.
+	notes *capabilityNotes
+
 	// durability is the durable-change signal (see durable.go). Behind a
 	// pointer for the same reason as extensions: copies share one channel.
 	durability *durability
@@ -99,6 +105,7 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 		Channel:    ch,
 		presence:   &presenceState{},
 		extensions: &extensionRegistry{regs: make(map[string]registeredExtension)},
+		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
 		durability: &durability{ch: make(chan struct{}, 1)},
 	}
 }

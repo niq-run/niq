@@ -24,7 +24,7 @@ func readme(t *testing.T, w *HostWorker, ch *recordingChannel) string {
 }
 
 // TestReadmeDescribesHost verifies worker.readme is registered and describes
-// the lifecycle tools, worker.help, and the roster boundary.
+// the lifecycle tools, worker.discover, and the roster boundary.
 func TestReadmeDescribesHost(t *testing.T) {
 	ch := &recordingChannel{}
 	w := New(Config{ID: "host", Bus: ch})
@@ -35,7 +35,7 @@ func TestReadmeDescribesHost(t *testing.T) {
 		"spawn",
 		"suspend",
 		"resume",
-		"worker.help",
+		"worker.discover",
 		"directory worker",
 		"update",
 		"archive",

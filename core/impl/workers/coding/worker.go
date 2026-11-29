@@ -32,7 +32,7 @@ const (
 	ToolModeNormal = "normal"
 	// ToolModePTC (Programmatic Tool Call) exposes only message and run.
 	// Other workers are found from inside a script with directory search and
-	// asked for their contract with worker.help / worker.discover.
+	// asked for their contract with worker.discover.
 	ToolModePTC = "ptc"
 )
 
@@ -172,7 +172,7 @@ Your tool list holds just two tools: message, and run. There is no request tool 
 **Discover** from inside the script:
 - await sdk.call("directory", "search", {}) — the roster of workers;
 - await sdk.call("directory", "search", { query: "..." }) — narrow by keyword;
-- await sdk.call(target, "worker.discover", {}) — one worker's capability events, each with "parameters" (request schema), "response" (reply schema, when declared) and "desc"; worker.help gives the event index, worker.readme the narrative.
+- await sdk.call(target, "worker.discover", {}) — the capability index (event + desc); pass { detail: true } for every schema, or { cap: "<event>" } for one capability (schema plus any notes). worker.readme gives the narrative.
 Discover once up front, then act; avoid re-listing tools you already looked up.
 
 **Execute** with run. Two modes:

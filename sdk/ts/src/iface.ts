@@ -3,7 +3,6 @@ import { createEvent } from "./createEvent.js";
 import type { DurableStore } from "./durable.js";
 import { newId } from "./id.js";
 import { ReplyError } from "./reply.js";
-import type { HelpFunc } from "./help.js";
 import {
   EventType,
   type Event,
@@ -102,7 +101,6 @@ export interface ToolHost {
     text: () => string,
     params?: Record<string, unknown>,
   ): void;
-  registerHelp(guides?: Record<string, HelpFunc>): void;
   replyCompleted(
     callerID: string,
     callID: string,

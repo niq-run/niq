@@ -5,21 +5,21 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// registerHelp declares worker.help on the history worker. Both events get
-// static usage guides: the way a query is shaped does not depend on the
-// worker's config, so params never changes the answer. The list guide carries
-// the workflow (narrow a listing, then drill in with get); the get guide
-// points back at list for discovery.
-func (w *Worker) registerHelp() {
-	w.RegisterHelp(map[event.EventType]baseworker.HelpFunc{
-		TypeHistoryList: staticHelp(listHelp),
-		TypeHistoryGet:  staticHelp(getHelp),
+// registerNotes attaches the optional prose that discover({"cap": ...})
+// renders as "notes". Both events get static usage guides: the way a query is
+// shaped does not depend on the worker's config. The list guide carries the
+// workflow (narrow a listing, then drill in with get); the get guide points
+// back at list for discovery.
+func (w *Worker) registerNotes() {
+	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
+		TypeHistoryList: staticNote(listHelp),
+		TypeHistoryGet:  staticNote(getHelp),
 	})
 }
 
-// staticHelp adapts a fixed usage guide to HelpFunc.
-func staticHelp(text string) baseworker.HelpFunc {
-	return func(map[string]any) (string, bool) { return text, true }
+// staticNote adapts a fixed usage guide to a CapabilityNoteFunc.
+func staticNote(text string) baseworker.CapabilityNoteFunc {
+	return func(map[string]any) string { return text }
 }
 
 const listHelp = `# history.list

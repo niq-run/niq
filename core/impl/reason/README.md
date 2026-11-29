@@ -201,7 +201,7 @@ must not turn into one.
 
 - `worker.readme` (peer-facing) returns the current text, so the recall flow is:
   search the roster (directory), then read the candidates' readmes / ask their
-  worker.help to confirm which worker is the right one — and what it is busy with right now.
+  worker.discover to confirm which worker is the right one — and what it is busy with right now.
 - `worker.readme.update { readme }` replaces it. It is advertised like the
   read half: the WebUI and authorized peers can discover it in the roster, and
   the bus ACL — not the announcement — decides who may send the update.

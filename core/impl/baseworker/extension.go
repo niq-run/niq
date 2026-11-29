@@ -253,65 +253,6 @@ func (w *BaseWorker) Extensions() []Extension {
 	return out
 }
 
-// WatchEntries renders the registry into the capability contract wire format:
-// one entry per extension, {"event", "desc", "parameters" (when declared),
-// "response" (when declared)}. The event type identifies the capability;
-// parameters/response are its request/reply schemas.
-//
-// includeInternal controls whether Internal extensions are rendered: the
-// peer-facing contract leaves them out (they are not advertised to peers),
-// while a worker's own view includes them. Visibility only — dispatch is gated
-// by the bus ACL, not by this parameter.
-func (w *BaseWorker) WatchEntries(includeInternal bool) []map[string]any {
-	caps := w.Extensions()
-	out := make([]map[string]any, 0, len(caps))
-	for _, e := range caps {
-		if e.Internal && !includeInternal {
-			continue
-		}
-		entry := map[string]any{"event": string(e.Event), "desc": e.Description}
-		if len(e.Parameters) > 0 {
-			entry["parameters"] = e.Parameters
-		}
-		if len(e.Response) > 0 {
-			entry["response"] = e.Response
-		}
-		out = append(out, entry)
-	}
-	return out
-}
-
-// Contract renders this worker's peer-facing capability contract: the payload
-// of a request.completed answering a directed worker.discover.
-//
-// It is NOT the LLM tool list and it is not cached. Every call reads the live
-// extension registry, so a dynamic Register/Unregister is visible on the next
-// discover without re-announcing anything. Internal extensions are excluded:
-// peers cannot see them. The result is:
-//
-//	{"worker_id", "type", "responds_to": [...], "publishes": [...]}
-//
-// "responds_to" is the list of events this worker answers (with their schemas),
-// not a list of LLM tools; "publishes" is the events it declares it emits. Both
-// arrays are always present so scripts get a stable shape.
-func (w *BaseWorker) Contract() map[string]any {
-	p := w.presenceSnapshot()
-	respondsTo := w.WatchEntries(false)
-	if respondsTo == nil {
-		respondsTo = []map[string]any{}
-	}
-	publishes := p.Publishes
-	if publishes == nil {
-		publishes = []map[string]any{}
-	}
-	return map[string]any{
-		"worker_id":   w.ID(),
-		"type":        p.Type,
-		"responds_to": respondsTo,
-		"publishes":   publishes,
-	}
-}
-
 // AnnounceReady broadcasts this worker's presence on the bus: type +
 // description, self excluded. Capabilities are NOT part of ready — a peer that
 // wants the contract asks for it with a directed worker.discover.
@@ -344,10 +285,16 @@ func (w *BaseWorker) AnnounceReadyTo(target string) {
 }
 
 // AnswerDiscover answers a directed worker.discover with this worker's
-// capability contract, addressed to the asker. A discover is a capability
+// capability catalogue, addressed to the asker. A discover is a capability
 // question, not a presence probe; it must carry a request id so the reply can
 // be a request.completed. A discover without a request id is ignored (with a
 // log) — presence is queried with worker.health.
+//
+// The payload selects the depth (see renderDiscover): no arguments for the
+// index, {"detail": true} for every schema, {"cap": "<event>"} for one
+// capability plus its note. An unknown capability is answered with
+// request.failed rather than an empty list, so the caller learns the name was
+// wrong.
 func (w *BaseWorker) AnswerDiscover(evt event.Event) {
 	if evt.WorkerId == "" {
 		return // nobody to answer
@@ -356,7 +303,12 @@ func (w *BaseWorker) AnswerDiscover(evt event.Event) {
 		log.Printf("[baseworker %s] ignoring worker.discover without request id from %s", w.ID(), evt.WorkerId)
 		return
 	}
-	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.Contract(), evt.TraceID)
+	payload, err := w.renderDiscover(evt.Payload)
+	if err != nil {
+		w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+		return
+	}
+	w.ReplyCompleted(evt.WorkerId, evt.RequestId, payload, evt.TraceID)
 }
 
 // AnswerHealth answers a worker.health probe with a directed worker.ready.

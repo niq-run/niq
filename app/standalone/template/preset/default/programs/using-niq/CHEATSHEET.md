@@ -15,7 +15,7 @@
 | Question | Tool |
 |---|---|
 | Who is here? | `request(directory, "search")` (roster, or keyword with `query`) |
-| What can it do? | `request(<id>, "worker.help")` / `request(<id>, "worker.discover")` / `request(<id>, "worker.readme")` |
+| What can it do? | `request(<id>, "worker.discover")` / `request(<id>, "worker.readme")` |
 | How do I talk to it? | tool call / `request` / `message` |
 
 ## Three ways to communicate

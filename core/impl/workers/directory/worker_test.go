@@ -62,6 +62,17 @@ func (s *stubChannel) result() string {
 	return ""
 }
 
+func (s *stubChannel) lastPayload() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.sent) - 1; i >= 0; i-- {
+		if s.sent[i].Type == event.TypeRequestCompleted {
+			return s.sent[i].Payload
+		}
+	}
+	return nil
+}
+
 func (s *stubChannel) lastType() event.EventType {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -281,22 +292,41 @@ func TestDirectoryGoneOfSelfIsIgnored(t *testing.T) {
 	}
 }
 
-// TestWorkerHelpServesSearchGuide verifies the directory answers worker.help
-// for search and lists only its real events.
-func TestWorkerHelpServesSearchGuide(t *testing.T) {
+// TestDiscoverServesSearchNote verifies discover's cap mode returns the search
+// note and the thin index lists only real events.
+func TestDiscoverServesSearchNote(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "directory", Bus: ch})
 
-	invoke(w, event.TypeWorkerHelp, map[string]any{"event_name": "search"})
+	invoke(w, event.TypeWorkerDiscover, map[string]any{"cap": "search"})
 	if got := ch.lastType(); got != event.TypeRequestCompleted {
-		t.Fatalf("search guide: reply = %s, want request.completed (%s)", got, ch.lastError())
+		t.Fatalf("search note: reply = %s, want request.completed (%s)", got, ch.lastError())
 	}
-	if guide := ch.result(); !strings.Contains(guide, "roster") || !strings.Contains(guide, "exclude_types") {
-		t.Fatalf("search guide should explain both modes and the filters: %q", guide)
+	entries, _ := ch.lastPayload()["responds_to"].([]map[string]any)
+	if len(entries) != 1 {
+		t.Fatalf("cap mode returned %d entries, want 1", len(entries))
+	}
+	note, _ := entries[0]["notes"].(string)
+	if !strings.Contains(note, "roster") || !strings.Contains(note, "exclude_types") {
+		t.Fatalf("search note should explain both modes and the filters: %q", note)
 	}
 
-	invoke(w, event.TypeWorkerHelp, map[string]any{})
-	if index := ch.result(); !strings.Contains(index, "search") || strings.Contains(index, "describe") {
-		t.Fatalf("help index should list search and not describe: %q", index)
+	invoke(w, event.TypeWorkerDiscover, map[string]any{})
+	entries, _ = ch.lastPayload()["responds_to"].([]map[string]any)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e["event"].(string))
+	}
+	found := false
+	for _, n := range names {
+		if n == "search" {
+			found = true
+		}
+		if n == "describe" {
+			t.Fatalf("index must not list describe: %v", names)
+		}
+	}
+	if !found {
+		t.Fatalf("index should list search: %v", names)
 	}
 }

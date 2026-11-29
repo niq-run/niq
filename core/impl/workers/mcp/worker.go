@@ -214,7 +214,7 @@ func (w *Worker) registerExtensions() {
 		}, w.handleExpose)
 	}
 
-	w.registerHelp()
+	w.registerNotes()
 }
 
 // ── ManagedWorker lifecycle ──
@@ -804,7 +804,7 @@ func (w *Worker) unregisterToolEvents(server string) {
 // allowed to overwrite one.
 func reservedEvent(evt event.EventType) bool {
 	switch evt {
-	case EvtServerList, EvtServerAdd, EvtServerRemove, EvtServerUpdate, EvtToolList, EvtToolCall, EvtExpose, event.TypeWorkerReadme, event.TypeWorkerHelp:
+	case EvtServerList, EvtServerAdd, EvtServerRemove, EvtServerUpdate, EvtToolList, EvtToolCall, EvtExpose, event.TypeWorkerReadme:
 		return true
 	}
 	return false

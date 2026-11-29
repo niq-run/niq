@@ -21,7 +21,7 @@ func TestBuildInstructionEmpty(t *testing.T) {
 	lower := strings.ToLower(s)
 	for _, want := range []string{
 		"request", "message", "run",
-		"search", "worker.help", "worker.discover",
+		"search", "worker.discover",
 		"readme",
 		"program", "directory",
 		"program.attach",
