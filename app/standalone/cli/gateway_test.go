@@ -126,7 +126,7 @@ func TestGatewayClientForUIActiveRemote(t *testing.T) {
 	if err := f.Use("work"); err != nil {
 		t.Fatal(err)
 	}
-	cl, err := gatewayClientForUI(false)
+	cl, err := gatewayClientForUI()
 	if err != nil {
 		t.Fatal(err)
 	}
