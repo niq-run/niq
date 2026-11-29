@@ -1208,20 +1208,18 @@ export default function App() {
     })
   }, [])
 
-  // Sidebar "view all / clear filter": drop whichever worker set is active in
-  // the current view. In talk, clearing the watched set returns to the all-
-  // partners conversation (and clears the stale @mention target); in events it
-  // unfilters back to every worker.
-  const clearWorkerFilter = useCallback(() => {
-    if (view === 'talk') {
-      const next = new Set<string>()
-      setTalkWorkers(next)
-      writeTalkWorkersToUrl(next)
-      setMentionTarget('')
-    } else {
-      setFilterWorkers(new Set())
-    }
-  }, [view])
+  // Single-select mode: replace the selection with this one worker. In talk it
+  // also re-anchors the mention target (the input's target) on that worker.
+  const selectOnlyWorker = useCallback((id: string) => {
+    const next = new Set([id])
+    setTalkWorkers(next)
+    writeTalkWorkersToUrl(next)
+    setMentionTarget(id)
+  }, [])
+
+  const selectOnlyFilterWorker = useCallback((id: string) => {
+    setFilterWorkers(new Set([id]))
+  }, [])
 
   // Jump from a worker list / worker ID link into that worker's event stream.
   const handleSelectWorker = useCallback((id: string) => {
@@ -1447,7 +1445,8 @@ export default function App() {
         workers={workers}
       	  talkWorkers={talkWorkers}
         onToggleWorker={toggleWorker}
-        onClearWorkers={clearWorkerFilter}
+        onSelectOnlyWorker={selectOnlyWorker}
+        onSelectOnlyFilterWorker={selectOnlyFilterWorker}
         mode={mode}
         project={projectName}
         onOpenResources={openResources}
