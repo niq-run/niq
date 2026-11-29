@@ -136,6 +136,38 @@ pub fn status_url(bin: &Path) -> Option<String> {
     Some(url.trim_end_matches('/').to_string())
 }
 
+/// The active entry from the shared gateway list (`~/.niq/common/gateways.json`),
+/// or None when there is no list / no active choice. Returns (url, has_token).
+fn active_gateway_entry() -> Option<(String, bool)> {
+    let root = match std::env::var("NIQ_HOME") {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home),
+        _ => PathBuf::from(std::env::var("HOME").ok()?).join(".niq"),
+    };
+    active_gateway_entry_from(&root)
+}
+
+fn active_gateway_entry_from(root: &Path) -> Option<(String, bool)> {
+    let text = std::fs::read_to_string(root.join("common").join("gateways.json")).ok()?;
+    let file: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let active = file.get("active")?.as_str()?;
+    let entries = file.get("entries")?.as_array()?;
+    let entry = entries.iter().find(|e| e.get("id").and_then(|v| v.as_str()) == Some(active))?;
+    let url = entry.get("url").and_then(|v| v.as_str()).unwrap_or("").trim_end_matches('/').to_string();
+    let has_token = entry
+        .get("auth")
+        .and_then(|a| a.get("token"))
+        .and_then(|v| v.as_str())
+        .map(|t| !t.is_empty())
+        .unwrap_or(false);
+    Some((url, has_token))
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|prefix| url.starts_with(prefix))
+}
+
 /// Any live gateway we can find, cheapest check first.
 fn live_url() -> Option<String> {
     if let Some(url) = shell_record_url() {
@@ -175,13 +207,31 @@ pub fn ensure_running(spawn_cli: impl FnOnce() -> Result<(), String>) -> Result<
         return Err(format!("NIQ_GATEWAY_URL={url} 没有响应"));
     }
 
-    // 2. Someone is already serving (another client, `niq w`, or a terminal).
+    // 2. The active entry in the shared gateway list. A local entry (or an
+    //    empty URL = the built-in local gateway) keeps the discovery path
+    //    below; a remote entry navigates directly without a sidecar.
+    if let Some((url, has_token)) = active_gateway_entry() {
+        if !url.is_empty() && !is_loopback_url(&url) {
+            if has_token {
+                return Err(format!(
+                    "gateway {url} uses an API token; the desktop webview cannot send Bearer headers yet — use basic auth or the CLI (niq gateway add)"
+                ));
+            }
+            if request_ok(&url, "/api/projects") {
+                log(&format!("using active gateway {url}"));
+                return Ok(url);
+            }
+            return Err(format!("active gateway {url} 没有响应"));
+        }
+    }
+
+    // 3. Someone is already serving (another client, `niq w`, or a terminal).
     if let Some(url) = live_url() {
         log(&format!("gateway already running at {url}"));
         return Ok(url);
     }
 
-    // 3. Start it. The sidecar is the product; a PATH binary keeps dev builds
+    // 4. Start it. The sidecar is the product; a PATH binary keeps dev builds
     //    working. `--local` pins the listen address to loopback for this run.
     log("starting the control plane…");
     if let Err(error) = spawn_cli() {
@@ -220,5 +270,28 @@ pub fn stop_installed() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("niq stop 退出码 {}", status.code().unwrap_or(-1)))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_entry_parses_url_and_token() {
+        let root = std::env::temp_dir().join(format!("niq-desktop-gateways-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("common")).unwrap();
+        std::fs::write(
+            root.join("common").join("gateways.json"),
+            r#"{"active":"work","entries":[{"id":"home","url":"http://127.0.0.1:9527"},{"id":"work","url":"https://gw.example:9527/","auth":{"token":"niq_t"}}]}"#,
+        )
+        .unwrap();
+        let (url, token) = active_gateway_entry_from(&root).unwrap();
+        assert_eq!(url, "https://gw.example:9527");
+        assert!(token);
+        assert!(is_loopback_url("http://127.0.0.1:9527"));
+        assert!(!is_loopback_url(&url));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

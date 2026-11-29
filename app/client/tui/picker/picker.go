@@ -279,13 +279,14 @@ func readEscape(in *bufio.Reader, setDeadline func(time.Time) error) key {
 // shows the service's basic information above the list. Empty falls back to the
 // version line. Without a terminal it degrades to the plain table, so piping the
 // command still means something.
-func RunPicker(baseURL, header string) error {
+func RunPicker(cl *contract.Client, header string) error {
+	baseURL := cl.BaseURL
 	// The list stays up after an action: acting on one project is rarely the
 	// whole errand. The block is redrawn in place each round — states reloaded,
 	// cursor kept on the project just acted on — and the result of the last
 	// action sits on the status line at the bottom, replaced rather than
 	// appended, so the screen never scrolls away from the list.
-	client := contract.New(baseURL)
+	client := cl
 
 	list := &menu{
 		title:      pickerTitle(header),
@@ -343,7 +344,7 @@ func RunPicker(baseURL, header string) error {
 		// the list comes back with fresh state and whatever went wrong on the
 		// status line.
 		if action == "chat" {
-			if err := tui.RunChat(baseURL, p.ID); err != nil {
+			if err := tui.RunChat(cl, p.ID); err != nil {
 				list.status = term.Red(err.Error())
 			}
 			continue

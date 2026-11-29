@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
 
@@ -60,9 +61,10 @@ func TestLoadConfigRemoteFromEnv(t *testing.T) {
 	}
 }
 
-func TestLoadConfigRemoteRequiresURL(t *testing.T) {
+func TestLoadConfigInlineGatewayRejected(t *testing.T) {
 	t.Setenv("NIQ_HOME", t.TempDir())
 	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY", "")
 	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
 	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "")
 	t.Setenv("NIQ_ACP_PROJECT", "")
@@ -72,7 +74,62 @@ func TestLoadConfigRemoteRequiresURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := loadConfig(); err == nil {
-		t.Fatal("remote mode without a url should fail")
+		t.Fatal("the old inline gateway object should be rejected with the migration hint")
+	}
+}
+
+func TestLoadConfigGatewayReference(t *testing.T) {
+	setHome := t.TempDir()
+	t.Setenv("NIQ_HOME", setHome)
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
+	t.Setenv("NIQ_ACP_GATEWAY_AUTH", "")
+	t.Setenv("NIQ_ACP_GATEWAY_TOKEN", "")
+	t.Setenv("NIQ_ACP_PROJECT", "")
+
+	gws, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gws.Add(gateways.Entry{ID: "work", URL: "https://gw.example:9527", Auth: gateways.Auth{Token: "niq_ref"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(configPath(), `{"gateway":"work","project":"sep5"}`); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Gateway.Mode != "remote" || cfg.Gateway.URL != "https://gw.example:9527" || cfg.Gateway.Auth.Token != "niq_ref" || cfg.Project != "sep5" {
+		t.Fatalf("resolved gateway = %+v project=%q", cfg.Gateway, cfg.Project)
+	}
+
+	// Env overrides still win over the referenced entry.
+	t.Setenv("NIQ_ACP_GATEWAY_TOKEN", "niq_env")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "https://override.example")
+	cfg, err = loadConfig()
+	if err != nil || cfg.Gateway.Auth.Token != "niq_env" || cfg.Gateway.URL != "https://override.example" {
+		t.Fatalf("env override: %+v %v", cfg.Gateway, err)
+	}
+
+	// NIQ_ACP_GATEWAY selects another entry without touching acp.json.
+	t.Setenv("NIQ_ACP_GATEWAY_TOKEN", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", "")
+	if err := gws.Add(gateways.Entry{ID: "other", URL: "https://other.example"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NIQ_ACP_GATEWAY", "other")
+	cfg, err = loadConfig()
+	if err != nil || cfg.Gateway.URL != "https://other.example" {
+		t.Fatalf("env gateway selection: %+v %v", cfg.Gateway, err)
+	}
+
+	t.Setenv("NIQ_ACP_GATEWAY", "missing")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("unknown gateway id accepted")
 	}
 }
 

@@ -89,6 +89,16 @@ func TokensPath() string {
 	return filepath.Join(Root(), "common", "tokens.json")
 }
 
+// GatewaysPath returns the shared gateway list: <root>/common/gateways.json,
+// or the NIQ_GATEWAYS_CONFIG override. Entries carry credentials, so the file
+// is owner-only. The client-side gateways package owns the schema.
+func GatewaysPath() string {
+	if p := os.Getenv("NIQ_GATEWAYS_CONFIG"); p != "" {
+		return p
+	}
+	return filepath.Join(Root(), "common", "gateways.json")
+}
+
 // ProviderConfigPath returns provider.json: <root>/common/providers/provider.json,
 // or the NIQ_PROVIDER_CONFIG override.
 func ProviderConfigPath() string {

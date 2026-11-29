@@ -44,7 +44,7 @@ _niq() {
 	COMPREPLY=()
 
 	if (( COMP_CWORD == 1 )); then
-		COMPREPLY=( $(compgen -W "start stop restart status s update w completion help version -p --project" -- "$cur") )
+		COMPREPLY=( $(compgen -W "start stop restart status s update w gateway gw token completion help version -p --project" -- "$cur") )
 		return
 	fi
 
@@ -85,6 +85,8 @@ _niq() {
 		'status:show the gateway and its projects'
 		's:alias for status'
 		'update:install the latest release with npm'
+		'gateway:manage the shared gateway list'
+		'token:manage API tokens'
 		'completion:print a completion script'
 		'help:print usage'
 		'version:print the version'
@@ -130,6 +132,9 @@ complete -c niq -n '__fish_use_subcommand' -a status -d 'show the gateway and it
 complete -c niq -n '__fish_use_subcommand' -a s -d 'alias for status'
 complete -c niq -n '__fish_use_subcommand' -a update -d 'install the latest release with npm'
 complete -c niq -n '__fish_use_subcommand' -a completion -d 'print a completion script'
+complete -c niq -n '__fish_use_subcommand' -a gateway -d 'manage gateways'
+complete -c niq -n '__fish_use_subcommand' -a gw -d 'alias for gateway'
+complete -c niq -n '__fish_use_subcommand' -a token -d 'manage API tokens'
 complete -c niq -n '__fish_use_subcommand' -a help -d 'print usage'
 complete -c niq -n '__fish_use_subcommand' -a version -d 'print the version'
 

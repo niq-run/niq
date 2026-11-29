@@ -170,13 +170,14 @@ type chat struct {
 }
 
 // RunChat opens the conversation view for one project on a gateway.
-func RunChat(baseURL, projectID string) error {
+func RunChat(cl *contract.Client, projectID string) error {
+	baseURL := cl.BaseURL
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		return errNotTerminal
 	}
 
-	client := contract.New(baseURL)
+	client := cl
 	workers, err := client.Workers(projectID)
 	if err != nil {
 		return err

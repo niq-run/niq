@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/niq-run/niq/app/client/gateways"
+)
+
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = old; r.Close() }()
+	callErr := fn()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), callErr
+}
+
+func gatewayHome(t *testing.T) {
+	t.Helper()
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+}
+
+func TestGatewayCLIAddUseAndListHidesSecrets(t *testing.T) {
+	gatewayHome(t)
+	if err := runGateway([]string{"add", "work", "--url", "https://gw.example:9527", "--token", "niq_secret", "--use"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Active != "work" || len(f.Entries) != 1 || f.Entries[0].Auth.Token != "niq_secret" {
+		t.Fatalf("stored = %+v", f)
+	}
+
+	out, err := captureStdout(t, func() error { return runGateway([]string{"list"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "work") || !strings.Contains(out, "token") {
+		t.Fatalf("list = %q, want id and auth method", out)
+	}
+	if strings.Contains(out, "niq_secret") {
+		t.Fatalf("list leaked the token: %q", out)
+	}
+}
+
+func TestGatewayCLIExportImport(t *testing.T) {
+	gatewayHome(t)
+	if err := runGateway([]string{"add", "home", "--url", "http://127.0.0.1:9527", "--auth", "alice:s3cret"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error { return runGateway([]string{"export", "home"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"pass": "s3cret"`) {
+		t.Fatalf("export = %q, want plaintext basic-auth credentials", out)
+	}
+
+	// A fresh machine imports the exported block from stdin.
+	t.Setenv("NIQ_HOME", t.TempDir())
+	old := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = r
+	defer func() { os.Stdin = old; r.Close() }()
+	if _, err := w.WriteString(out); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if err := runGateway([]string{"import", "-"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Entries) != 1 || f.Entries[0].Auth.Pass != "s3cret" || f.Active != "home" {
+		t.Fatalf("imported = %+v", f)
+	}
+	if err := runGateway([]string{"import", "-"}); err == nil {
+		t.Fatal("duplicate import accepted")
+	}
+}
+
+func TestGatewayCLIValidation(t *testing.T) {
+	gatewayHome(t)
+	if err := runGateway([]string{"add", "bad id"}); err == nil {
+		t.Fatal("accepted an invalid id")
+	}
+	if err := runGateway([]string{"add", "x", "--token", "t", "--auth", "u:p"}); err == nil {
+		t.Fatal("accepted both token and basic auth")
+	}
+	if err := runGateway([]string{"use", "missing"}); err == nil {
+		t.Fatal("accepted an unknown id")
+	}
+}
+
+func TestGatewayClientForUIActiveRemote(t *testing.T) {
+	gatewayHome(t)
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "work", URL: "https://gw.example:9527", Auth: gateways.Auth{User: "alice", Pass: "s3cret", Token: "niq_t"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Use("work"); err != nil {
+		t.Fatal(err)
+	}
+	cl, err := gatewayClientForUI(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.BaseURL != "https://gw.example:9527" || cl.Token != "niq_t" || cl.User != "alice" || cl.Pass != "s3cret" {
+		t.Fatalf("client = %+v", cl)
+	}
+}
+
+func TestPromptGatewaySelectsAndPersists(t *testing.T) {
+	gatewayHome(t)
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "a", URL: "https://a.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "b", URL: "https://b.example"}); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = r
+	defer func() { os.Stdin = old; r.Close() }()
+	if _, err := w.WriteString("3\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	captureStdout(t, func() error {
+		e, active, err := promptGateway(f)
+		if err != nil {
+			return err
+		}
+		if !active || e.ID != "b" {
+			t.Fatalf("selected %+v active=%v", e, active)
+		}
+		return nil
+	})
+	fresh, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Active != "b" {
+		t.Fatalf("active = %q, want b", fresh.Active)
+	}
+}

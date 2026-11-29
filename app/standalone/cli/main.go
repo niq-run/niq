@@ -87,6 +87,8 @@ func Main(spec Spec) {
 		err = runUpdate(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = runToken(os.Args[2:])
+	case len(os.Args) > 1 && (os.Args[1] == "gateway" || os.Args[1] == "gw"):
+		err = runGateway(os.Args[2:])
 	case len(os.Args) > 1 && (os.Args[1] == "completion" || os.Args[1] == "complete"):
 		err = runCompletion(os.Args[2:])
 	case len(os.Args) > 1:
@@ -106,44 +108,15 @@ func Main(spec Spec) {
 // control-plane header `niq status` prints, so the shell shows the service's
 // basic information above the project list.
 func runInteractive() error {
-	baseURL, err := ensureGatewayForUI()
+	cl, err := gatewayClientForUI(true)
 	if err != nil {
 		return err
 	}
 	header := ""
-	if st, ok := readShellState(); ok && isRunning(st) {
+	if st, ok := readShellState(); ok && isRunning(st) && cl.BaseURL == store.LocalhostURL(st.Bound) {
 		header = controlHeader(st)
 	}
-	return picker.RunPicker(baseURL, header)
-}
-
-// ensureGatewayForUI resolves a running gateway and returns its address, starting
-// one when nothing is up. It is shared by the terminal faces so they agree on
-// how the gateway is reached; the picker's chat action and `niq -p` both need
-// the same answer as bare `niq` itself.
-func ensureGatewayForUI() (string, error) {
-	st, ok := readShellState()
-	if !ok || !isRunning(st) {
-		// Honor a remembered bind, but do not prompt: an interface is a quick
-		// start, not the place to decide how the plane is exposed.
-		addr, err := resolveStartAddr(startRequest{}, nil, authConfigured())
-		if err != nil {
-			return "", err
-		}
-		st, err = ensureGateway(addr, "", askOnTerminal())
-		if err != nil {
-			return "", err
-		}
-	}
-	if st == nil {
-		if again, ok := readShellState(); ok {
-			st = again
-		}
-	}
-	if st == nil {
-		return "", fmt.Errorf("the gateway did not report an address")
-	}
-	return store.LocalhostURL(st.Bound), nil
+	return picker.RunPicker(cl, header)
 }
 
 func runShell(args []string, openBrowser bool) error {
@@ -279,6 +252,7 @@ func printUsage() {
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
 		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
+		{"niq gateway list / add / use / export / import", "manage the shared gateway list (local and remote, with credentials)"},
 		{"niq token new <name>", "mint an API token for a programmatic caller; plaintext shown once"},
 		{"niq token list / revoke <name>", "manage existing API tokens"},
 		{"niq completion <shell>", "print a completion script: bash, zsh or fish"},
