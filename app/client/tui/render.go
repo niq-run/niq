@@ -18,6 +18,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,10 @@ type rendered struct {
 	// band is the background surface the block is painted on; bandNone keeps the
 	// terminal's own background.
 	band bandKind
+	// toggles maps a body-line index to an expand kind ("s" for the script, "r" for
+	// the result) where a run card's expand/collapse hint sits, so a click on that
+	// row can flip it. nil when the block has no hints.
+	toggles map[int]string
 }
 
 // evKind is the colour family of an event row's bracketed title.
@@ -104,6 +109,13 @@ func plain(s string) string { return s }
 // stream rather than a filtered one.
 func noisyEvent(ev contract.Event) bool {
 	if ev.Transient {
+		return true
+	}
+	// Round-watchdog bookkeeping carries this request-id prefix (see
+	// core/impl/reason capability.go watchdogCallIDPrefix). Its arm is transient,
+	// but the timer's reply is not (the engine only keeps the reply out of durable
+	// history), so filter by the prefix too rather than leaning on Transient alone.
+	if strings.HasPrefix(ev.RequestID, "niq_wd_") {
 		return true
 	}
 	switch ev.Type {
@@ -318,11 +330,45 @@ func resultText(ev contract.Event) string {
 // toolResultLines caps how many reply rows a card shows, after the call line.
 const toolResultLines = 2
 
-// toolBlock is one call as a card, in pi's shape: the call on the first line —
-// the tool name, the worker it addressed and the argument payload, truncated
+// toolBlock turns one call (with its terminal answer) into a card.
+func toolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
+	return toolBlockState(ev, ans, width, nil)
+}
+
+// eventKey is the stable id a run card's expansion state is keyed by: the event
+// id, or its request id when no id was stored.
+func eventKey(ev contract.Event) string {
+	if ev.ID != "" {
+		return ev.ID
+	}
+	return ev.RequestID
+}
+
+// expandKey scopes an expand kind ("s" script, "r" result) to one event, so a
+// card's two hints toggle independently.
+func expandKey(id, kind string) string { return id + "\x1f" + kind }
+
+// toolBlockState is toolBlock with the run card's expansion state (a set of expand
+// keys). The default reason tools get their own shapes: message is an addressed
+// note, run is a script on the yellow script surface, and everything else (request
+// and any foreign domain tool) keeps the generic one-line tool card. Each sits on
+// its own surface so the three read differently at a glance.
+func toolBlockState(ev contract.Event, ans *contract.Event, width int, expanded map[string]bool) rendered {
+	switch ev.Type {
+	case "message":
+		return messageBlock(ev, ans, width)
+	case "run":
+		id := eventKey(ev)
+		return runBlock(ev, ans, width, expanded[expandKey(id, "s")], expanded[expandKey(id, "r")])
+	}
+	return genericToolBlock(ev, ans, width)
+}
+
+// genericToolBlock is one call as a card, in pi's shape: the call on the first
+// line — the tool name, the worker it addressed and the argument payload, truncated
 // with an ellipsis — then a blank spacer, then up to two rows of the reply in a
 // softer tone. A failed or rejected reply paints the card on the error surface.
-func toolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
+func genericToolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	inner := width - 2 // one column of surface inset each side
 	if inner < 8 {
 		inner = 8
@@ -358,10 +404,178 @@ func toolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	}
 
 	band := bandTool
-	if failed {
-		band = bandError
+	return rendered{body: body, band: band}
+}
+
+// messageBlock is the message tool as an addressed note: the first line is who
+// spoke to whom, the message body follows below, on the message surface. Only a
+// failed delivery is shown under it — a successful send's "message sent" reply
+// is noise, since the note itself is the content.
+func messageBlock(ev contract.Event, ans *contract.Event, width int) rendered {
+	inner := width - 2
+	if inner < 8 {
+		inner = 8
+	}
+	sender := workerLabel(ev.WorkerID)
+	to := messageTarget(ev)
+	head := brandBold(sender) + dim(" → ") + brandBold(orStr(to, "?"))
+	body := []string{clipStyled(head, inner)}
+
+	if txt := text.StringField(ev.Payload, "text"); strings.TrimSpace(txt) != "" {
+		body = append(body, wrapAll(txt, inner)...)
+	}
+
+	band := bandUser
+	if ans != nil && ans.Type != "request.completed" {
+		if lines := wrapMax(resultText(*ans), inner, toolResultLines); len(lines) > 0 {
+			body = append(body, "")
+			for _, ln := range lines {
+				body = append(body, toolFail(ln))
+			}
+		}
 	}
 	return rendered{body: body, band: band}
+}
+
+// runBlock is the run tool as a script card on the yellow script surface: the
+// call on the first line, then the script from source (its first few lines when
+// long, then a click-to-expand hint), a blank line, then the run's output (its
+// first two rows when long, then its own click-to-expand hint). Both the script
+// and the output expand independently. The script is a soft low-contrast tone on
+// the yellow; a failed run keeps the surface and only turns its output text red.
+// The returned toggles map each hint's body row to its kind ("s" / "r").
+func runBlock(ev contract.Event, ans *contract.Event, width int, srcExpanded, outExpanded bool) rendered {
+	inner := width - 2 // one column of surface inset each side
+	if inner < 8 {
+		inner = 8
+	}
+
+	head := toolCall("$ run")
+	if to := toolTarget(ev); to != "" {
+		head += toolOut(" → ") + toolCall(to)
+	}
+	if secs, ok := ev.Payload["timeout_seconds"].(float64); ok && secs > 0 {
+		head += dim("  · " + strconv.FormatFloat(secs, 'f', -1, 64) + "s")
+	}
+	body := []string{clipStyled(head, inner)}
+	var toggles map[int]string
+
+	src := text.StringField(ev.Payload, "source")
+	path := text.StringField(ev.Payload, "path")
+	if strings.TrimSpace(src) != "" {
+		body = append(body, "")
+		srcLines := splitLines(src)
+		expandable := len(srcLines) > runSourceHead
+		addSrc := func(ls []string) {
+			for _, l := range ls {
+				rows := wrapAll(l, inner)
+				if len(rows) == 0 {
+					body = append(body, "")
+					continue
+				}
+				for _, row := range rows {
+					body = append(body, warnText(row)) // low-contrast script tone
+				}
+			}
+		}
+		switch {
+		case expandable && !srcExpanded:
+			addSrc(srcLines[:runSourceHead])
+			toggles = setToggle(toggles, len(body), "s")
+			body = append(body, dim(fmt.Sprintf("... %d more lines · click to expand", len(srcLines)-runSourceHead)))
+		case expandable && srcExpanded:
+			addSrc(srcLines)
+			toggles = setToggle(toggles, len(body), "s")
+			body = append(body, dim("... click to collapse"))
+		default:
+			addSrc(srcLines)
+		}
+	} else if path != "" {
+		body = append(body, "")
+		body = append(body, codeText(path))
+	}
+
+	band := bandScript
+	if ans != nil {
+		failed := ans.Type != "request.completed"
+		style := toolReply
+		if failed {
+			style = toolFail
+		}
+		all := wrapAll(runResult(*ans), inner)
+		if len(all) > 0 {
+			body = append(body, "") // a blank line separates the script from its result
+			addOut := func(rows []string) {
+				for _, r := range rows {
+					body = append(body, style(r))
+				}
+			}
+			switch {
+			case len(all) > toolResultLines && !outExpanded:
+				addOut(all[:toolResultLines])
+				toggles = setToggle(toggles, len(body), "r")
+				body = append(body, dim(fmt.Sprintf("... %d more lines · click to expand", len(all)-toolResultLines)))
+			case len(all) > toolResultLines && outExpanded:
+				addOut(all)
+				toggles = setToggle(toggles, len(body), "r")
+				body = append(body, dim("... click to collapse"))
+			default:
+				addOut(all)
+			}
+		}
+	}
+	return rendered{body: body, band: band, toggles: toggles}
+}
+
+// setToggle records one expand hint row in the toggles map, creating it on first
+// use.
+func setToggle(m map[int]string, row int, kind string) map[int]string {
+	if m == nil {
+		m = map[int]string{}
+	}
+	m[row] = kind
+	return m
+}
+
+// runSourceHead is how many source lines a collapsed script shows before it
+// offers to expand.
+const runSourceHead = 3
+
+// messageTarget is whom the message tool addressed: the payload's target, or the
+// bus envelope as a fallback.
+func messageTarget(ev contract.Event) string {
+	if t := text.StringField(ev.Payload, "target"); t != "" {
+		return t
+	}
+	return toolTarget(ev)
+}
+
+// runResult is a run's output as text: the reply's result object (output, then
+// log lines), falling back to the generic reply text when its shape is unknown.
+func runResult(ev contract.Event) string {
+	m := ev.Payload
+	if r, ok := ev.Payload["result"].(map[string]any); ok {
+		m = r
+	}
+	var parts []string
+	if out, ok := m["output"]; ok && out != nil {
+		if s, ok := out.(string); ok && s != "" {
+			parts = append(parts, s)
+		} else if b, err := json.Marshal(out); err == nil {
+			parts = append(parts, string(b))
+		}
+	}
+	if logv, ok := m["log"].([]any); ok {
+		for _, l := range logv {
+			if s, ok := l.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return resultText(ev)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // replyInset is the worker's-answer indent: one cell of left margin, matching the
@@ -447,6 +661,14 @@ func renderEvents(events []contract.Event, filter string, width int) []string {
 // it is live-only text, so it is drawn as one more block at the end rather than
 // stored in the event list.
 func renderTranscript(events []contract.Event, filter string, width int, liveThinking, liveWorker string) ([]string, []int) {
+	lines, userLines, _ := renderTranscriptState(events, filter, width, liveThinking, liveWorker, nil)
+	return lines, userLines
+}
+
+// renderTranscriptState is renderTranscript plus the set of expanded run cards (by
+// event id). It also returns the transcript line index of each expand/collapse
+// hint, so a mouse click can find the card it belongs to.
+func renderTranscriptState(events []contract.Event, filter string, width int, liveThinking, liveWorker string, expanded map[string]bool) ([]string, []int, map[int]string) {
 	// Index calls and answers by request id so a card is assembled in one pass.
 	calls := map[string]contract.Event{}
 	answers := map[string]contract.Event{}
@@ -462,11 +684,13 @@ func renderTranscript(events []contract.Event, filter string, width int, liveThi
 	}
 
 	type block struct {
-		lines []string
-		band  bandKind
-		chat  bool
-		solo  bool
-		user  bool
+		lines   []string
+		band    bandKind
+		chat    bool
+		solo    bool
+		user    bool
+		toggles map[int]string // body-line index -> expand kind ("s" / "r")
+		key     string         // event id the toggle hints belong to
 	}
 	var blocks []block
 	for _, ev := range events {
@@ -478,8 +702,8 @@ func renderTranscript(events []contract.Event, filter string, width int, liveThi
 			if a, ok := answers[ev.RequestID]; ok && ev.RequestID != "" {
 				ans = &a
 			}
-			r := toolBlock(ev, ans, width)
-			blocks = append(blocks, block{lines: r.body, band: r.band, solo: true})
+			r := toolBlockState(ev, ans, width, expanded)
+			blocks = append(blocks, block{lines: r.body, band: r.band, solo: true, toggles: r.toggles, key: eventKey(ev)})
 			continue
 		}
 		if terminalAnswer(ev.Type) && ev.RequestID != "" {
@@ -514,6 +738,7 @@ func renderTranscript(events []contract.Event, filter string, width int, liveThi
 
 	var out []string
 	var userLines []int
+	var toggles map[int]string
 	for i, b := range blocks {
 		if i > 0 {
 			out = append(out, "") // gap between blocks
@@ -522,9 +747,21 @@ func renderTranscript(events []contract.Event, filter string, width int, liveThi
 			// Record where this message's block begins, so ctrl+n/p can jump to it.
 			userLines = append(userLines, len(out))
 		}
+		if b.key != "" && len(b.toggles) > 0 {
+			padTop := 0
+			if b.band.Bg() != "" {
+				padTop = 1 // renderBlock pads one blank row above a banded block
+			}
+			if toggles == nil {
+				toggles = map[int]string{}
+			}
+			for row, kind := range b.toggles {
+				toggles[len(out)+padTop+row] = expandKey(b.key, kind)
+			}
+		}
 		out = append(out, renderBlock(b.lines, b.band, width)...)
 	}
-	return out, userLines
+	return out, userLines, toggles
 }
 
 // renderBlock paints one block's lines on its surface. A banded block is inset by
@@ -537,7 +774,7 @@ func renderBlock(lines []string, band bandKind, width int) []string {
 	}
 	bg = blockSurface(band)
 	padX := 1
-	if band == bandCode {
+	if band == bandCode || band == bandScript {
 		padX = 0
 	}
 	padded := make([]string, 0, len(lines)+2)

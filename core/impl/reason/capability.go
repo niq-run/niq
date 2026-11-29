@@ -193,15 +193,32 @@ const (
 // tool's own default (a script program run, for instance, is capped at 120s).
 const watchdogTimeout = 10 * time.Minute
 
+// watchdogCallIDPrefix names the synthesized ids of round-watchdog timers. It
+// is a stable marker: the arm request, its reply and its cancellation all carry
+// it, so observers can recognise mechanism bookkeeping instead of mistaking it
+// for conversation. The WebUI filters live events by this prefix
+// (WATCHDOG_REQUEST_PREFIX in webui/assets/src/App.tsx) — keep the two in sync.
+const watchdogCallIDPrefix = "niq_wd_"
+
 // invokeCapability puts one capability invocation on the bus: the capability's
 // own event type, caller = this worker, directed to target, echoing requestID
 // (empty = notification) and traceID. The single place a capability invocation
 // is sent — the LLM's dispatched tool calls (handleToolCalls), invokeContextCompress
 // and invokeElapseReminder all funnel through it.
 func (w *BaseReasonWorker) invokeCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string) {
+	w.sendCapability(ctx, eventType, target, args, requestID, traceID, false)
+}
+
+// sendCapability is invokeCapability with control over the transient flag. A
+// transient invocation is delivered live but never persisted; the engine also
+// treats a reply echoing its request_id as transient, so a bookkeeping
+// round-trip (request + reply) leaves no durable trace. Used for mechanism
+// noise a human never needs in the audit log — see armRoundWatchdog.
+func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, transient bool) {
 	evt := event.New(eventType, w.ID(), args)
 	evt.RequestId = requestID
 	evt.TraceID = traceID
+	evt.Transient = transient
 	_ = w.Channel.Send(ctx, evt, target)
 }
 
@@ -248,13 +265,15 @@ func (w *BaseReasonWorker) armRoundWatchdog(traceID string) {
 		log.Printf("[reason %s] no timer worker configured for %q; round watchdog not armed", w.ID(), timeoutTool)
 		return
 	}
-	callID := fmt.Sprintf("niq_wd_%d", time.Now().UnixNano())
+	callID := fmt.Sprintf(watchdogCallIDPrefix+"%d", time.Now().UnixNano())
 	w.activeTimeout = callID
 	w.activeTimeoutProvider = provider
-	w.invokeCapability(context.Background(), timeoutTool, provider, map[string]any{
+	// Transient: the watchdog is defensive bookkeeping every round, so it is
+	// delivered live (the timer still arms it) but kept out of durable history.
+	w.sendCapability(context.Background(), timeoutTool, provider, map[string]any{
 		"duration_ms": watchdogTimeout.Milliseconds(),
 		"purpose":     "round watchdog: no reply from the dispatched request(s)",
-	}, callID, traceID)
+	}, callID, traceID, true)
 }
 
 // --- applying capabilities: the LLM tool surface ----------------------------

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/niq-run/niq/core/impl/reason/requesttracker"
 	"github.com/niq-run/niq/core/impl/reason/transcript"
@@ -321,6 +322,10 @@ func (w *BaseReasonWorker) cancelTimeout() {
 		timerIDField: timerID,
 	})
 	evt.RequestId = timerID + "-cancel"
+	// A round watchdog's arm is mechanism bookkeeping (see armRoundWatchdog), so
+	// its cancellation is too: delivered live, not persisted. A model-armed timer's
+	// cancellation stays durable alongside its arm.
+	evt.Transient = strings.HasPrefix(timerID, watchdogCallIDPrefix)
 	_ = w.Channel.Send(context.Background(), evt, w.activeTimeoutProvider)
 
 	w.activeTimeout = ""

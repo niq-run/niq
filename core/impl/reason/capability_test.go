@@ -159,6 +159,13 @@ func TestRoundWatchdogUsesConfiguredTimer(t *testing.T) {
 	if len(evts) != 1 || evts[0].RequestId != w.activeTimeout {
 		t.Fatalf("watchdog events = %+v, want one with the armed id", evts)
 	}
+	// The watchdog is mechanism bookkeeping: delivered live, never persisted.
+	if !evts[0].Transient {
+		t.Fatalf("watchdog arm is durable; want Transient=true: %+v", evts[0])
+	}
+	if !strings.HasPrefix(evts[0].RequestId, watchdogCallIDPrefix) {
+		t.Fatalf("watchdog request id %q lacks %q prefix", evts[0].RequestId, watchdogCallIDPrefix)
+	}
 }
 
 // TestRequestRoutedTimeoutArmsRoundTimer pins that a request-routed timeout
@@ -183,6 +190,34 @@ func TestRequestRoutedTimeoutArmsRoundTimer(t *testing.T) {
 	evts := ch.eventsOf(event.EventType("timeout"))
 	if len(evts) != 1 || evts[0].RequestId != "c1" {
 		t.Fatalf("timeout not forwarded with the call id: %+v", evts)
+	}
+	// A model-armed timeout is a real tool call: durable, unlike the watchdog.
+	if evts[0].Transient {
+		t.Fatalf("model-armed timeout should stay durable: %+v", evts[0])
+	}
+}
+
+// TestCancelTimeoutMarksWatchdogTransient pins that cancelling a round-watchdog
+// timer is non-durable bookkeeping, while a model-armed timer's cancellation
+// stays durable alongside its arm.
+func TestCancelTimeoutMarksWatchdogTransient(t *testing.T) {
+	ch := newTestChannel()
+	w := newTestWorker(nil, ch)
+
+	w.activeTimeout = watchdogCallIDPrefix + "1"
+	w.activeTimeoutProvider = "timer"
+	w.cancelTimeout()
+	evts := ch.eventsOf(event.TypeRequestCancel)
+	if len(evts) != 1 || !evts[0].Transient {
+		t.Fatalf("watchdog cancel = %+v, want one transient request.cancel", evts)
+	}
+
+	w.activeTimeout = "c1"
+	w.activeTimeoutProvider = "timer"
+	w.cancelTimeout()
+	evts = ch.eventsOf(event.TypeRequestCancel)
+	if len(evts) != 2 || evts[1].Transient {
+		t.Fatalf("model cancel = %+v, want a durable request.cancel", evts)
 	}
 }
 

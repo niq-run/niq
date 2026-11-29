@@ -434,15 +434,15 @@ func TestToolCallCardsStandAlone(t *testing.T) {
 	}
 }
 
-// TestToolFailureSurface checks a failed reply paints the card on the error
-// surface and keeps its error text.
+// TestToolFailureSurface checks a failed reply keeps the card on its own tool
+// surface and keeps its error text (painted red by toolFail, not by a red band).
 func TestToolFailureSurface(t *testing.T) {
 	call := contract.Event{ID: "c1", Type: "bash", TargetWorkerID: "host", RequestID: "r1"}
 	failed := contract.Event{ID: "a1", Type: "request.failed", RequestID: "r1",
 		Payload: map[string]any{"error": "exit 1: not a git repository"}}
 	r := toolBlock(call, &failed, 60)
-	if r.band != bandError {
-		t.Fatalf("band = %v, want bandError", r.band)
+	if r.band != bandTool {
+		t.Fatalf("band = %v, want bandTool", r.band)
 	}
 	if got := strings.Join(r.body, "\n"); !strings.Contains(got, "not a git repository") {
 		t.Fatalf("error text missing: %q", got)
@@ -488,6 +488,17 @@ func TestDescribeDropsNoise(t *testing.T) {
 	}
 	if _, ok := describe(contract.Event{Type: "reason.response", Transient: true}, 80); ok {
 		t.Error("a transient event was shown")
+	}
+	// Round-watchdog bookkeeping is dropped by its request-id prefix: the arm is
+	// transient, but the timer's reply is not, so the prefix is what filters both.
+	for _, typ := range []string{"timeout", "request.cancel", "request.completed"} {
+		if _, ok := describe(contract.Event{Type: typ, RequestID: "niq_wd_123"}, 80); ok {
+			t.Errorf("watchdog %s was shown", typ)
+		}
+	}
+	// A real tool-call cancellation (no watchdog prefix) is still shown.
+	if _, ok := describe(contract.Event{Type: "request.cancel", RequestID: "c1-cancel"}, 80); !ok {
+		t.Error("a real request.cancel was hidden")
 	}
 }
 

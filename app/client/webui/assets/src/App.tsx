@@ -123,6 +123,18 @@ function mergeEvents(existing: EventPayload[], incoming: EventPayload[], maxLen 
   return out
 }
 
+// The reason worker arms a defensive round watchdog every round (a `timeout`
+// timer) and cancels it once the tools resolve. Its request_id carries this
+// stable prefix (see core/impl/reason/capability.go watchdogCallIDPrefix), which
+// tags the arm, its reply and its cancellation alike. The events are delivered
+// live but never persisted; dropping them here keeps the talk/events views from
+// being flooded with bookkeeping the human never needs to see. Keep this in sync
+// with the Go constant.
+const WATCHDOG_REQUEST_PREFIX = 'niq_wd_'
+function isWatchdogNoise(evt: EventPayload): boolean {
+  return !!evt.request_id && evt.request_id.startsWith(WATCHDOG_REQUEST_PREFIX)
+}
+
 // ── Talk worker filter in the URL ──
 // The talk view's selected worker(s) live in `?talk=id1,id2`. Reading them on
 // load means a refresh re-establishes the conversation, and writing them on
@@ -674,7 +686,10 @@ export default function App() {
         // down stream, so a slow fetch can't pollute the successor timeline.
       	  const older = (await loadEventsBefore(watermark, limit, opts)) as EventPayload[]
         if (streamKeyRef.current !== myKey) return
-        const filtered = older.filter((e) => e.type !== 'event.delivered')
+        // Watchdog bookkeeping persisted before it became transient (and
+        // anything else carrying the marker) must not surface from history
+        // either — the live-stream filter alone leaves old pages polluted.
+        const filtered = older.filter((e) => e.type !== 'event.delivered' && !isWatchdogNoise(e))
         const merged = mergeEvents(eventsRef.current, filtered)
         eventsRef.current = merged
         setEvents(merged)
@@ -792,6 +807,10 @@ export default function App() {
           return
         }
         if (seenRef.current.has(evt.id)) return
+        // Round-watchdog bookkeeping (see isWatchdogNoise): delivered live but
+        // never persisted, and never worth showing. Drop it before it reaches
+        // the timeline so both views stay free of mechanism noise.
+        if (isWatchdogNoise(evt)) return
         // Steady live-stream events arrive in order, so the common case is a cheap
         // sorted append: build one new array (for React to see a new reference)
         // but skip the full-array sort and the dedupe-set rebuild. Only a rare
