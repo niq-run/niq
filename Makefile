@@ -8,7 +8,7 @@ WEBUI := app/client/webui/assets
 # Quiet npm down with: make build NPM_LOGLEVEL=notice
 NPM_LOGLEVEL ?= http
 
-.PHONY: install build niq niq-acp webui desktop desktop-sidecar dist-desktop app snapshot npm-publish e2e e2e-cli e2e-bus e2e-worker e2e-acp
+.PHONY: install build niq acp webui desktop desktop-sidecar dist-desktop app snapshot npm-publish e2e e2e-cli e2e-bus e2e-worker e2e-acp
 
 # The Tauri CLI comes in two flavours: `cargo tauri` (cargo install tauri-cli) or
 # a standalone `tauri` (npm i -g @tauri-apps/cli, prebuilt — much faster). Both
@@ -21,7 +21,7 @@ TAURI ?= $(shell command -v tauri 2>/dev/null)
 # whenever that toolchain is present and quietly skips it otherwise, so a
 # CLI-only machine still builds. `make desktop` always tries.
 DESKTOP_TOOLCHAIN := $(shell { test -x "$(CARGO)" && { test -n "$(TAURI)" || "$(CARGO)" tauri --version >/dev/null 2>&1; }; } >/dev/null 2>&1 && echo yes)
-BUILD_PARTS := webui niq niq-acp $(if $(DESKTOP_TOOLCHAIN),desktop)
+BUILD_PARTS := webui niq acp $(if $(DESKTOP_TOOLCHAIN),desktop)
 
 # `make build` on its own is everything this machine can build. make has no
 # notion of a subcommand — a word after `build` is another goal, not an argument
@@ -31,12 +31,12 @@ BUILD_PARTS := webui niq niq-acp $(if $(DESKTOP_TOOLCHAIN),desktop)
 #	make build              webui, the CLI, the ACP agent, and (with Rust) the desktop app
 #	make build webui        just the bundle
 #	make build niq          just the CLI, embedding the bundle as it is
-#	make build niq-acp      just the ACP agent binary
+#	make build acp          just the ACP agent binary (bin/niq-acp)
 #	make build niq webui    the bundle, then the CLI
 #	make build desktop      just the installable app
 #
-# `make niq` / `make niq-acp` / `make webui` / `make desktop` mean the same
-# without the prefix.
+# `make niq` / `make acp` / `make webui` / `make desktop` mean the same without
+# the prefix.
 # The native macOS app lives in the clients repository.
 ifneq (,$(strip $(filter-out build,$(MAKECMDGOALS))))
 BUILD_PREREQ :=
@@ -87,7 +87,7 @@ GO_BUILD_ACP = go build -trimpath -ldflags "-s -w -X github.com/niq-run/niq/app/
 # The ACP agent (niq-acp): the stdio JSON-RPC process an ACP editor spawns as a
 # subprocess. It embeds nothing — no webui dependency — and needs no build-time
 # stamp beyond its version.
-niq-acp:
+acp:
 	@echo "go: building ./bin/niq-acp…"
 	$(GO_BUILD_ACP)
 
