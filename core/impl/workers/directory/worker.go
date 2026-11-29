@@ -6,7 +6,7 @@
 // It has NO lifecycle authority: it only LEARNS from the bus. Every worker's
 // worker.ready announcement (including third-party workers connecting directly,
 // not just ones the host spawned) is collected into a directory, and
-// worker.gone removes a departed one. On start it broadcasts worker.health so
+// worker.gone removes a departed one. On start it sends a worker.health request so
 // workers that started before it subscribed answer with a directed ready.
 // Rationale for a dedicated worker rather than hanging the roster off the host:
 // giving host a list tool would let a reason worker misread host as being able
@@ -48,12 +48,13 @@ type workerRecord struct {
 // worker.ready / worker.gone on the bus.
 type DirectoryWorker struct {
 	baseworker.BaseWorker
-	params  map[string]any // declaration params, for the readme customization
-	started bool
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	dirMu   sync.Mutex
-	workers map[string]workerRecord
+	params        map[string]any // declaration params, for the readme customization
+	started       bool
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	dirMu         sync.Mutex
+	workers       map[string]workerRecord
+	healthProbeID string // request id of the startup health probe
 }
 
 // Directory tool — its own event type (see the request-response
@@ -87,10 +88,10 @@ func New(cfg Config) *DirectoryWorker {
 }
 
 // Start begins the event loop, announces the directory worker, and broadcasts
-// worker.health so every already-online worker answers with a DIRECTED ready —
-// otherwise workers that announced before this one subscribed would be
-// invisible. Workers that start later announce at their own start (we
-// subscribe to worker.ready).
+// a worker.health REQUEST so every already-online worker answers with a
+// directed request.completed carrying its presence — otherwise workers that
+// announced before this one subscribed would be invisible. Workers that start
+// later announce at their own start (we subscribe to worker.ready).
 func (w *DirectoryWorker) Start(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -101,15 +102,21 @@ func (w *DirectoryWorker) Start(ctx context.Context) error {
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancel = cancelFn
 
+	// Health is a request: give it an id before the watch loop starts, so a
+	// reply can be matched. The id is the event id (UUIDv7), unique per start.
+	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
+	probe.RequestId = probe.ID
+	probe.ExcludeWorkerID = w.ID()
+	probe.Transient = true // presence: live-only, not durable history
+	w.healthProbeID = probe.ID
+
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
 	w.AnnounceReady()
 	w.rememberSelf()
-
-	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
-	probe.ExcludeWorkerID = w.ID()
-	probe.Transient = true // presence: live-only, not durable history
-	_ = w.Channel.Broadcast(context.Background(), probe)
+	if err := w.Channel.Broadcast(context.Background(), probe); err != nil {
+		log.Printf("[directory %s] health probe failed: %v", w.ID(), err)
+	}
 
 	w.started = true
 	log.Printf("[directory %s] started", w.ID())
@@ -152,6 +159,11 @@ func (w *DirectoryWorker) process(evt event.Event) {
 	switch evt.Type {
 	case event.TypeWorkerReady:
 		w.rememberPresence(evt)
+	case event.TypeRequestCompleted:
+		// The health probe's answers: one request.completed per responder.
+		if evt.RequestId == w.healthProbeID {
+			w.rememberPresence(evt)
+		}
 	case event.TypeWorkerGone:
 		// A gone notice about this worker would be a mistake: the directory is
 		// always in its own roster.
@@ -179,9 +191,10 @@ func (w *DirectoryWorker) rememberSelf() {
 }
 
 // rememberPresence records (or replaces) a worker in the directory from its
-// ready. Both the proactive broadcast and the directed answer to worker.health
-// arrive as worker.ready, so they share this parser. This worker itself is
-// ignored (its ready broadcast excludes it; rememberSelf covers it).
+// presence. The proactive ready broadcast and the request.completed answer to
+// the health probe both carry {type, description}, so they share this parser.
+// This worker itself is ignored (its ready broadcast excludes it; rememberSelf
+// covers it).
 func (w *DirectoryWorker) rememberPresence(evt event.Event) {
 	id := evt.WorkerId
 	if id == "" || id == w.ID() {
@@ -243,7 +256,7 @@ func (w *DirectoryWorker) registerExtensions() {
 const directoryReadme = `# directory — fleet roster
 
 This worker is a read-only observer of the bus. It learns every worker from its
-worker.ready (and the directed ready answers to worker.health) and forgets it on
+worker.ready broadcasts and the request.completed answers to its health probe, and forgets it on
 worker.gone; it has no lifecycle authority.
 
 ## Tools

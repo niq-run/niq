@@ -399,12 +399,11 @@ export class BaseWorker {
    * than dropped, so the caller's pending call cannot wait forever on a worker
    * that does not serve that event.
    *
-   * `worker.discover` is protocol traffic rather than an extension: it is
-   * answered here with the contract last passed to {@link announceReady} (a
-   * directed, transient `worker.ready` to the asker), mirroring Go's
-   * AnnounceReadyTo. Presence is live-only and never persisted, so a peer that
-   * starts later — or a UI that cannot read presence from history — learns the
-   * worker's tools by asking.
+   * `worker.discover` and `worker.health` are protocol traffic rather than
+   * extensions. Discover is a request answered with request.completed + the
+   * contract rendered from the registry; health is a request answered with
+   * request.completed + presence ({type, description}). `worker.ready` and
+   * `worker.gone` stay unsolicited announcements.
    */
   dispatchExtension(evt: Event): boolean {
     if (evt.type === EventType.WorkerDiscover) {
@@ -428,9 +427,17 @@ export class BaseWorker {
       return true;
     }
     if (evt.type === EventType.WorkerHealth) {
-      if (evt.worker_id && evt.worker_id !== this.id) {
-        void this.announceReadyTo(evt.worker_id);
-      }
+      if (!evt.worker_id) return true;
+      // A broadcast health is answered once per responder; only the broadcast
+      // self-echo is ignored (a directed self-probe still answers).
+      if (evt.worker_id === this.id && !evt.target_worker_id) return true;
+      if (!evt.request_id) return true; // health is a request; id required
+      void this.replyObjectTransient(
+        evt.worker_id,
+        evt.request_id,
+        { type: this.presence.type, description: this.presence.description },
+        evt.trace_id,
+      );
       return true;
     }
     for (const { ext, handler } of this.regs.values()) {
@@ -530,22 +537,7 @@ export class BaseWorker {
     }
   }
 
-  /**
-   * Send this worker's presence (worker.ready) directly to one target — the
-   * answer to a worker.health probe.
-   */
-  async announceReadyTo(target: string): Promise<void> {
-    const ready = createEvent(EventType.WorkerReady, {
-      type: this.presence.type,
-      description: this.presence.description,
-    });
-    ready.transient = true;
-    try {
-      await this.channel.send(ready, target);
-    } catch {
-      // Presence announcements are best-effort, mirroring Go.
-    }
-  }
+
 
   /**
    * Render the peer-facing capability contract, the payload of a
@@ -596,6 +588,20 @@ export class BaseWorker {
     traceID?: string,
   ): Promise<void> {
     await this.replyCompleted(callerID, callID, payload, traceID);
+  }
+
+  /**
+   * Answer with a structured payload that must stay out of durable history.
+   * Presence probes (worker.health) use it, mirroring Go's
+   * ReplyObjectTransient.
+   */
+  async replyObjectTransient(
+    callerID: string,
+    callID: string,
+    payload: Record<string, unknown>,
+    traceID?: string,
+  ): Promise<void> {
+    await this.reply(EventType.RequestCompleted, callerID, callID, payload, traceID, true);
   }
 
   /** Answer with text: the payload is `{ result: text }`. */
@@ -660,10 +666,12 @@ export class BaseWorker {
     callID: string,
     payload: Record<string, unknown>,
     traceID?: string,
+    transient = false,
   ): Promise<void> {
     const evt = createEvent(type, payload);
     evt.request_id = callID;
     evt.trace_id = traceID;
+    evt.transient = transient;
     try {
       await this.channel.send(evt, callerID);
     } catch {

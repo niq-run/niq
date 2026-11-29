@@ -264,21 +264,6 @@ describe("presence", () => {
     expect("watch" in presence.payload).toBe(false);
   });
 
-  it("announceReadyTo sends presence to one target, transiently", async () => {
-    const ch = new FakeChannel();
-    const w = makeWorker(ch);
-    w.setPresence({ type: "echo", description: "echoes things" });
-
-    await w.announceReadyTo("asker.0");
-
-    expect(ch.broadcasts).toHaveLength(0);
-    expect(ch.sent).toHaveLength(1);
-    const { evt, targets } = ch.sent[0];
-    expect(targets).toEqual(["asker.0"]);
-    expect(evt.type).toBe(EventType.WorkerReady);
-    expect(evt.transient).toBe(true);
-    expect(evt.payload).toEqual({ type: "echo", description: "echoes things" });
-  });
 });
 
 describe("worker.discover (protocol)", () => {
@@ -351,7 +336,30 @@ describe("worker.discover (protocol)", () => {
 describe("worker.health", () => {
   const tick = () => new Promise((r) => setImmediate(r));
 
-  it("answers with a directed worker.ready and ignores the self echo", async () => {
+  it("answers a health request with request.completed + presence", async () => {
+    const ch = new FakeChannel();
+    const w = makeWorker(ch);
+    w.setPresence({ type: "echo", description: "echoes things" });
+
+    w.dispatchExtension(
+      makeEvent({
+        type: EventType.WorkerHealth,
+        worker_id: "prober",
+        request_id: "h1",
+      }),
+    );
+    await tick();
+
+    expect(ch.sent).toHaveLength(1);
+    const { evt, targets } = ch.sent[0];
+    expect(targets).toEqual(["prober"]);
+    expect(evt.type).toBe(EventType.RequestCompleted);
+    expect(evt.request_id).toBe("h1");
+    expect(evt.transient).toBe(true);
+    expect(evt.payload).toEqual({ type: "echo", description: "echoes things" });
+  });
+
+  it("ignores a health without a request id and its own broadcast", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.setPresence({ type: "echo", description: "echoes things" });
@@ -360,16 +368,35 @@ describe("worker.health", () => {
       makeEvent({ type: EventType.WorkerHealth, worker_id: "prober" }),
     );
     await tick();
-    expect(ch.sent).toHaveLength(1);
-    expect(ch.sent[0].targets).toEqual(["prober"]);
-    expect(ch.sent[0].evt.type).toBe(EventType.WorkerReady);
+    expect(ch.sent).toHaveLength(0);
 
-    ch.sent = [];
     w.dispatchExtension(
-      makeEvent({ type: EventType.WorkerHealth, worker_id: "echo.0" }),
+      makeEvent({
+        type: EventType.WorkerHealth,
+        worker_id: "echo.0",
+        request_id: "h2",
+      }),
     );
     await tick();
     expect(ch.sent).toHaveLength(0);
+  });
+
+  it("answers a directed self-probe", async () => {
+    const ch = new FakeChannel();
+    const w = makeWorker(ch);
+    w.setPresence({ type: "echo", description: "echoes things" });
+
+    w.dispatchExtension(
+      makeEvent({
+        type: EventType.WorkerHealth,
+        worker_id: "echo.0",
+        target_worker_id: "echo.0",
+        request_id: "h3",
+      }),
+    );
+    await tick();
+    expect(ch.sent).toHaveLength(1);
+    expect(ch.sent[0].evt.type).toBe(EventType.RequestCompleted);
   });
 });
 

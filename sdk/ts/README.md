@@ -165,8 +165,9 @@ const line = replyText(evt.payload);     // string verbatim, else JSON
 on top of a `WorkerSideChannel`: an extension registry (what the worker
 responds to and how), tool-request reply plumbing, and presence. Presence is
 transient (live-only, never persisted): `worker.ready` carries type +
-description, `worker.health` is answered with a directed ready, and a directed
-`worker.discover` request is answered with `request.completed` + contract.
+description; `worker.health` is a request answered with `request.completed` +
+presence; and a directed `worker.discover` request is answered with
+`request.completed` + contract.
 
 ```ts
 import { BaseWorker, HTTPWorkerClient, parseToolCall, EventType } from "@niq.run/worker-sdk";

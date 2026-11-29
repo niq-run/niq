@@ -13,10 +13,10 @@ export const EventType = {
   WorkerReady: "worker.ready",
   WorkerGone: "worker.gone",
   /**
-   * Presence probe: "are you there?". Broadcast (or directed) as a
-   * notification; each worker answers with a directed worker.ready carrying
-   * type + description. There is no separate unhealthy reply: a worker that
-   * is not ready does not answer, and worker.gone covers departure.
+   * Presence request: "are you there?". It must carry a request_id; the
+   * answer is request.completed with {type, description}. `worker.ready` /
+   * `worker.gone` stay unsolicited announcements. There is no separate
+   * unhealthy reply: a worker that is not ready does not answer.
    */
   WorkerHealth: "worker.health",
   /**

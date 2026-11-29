@@ -242,10 +242,10 @@ func ParseToolCall(evt event.Event) ToolCall {
 // ReplyString / ReplyObject are the same call with the shape made explicit.
 func (w *BaseWorker) ReplyCompleted(callerID, callID string, result any, traceID string) {
 	if payload, ok := result.(map[string]any); ok {
-		w.writeCompleted(callerID, callID, payload, traceID)
+		w.writeCompleted(callerID, callID, payload, traceID, false)
 		return
 	}
-	w.writeCompleted(callerID, callID, map[string]any{"result": jsonValue(result)}, traceID)
+	w.writeCompleted(callerID, callID, map[string]any{"result": jsonValue(result)}, traceID, false)
 }
 
 // ReplyString answers with text: the payload is {"result": text}.
@@ -257,14 +257,22 @@ func (w *BaseWorker) ReplyString(callerID, callID, text, traceID string) {
 // for a reply that is already an object (including the {"content":[…]}
 // multi-modal shape) and for a worker that builds its payload by hand.
 func (w *BaseWorker) ReplyObject(callerID, callID string, payload map[string]any, traceID string) {
-	w.writeCompleted(callerID, callID, payload, traceID)
+	w.writeCompleted(callerID, callID, payload, traceID, false)
+}
+
+// ReplyObjectTransient is ReplyObject for a reply that must stay out of durable
+// history. Presence probes (worker.health) use it: the answer is live-only, like
+// the ready announcement it mirrors.
+func (w *BaseWorker) ReplyObjectTransient(callerID, callID string, payload map[string]any, traceID string) {
+	w.writeCompleted(callerID, callID, payload, traceID, true)
 }
 
 // writeCompleted emits the request.completed event and logs the reply.
-func (w *BaseWorker) writeCompleted(callerID, callID string, payload map[string]any, traceID string) {
+func (w *BaseWorker) writeCompleted(callerID, callID string, payload map[string]any, traceID string, transient bool) {
 	ev := event.New(event.TypeRequestCompleted, w.ID(), payload)
 	ev.RequestId = callID
 	ev.TraceID = traceID
+	ev.Transient = transient
 	if s, ok := payload["result"].(string); ok {
 		log.Printf("[baseworker] reply EMIT type=request.completed worker=%s caller=%s request_id=%s result_len=%d",
 			w.ID(), callerID, callID, len(s))

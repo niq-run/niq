@@ -460,10 +460,9 @@ func (b *Backend) watchRemote(ctx context.Context, remoteCh <-chan event.Event) 
 			case TypeRecipientUnset:
 				b.handleRemoteUnset(evt)
 			case event.TypeWorkerHealth:
-				// Presence probe: answer with a directed ready.
-				if evt.WorkerId != "" {
-					b.announceRemoteTo(evt.WorkerId)
-				}
+				// Presence request: answer with request.completed, like
+				// baseworker.AnswerHealth does on a local bus.
+				b.replyRemotePresence(evt)
 			case event.TypeWorkerDiscover:
 				// Capability probe: answer with request.completed + contract.
 				b.replyRemoteContract(evt)
@@ -586,17 +585,24 @@ func (b *Backend) announceRemoteNow(remote corebus.WorkerSideChannel) {
 	log.Printf("[niq %s] announced ready on far side as %s", b.id, b.cfg.RemoteWorkerID)
 }
 
-// announceRemoteTo replies to a far-side worker.health by sending our ready
-// directly to the prober.
-func (b *Backend) announceRemoteTo(target string) {
-	remote := b.remoteNow()
-	if remote == nil || target == "" {
+// replyRemotePresence answers a far-side worker.health request with a
+// request.completed carrying our presence, mirroring baseworker.AnswerHealth
+// across the bridge.
+func (b *Backend) replyRemotePresence(evt event.Event) {
+	if evt.WorkerId == "" || evt.RequestId == "" {
+		log.Printf("[niq %s] ignoring far-side health without worker/request id", b.id)
 		return
 	}
-	out := event.New(event.TypeWorkerReady, b.cfg.RemoteWorkerID, b.remoteReadyPayload())
+	remote := b.remoteNow()
+	if remote == nil {
+		return
+	}
+	out := event.New(event.TypeRequestCompleted, b.cfg.RemoteWorkerID, b.remoteReadyPayload())
+	out.RequestId = evt.RequestId
+	out.TraceID = evt.TraceID
 	out.Transient = true
-	if err := remote.Send(context.Background(), out, target); err != nil {
-		log.Printf("[niq %s] discover reply to %s: %v", b.id, target, err)
+	if err := remote.Send(context.Background(), out, evt.WorkerId); err != nil {
+		log.Printf("[niq %s] presence reply to %s: %v", b.id, evt.WorkerId, err)
 	}
 }
 

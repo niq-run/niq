@@ -177,7 +177,12 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.started = true
 
 	w.AnnounceReady()
+	// Presence catch-up is a request now: responders answer with
+	// request.completed + {type, description}. This worker does not consume the
+	// answers (the directory owns presence); the probe remains a nudge for peers
+	// that started before this worker subscribed.
 	probe := event.New(event.TypeWorkerHealth, w.ID(), map[string]any{})
+	probe.RequestId = probe.ID
 	probe.ExcludeWorkerID = w.ID()
 	probe.Transient = true // presence: live-only, not durable history
 	_ = w.Channel.Broadcast(runCtx, probe)

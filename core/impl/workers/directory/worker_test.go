@@ -330,3 +330,33 @@ func TestDiscoverServesSearchNote(t *testing.T) {
 		t.Fatalf("index should list search: %v", names)
 	}
 }
+
+// TestHealthReplyAddsPresence verifies the directory treats a request.completed
+// matching its health probe as presence, and ignores unrelated replies.
+func TestHealthReplyAddsPresence(t *testing.T) {
+	w := New(Config{ID: "directory", Bus: &stubChannel{}})
+	w.healthProbeID = "probe-1"
+
+	reply := event.New(event.TypeRequestCompleted, "ws", map[string]any{
+		"type": "workspace", "description": "files",
+	})
+	reply.RequestId = "probe-1"
+	w.process(reply)
+
+	w.dirMu.Lock()
+	rec, ok := w.workers["ws"]
+	w.dirMu.Unlock()
+	if !ok || rec.Type != "workspace" || rec.Description != "files" {
+		t.Fatalf("health reply not recorded: %+v (ok=%v)", rec, ok)
+	}
+
+	other := event.New(event.TypeRequestCompleted, "late", map[string]any{"type": "timer"})
+	other.RequestId = "not-the-probe"
+	w.process(other)
+	w.dirMu.Lock()
+	_, ok = w.workers["late"]
+	w.dirMu.Unlock()
+	if ok {
+		t.Fatal("a request.completed not matching the probe must not be presence")
+	}
+}

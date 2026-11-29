@@ -270,20 +270,6 @@ func (w *BaseWorker) AnnounceReady() {
 	}
 }
 
-// AnnounceReadyTo sends this worker's presence (worker.ready) directly to one
-// target. It is the answer to a worker.health probe: each worker answers the
-// prober alone, at O(N) total directed sends instead of an O(N²) broadcast.
-func (w *BaseWorker) AnnounceReadyTo(target string) {
-	p := w.presenceSnapshot()
-	payload := map[string]any{
-		"type":        p.Type,
-		"description": p.Description,
-	}
-	ready := event.New(event.TypeWorkerReady, w.ID(), payload)
-	ready.Transient = true // presence: delivered live, not durable history
-	_ = w.Channel.Send(context.Background(), ready, target)
-}
-
 // AnswerDiscover answers a directed worker.discover with this worker's
 // capability catalogue, addressed to the asker. A discover is a capability
 // question, not a presence probe; it must carry a request id so the reply can
@@ -311,10 +297,16 @@ func (w *BaseWorker) AnswerDiscover(evt event.Event) {
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, payload, evt.TraceID)
 }
 
-// AnswerHealth answers a worker.health probe with a directed worker.ready.
-// A broadcast health carries no request id; the prober gets one ready per
-// responder. A directed self-probe (e.g. the WebUI asking HIW about HIW) is
-// answered; only the broadcast self-echo is ignored.
+// AnswerHealth answers a worker.health request with this worker's presence.
+// Health is a REQUEST, not an announcement: it must carry a request id, and the
+// answer is request.completed with {type, description}. That is what lets a
+// model call it like any other capability and receive a result; ready / gone
+// stay unsolicited announcements.
+//
+// A broadcast health still works (the directory uses one to catch up workers
+// that announced before it subscribed): every responder answers once, directed
+// to the prober. Only the broadcast self-echo is ignored; a directed self-probe
+// is answered.
 func (w *BaseWorker) AnswerHealth(evt event.Event) {
 	if evt.WorkerId == "" {
 		return
@@ -322,5 +314,13 @@ func (w *BaseWorker) AnswerHealth(evt event.Event) {
 	if evt.TargetWorkerID == "" && evt.WorkerId == w.ID() {
 		return // our own broadcast, echoed back
 	}
-	w.AnnounceReadyTo(evt.WorkerId)
+	if evt.RequestId == "" {
+		log.Printf("[baseworker %s] ignoring worker.health without request id from %s", w.ID(), evt.WorkerId)
+		return
+	}
+	p := w.presenceSnapshot()
+	w.ReplyObjectTransient(evt.WorkerId, evt.RequestId, map[string]any{
+		"type":        p.Type,
+		"description": p.Description,
+	}, evt.TraceID)
 }

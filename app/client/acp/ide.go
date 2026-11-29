@@ -51,12 +51,12 @@ func startIDEWorker(ctx context.Context, srv *server, projectID, sessionID, reas
 		"ephemeral": true,
 		// A bare string is the config spelling of "this type, any target"
 		// (PublishPattern sets Target "*" when it unmarshals a string). The
-		// worker.ready grant covers both the presence broadcast and the
-		// directed answer to the directory's health probe.
+		// worker.ready grant covers the presence broadcast; the health answer is
+		// request.completed, covered by request.*.
 		"publish": []string{"request.*", "worker.ready"},
-		// The directory's worker.health probe is a broadcast, so answering it
-		// requires receiving broadcasts of that type. Directed events (tool
-		// calls, worker.discover) bypass the subscription ACL entirely.
+		// The directory's worker.health probe is a broadcast request, so
+		// receiving it requires subscribing to broadcasts of that type. Directed
+		// events (tool calls, worker.discover) bypass the subscription ACL.
 		"subscriptions": []string{"worker.health"},
 	})
 	if err != nil {
