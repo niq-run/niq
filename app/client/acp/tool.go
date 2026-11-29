@@ -25,16 +25,27 @@ func toolCallID(ev contract.Event) string {
 func (s *server) sendToolCall(sessionID string, ev contract.Event) {
 	id := toolCallID(ev)
 	title, kind := toolPresentation(ev)
+	// A program run's argument IS the script: present the source itself as the
+	// invocation parameter instead of a {"source": …} wrapper, so the card
+	// reads like any other tool call whose input is the thing being run.
+	var rawInput any = ev.Payload
+	if ev.Type == "run" {
+		if src := payloadString(ev.Payload, "source"); src != "" {
+			rawInput = src
+		} else if p := payloadString(ev.Payload, "path"); p != "" {
+			rawInput = map[string]any{"path": p}
+		}
+	}
 	update := map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    id,
 		"title":         title,
 		"kind":          kind,
 		"status":        "pending",
-		"rawInput":      ev.Payload,
+		"rawInput":      rawInput,
 	}
 	if sess, ok := s.session(sessionID); ok {
-		sess.recordToolCard(id, toolCard{title: title, kind: kind, rawInput: ev.Payload})
+		sess.recordToolCard(id, toolCard{title: title, kind: kind, rawInput: rawInput})
 	}
 	// Editors render content blocks, not rawInput: without this the tool card
 	// shows only its title and the invocation's arguments (a run's script, a
@@ -135,26 +146,12 @@ func toolTitle(ev contract.Event) string {
 // toolPresentation picks a card's title and kind. The generic mapping is
 // toolTitle + toolKind, with one exception: a program run. Zed renders kind
 // "execute" as a Run Command card and treats the title as a shell command —
-// a sandboxed script is neither, so it gets kind "other" and a title
-// previewing the script instead.
+// a sandboxed script is neither, so it gets kind "other" and stays a plain
+// tool call whose input parameter is the script itself (set in sendToolCall).
 func toolPresentation(ev contract.Event) (string, string) {
 	title, kind := toolTitle(ev), toolKind(string(ev.Type))
 	if ev.Type == "run" {
 		kind = "other"
-		if src := payloadString(ev.Payload, "source"); src != "" {
-			line := strings.TrimSpace(strings.SplitN(src, "\n", 2)[0])
-			if line == "" {
-				line = strings.TrimSpace(src)
-			}
-			if len(line) > 60 {
-				line = line[:60] + "…"
-			}
-			title = "run: " + line
-		} else if p := payloadString(ev.Payload, "path"); p != "" {
-			title = "run " + p
-		} else {
-			title = "run program"
-		}
 	}
 	return title, kind
 }

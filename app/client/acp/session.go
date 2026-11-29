@@ -72,7 +72,7 @@ type session struct {
 type toolCard struct {
 	title    string
 	kind     string
-	rawInput map[string]any
+	rawInput any
 }
 
 // newSession ensures the project is running, creates a reason worker, opens the
