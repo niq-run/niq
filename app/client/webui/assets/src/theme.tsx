@@ -194,6 +194,26 @@ const light: Palette = {
   },
 }
 
+// ── Conversation font scale ──
+//
+// The talk view's text-size setting. Components that hard-code a body size read
+// the multiplier here and scale their own number, so the control does not have
+// to be threaded through every prop. Meta labels (timestamps, badges, the
+// trailing usage line) deliberately do not scale: only the text being read
+// grows, and the layout around it keeps its rhythm.
+const FontScaleContext = createContext(1)
+
+export function FontScaleProvider({ scale, children }: { scale: number; children: ReactNode }) {
+  return <FontScaleContext.Provider value={scale}>{children}</FontScaleContext.Provider>
+}
+
+// useFontScale returns the active conversation text multiplier (1 = default).
+// Components multiply their own base size with it; the rounded result keeps
+// text crisp at small sizes.
+export function useFontScale(): number {
+  return useContext(FontScaleContext)
+}
+
 interface ThemeCtx {
   dark: boolean
   toggle: () => void

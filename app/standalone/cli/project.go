@@ -10,7 +10,6 @@ import (
 	"fmt"
 
 	"github.com/niq-run/niq/app/client/tui"
-	"github.com/niq-run/niq/app/standalone/contract"
 )
 
 func runProject(args []string) error {
@@ -34,14 +33,14 @@ func runProject(args []string) error {
 		return fmt.Errorf("usage: niq -p <project>")
 	}
 
-	baseURL, err := ensureGatewayForUI()
+	cl, err := ensureGatewayForUI()
 	if err != nil {
 		return err
 	}
 
 	id := *project
 	if id == "" {
-		views, err := contract.New(baseURL).List()
+		views, err := cl.List()
 		if err != nil {
 			return err
 		}
@@ -54,5 +53,5 @@ func runProject(args []string) error {
 			return fmt.Errorf("choose a project: niq -p <project>  (list them with: niq status --ids)")
 		}
 	}
-	return tui.RunChat(baseURL, id)
+	return tui.RunChat(cl, id)
 }

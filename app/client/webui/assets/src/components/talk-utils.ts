@@ -538,13 +538,15 @@ export function formatCompact(n: number): string {
   return Math.round(n / 1000) + 'K'
 }
 
-// formatPercent renders a 0..100 occupancy without collapsing a small value to
-// "0": below 10% it keeps one decimal (0.3), otherwise it rounds (15). Exact
-// zero is just "0" (a provider that reports no cache hits should not read
-// "0.0%").
+// formatPercent renders a 0..100 percentage with two decimals: a cache hit rate
+// of 99.88% must not read as "100%" (which would claim a full hit for a round
+// that still sent fresh tokens), and a fractional occupancy is worth the
+// precision. Rounding never reaches 100 for a value just short of it — that
+// band is capped at 99.99 — while exactly 100 keeps its clean form.
 export function formatPercent(p: number): string {
-  if (p === 0) return '0'
-  return p < 10 ? p.toFixed(1) : String(Math.round(p))
+  if (p === 100) return '100'
+  const capped = p < 100 ? Math.min(99.99, p) : p
+  return (Math.round(capped * 100) / 100).toFixed(2)
 }
 
 // UsageParts is the usage label split ready for rendering with a drawn

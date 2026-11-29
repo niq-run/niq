@@ -1,112 +1,212 @@
 package reason
 
 import (
+	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
 // TypeReadmeUpdate is the write half of a reason worker's self-description: it
-// replaces the readme (worker.readme is the read half). The worker owns this
-// text — it is seeded from params at creation and then evolves with the work, so
-// a later recall (list/search, then read the readme) describes what the worker
-// actually became, not what it was spawned as.
+// updates whoami (one-line identity), focus (Markdown current work), and —
+// when the worker allows it — the declaration label. worker.readme is the read
+// half.
 const TypeReadmeUpdate event.EventType = "worker.readme.update"
+
+// whoamiMaxRunes caps the one-line identity. It is broadcast as the presence
+// description, so it must stay a single short line; the Markdown detail lives
+// in focus.
+const whoamiMaxRunes = 120
 
 // registerReadme registers both halves of the self-description:
 //
 //   - worker.readme — the generic read capability (baseworker), so peers, the
 //     WebUI and the worker itself can recall what it is for.
-//   - worker.readme.update — replace the description. Advertised in the
-//     peer-facing catalogue: the WebUI and authorized peers can discover it;
-//     the bus ACL, not the announcement, decides who may actually send it.
+//   - worker.readme.update — update whoami / focus, and optionally label.
 //
-// The readme is IDENTITY plus CURRENT FOCUS, not policy: who the worker is, what
-// it is for, and what it has recently been working on. Rules, procedures and
-// standing instructions belong to programs (instruction / playbook content on
-// the program worker), so the descriptions say so — otherwise a worker drifts
-// into writing its rulebook into the one free-text field it owns.
+// The readme is IDENTITY plus CURRENT FOCUS, not policy: who the worker is and
+// what it has recently been working on. Rules, procedures and standing
+// instructions belong to programs, so the descriptions say so.
 //
-// The value is durable: an update signals the host to checkpoint, so the latest
-// description survives a restart.
+// whoami and focus are runtime state (the snapshot); label is the declaration's
+// display name and goes through PatchConfig, which the assembly owns. The
+// worker sees one capability; the two fields persist in different places.
 func (w *BaseReasonWorker) registerReadme() {
 	obj := func(props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "properties": props}
 	}
 
 	w.RegisterReadme(
-		"Read this worker's readme: a short, first-person statement in Markdown of what it is "+
-			"responsible for and what it has been working on lately. Markdown is rendered by the WebUI, "+
-			"so headings and short lists read well for both agents and human users. Use it to recall a "+
-			"worker's purpose and its current focus before delegating to it, so the work you hand over "+
-			"lands where the worker already is. It is not a rulebook: instructions, policies and "+
-			"step-by-step procedures live in programs.",
+		"Read this worker's readme: a short first-person statement of what it is "+
+			"responsible for (one line) and what it has been working on lately "+
+			"(Markdown). Use it to recall a worker's purpose and current focus before "+
+			"delegating to it. It is not a rulebook: instructions and procedures live "+
+			"in programs.",
 		w.ReadmeLocked, nil)
 
+	labelHelp := "Display name shown in the worker list (the declaration's label)."
+	if !w.allowLabelUpdate {
+		labelHelp = "Not available: label updates are disabled for this worker."
+	}
+
 	w.Register(baseworker.Extension{
-		Event: TypeReadmeUpdate,
-		// Advertised: revising a description is a normal meta operation the WebUI
-		// (and an authorized peer) may perform; the bus ACL decides who may send
-		// the event.
-		Response: baseworker.StringSchema("confirmation that the readme was replaced"),
-		Description: "Replace this worker's readme. Write it in Markdown — the WebUI renders it for " +
-			"human readers, so short headings and bullets are welcome. Keep it first person and short, " +
-			"in two parts: " +
-			"(1) what this worker is responsible for — its scope, what it is for; " +
-			"(2) what it has recently been working on — its current focus, the last piece of work it " +
-			"carried, and anything a peer handing it new work should know. " +
-			"Refresh part (2) when the focus moves on to different work; change part (1) only when the " +
-			"role or scope changes materially. " +
-			"Rules, policies, standing instructions and step-by-step procedures do NOT belong here: " +
-			"author them as programs (instruction / playbook) through the program worker's content tools " +
-			"(program__touch / program__update / program__write / program__edit). The readme answers \"what is this worker " +
-			"and what is it doing right now\"; programs answer \"what must it do and how\".",
+		Event:    TypeReadmeUpdate,
+		Response: baseworker.StringSchema("confirmation that the readme was updated"),
+		Description: "Update this worker's self-description. Pass whoami (one line: " +
+			"what it is responsible for, at most 120 characters), focus (Markdown: what " +
+			"it has recently been working on), and/or label (display name). Omitted " +
+			"fields stay as they are. Rules, policies and procedures do NOT belong here " +
+			"— author them as programs through the program worker.",
 		Parameters: obj(map[string]any{
-			"readme": map[string]any{"type": "string",
-				"description": "New readme text in Markdown: what this worker is responsible for, then " +
-					"what it has recently been working on. An empty string clears it."},
+			"whoami": map[string]any{"type": "string",
+				"description": "One-line identity: what this worker is responsible for. No newlines or Markdown. Empty clears it (presence falls back to the worker type)."},
+			"focus": map[string]any{"type": "string",
+				"description": "Markdown note about what this worker has recently been working on. Empty clears it."},
+			"label": map[string]any{"type": "string",
+				"description": labelHelp},
 		}),
 	}, w.handleReadmeUpdate)
 }
 
-// Readme returns the worker's current self-description.
+// Readme returns the rendered Markdown self-description.
 func (w *BaseReasonWorker) Readme() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.readme
+	return w.readmeMarkdown()
 }
 
 // ReadmeLocked is Readme without taking w.mu. Extension handlers must use it:
 // they are invoked from process(), which holds w.mu for the whole dispatch, and
-// sync.Mutex is not reentrant — locking here would self-deadlock the event loop
-// (the worker then never processes another event, so it stops reasoning for
-// good).
-func (w *BaseReasonWorker) ReadmeLocked() string { return w.readme }
+// sync.Mutex is not reentrant — locking here would self-deadlock the event loop.
+func (w *BaseReasonWorker) ReadmeLocked() string { return w.readmeMarkdown() }
 
-// handleReadmeUpdate replaces the worker's readme and makes it durable.
-//
-// Runs inside process() with w.mu held (see ReadmeLocked), so it writes the
-// field directly instead of taking the lock.
+// identityText is the full one-line identity, falling back to the worker type
+// when the model has not set one.
+func (w *BaseReasonWorker) identityText() string {
+	if s := strings.TrimSpace(w.whoami); s != "" {
+		return s
+	}
+	return w.workerType + " worker"
+}
+
+// identityLine is the presence description: identityText capped to
+// whoamiMaxRunes. A configured seed may be longer than an update allows.
+func (w *BaseReasonWorker) identityLine() string {
+	return truncateRunes(w.identityText(), whoamiMaxRunes)
+}
+
+// readmeMarkdown renders the read half: the identity as a heading, then focus.
+func (w *BaseReasonWorker) readmeMarkdown() string {
+	var b strings.Builder
+	b.WriteString("# ")
+	b.WriteString(w.identityText())
+	if focus := strings.TrimSpace(w.focus); focus != "" {
+		b.WriteString("\n\n")
+		b.WriteString(focus)
+	}
+	return b.String()
+}
+
+// handleReadmeUpdate updates whoami / focus and, when enabled, the declaration
+// label. It runs inside process() with w.mu held, so it writes the fields
+// directly instead of taking the lock.
 func (w *BaseReasonWorker) handleReadmeUpdate(evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	if tc.CallID == "" {
 		return
 	}
-	text, ok := tc.Args["readme"].(string)
-	if !ok {
-		w.ReplyFailed(tc.CallerID, tc.CallID, "readme must be a string", tc.TraceID)
+
+	whoamiArg, hasWhoami := tc.Args["whoami"].(string)
+	focusArg, hasFocus := tc.Args["focus"].(string)
+	labelArg, hasLabel := tc.Args["label"].(string)
+	if !hasWhoami && !hasFocus && !hasLabel {
+		w.ReplyFailed(tc.CallerID, tc.CallID,
+			"worker.readme.update needs whoami, focus, or label", tc.TraceID)
 		return
 	}
-	text = strings.TrimSpace(text)
-	changed := text != w.readme
-	w.readme = text
-	w.SetDescription(text)
-	w.NotifyDurableChange()
-	w.ReplyCompleted(tc.CallerID, tc.CallID, "readme updated", tc.TraceID)
+
+	whoami, focus := w.whoami, w.focus
+	if hasWhoami {
+		v, err := normalizeWhoami(whoamiArg)
+		if err != nil {
+			w.ReplyFailed(tc.CallerID, tc.CallID, err.Error(), tc.TraceID)
+			return
+		}
+		whoami = v
+	}
+	if hasFocus {
+		focus = strings.TrimSpace(focusArg)
+	}
+
+	labelUpdated := false
+	labelNote := ""
+	if hasLabel {
+		if !w.allowLabelUpdate {
+			w.ReplyFailed(tc.CallerID, tc.CallID,
+				"label updates are disabled for this worker", tc.TraceID)
+			return
+		}
+		label := strings.TrimSpace(labelArg)
+		switch err := w.PatchConfig(map[string]any{"label": label}); {
+		case err == nil:
+			labelUpdated = true
+		case errors.Is(err, baseworker.ErrConfigUnavailable):
+			labelNote = "label not persisted: this host has no declaration store"
+		default:
+			w.ReplyFailed(tc.CallerID, tc.CallID,
+				"label not saved: "+err.Error(), tc.TraceID)
+			return
+		}
+	}
+
+	oldIdentity := w.identityLine()
+	changed := whoami != w.whoami || focus != w.focus
+	w.whoami, w.focus = whoami, focus
 	if changed {
-		// Refresh the directory roster's description. A re-announce is presence,
-		// not a capability change; the contract is read live on discover.
+		w.NotifyDurableChange()
+	}
+	if now := w.identityLine(); now != oldIdentity {
+		w.SetDescription(now)
 		w.AnnounceReady()
 	}
+
+	msg := "readme updated"
+	if labelUpdated {
+		msg = "readme and label updated"
+	}
+	if labelNote != "" {
+		msg += "; " + labelNote
+	}
+	w.ReplyCompleted(tc.CallerID, tc.CallID, msg, tc.TraceID)
+}
+
+// normalizeWhoami trims and validates the one-line identity. Empty is valid
+// (it clears the value, and presence falls back to the worker type).
+func normalizeWhoami(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(s, "\r\n") {
+		return "", fmt.Errorf("whoami must be a single line")
+	}
+	if utf8.RuneCountInString(s) > whoamiMaxRunes {
+		return "", fmt.Errorf("whoami must be at most %d characters", whoamiMaxRunes)
+	}
+	if strings.HasPrefix(s, "#") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "*") {
+		return "", fmt.Errorf("whoami must be plain text, not Markdown")
+	}
+	return s, nil
+}
+
+// truncateRunes caps s to n runes, appending an ellipsis when it cuts.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:n-1]) + "…"
 }

@@ -1,7 +1,7 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
-import { useTheme, fontSizes } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
@@ -37,6 +37,8 @@ interface TalkViewProps {
   // read from the same settings object that the popover toggles.
   viewSettings: ViewSettings
   onToggleViewSetting: (k: ViewSettingKey) => void
+  // The conversation text-size choice (a multiplier; see ViewSettings.fontScale).
+  onFontScale: (n: number) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -58,7 +60,7 @@ interface TalkViewProps {
   onFollowChange?: (following: boolean) => void
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -138,7 +140,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // Filter events by selected workers.
   const relevantEvents = useMemo(() => {
     return events.filter(evt => {
-      const metaCall = evt.type === 'worker.help' || evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
+      const metaCall = evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
       if (evt.type.startsWith('worker.') && evt.type !== 'worker.input' && evt.type !== 'worker.abort' && !metaCall) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
       // not a conversation row; an agent reading a peer's readme is kept. Keyed
@@ -206,7 +208,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
 
   // Shared box metrics for tool-style blocks (also read by the row components).
   const tPad = '6px 12px'
+  // Tool/process cards keep their designed size: the font-size setting is about
+  // the conversation's reading text, not the UI around it.
   const tFontSize = fontSizes.base
+  // Message bodies (a response, and a human's own input on either side) follow
+  // the view's text size. Handed to the rows as a multiplier.
+  const fontScale = viewSettings.fontScale || 1
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -228,12 +235,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   ])
@@ -266,7 +273,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
-      right={<ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} />}
+      right={<ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />}
     />
   ) : null
 
@@ -316,17 +323,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           }}
           style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
         >
-          <TalkRows
-            relevantEvents={relevantEvents}
-            allEvents={events}
-            responseOnly={responseOnly}
-            talkWorkers={talkWorkers}
-            resultByRequestId={resultByRequestId}
-            decisionByRequestId={decisionByRequestId}
-            toolPartials={toolPartials}
-            ctx={ctx}
-          />
-          <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+          <FontScaleProvider scale={fontScale}>
+            <TalkRows
+              relevantEvents={relevantEvents}
+              allEvents={events}
+              responseOnly={responseOnly}
+              talkWorkers={talkWorkers}
+              resultByRequestId={resultByRequestId}
+              decisionByRequestId={decisionByRequestId}
+              toolPartials={toolPartials}
+              ctx={ctx}
+            />
+            <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+          </FontScaleProvider>
         </div>
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}

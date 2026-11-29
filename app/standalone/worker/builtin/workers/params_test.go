@@ -14,17 +14,20 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 	cases := map[string]map[string]any{
 		"reason": {
 			"instruction": "Watch the tracker.", "goal": "Summarize new issues.",
-			"brief": "The labels are in the goal.", "readme": "issue triager",
-			"programs": []any{map[string]any{"name": "p", "content_type": "playbook"}},
-			"events":   []any{"github.issue.new"},
-			"provider": "openai", "model": "gpt-4o",
+			"brief":  "The labels are in the goal.",
+			"whoami": "issue triager", "focus": "watching new bugs",
+			"allow_label_update": true,
+			"programs":           []any{map[string]any{"name": "p", "content_type": "playbook"}},
+			"events":             []any{"github.issue.new"},
+			"provider":           "openai", "model": "gpt-4o",
 			"collaborators": []any{"reviewer"},
 			"budget_soft":   0.85, "budget_hard": 0.97,
 			"tail_tokens": 10_000, "keep_tail": 10,
 			"compact_directive": "summarize tersely",
 		},
 		"coding": {
-			"instruction": "Write code.", "tool_mode": "ptc", "provider": "openai",
+			"instruction": "Write code.", "workspace": "ws", "cwd": "/tmp/project",
+			"provider": "openai",
 		},
 		"workspace": {
 			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "webui",

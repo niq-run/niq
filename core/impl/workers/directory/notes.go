@@ -5,18 +5,18 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// registerHelp declares worker.help on the directory worker. The guide carries
-// what the single-line tool description cannot — the two modes of search and
-// how the type filters compose.
-func (w *DirectoryWorker) registerHelp() {
-	w.RegisterHelp(map[event.EventType]baseworker.HelpFunc{
-		TypeSearch: staticHelp(searchHelp),
+// registerNotes attaches the optional prose that discover({"cap": "search"})
+// renders as "notes". The guide carries what the single-line tool description
+// cannot — the two modes of search and how the type filters compose.
+func (w *DirectoryWorker) registerNotes() {
+	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
+		TypeSearch: staticNote(searchHelp),
 	})
 }
 
-// staticHelp adapts a fixed guide to HelpFunc.
-func staticHelp(text string) baseworker.HelpFunc {
-	return func(map[string]any) (string, bool) { return text, true }
+// staticNote adapts a fixed guide to a CapabilityNoteFunc.
+func staticNote(text string) baseworker.CapabilityNoteFunc {
+	return func(map[string]any) string { return text }
 }
 
 const searchHelp = `# search
@@ -67,7 +67,7 @@ the page. query is "" and matched is absent in roster mode.
 ## After search
 
 Search results are pointers, not contracts. Read the candidate's worker.readme
-to learn what it is for, then ask the worker itself:
-worker.help for its event index (or one event's guide), or worker.discover for
-the full machine-readable contract.
+to learn what it is for, then ask the worker itself with worker.discover:
+no arguments for its capability index, {"detail": true} for every schema, or
+{"cap": "<event>"} for one capability's schema and guide.
 `

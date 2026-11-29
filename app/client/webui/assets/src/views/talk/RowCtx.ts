@@ -18,6 +18,10 @@ export interface RowCtx {
   bubbleMax: string
   tPad: string
   tFontSize: number
+  // fontScale multiplies the text size of message bodies (a response, and
+  // a message a worker or the human sent). Tool/process cards ignore it: the
+  // setting is about reading text, not the UI around it.
+  fontScale: number
   itemSep: CSSProperties
   humanId: string
   displayName: (id?: string) => string

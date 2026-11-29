@@ -590,10 +590,25 @@ Everything lives under `~/.niq` unless `NIQ_HOME` says otherwise:
   update-check.json            cached "is there a newer release" answer
   bin/niq                      install script / npm: the binary a GUI launch can find
   common/auth.json             Basic auth credentials (gateway-owned)
+  common/gateways.json         gateway list: url + credentials per entry (0600)
+  common/acp.json              ACP session config: gateway id + project
   common/templates/            project templates
   common/providers/provider.json   shared provider config (API keys via env expansion)
   projects/<id>/               one directory per project
 ```
+
+`niq gateway list|add|use|export|import` manages `common/gateways.json`, the
+shared list of local and remote gateways. ACP's `acp.json` references an entry
+by id. The **active** entry is remembered: bare `niq` goes straight to the
+project picker. `niq g` opens the gateway manager: switch the active gateway,
+or generate a remote-ready config from the local gateway's address and a
+freshly minted API token named `remote` (written to `niq-gateway.json`,
+0600 — copy it to the other machine; each generation rotates that token,
+revoking earlier exports).
+The TUI picker also has a gateway group below the projects (arrow down to
+switch), and the desktop shell lists gateways in its native 网关 menu.
+`niq gateway export` prints a single-entry config (with plaintext credentials)
+for another machine — treat it like the token itself.
 
 `--auth` writes `common/auth.json`; the gateway never writes project files, and
 a project only writes its own state, logs, and identity registry. The full

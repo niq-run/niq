@@ -101,16 +101,22 @@ work goes through `request(target, event, arguments)`.
 `<niq home>/common/acp.json` (or `NIQ_ACP_CONFIG`), owner-only:
 
 ```json
-{
-  "gateway": { "mode": "remote", "url": "https://niq.example.com:9527",
-               "auth": { "user": "alice", "pass": "s3cret" } },
-  "project": "demo"
-}
+{ "gateway": "work", "project": "demo" }
 ```
 
-`NIQ_ACP_GATEWAY_URL`, `NIQ_ACP_GATEWAY_AUTH` (`user:pass`) and
-`NIQ_ACP_PROJECT` override the file. `mode: "local"` falls back to the
-machine's running gateway and never prompts.
+`gateway` is an **id** in the shared gateway list `common/gateways.json`
+(or `NIQ_GATEWAYS_CONFIG`), managed with `niq gateway add|list|use|export|import`.
+An empty id means the built-in local gateway. One entry looks like:
+
+```json
+{"active":"work","entries":[
+  {"id":"work","url":"https://niq.example.com:9527","auth":{"token":"niq_..."}}
+]}
+```
+
+`auth.token` wins over `user`/`pass`. `NIQ_ACP_GATEWAY` selects an entry,
+`NIQ_ACP_GATEWAY_URL`, `NIQ_ACP_GATEWAY_AUTH` (`user:pass`),
+`NIQ_ACP_GATEWAY_TOKEN` and `NIQ_ACP_PROJECT` override the file.
 
 ## Protocol surface
 

@@ -52,11 +52,20 @@ type Config struct {
 	// fresh worker.
 	SeedMessages []llm.Message
 
-	// Readme is the worker's own description — what it is responsible for and
-	// what it has recently been working on: the seed of worker.readme. Runtime
-	// updates by the worker itself are persisted in its snapshot and override
-	// this value on restore.
-	Readme string
+	// Whoami / Focus seed worker.readme ("who I am" / "what I am working on").
+	// Runtime updates live in the worker's snapshot and override these on
+	// restore.
+	Whoami string
+	Focus  string
+
+	// AllowLabelUpdate lets worker.readme.update write the declaration's label
+	// (the WebUI display name). Coding enables it; a task-oriented reason worker
+	// can later.
+	AllowLabelUpdate bool
+
+	// PatchConfig writes a partial edit to this worker's own declaration. The
+	// assembly injects it; nil means no declaration store.
+	PatchConfig func(map[string]any) error
 
 	// TimerWorkerID / ProgramWorkerID are the configured targets of the timer
 	// and run conventions (see reasonBase.Config).
@@ -92,26 +101,29 @@ func NewWorker(cfg Config) *Worker {
 	// Built-in subscriptions plus the custom converters' patterns.
 
 	base := reasonBase.NewBaseReasonWorker(reasonBase.Config{
-		ID:              cfg.ID,
-		Bus:             cfg.Bus,
-		Provider:        cfg.Provider,
-		ProviderSources: cfg.ProviderSources,
-		ProviderName:    cfg.ProviderName,
-		ProviderModel:   cfg.ProviderModel,
-		Programs:        cfg.Programs,
-		EventConverters: cfg.EventConverters,
-		Transcript:      cfg.Transcript,
-		ReasoningEffort: cfg.ReasoningEffort,
-		OnDurableChange: cfg.OnDurableChange,
-		BudgetSoft:      cfg.BudgetSoft,
-		BudgetHard:      cfg.BudgetHard,
-		TailTokens:      cfg.TailTokens,
-		MaxPayloadBytes: cfg.MaxPayloadBytes,
-		SeedMessages:    cfg.SeedMessages,
-		Readme:          cfg.Readme,
-		Collaborators:   cfg.Collaborators,
-		TimerWorkerID:   cfg.TimerWorkerID,
-		ProgramWorkerID: cfg.ProgramWorkerID,
+		ID:               cfg.ID,
+		Bus:              cfg.Bus,
+		Provider:         cfg.Provider,
+		ProviderSources:  cfg.ProviderSources,
+		ProviderName:     cfg.ProviderName,
+		ProviderModel:    cfg.ProviderModel,
+		Programs:         cfg.Programs,
+		EventConverters:  cfg.EventConverters,
+		Transcript:       cfg.Transcript,
+		ReasoningEffort:  cfg.ReasoningEffort,
+		OnDurableChange:  cfg.OnDurableChange,
+		BudgetSoft:       cfg.BudgetSoft,
+		BudgetHard:       cfg.BudgetHard,
+		TailTokens:       cfg.TailTokens,
+		MaxPayloadBytes:  cfg.MaxPayloadBytes,
+		SeedMessages:     cfg.SeedMessages,
+		Whoami:           cfg.Whoami,
+		Focus:            cfg.Focus,
+		AllowLabelUpdate: cfg.AllowLabelUpdate,
+		PatchConfig:      cfg.PatchConfig,
+		Collaborators:    cfg.Collaborators,
+		TimerWorkerID:    cfg.TimerWorkerID,
+		ProgramWorkerID:  cfg.ProgramWorkerID,
 		// The default tool surface is the shared Own whitelist
 		// (message / request / run); everything else is request-only.
 		ToolListBuilder: reasonBase.DefaultToolListBuilder,

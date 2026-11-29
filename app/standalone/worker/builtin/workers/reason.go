@@ -31,7 +31,10 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			BudgetHard:       in.budgetHard,
 			TailTokens:       in.tailTokens,
 			CompactDirective: in.compactDirective,
-			Readme:           in.readme,
+			Whoami:           in.whoami,
+			Focus:            in.focus,
+			AllowLabelUpdate: in.allowLabelUpdate,
+			PatchConfig:      in.patchConfig,
 			Collaborators:    in.collaborators,
 			TimerWorkerID:    "timer",
 			ProgramWorkerID:  "program",
@@ -57,7 +60,8 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 // contract and the implementation are one edit.
 var spawnParamsReason = []builtin.ParamSpec{
 	{Name: "instruction"}, {Name: "goal"}, {Name: "brief"},
-	{Name: "programs"}, {Name: "events"}, {Name: "readme"},
+	{Name: "programs"}, {Name: "events"}, {Name: "whoami"}, {Name: "focus"},
+	{Name: "allow_label_update"},
 	{Name: "provider"}, {Name: "model"}, {Name: "collaborators"},
 	{Name: "budget_soft"}, {Name: "budget_hard"},
 	{Name: "tail_tokens"}, {Name: "keep_tail"}, {Name: "compact_directive"},

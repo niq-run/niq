@@ -10,8 +10,6 @@ import { EventType } from "./types/index.js";
 import { createEvent } from "./createEvent.js";
 import { FileDurableStore, type DurableStore } from "./durable.js";
 import { readStateDir } from "./env.js";
-import { eventHelp, helpIndex, visibleEventNames } from "./help.js";
-import type { HelpFunc } from "./help.js";
 import { readmeText } from "./readme.js";
 import { s, toJsonSchema } from "./schema.js";
 
@@ -49,6 +47,16 @@ export class StateUnavailableError extends Error {
 }
 
 /**
+ * Optional prose for one capability: examples, caveats, a longer explanation
+ * than the one-line description. It is rendered as `notes` only when a caller
+ * asks for that capability, so the default index stays small. `params` is the
+ * request's selector, mirroring Go's CapabilityNoteFunc.
+ */
+export type CapabilityNoteFunc = (
+  params: Record<string, unknown>,
+) => string;
+
+/**
  * BaseWorker — the shared base implementation every worker builds on,
  * mirroring Go `pkg/baseworker.BaseWorker`. It holds identity, subscription
  * declarations and the worker-side bus channel; the extension registry (the
@@ -69,6 +77,9 @@ export class BaseWorker {
     string,
     { ext: Extension; handler: ExtensionHandler }
   >();
+
+  /** Optional per-capability prose, rendered by discover's cap mode. */
+  private readonly notes = new Map<string, CapabilityNoteFunc>();
 
   /** Presence: type + description + declared publishes (presence only). */
   private presence: {
@@ -261,102 +272,117 @@ export class BaseWorker {
   }
 
   /**
-   * Register the generic `worker.help` capability: a directed worker.help call
-   * is answered with help for ONE of this worker's events.
+   * Attach optional prose to capabilities. It appears as `notes` in discover's
+   * cap mode — a second level of detail (examples, caveats, a longer
+   * explanation) without putting it in the default index. `params` is the
+   * request's selector, so a worker can return a more specific note.
    *
-   * The request shape is:
-   *
-   *   { event_name: "spawn", params: { worker: "reason" } }
-   *
-   * `event_name` names an event this worker serves; `params` is an optional
-   * selector a `HelpFunc` may use. Omitting `event_name` returns an index of
-   * every served event.
-   *
-   * `guides` is keyed by event and may be omitted — without one, every event
-   * still gets a generic guide rendered from its declared description,
-   * parameters and response. A guide wins only when it returns a string; a
-   * selector it does not recognize falls back to the generic guide. The map is
-   * read-only after registration; call `registerHelp` again to replace it.
-   *
-   * Mirrors Go's `BaseWorker.RegisterHelp`.
+   * Notes do not register an event: they attach to capabilities the worker
+   * already serves. A later call merges its entries; a nil function removes
+   * that event's note.
    */
-  registerHelp(guides?: Record<string, HelpFunc>): void {
-    this.register(
-      {
-        event: EventType.WorkerHelp,
-        response: s.string("the requested help text (markdown)"),
-        description:
-          "Read help for one of this worker's events, like a CLI's -h. Pass " +
-          "event_name to explain that event; params may select a more specific " +
-          'guide (e.g. { worker: "reason" } for spawn). Omit event_name to list ' +
-          "every event this worker serves.",
-        parameters: s.object({
-          event_name: s.optional(
-            s.string("Event to explain (e.g. spawn). Empty lists all served events."),
-          ),
-          params: s.optional(
-            s.object(
-              {},
-              'Optional selector for an event-specific guide, e.g. { worker: "reason" }.',
-            ),
-          ),
-        }),
-      },
-      (evt) => {
-        const tc = parseToolCall(evt);
-        if (!tc.callID) return;
-        try {
-          const text = this.helpText(evt, tc.args, guides);
-          void this.replyCompleted(tc.callerID, tc.callID, text, tc.traceID);
-        } catch (err) {
-          void this.replyFailed(
-            tc.callerID,
-            tc.callID,
-            errorMessage(err),
-            tc.traceID,
-          );
-        }
-      },
-    );
+  registerCapabilityNotes(
+    notes: Record<string, CapabilityNoteFunc | null>,
+  ): void {
+    for (const [evt, fn] of Object.entries(notes)) {
+      if (typeof fn === "function") this.notes.set(evt, fn);
+      else this.notes.delete(evt);
+    }
+  }
+
+  private noteFor(evt: string, params: Record<string, unknown>): string {
+    const fn = this.notes.get(evt);
+    return fn ? fn(params).trim() : "";
+  }
+
+  /** Thin capability index: event + description, no schemas. */
+  capabilityIndex(): Record<string, unknown>[] {
+    return this.visibleExtensions(false).map((ext) => ({
+      event: ext.event,
+      desc: ext.description ?? "",
+    }));
+  }
+
+  /** Full capability list: index plus declared parameters/response. */
+  private capabilityEntries(): Record<string, unknown>[] {
+    return this.visibleExtensions(false).map((ext) => this.capabilityEntry(ext));
+  }
+
+  /** One capability with its note, when a note is registered. */
+  capabilityDetail(
+    name: string,
+    params: Record<string, unknown> = {},
+  ): Record<string, unknown> | null {
+    const target = name.trim();
+    for (const ext of this.visibleExtensions(false)) {
+      if (ext.event !== target) continue;
+      const entry = this.capabilityEntry(ext);
+      const note = this.noteFor(ext.event, params);
+      if (note !== "") entry["notes"] = note;
+      return entry;
+    }
+    return null;
+  }
+
+  private capabilityEntry(ext: Extension): Record<string, unknown> {
+    const entry: Record<string, unknown> = {
+      event: ext.event,
+      desc: ext.description ?? "",
+    };
+    if (ext.parameters) entry["parameters"] = ext.parameters;
+    if (ext.response) entry["response"] = ext.response;
+    return entry;
   }
 
   /**
-   * Select the guide for one worker.help request. Internal extensions are only
-   * visible to their owner, mirroring dispatchExtension's scope rule. Throws for
-   * an event the worker does not serve (answered as request.failed).
+   * Build the answer for a directed worker.discover. No arguments → index;
+   * `{detail: true}` → every schema; `{cap: "<event>"}` → one capability plus
+   * its note. Throws for an unknown capability (answered as request.failed).
    */
-  private helpText(
-    evt: Event,
-    args: Record<string, unknown>,
-    guides?: Record<string, HelpFunc>,
-  ): string {
-    const includeInternal = evt.worker_id === this.id;
-    const exts = this.extensions();
-    const name = argString(args, "event_name").trim();
-    const rawParams = args["params"];
-    const params: Record<string, unknown> = isRecord(rawParams) ? rawParams : {};
-
-    if (name === "") return helpIndex(this.id, exts, includeInternal);
-
-    for (const ext of exts) {
-      if (ext.event !== name) continue;
-      if (ext.internal && !includeInternal) {
+  renderDiscover(args: Record<string, unknown>): Record<string, unknown> {
+    const detail = args["detail"] === true;
+    const name = argString(args, "cap").trim();
+    if (name !== "") {
+      const rawParams = args["params"];
+      const params = isRecord(rawParams) ? rawParams : {};
+      const entry = this.capabilityDetail(name, params);
+      if (!entry) {
+        const served =
+          this.visibleExtensions(false).map((ext) => ext.event).join(", ") ||
+          "(none)";
         throw new Error(
-          `worker.help: ${this.id} does not expose event ${JSON.stringify(name)}`,
+          `${this.id} does not serve capability ${JSON.stringify(name)}; it serves: ${served}`,
         );
       }
-      const guide = guides?.[ext.event];
-      if (typeof guide === "function") {
-        const text = guide(params);
-        if (text !== null && text !== undefined) return text;
-      }
-      return eventHelp(ext, Object.keys(params).length > 0);
+      return this.discoverPayload(true, name, [entry]);
     }
+    if (detail) {
+      return this.discoverPayload(true, "", this.capabilityEntries());
+    }
+    return this.discoverPayload(false, "", this.capabilityIndex());
+  }
 
-    throw new Error(
-      `worker.help: ${this.id} does not serve event ${JSON.stringify(name)}; ` +
-        `served events: ${visibleEventNames(exts, includeInternal).join(", ")}`,
-    );
+  private discoverPayload(
+    detail: boolean,
+    capName: string,
+    entries: Record<string, unknown>[],
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      worker_id: this.id,
+      type: this.presence.type,
+      responds_to: entries,
+      publishes: this.presence.publishes ?? [],
+      detail,
+    };
+    if (capName !== "") out["cap"] = capName;
+    return out;
+  }
+
+  /** Peer-visible extensions, sorted by event for a stable reply. */
+  private visibleExtensions(includeInternal: boolean): Extension[] {
+    return this.extensions()
+      .filter((ext) => includeInternal || !ext.internal)
+      .sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0));
   }
 
   /**
@@ -373,28 +399,45 @@ export class BaseWorker {
    * than dropped, so the caller's pending call cannot wait forever on a worker
    * that does not serve that event.
    *
-   * `worker.discover` is protocol traffic rather than an extension: it is
-   * answered here with the contract last passed to {@link announceReady} (a
-   * directed, transient `worker.ready` to the asker), mirroring Go's
-   * AnnounceReadyTo. Presence is live-only and never persisted, so a peer that
-   * starts later — or a UI that cannot read presence from history — learns the
-   * worker's tools by asking.
+   * `worker.discover` and `worker.health` are protocol traffic rather than
+   * extensions. Discover is a request answered with request.completed + the
+   * contract rendered from the registry; health is a request answered with
+   * request.completed + presence ({type, description}). `worker.ready` and
+   * `worker.gone` stay unsolicited announcements.
    */
   dispatchExtension(evt: Event): boolean {
     if (evt.type === EventType.WorkerDiscover) {
       if (!evt.request_id) return true; // presence uses worker.health
-      void this.replyCompleted(
-        evt.worker_id,
-        evt.request_id,
-        this.contract(),
-        evt.trace_id,
-      );
+      try {
+        const payload = this.renderDiscover(evt.payload ?? {});
+        void this.replyCompleted(
+          evt.worker_id,
+          evt.request_id,
+          payload,
+          evt.trace_id,
+        );
+      } catch (err) {
+        void this.replyFailed(
+          evt.worker_id,
+          evt.request_id,
+          errorMessage(err),
+          evt.trace_id,
+        );
+      }
       return true;
     }
     if (evt.type === EventType.WorkerHealth) {
-      if (evt.worker_id && evt.worker_id !== this.id) {
-        void this.announceReadyTo(evt.worker_id);
-      }
+      if (!evt.worker_id) return true;
+      // A broadcast health is answered once per responder; only the broadcast
+      // self-echo is ignored (a directed self-probe still answers).
+      if (evt.worker_id === this.id && !evt.target_worker_id) return true;
+      if (!evt.request_id) return true; // health is a request; id required
+      void this.replyObjectTransient(
+        evt.worker_id,
+        evt.request_id,
+        { type: this.presence.type, description: this.presence.description },
+        evt.trace_id,
+      );
       return true;
     }
     for (const { ext, handler } of this.regs.values()) {
@@ -494,22 +537,7 @@ export class BaseWorker {
     }
   }
 
-  /**
-   * Send this worker's presence (worker.ready) directly to one target — the
-   * answer to a worker.health probe.
-   */
-  async announceReadyTo(target: string): Promise<void> {
-    const ready = createEvent(EventType.WorkerReady, {
-      type: this.presence.type,
-      description: this.presence.description,
-    });
-    ready.transient = true;
-    try {
-      await this.channel.send(ready, target);
-    } catch {
-      // Presence announcements are best-effort, mirroring Go.
-    }
-  }
+
 
   /**
    * Render the peer-facing capability contract, the payload of a
@@ -517,12 +545,7 @@ export class BaseWorker {
    * from the registry on each call) and excludes Internal extensions.
    */
   contract(): Record<string, unknown> {
-    return {
-      worker_id: this.id,
-      type: this.presence.type,
-      responds_to: this.watchEntries(false),
-      publishes: this.presence.publishes ?? [],
-    };
+    return this.discoverPayload(true, "", this.capabilityEntries());
   }
 
   // ── Tool-serving helpers ──
@@ -565,6 +588,20 @@ export class BaseWorker {
     traceID?: string,
   ): Promise<void> {
     await this.replyCompleted(callerID, callID, payload, traceID);
+  }
+
+  /**
+   * Answer with a structured payload that must stay out of durable history.
+   * Presence probes (worker.health) use it, mirroring Go's
+   * ReplyObjectTransient.
+   */
+  async replyObjectTransient(
+    callerID: string,
+    callID: string,
+    payload: Record<string, unknown>,
+    traceID?: string,
+  ): Promise<void> {
+    await this.reply(EventType.RequestCompleted, callerID, callID, payload, traceID, true);
   }
 
   /** Answer with text: the payload is `{ result: text }`. */
@@ -629,10 +666,12 @@ export class BaseWorker {
     callID: string,
     payload: Record<string, unknown>,
     traceID?: string,
+    transient = false,
   ): Promise<void> {
     const evt = createEvent(type, payload);
     evt.request_id = callID;
     evt.trace_id = traceID;
+    evt.transient = transient;
     try {
       await this.channel.send(evt, callerID);
     } catch {

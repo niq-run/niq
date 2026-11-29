@@ -33,12 +33,12 @@ import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalE
 const HISTORY_PAGE = 100
 
 // Events the talk view keeps even though the worker.* family is hidden: the
-// conversation-bearing kinds plus the callable meta capabilities (worker.help,
-// worker.readme, worker.readme.update). worker.ready rides along so the worker
-// detail can derive its watch contract. ONE list for the live stream and both
+// conversation-bearing kinds plus the callable meta capabilities (worker.readme,
+// worker.readme.update). worker.ready rides along so the worker detail can
+// derive its watch contract. ONE list for the live stream and both
 // history queries — a keep override that only covers the stream makes a row
 // appear live and vanish on refresh.
-const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.help', 'worker.readme', 'worker.readme.update']
+const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -69,6 +69,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   streamingMode: false,
   responseOnly: false,
   collapseEvents: false,
+  fontScale: 1,
 }
 function loadViewSettings(): ViewSettings {
   try {
@@ -345,6 +346,15 @@ export default function App() {
   const toggleViewSetting = (k: ViewSettingKey) => {
     setViewSettings(vs => {
       const next = { ...vs, [k]: !vs[k] }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Font size is a choice rather than a switch, so it has its own setter (and
+  // skips toggleViewSetting, whose boolean flip would corrupt the multiplier).
+  const setFontScale = (fontScale: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fontScale }
       try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
       return next
     })
@@ -1198,20 +1208,18 @@ export default function App() {
     })
   }, [])
 
-  // Sidebar "view all / clear filter": drop whichever worker set is active in
-  // the current view. In talk, clearing the watched set returns to the all-
-  // partners conversation (and clears the stale @mention target); in events it
-  // unfilters back to every worker.
-  const clearWorkerFilter = useCallback(() => {
-    if (view === 'talk') {
-      const next = new Set<string>()
-      setTalkWorkers(next)
-      writeTalkWorkersToUrl(next)
-      setMentionTarget('')
-    } else {
-      setFilterWorkers(new Set())
-    }
-  }, [view])
+  // Single-select mode: replace the selection with this one worker. In talk it
+  // also re-anchors the mention target (the input's target) on that worker.
+  const selectOnlyWorker = useCallback((id: string) => {
+    const next = new Set([id])
+    setTalkWorkers(next)
+    writeTalkWorkersToUrl(next)
+    setMentionTarget(id)
+  }, [])
+
+  const selectOnlyFilterWorker = useCallback((id: string) => {
+    setFilterWorkers(new Set([id]))
+  }, [])
 
   // Jump from a worker list / worker ID link into that worker's event stream.
   const handleSelectWorker = useCallback((id: string) => {
@@ -1420,7 +1428,7 @@ export default function App() {
     const last = discoverAskedRef.current.get(id) ?? 0
     if (Date.now() - last < 2500) return
     discoverAskedRef.current.set(id, Date.now())
-    sendWorkerEvent(id, 'worker.discover', {}).catch(() => {})
+    sendWorkerEvent(id, 'worker.discover', { detail: true }).catch(() => {})
   }, [detailOverlayId, selectedWorkerId, workers])
 
   // Worker currently shown in the right-hand detail panel (workers view only).
@@ -1437,7 +1445,8 @@ export default function App() {
         workers={workers}
       	  talkWorkers={talkWorkers}
         onToggleWorker={toggleWorker}
-        onClearWorkers={clearWorkerFilter}
+        onSelectOnlyWorker={selectOnlyWorker}
+        onSelectOnlyFilterWorker={selectOnlyFilterWorker}
         mode={mode}
         project={projectName}
         onOpenResources={openResources}
@@ -1492,7 +1501,7 @@ export default function App() {
             </strong>
             {mode === 'project' && !panel && view === 'talk' && (
               <span style={{ marginLeft: 'auto' }}>
-                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} />
+                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} />
               </span>
             )}
           </div>
@@ -1585,6 +1594,7 @@ export default function App() {
               responseOnly={viewSettings.responseOnly}
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
+              onFontScale={setFontScale}
               isMobile={isMobile}
               onDecide={handleDecide}
               pendingApprovals={pendingApprovalCount}

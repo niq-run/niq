@@ -10,7 +10,8 @@
 mod gateway;
 
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use std::time::Duration;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
@@ -23,6 +24,12 @@ const NOTIFICATION_CLICKS: &str = include_str!("notify.js");
 
 /// Keeps the menu bar item alive: dropping a `TrayIcon` removes it.
 struct Tray(#[allow(dead_code)] tauri::tray::TrayIcon);
+
+/// Last gateway-file signature the native menu was built from. The menu is
+/// rebuilt when it changes, so entries added by `niq gateway add` in a
+/// terminal appear here without restarting the shell.
+#[derive(Default)]
+struct MenuSignature(Mutex<String>);
 
 /// Handshake state between the splash page and the gateway boot.
 ///
@@ -128,17 +135,61 @@ fn retry_gateway(app: AppHandle) {
 
 // MARK: - Menu
 
-fn install_menu(app: &tauri::App) -> tauri::Result<()> {
+fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri::Wry>> {
     let reload = MenuItem::with_id(app, "reload", "重新加载", true, Some("CmdOrCtrl+R"))?;
     let open = MenuItem::with_id(app, "open", "在浏览器中打开", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "停止网关", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, Some("退出 niq"))?;
 
+    // The gateway is the shell's whole UI, so switching it lives in the
+    // native menu: every configured gateway is one click away, checked when
+    // active.
+    let active = gateway::active_gateway_id();
+    let choices: Vec<CheckMenuItem<tauri::Wry>> = gateway::gateway_choices()
+        .into_iter()
+        .map(|(id, label)| {
+            CheckMenuItem::with_id(app, format!("gw:{id}"), label, true, id == active, None::<&str>)
+        })
+        .collect::<tauri::Result<_>>()?;
+    let gateway_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = choices
+        .iter()
+        .map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+        .collect();
+    let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
+    let mut gateway_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = gateway_items;
+    gateway_rows.push(&separator);
+    gateway_rows.push(&stop);
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
-    let gateway_menu = Submenu::with_items(app, "网关", true, &[&stop])?;
+    let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_rows)?;
     let app_menu = Submenu::with_items(app, "niq", true, &[&quit])?;
-    app.set_menu(Menu::with_items(app, &[&app_menu, &view, &gateway_menu])?)?;
+    Menu::with_items(app, &[&app_menu, &view, &gateway_menu])
+}
+
+fn install_menu(app: &tauri::App) -> tauri::Result<()> {
+    app.manage(MenuSignature(Mutex::new(gateway::gateway_signature())));
+    app.set_menu(build_menu(app)?)?;
     Ok(())
+}
+
+/// Rebuild the native menu if gateways.json changed since the last build.
+fn refresh_menu(app: &AppHandle) {
+    let signature = gateway::gateway_signature();
+    {
+        let state = app.state::<MenuSignature>();
+        let mut last = state.0.lock().unwrap();
+        if *last == signature {
+            return;
+        }
+        *last = signature;
+    }
+    match build_menu(app) {
+        Ok(menu) => {
+            if let Err(error) = app.set_menu(menu) {
+                gateway::log(&format!("refresh menu: {error}"));
+            }
+        }
+        Err(error) => gateway::log(&format!("build menu: {error}")),
+    }
 }
 
 /// The menu bar item: the mark alone, without its tile — a template image, so
@@ -152,10 +203,10 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &reload, &open, &stop, &quit])?;
 
     let tray = tauri::tray::TrayIconBuilder::with_id("main")
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
-            "../icons/tray.png"
-        ))?)
-        .icon_as_template(true)
+        .icon_templated(
+            tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
+                .expect("bundled tray icon is a valid image"),
+        )
         .tooltip("niq")
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -180,6 +231,16 @@ fn handle_menu(app: &AppHandle, id: &str) {
             if let Some(url) = url {
                 open_external(&url);
             }
+        }
+        id if id.starts_with("gw:") => {
+            let choice = &id[3..];
+            if let Err(error) = gateway::set_active(choice) {
+                gateway::log(&format!("select gateway: {error}"));
+                return;
+            }
+            gateway::log(&format!("gateway selected: {}", if choice.is_empty() { "local" } else { choice }));
+            refresh_menu(app);
+            boot(app.clone());
         }
         "stop" | "tray-stop" => {
             if let Err(error) = gateway::stop_installed() {
@@ -227,6 +288,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![ui_ready, retry_gateway])
         .setup(|app| {
             install_menu(app)?;
+            let watch_app = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(2));
+                refresh_menu(&watch_app);
+            });
             // The window is built here, not in tauri.conf.json, so it can carry
             // the notification-click script (see NOTIFICATION_CLICKS).
             tauri::WebviewWindowBuilder::new(

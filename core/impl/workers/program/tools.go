@@ -147,7 +147,7 @@ func (w *Worker) registerExtensions() {
 			"A top-level `return payload` does the same and is used only when sdk.result was never called; with neither, the output is an empty string. " +
 			"(4) sdk.log(text) is echoed back to the caller AFTER the result under a \"--- script log ---\" header (last 100 lines / 8KB, older lines dropped) — use it for progress and diagnosis. " +
 			"(5) sdk.args is the run's args object (never undefined, defaults to {}); a stored script should read its inputs from it. " +
-			"Discovering peers: this worker's own tool list need not contain other workers' tools, so look them up with the directory worker's search, then ask the target's worker.help / worker.discover, and call them from the script; " +
+			"Discovering peers: this worker's own tool list need not contain other workers' tools, so look them up with the directory worker's search, then ask the target's worker.discover, and call them from the script; " +
 			"a target the directory does not know fails fast with \"unknown worker: <id>\" (the directory worker owns the roster; the program worker asks it). " +
 			"Timing and size: timeout_seconds (default 120) bounds the WHOLE run including every nested call; on expiry the run is interrupted, in-flight requests are abandoned, and the log collected so far comes back with the error. " +
 			"Result text larger than 20KB is truncated to head + tail. " +

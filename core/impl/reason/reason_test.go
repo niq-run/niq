@@ -907,10 +907,23 @@ func TestRoundStampsModel(t *testing.T) {
 		t.Fatalf("assistant message model = %q, want %q", stamped, "m")
 	}
 
-	evts := ch.eventsOf(TypeReasonResponse)
-	meta, _ := evts[len(evts)-1].Payload["meta"].(map[string]any)
+	evb := ch.eventsOf(TypeReasonResponse)
+	meta, _ := evb[len(evb)-1].Payload["meta"].(map[string]any)
 	usage, _ := meta["usage"].(map[string]any)
 	if usage["model"] != "m" {
 		t.Fatalf("reason.response meta.usage model = %v, want %q", usage["model"], "m")
+	}
+
+	// reason.end carries the same accounting: the tool calls a round dispatches
+	// follow it on the same trace, so this is what lets their cards show the
+	// round they came from.
+	ends := ch.eventsOf(TypeReasonEnd)
+	if len(ends) == 0 {
+		t.Fatal("expected a reason.end for the round")
+	}
+	endMeta, _ := ends[len(ends)-1].Payload["meta"].(map[string]any)
+	endUsage, _ := endMeta["usage"].(map[string]any)
+	if endUsage["model"] != "m" || endUsage["input_tokens"] != 10 {
+		t.Fatalf("reason.end usage = %v, want the round's (model m, input 10)", endMeta["usage"])
 	}
 }

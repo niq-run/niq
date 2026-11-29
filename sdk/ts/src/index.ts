@@ -9,7 +9,7 @@ export {
   argString,
   argInt,
 } from "./baseworker.js";
-export type { ConfigPatch } from "./baseworker.js";
+export type { CapabilityNoteFunc, ConfigPatch } from "./baseworker.js";
 
 export { FileDurableStore, MemoryDurableStore } from "./durable.js";
 export type { DurableStore } from "./durable.js";
@@ -40,7 +40,6 @@ export type {
   InterfaceWorkerOptions,
   RequestOptions,
 } from "./iface.js";
-export type { HelpFunc } from "./help.js";
 
 export { replyValue, replyText } from "./reply.js";
 

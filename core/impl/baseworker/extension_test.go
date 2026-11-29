@@ -204,24 +204,39 @@ func TestAnswerDiscoverRepliesWithContract(t *testing.T) {
 	}
 }
 
-// TestAnswerHealthSendsDirectedReady verifies the health probe is answered with
-// a directed ready and the broadcast self-echo is ignored.
-func TestAnswerHealthSendsDirectedReady(t *testing.T) {
+// TestAnswerHealthRepliesCompleted verifies the health request is answered with
+// a transient request.completed carrying presence, and that a health without a
+// request id or a broadcast self-echo is ignored.
+func TestAnswerHealthRepliesCompleted(t *testing.T) {
 	ch := &recordingChannel{}
 	w := NewBaseWorker("w1", ch)
 	w.SetPresence(Presence{Type: "test", Description: "a test worker"})
 
-	w.AnswerHealth(event.New(event.TypeWorkerHealth, "peer", nil))
-	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeWorkerReady {
-		t.Fatalf("sent = %+v, want one directed ready", ch.sent)
+	evt := event.New(event.TypeWorkerHealth, "peer", nil)
+	evt.RequestId = "h1"
+	w.AnswerHealth(evt)
+	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeRequestCompleted {
+		t.Fatalf("sent = %+v, want one request.completed", ch.sent)
 	}
-	if ch.sent[0].Payload["description"] != "a test worker" {
-		t.Fatalf("ready payload = %+v", ch.sent[0].Payload)
+	if ch.sent[0].RequestId != "h1" {
+		t.Fatalf("request id = %q, want h1", ch.sent[0].RequestId)
+	}
+	if ch.sent[0].Payload["type"] != "test" || ch.sent[0].Payload["description"] != "a test worker" {
+		t.Fatalf("presence payload = %+v", ch.sent[0].Payload)
+	}
+	if !ch.sent[0].Transient {
+		t.Fatal("a health reply is presence: it must stay transient")
+	}
+
+	ch.sent = nil
+	w.AnswerHealth(event.New(event.TypeWorkerHealth, "peer", nil))
+	if len(ch.sent) != 0 {
+		t.Fatalf("health without a request id was answered: %+v", ch.sent)
 	}
 
 	ch.sent = nil
 	w.AnswerHealth(event.New(event.TypeWorkerHealth, "w1", nil))
 	if len(ch.sent) != 0 {
-		t.Fatalf("self echo was answered: %+v", ch.sent)
+		t.Fatalf("broadcast self echo was answered: %+v", ch.sent)
 	}
 }

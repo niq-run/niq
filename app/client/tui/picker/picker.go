@@ -22,6 +22,7 @@ import (
 
 	xterm "golang.org/x/term"
 
+	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/client/tui"
 	"github.com/niq-run/niq/app/client/tui/stdin"
 	"github.com/niq-run/niq/app/client/tui/term"
@@ -279,13 +280,14 @@ func readEscape(in *bufio.Reader, setDeadline func(time.Time) error) key {
 // shows the service's basic information above the list. Empty falls back to the
 // version line. Without a terminal it degrades to the plain table, so piping the
 // command still means something.
-func RunPicker(baseURL, header string) error {
+func RunPicker(cl *contract.Client, header string, switchGateway func(string) (*contract.Client, error)) error {
+	baseURL := cl.BaseURL
 	// The list stays up after an action: acting on one project is rarely the
 	// whole errand. The block is redrawn in place each round — states reloaded,
 	// cursor kept on the project just acted on — and the result of the last
 	// action sits on the status line at the bottom, replaced rather than
 	// appended, so the screen never scrolls away from the list.
-	client := contract.New(baseURL)
+	client := cl
 
 	list := &menu{
 		title:      pickerTitle(header),
@@ -301,13 +303,17 @@ func RunPicker(baseURL, header string) error {
 		if len(projects) == 0 {
 			fmt.Println(term.Dim("(no projects)"))
 			fmt.Printf("\n%s\n", term.Dim("create one in the web UI: niq w"))
-			return nil
 		}
-		if list.cursor >= len(projects) {
-			list.cursor = len(projects) - 1
+		gws, err := gateways.Load()
+		if err != nil {
+			return err
 		}
-		list.options = projectRows(projects, projectDirCell, list.cursor)
-		list.refresh = func(c int) []string { return projectRows(projects, projectDirCell, c) }
+		options, disabled, gatewayIDs, gatewayStart := pickerRows(projects, gws, list.cursor)
+		list.options, list.disabled = options, disabled
+		list.refresh = func(c int) []string {
+			rows, _, _, _ := pickerRows(projects, gws, c)
+			return rows
+		}
 		chosen, err := list.run()
 		if errors.Is(err, errNotTerminal) {
 			// Nothing to interact with: the same header then the table is the whole
@@ -324,6 +330,27 @@ func RunPicker(baseURL, header string) error {
 		}
 		if chosen < 0 {
 			return nil
+		}
+		// Past the projects the list has a gateway group: moving the cursor
+		// past the last project selects which gateway to talk to.
+		if chosen >= gatewayStart {
+			idx := chosen - gatewayStart
+			if idx < 0 || idx >= len(gatewayIDs) {
+				continue
+			}
+			id := gatewayIDs[idx]
+			next, err := switchGateway(id)
+			if err != nil {
+				list.status = term.Red(err.Error())
+				continue
+			}
+			cl, client, baseURL = next, next, next.BaseURL
+			name := id
+			if name == "" {
+				name = "local"
+			}
+			list.status = "gateway → " + term.Bold(name)
+			continue
 		}
 
 		// The action menu replaces the list for the moment it is open, then the
@@ -343,7 +370,7 @@ func RunPicker(baseURL, header string) error {
 		// the list comes back with fresh state and whatever went wrong on the
 		// status line.
 		if action == "chat" {
-			if err := tui.RunChat(baseURL, p.ID); err != nil {
+			if err := tui.RunChat(cl, p.ID); err != nil {
 				list.status = term.Red(err.Error())
 			}
 			continue
@@ -368,7 +395,7 @@ func pickerTitle(header string) string {
 	}
 	return top + "\n\n" +
 		bracketed("projects") + "\n" +
-		term.Dim("↑/↓, ⌃n/⌃p or j/k move · enter select · q quit")
+		term.Dim("↑/↓, ⌃n/⌃p or j/k move · enter select · ↓ past projects: gateways · q quit")
 }
 
 // pickAction asks what to do with one instance. The actions are always listed in
@@ -543,4 +570,74 @@ func restartProject(c *contract.Client, baseURL string, p contract.View) (string
 		return "", err
 	}
 	return fmt.Sprintf("%s %s %s", term.Bold(p.ID), term.Green("restarted"), term.Brand(contract.ProjectURL(baseURL, p.ID))), nil
+}
+
+// pickerRows is the project list followed by a gateway group. disabled marks
+// the separator and group label so the cursor never rests on them; gatewayIDs
+// parallels the gateway rows ("" is the built-in local gateway).
+func pickerRows(projects []contract.View, gws *gateways.File, cursor int) ([]string, []bool, []string, int) {
+	rows := projectRows(projects, projectDirCell, cursor)
+	ids := []string{}
+	disabled := make([]bool, len(projects), len(rows)+len(gws.Entries)+3)
+
+	hasLocal := false
+	for _, e := range gws.Entries {
+		if e.URL == "" {
+			hasLocal = true
+		}
+	}
+	if !hasLocal {
+		ids = append(ids, "")
+	}
+	for _, e := range gws.Entries {
+		ids = append(ids, e.ID)
+	}
+	if len(ids) == 0 {
+		return rows, disabled, ids, -1
+	}
+	if len(rows) > 0 {
+		rows = append(rows, "")
+		disabled = append(disabled, true)
+	}
+	rows = append(rows, bracketed("gateways"))
+	disabled = append(disabled, true)
+
+	idWidth := 6
+	for _, id := range ids {
+		if w := term.DisplayWidth(id); w > idWidth {
+			idWidth = w
+		}
+	}
+	firstGateway := len(rows)
+	for i, id := range ids {
+		entry, _ := gws.Find(id)
+		label := id
+		if label == "" {
+			label = "local"
+		}
+		where := entry.URL
+		if where == "" {
+			where = "this machine"
+		}
+		// The gateway rows use the same table grammar as the project rows: the
+		// cursor dot, a bracketed name that takes the selection chip, and one
+		// status column. Otherwise the cursor appears to stop at the last
+		// project even though the keys already reach this group.
+		selected := cursor == firstGateway+i
+		dot := ""
+		if cursor >= 0 {
+			dot = cursorDot(selected)
+		}
+		name := term.Bold("["+label+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(label))
+		if selected {
+			name = term.Selected("["+label+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(label))
+		}
+		trailing := term.Dim("  " + entry.Auth.Method())
+		if gws.Active == id {
+			trailing += term.Dim("  active")
+		}
+		rows = append(rows, fmt.Sprintf("%s%s  %s  %s%s", dot, name, term.Dim("gateway"), where, trailing))
+		disabled = append(disabled, false)
+	}
+	return rows, disabled, ids, firstGateway
 }

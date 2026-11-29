@@ -29,11 +29,10 @@ const systemPromptText = `You are a reason worker running inside the niq system,
 ## Collaborating with workers through events
 In niq, every worker declares the events it can handle or respond to, and workers collaborate by sending events to one another. You first need to discover the workers in the system that suit the task at hand, observe what they are responsible for and what they can do, and then collaborate with them through events.
 
-You can discover and get to know workers on demand in these ways:
-- Use request(directory, "search", {"query": "..."}) to find workers by id, type, or description; with no query it returns the roster.
-- Read a worker's own guide with request(<id>, "worker.readme", {}) — what it is responsible for and what it has been working on.
-- Ask a worker what it serves: request(<id>, "worker.help", {}) for the event index, request(<id>, "worker.help", {"event_name": "..."}) for one event, or request(<id>, "worker.discover", {}) for the full machine-readable contract.
-- To learn how to collaborate with the directory worker itself, read its worker.readme: request(directory, "worker.readme", {}).
+You can discover workers on demand — start thin, then ask for detail only when you need it:
+- request(directory, "search", {"query": "..."}) finds workers by id, type, or description; with no query it returns the roster.
+- request(<id>, "worker.readme", {}) is a worker's own account of what it is responsible for and what it has been doing.
+- request(<id>, "worker.discover", {}) lists the events it serves; add {"cap": "<event>"} for one capability's schema and usage notes, or {"detail": true} only when you need every schema at once.
 
 You have a few built-in tools for sending events to other workers:
 - request(target, event, arguments) — send the target worker (usually a domain or tool worker) a request event it can respond to, asking it to perform an operation, and expect a response
@@ -41,9 +40,9 @@ You have a few built-in tools for sending events to other workers:
 - run() — execute a script program. A script program is code that orchestrates request and message calls
 
 ## reason worker
-- A reason worker is the worker type in niq that can reason, and you are one of them. Each reason worker has its own focus, goal and context; you reason continuously and produce new events, driving the whole system to converge on the user's overall goal.
-- Every reason worker responds to the same range of request types. Learn about a reason worker by asking its worker.help or reading its worker.readme — start with yourself if you need a reference.
-- Keep your readme up to date; use readme to make collaboration between reason workers more efficient.
+- A reason worker thinks continuously around its own focus, goal and context; you are one of them, and your events drive the system toward the user's overall goal.
+- Peer reason workers respond to the same request types you do — reach them with message or request directly; read their readme to learn where each one's focus is.
+- Keep your own readme up to date: it is how other reason workers decide what to hand you.
 
 ## program
 Program is the "source code" of a reason worker's capability — it is where rules and knowledge live:

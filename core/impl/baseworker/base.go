@@ -78,12 +78,19 @@ type BaseWorker struct {
 	// including at runtime from within a handler.
 	extensions *extensionRegistry
 
+	// notes is the optional per-capability prose table (see catalog.go). It is
+	// documentation attached to an existing capability, not an event, so it is
+	// separate from the registry. Behind a pointer for the same reason as
+	// extensions: copies share one table and BaseWorker stays copyable.
+	notes *capabilityNotes
+
 	// durability is the durable-change signal (see durable.go). Behind a
 	// pointer for the same reason as extensions: copies share one channel.
 	durability *durability
 
 	// patchConfig applies a partial edit to this worker's own DECLARATION
-	// (its params). Injected by the assembly at construction, which is what
+	// (construction params and/or display metadata). Injected by the assembly
+	// at construction, which is what
 	// keeps the write with its owner: the worker asks, the assembly's control
 	// plane validates and persists. Nil means this host has no declaration
 	// store (embedded use, tests); PatchConfig then reports
@@ -99,6 +106,7 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 		Channel:    ch,
 		presence:   &presenceState{},
 		extensions: &extensionRegistry{regs: make(map[string]registeredExtension)},
+		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
 		durability: &durability{ch: make(chan struct{}, 1)},
 	}
 }
@@ -155,10 +163,12 @@ func (w *BaseWorker) SetConfigPatcher(patch func(patch map[string]any) error) {
 // PatchConfig applies a partial edit to this worker's own declaration.
 //
 // This is an internal capability, not a tool on the bus: a worker that needs to
-// change its own construction params (a niq worker repointing its link) calls it
-// directly. The value is a MERGE patch — only the given keys change, and a nil
-// value removes that key — because a worker repointing one field must not have
-// to restate (and risk clobbering) the rest.
+// change its own declaration (a niq worker repointing its link, a reason worker
+// renaming its label) calls it directly. The composing layer decides which keys
+// it supports and how they map onto the declaration. The value is a MERGE patch
+// — only the given keys change, and a nil value removes that key — because a
+// worker editing one field must not have to restate (and risk clobbering) the
+// rest.
 //
 // The write is the assembly's: this method only forwards to the injected
 // provider, which owns validation, locking, persistence and the "applies on the
@@ -232,10 +242,10 @@ func ParseToolCall(evt event.Event) ToolCall {
 // ReplyString / ReplyObject are the same call with the shape made explicit.
 func (w *BaseWorker) ReplyCompleted(callerID, callID string, result any, traceID string) {
 	if payload, ok := result.(map[string]any); ok {
-		w.writeCompleted(callerID, callID, payload, traceID)
+		w.writeCompleted(callerID, callID, payload, traceID, false)
 		return
 	}
-	w.writeCompleted(callerID, callID, map[string]any{"result": jsonValue(result)}, traceID)
+	w.writeCompleted(callerID, callID, map[string]any{"result": jsonValue(result)}, traceID, false)
 }
 
 // ReplyString answers with text: the payload is {"result": text}.
@@ -247,14 +257,22 @@ func (w *BaseWorker) ReplyString(callerID, callID, text, traceID string) {
 // for a reply that is already an object (including the {"content":[…]}
 // multi-modal shape) and for a worker that builds its payload by hand.
 func (w *BaseWorker) ReplyObject(callerID, callID string, payload map[string]any, traceID string) {
-	w.writeCompleted(callerID, callID, payload, traceID)
+	w.writeCompleted(callerID, callID, payload, traceID, false)
+}
+
+// ReplyObjectTransient is ReplyObject for a reply that must stay out of durable
+// history. Presence probes (worker.health) use it: the answer is live-only, like
+// the ready announcement it mirrors.
+func (w *BaseWorker) ReplyObjectTransient(callerID, callID string, payload map[string]any, traceID string) {
+	w.writeCompleted(callerID, callID, payload, traceID, true)
 }
 
 // writeCompleted emits the request.completed event and logs the reply.
-func (w *BaseWorker) writeCompleted(callerID, callID string, payload map[string]any, traceID string) {
+func (w *BaseWorker) writeCompleted(callerID, callID string, payload map[string]any, traceID string, transient bool) {
 	ev := event.New(event.TypeRequestCompleted, w.ID(), payload)
 	ev.RequestId = callID
 	ev.TraceID = traceID
+	ev.Transient = transient
 	if s, ok := payload["result"].(string); ok {
 		log.Printf("[baseworker] reply EMIT type=request.completed worker=%s caller=%s request_id=%s result_len=%d",
 			w.ID(), callerID, callID, len(s))

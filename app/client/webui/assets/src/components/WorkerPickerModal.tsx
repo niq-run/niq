@@ -7,6 +7,7 @@ import TagFilterDropdown from './TagFilterDropdown'
 import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from './ContextMenuSurface'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../pinnedWorkers'
+import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 
 interface WorkerPickerModalProps {
   title: string
@@ -29,6 +30,18 @@ interface WorkerPickerModalProps {
   // picker uses this (its collapsed chip already reads the set that way), the
   // sidebar's picker keeps the grouped list.
   selectionStrip?: boolean
+  // Optional controlled filter rules. The sidebar passes its persistent filter
+  // here: this dialog becomes the rule configurator and the inline list applies
+  // the same rules. Omit both for the old self-contained behaviour (the talk
+  // input's recipient picker does that).
+  filter?: WorkerFilter
+  onFilterChange?: (filter: WorkerFilter) => void
+  // Selection mode. When the sidebar supplies both, the dialog shows the same
+  // single/multi toggle as the sidebar header, and single mode drops the
+  // checkboxes in favour of a selected-row background. Omit for a multi-select
+  // picker (the talk input's recipient picker).
+  selectMode?: WorkerSelectMode
+  onSelectModeChange?: (mode: WorkerSelectMode) => void
 }
 
 // A row in the modal's grouped list.
@@ -39,15 +52,29 @@ interface Row { kind: 'group' | 'worker'; key: string; group: string; w?: Worker
 // the sidebar's inline checklist gets crowded — and the talk input's recipient
 // chip reuses it for the same job, so the two pickers behave alike, except that
 // the recipient picker mirrors its chips in a strip (see selectionStrip).
-export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, isMobile, onMention, onOpenDetail, selectionStrip = false }: WorkerPickerModalProps) {
+export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, isMobile, onMention, onOpenDetail, selectionStrip = false, filter, onFilterChange, selectMode = 'multi', onSelectModeChange }: WorkerPickerModalProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const [query, setQuery] = useState('')
-  const [selectedTags, setSelectedTags] = useState<string[]>([])
-  // '' = all, 'online' / 'offline' filter by bus connection. Opens on 'online'
-  // by default — most pickers are for choosing a live worker, and it keeps a
-  // long list of offline/hibernated workers from burying the reachable ones.
-  const [onlineFilter, setOnlineFilter] = useState<'' | 'online' | 'offline'>('online')
+  // Filter state. The sidebar supplies a persistent controlled filter (its
+  // rules survive closing this dialog); other callers keep the local defaults.
+  const controlled = filter && onFilterChange ? { filter, onChange: onFilterChange } : null
+  const [localQuery, setLocalQuery] = useState('')
+  const [localTags, setLocalTags] = useState<string[]>([])
+  const [localOnline, setLocalOnline] = useState<'' | 'online' | 'offline'>('online')
+  const query = controlled ? controlled.filter.query : localQuery
+  const selectedTags = controlled ? controlled.filter.tags : localTags
+  const onlineFilter = controlled ? controlled.filter.online : localOnline
+  const setQuery = (next: string) =>
+    controlled ? controlled.onChange({ ...controlled.filter, query: next }) : setLocalQuery(next)
+  const setSelectedTags = (next: string[] | ((prev: string[]) => string[])) =>
+    controlled
+      ? controlled.onChange({
+          ...controlled.filter,
+          tags: typeof next === 'function' ? next(controlled.filter.tags) : next,
+        })
+      : setLocalTags(next)
+  const setOnlineFilter = (next: '' | 'online' | 'offline') =>
+    controlled ? controlled.onChange({ ...controlled.filter, online: next }) : setLocalOnline(next)
   // Hovered row key — the rows have no other hover feedback (they are a plain
   // click-to-toggle list), so track it to paint a row background like the
   // sidebar's view rows do.
@@ -237,19 +264,35 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
           zIndex: 201,
         }}
       >
-        {/* Header: title + search + close */}
+        {/* Header: title + count + mode toggle + close */}
         <div style={{ padding: '12px 16px', borderBottom: '1px solid ' + colors.border }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
             <span style={{ color: colors.text, fontSize: fontSizes.md, fontWeight: 600 }}>{title}</span>
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>
               {checkedCount}/{workers.length}
             </span>
-            <span
-              onClick={onClose}
-              className="btn-hover"
-              style={{ cursor: 'pointer', marginLeft: 'auto', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
-            >
-              {'\u2715'}
+            <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+              {onSelectModeChange && (
+                <span
+                  onClick={() => onSelectModeChange(selectMode === 'single' ? 'multi' : 'single')}
+                  title={selectMode === 'single'
+                    ? t('sidebar.workerSelector.mode.toMulti')
+                    : t('sidebar.workerSelector.mode.toSingle')}
+                  className="btn-hover"
+                  style={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
+                >
+                  {selectMode === 'single'
+                    ? t('sidebar.workerSelector.mode.multi')
+                    : t('sidebar.workerSelector.mode.single')}
+                </span>
+              )}
+              <span
+                onClick={onClose}
+                className="btn-hover"
+                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
+              >
+                {'\u2715'}
+              </span>
             </span>
           </div>
           <input
@@ -376,31 +419,38 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   // The dialog sits on bgLight, so the hover band steps one
                   // shade further out (bgLighter) to stay visible under it; a
                   // selected row keeps its chip colour.
-                  background: isActive ? colors.bgChip : hoverKey === row.key ? colors.bgLighter : undefined,
+                  background: isActive
+                    ? (selectMode === 'single' ? colors.bg : colors.bgChip)
+                    : hoverKey === row.key ? colors.bgLighter : undefined,
+                  // Single mode has no checkbox, so the selected row needs a
+                  // stronger mark than the hover band: an accent edge.
+                  boxShadow: isActive && selectMode === 'single' ? 'inset 3px 0 0 ' + colors.accent : undefined,
                   opacity: isSlept ? 0.5 : 1,
                   transition: 'background 0.12s',
                 }}
               >
-                <span
-                  style={{
-                    width: 13,
-                    height: 13,
-                    flexShrink: 0,
-                    // Optically centred on the name's line (14px type).
-                    marginTop: 2,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: 3,
-                    border: '1px solid ' + (isActive ? colors.accent : colors.border),
-                    background: isActive ? colors.accent : 'transparent',
-                    color: '#fff',
-                    fontSize: 10,
-                    lineHeight: 1,
-                  }}
-                >
-                  {isActive ? '✓' : ''}
-                </span>
+                {selectMode !== 'single' && (
+                  <span
+                    style={{
+                      width: 13,
+                      height: 13,
+                      flexShrink: 0,
+                      // Optically centred on the name's line (14px type).
+                      marginTop: 2,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: 3,
+                      border: '1px solid ' + (isActive ? colors.accent : colors.border),
+                      background: isActive ? colors.accent : 'transparent',
+                      color: '#fff',
+                      fontSize: 10,
+                      lineHeight: 1,
+                    }}
+                  >
+                    {isActive ? '✓' : ''}
+                  </span>
+                )}
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
                   {/* Line 1: the display name, with the id beside it when they
                       differ — the name is how you recognise a worker, the id is

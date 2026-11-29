@@ -165,8 +165,9 @@ const line = replyText(evt.payload);     // string verbatim, else JSON
 on top of a `WorkerSideChannel`: an extension registry (what the worker
 responds to and how), tool-request reply plumbing, and presence. Presence is
 transient (live-only, never persisted): `worker.ready` carries type +
-description, `worker.health` is answered with a directed ready, and a directed
-`worker.discover` request is answered with `request.completed` + contract.
+description; `worker.health` is a request answered with `request.completed` +
+presence; and a directed `worker.discover` request is answered with
+`request.completed` + contract.
 
 ```ts
 import { BaseWorker, HTTPWorkerClient, parseToolCall, EventType } from "@niq.run/worker-sdk";
@@ -204,12 +205,12 @@ for await (const evt of worker.channel.events()) {
 }
 ```
 
-#### Meta capabilities (`worker.readme` / `worker.help`)
+#### Meta capabilities and discovery (`worker.readme` / `worker.discover`)
 
-`registerReadme` and `registerHelp` add the two generic self-description
-capabilities. Both are ordinary extensions: they appear in the worker.discover
-contract and are reached through the normal request/reply path (they are not
-LLM tools unless a tool-list policy names them).
+`registerReadme` adds the generic self-description capability; capability
+discovery is protocol-level, so every worker answers `worker.discover` without
+registering anything. Both are reached through the normal request/reply path
+(they are not LLM tools unless a tool-list policy names them).
 
 ```ts
 // worker.readme — this worker's own guide. A declaration may replace it with
@@ -221,17 +222,23 @@ worker.registerReadme(
   { name: "echo" },
 );
 
-// worker.help — per-event help, like a CLI's -h. Without custom guides every
-// registered event gets a guide rendered from its declared schemas. A guide
-// returns null/undefined to fall back to that generic guide.
-worker.registerHelp({
-  echo: (params) => (params["mode"] === "fast" ? "# fast echo" : undefined),
+// Optional prose for one capability: discover's cap mode returns it as `notes`.
+worker.registerCapabilityNotes({
+  echo: (params) => (params["mode"] === "fast" ? "# fast echo" : ""),
 });
 ```
 
-Callers send `{ event_name: "echo" }` and may add `{ params: { … } }` to pick a
-more specific guide; omitting `event_name` lists every served event. Mirrors
-Go's `BaseWorker.RegisterReadme` / `RegisterHelp`.
+`worker.discover` is answered in three progressive levels:
+
+- `{}` — the capability index: `{event, desc}` per peer-visible capability.
+- `{detail: true}` — the index plus every declared `parameters` / `response` schema.
+- `{cap: "echo"}` — one capability's schema plus its `notes`; `params` selects a
+  more specific note. An unknown capability is answered with `request.failed`.
+
+Every reply carries `{worker_id, type, responds_to, publishes, detail}`;
+`responds_to` is always an array, so a parser does not branch on the mode.
+Mirrors Go's `BaseWorker.CapabilityIndex` / `Contract` /
+`RegisterCapabilityNotes`.
 
 #### Config updates: the worker asks, the owner writes
 

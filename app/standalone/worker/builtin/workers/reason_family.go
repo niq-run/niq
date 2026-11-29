@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"context"
 	"fmt"
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
@@ -31,7 +32,10 @@ type reasonFamilyIn struct {
 	budgetHard       float64
 	tailTokens       int
 	compactDirective string
-	readme           string
+	whoami           string
+	focus            string
+	allowLabelUpdate bool
+	patchConfig      func(map[string]any) error
 	seedBrief        []llm.Message
 	// collaborators is the reason-worker collaboration whitelist; nil means
 	// every reason peer is visible (see reason.Config.Collaborators).
@@ -112,9 +116,24 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		tailTokens = pInt(p, "keep_tail")
 	}
 	compactDirective, _ := p["compact_directive"].(string)
-	readme, _ := p["readme"].(string)
+	whoami, _ := p["whoami"].(string)
+	focus, _ := p["focus"].(string)
+	allowLabelUpdate, _ := p["allow_label_update"].(bool)
 	// collaborators: absent = unrestricted; present (even []) = whitelist.
 	collaborators := pStrings(p, "collaborators")
+
+	// The declaration writer the worker uses for a self label update. The
+	// worker sends {"label": "..."}; validation, locking and persistence stay
+	// with the control plane.
+	var patchConfig func(map[string]any) error
+	if ctx.WorkerBackend != nil {
+		patchConfig = func(patch map[string]any) error {
+			label, _ := patch["label"].(string)
+			_, err := ctx.WorkerBackend.Update(context.Background(), id,
+				coreworker.WorkerPatch{Label: &label})
+			return err
+		}
+	}
 
 	providerSources := providerpkg.NewProviderSources(ctx.ProviderLoad, provider, model)
 	pname, pmodel := providerpkg.InitialProviderInfo(providerCfg, provider, model)
@@ -132,7 +151,10 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		budgetHard:       budgetHard,
 		tailTokens:       tailTokens,
 		compactDirective: compactDirective,
-		readme:           readme,
+		whoami:           whoami,
+		focus:            focus,
+		allowLabelUpdate: allowLabelUpdate,
+		patchConfig:      patchConfig,
 		seedBrief:        seedBrief,
 		collaborators:    collaborators,
 	}, nil

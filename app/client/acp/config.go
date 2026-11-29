@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/niq-run/niq/app/client/gateways"
 )
 
 // config is niq-acp's own file: which gateway to reach and which project the
@@ -13,12 +15,25 @@ import (
 // package deliberately does not import app/standalone/store — a client depends
 // only on contract, so it resolves the root itself.
 type config struct {
-	Gateway     gatewayConfig `json:"gateway"`
+	// Gateway is resolved from the "gateway" id in acp.json against the shared
+	// gateways.json; it is not stored in this file.
+	Gateway     gatewayConfig `json:"-"`
 	Project     string        `json:"project"`
 	Instruction string        `json:"instruction,omitempty"`
 	Goal        string        `json:"goal,omitempty"`
 	Provider    string        `json:"provider,omitempty"`
 	Model       string        `json:"model,omitempty"`
+}
+
+// configFile is the on-disk shape. "gateway" is an id string referring to an
+// entry in gateways.json (empty = the built-in loopback gateway).
+type configFile struct {
+	Gateway     json.RawMessage `json:"gateway"`
+	Project     string          `json:"project"`
+	Instruction string          `json:"instruction,omitempty"`
+	Goal        string          `json:"goal,omitempty"`
+	Provider    string          `json:"provider,omitempty"`
+	Model       string          `json:"model,omitempty"`
 }
 
 type gatewayConfig struct {
@@ -42,16 +57,54 @@ type authConfig struct {
 func loadConfig() (config, error) {
 	var cfg config
 	path := configPath()
+	var file configFile
 	raw, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		if err := json.Unmarshal(raw, &cfg); err != nil {
+		if err := json.Unmarshal(raw, &file); err != nil {
 			return cfg, fmt.Errorf("parse %s: %w", path, err)
 		}
 	case os.IsNotExist(err):
 		// No file: local defaults below.
 	default:
 		return cfg, fmt.Errorf("read %s: %w", path, err)
+	}
+	cfg.Project, cfg.Instruction = file.Project, file.Instruction
+	cfg.Goal, cfg.Provider, cfg.Model = file.Goal, file.Provider, file.Model
+
+	// The gateway field is an id, not an inline object. An inline object is
+	// rejected with the migration path (no compat shim).
+	id := ""
+	if len(file.Gateway) > 0 && string(file.Gateway) != "null" {
+		if err := json.Unmarshal(file.Gateway, &id); err != nil {
+			return cfg, fmt.Errorf("%s: gateway must be a gateway id string — add the connection with `niq gateway add` and reference it", path)
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("NIQ_ACP_GATEWAY")); v != "" {
+		id = v
+	}
+	if id == "" {
+		// Leave mode empty so the inference below still applies after env
+		// overrides (NIQ_ACP_GATEWAY_URL alone means remote).
+		cfg.Gateway = gatewayConfig{}
+	} else {
+		gws, err := gateways.Load()
+		if err != nil {
+			return cfg, fmt.Errorf("load gateways.json: %w", err)
+		}
+		entry, err := gws.Resolve(id)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Gateway = gatewayConfig{
+			URL:  entry.URL,
+			Auth: authConfig{User: entry.Auth.User, Pass: entry.Auth.Pass, Token: entry.Auth.Token},
+		}
+		if entry.Local() {
+			cfg.Gateway.Mode = "local"
+		} else {
+			cfg.Gateway.Mode = "remote"
+		}
 	}
 
 	if v := strings.TrimSpace(os.Getenv("NIQ_ACP_GATEWAY_URL")); v != "" {

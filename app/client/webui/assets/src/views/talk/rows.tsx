@@ -14,7 +14,9 @@ import SystemReminderBlock from '../../components/SystemReminderBlock'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
   formatTime, findReferencedInput, splitSystemReminder, inputContent,
+  type UsageParts,
 } from '../../components/talk-utils'
+import UsageLabel from '../../components/UsageLabel'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
@@ -78,7 +80,9 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           background: alignRight ? colors.inputBg : colors.bgLight,
           border: '1px solid ' + colors.border,
           padding: alignRight ? '10px 14px' : '6px 10px',
-          fontSize: alignRight ? fontSizes.base : fontSizes.sm,
+          // A message body is reading text, so it follows the view's text size;
+          // everything else in the row (badges, time, trace link) stays fixed.
+          fontSize: Math.round((alignRight ? fontSizes.base : fontSizes.sm) * ctx.fontScale),
           lineHeight: 1.5,
           color: colors.text,
           boxSizing: 'border-box',
@@ -301,7 +305,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   )
 }
 
-function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; ctx: RowCtx }) {
+function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
   const isExpanded = ctx.openToolId === evt.id
   const content = toolContent(evt, isExpanded)
@@ -378,6 +382,8 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, ctx }: { 
               </span>
               {contentLen > 0 && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('thinking.chars', { n: contentLen })}</span></>)}
               {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
+              {/* The round that dispatched this call, right before the time. */}
+              {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
             </div>
           )}
@@ -385,7 +391,10 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, ctx }: { 
         {isMobile && isExpanded && (
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 4, columnGap: 8, marginTop: 6, paddingTop: 6, borderTop: '1px solid ' + (dark ? 'rgba(128,128,128,0.2)' : 'rgba(128,128,128,0.15)'), fontSize: fontSizes.sm, color: colors.textDimmed }}>
             {dir && <span style={{ whiteSpace: 'nowrap' }}>{dir}</span>}
-            <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+              {usage && <UsageLabel usage={usage} isMobile compact />}
+              <span>{formatTime(evt.timestamp)}</span>
+            </span>
           </div>
         )}
         {isExpanded && sections.map((sec, i) => (
@@ -434,7 +443,7 @@ const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
 const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
-    p.resultEvt === n.resultEvt && p.partial === n.partial && p.ctx === n.ctx,
+    p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage && p.ctx === n.ctx,
 )
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on

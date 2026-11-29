@@ -10,6 +10,7 @@ import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
+import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import pinSvg from '../assets/pin.svg'
 import pinwSvg from '../assets/pinw.svg'
 
@@ -25,7 +26,11 @@ interface SidebarProps {
   workers: WorkerInfo[]
   talkWorkers: Set<string>
   onToggleWorker: (id: string) => void
-  onClearWorkers: () => void
+  // Single-select mode replaces the selection with this worker instead of
+  // toggling it. The mode is a sidebar preference, so the callbacks stay
+  // simple: the sidebar chooses which one to call.
+  onSelectOnlyWorker: (id: string) => void
+  onSelectOnlyFilterWorker: (id: string) => void
   mode: 'control' | 'project'
   project?: string
   // Footer's project block: jump to the root route's resource-management
@@ -72,12 +77,6 @@ function loadSidebarWidth(): number {
   return Math.min(Math.max(v, MIN_SIDEBAR_WIDTH), Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) * 0.5))
 }
 
-// Worker-selector height: the divider under the list is its drag handle. Stored
-// as a cap (the list still shrinks to its content, as before) and reset by
-// double-clicking the handle.
-const SELECTOR_HEIGHT_KEY = 'niq-sidebar-selector-height'
-const MIN_SELECTOR_HEIGHT = 80
-
 // Collapsed section ids, persisted so the sidebar keeps its shape across
 // reloads. A section is open unless its id is listed here.
 const COLLAPSED_SECTIONS_KEY = 'niq-sidebar-collapsed-sections'
@@ -92,12 +91,7 @@ function loadCollapsedSections(): Set<string> {
   }
 }
 
-function loadSelectorHeight(): number | null {
-  const v = parseInt(globalThis.localStorage?.getItem(SELECTOR_HEIGHT_KEY) ?? '', 10)
-  return Number.isNaN(v) ? null : Math.max(v, MIN_SELECTOR_HEIGHT)
-}
-
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onClearWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
   const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -215,7 +209,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           }}
           onBlur={() => { if (!renamingRef.current) setRenaming(null) }}
           style={{
-            minWidth: 0, flexShrink: 1, width: 90, outline: 'none',
+            minWidth: 0,
+            flex: '1 1 auto',
+            width: 'auto',
+            // Mirror the checkbox + row gap on the right, so the field itself
+            // is centred in the (resizable) sidebar content area. In single
+            // mode there is no checkbox, so no inset is needed.
+            marginRight: workerSelectMode === 'single' ? 0 : checkSize + 6,
+            outline: 'none',
             background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
             border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
             borderRadius: 3, padding: '0 4px',
@@ -259,10 +260,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const [footerControlHover, setFooterControlHover] = useState<'theme' | 'lang' | null>(null)
   // Expanded picker modal for the worker selector (open on the expand button).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
-  // Free-text filter for the inline selector list. A search box beats the tag
-  // filter here (picking a worker by name is the common case); the expanded
-  // picker still offers the tag filter for the crowded case.
-  const [workerQuery, setWorkerQuery] = useState('')
+  // Worker-selector filter rules and select mode. Both persist in localStorage;
+  // the expanded picker edits the same filter object the inline list renders.
+  const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
+  useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
+  const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
+  useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
   // Collapsible sections: clicking a section title hides its body so a long
   // sidebar can be folded down to the parts in use. The set persists across
   // reloads (see loadCollapsedSections).
@@ -284,14 +287,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // One section title, shared by every collapsible block so the affordance
   // cannot drift between sections. marginTop keeps the previous spacing (the
   // header after a divider sits flush, so it passes 0).
-  const sectionHeader = (id: string, label: string, marginTop = 16) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode) => (
     <SectionHeader
       label={label}
       collapsed={!sectionOpen(id)}
       onToggle={() => toggleSection(id)}
       colors={colors}
-      size={fontSizes.xl}
+      size={headerSize}
       marginTop={marginTop}
+      right={right}
     />
   )
   const hoverStyle = (id: string): CSSProperties => ({
@@ -302,7 +306,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     // padding gives the text breathing room and makes the highlight taller
     // (larger inner padding) without any overlap.
     margin: '0 -' + contentPadX + 'px',
-    padding: '6px ' + contentPadX + 'px',
+    padding: workerRowPadY + 'px ' + contentPadX + 'px',
     borderRadius: 0,
     transition: 'background 0.12s',
   })
@@ -356,7 +360,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       onClick={() => { setView(v); onNavigate() }}
       onMouseEnter={() => setHoverId('view:' + v)}
       onMouseLeave={() => setHoverId(null)}
-      style={{ ...hoverStyle('view:' + v), ...(last ? { marginBottom: -6 } : null), cursor: 'pointer', color: navColor(view === v), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
+      style={{ ...hoverStyle('view:' + v), ...(last ? { marginBottom: -workerRowPadY } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(view === v), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
@@ -530,14 +534,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     setProjectLogo(v => !v)
   }
 
-  const handleWorkerClick = (id: string) => {
+  const pickWorker = (id: string, navigate: boolean) => {
+    const single = workerSelectMode === 'single'
     if (view === 'talk') {
-      onToggleWorker(id)
+      if (single) onSelectOnlyWorker(id)
+      else onToggleWorker(id)
     } else {
-      onToggleFilterWorker(id)
+      if (single) onSelectOnlyFilterWorker(id)
+      else onToggleFilterWorker(id)
     }
-    onNavigate()
+    if (navigate) onNavigate()
   }
+  const handleWorkerClick = (id: string) => pickWorker(id, true)
 
   // The worker-selector rows shown inline and in the expanded picker: talk
   // partners (reason / niq) when choosing whom to talk to, all
@@ -545,21 +553,25 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const selectorWorkers = workers.filter(w => (view !== 'talk' || isTalkPartnerType(w.type)) && !archived.has(w.id))
   const selectorSelected = view === 'talk' ? talkWorkers : filterWorkers
 
-  // Inline list: online workers only — the sidebar is the at-a-glance list of
-  // who can actually be talked to / filtered right now, so offline workers are
-  // dropped outright (the expanded picker keeps the full set, offline included,
-  // and is where you go to filter by status). The search box narrows it on top,
-  // matching name, type, description and tags like the picker's search does.
-  const q = workerQuery.trim().toLowerCase()
-  const shownSelectorWorkers = selectorWorkers.filter(w =>
-    w.online !== false && (
-      q === '' ||
-      w.id.toLowerCase().includes(q) ||
-      (w.label || '').toLowerCase().includes(q) ||
-      (w.type || '').toLowerCase().includes(q) ||
-      (w.description || '').toLowerCase().includes(q) ||
-      (w.tags || []).some(tag => tag.toLowerCase().includes(q))
-    ))
+  // The inline list applies the same persistent filter rules as the expanded
+  // picker: tag match (OR), then bus connection, then free text. The default
+  // (online only, no query/tags) preserves the old at-a-glance behaviour.
+  const filterQuery = workerFilter.query.trim().toLowerCase()
+  const tagMatched = workerFilter.tags.length === 0
+    ? selectorWorkers
+    : selectorWorkers.filter(w => (w.tags || []).some(tag => workerFilter.tags.includes(tag)))
+  const onlineMatched = workerFilter.online === ''
+    ? tagMatched
+    : tagMatched.filter(w => workerFilter.online === 'online' ? w.online !== false : w.online === false)
+  const shownSelectorWorkers = filterQuery === ''
+    ? onlineMatched
+    : onlineMatched.filter(w =>
+        w.id.toLowerCase().includes(filterQuery) ||
+        (w.label || '').toLowerCase().includes(filterQuery) ||
+        (w.type || '').toLowerCase().includes(filterQuery) ||
+        (w.description || '').toLowerCase().includes(filterQuery) ||
+        (w.tags || []).some(tag => tag.toLowerCase().includes(filterQuery)))
+  const filterOn = workerFilterActive(workerFilter)
   // Pinned workers sort to the top; slept workers are hidden from the inline
   // quick list (the modal still surfaces them so they can be woken). The
   // currently selected (watched / filtered) workers then pin ABOVE everything
@@ -632,7 +644,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // Mobile touch: bigger text and taller hit areas so the options are easy to
   // tap on a phone. Desktop keeps the compact sizes, nudged up one pixel from
   // the shared md scale at the user's request (sidebar text slightly larger).
-  const optSize = isMobile ? fontSizes.xl : fontSizes.md + 1
+  const optSize = isMobile ? fontSizes.xl + 1 : fontSizes.lg
+  // Section titles sit one step below the content they label.
+  const headerSize = isMobile ? fontSizes.xl : fontSizes.md + 1
   const optLineNum = isMobile ? 40 : 20
   const optLine = optLineNum + 'px'
   // Worker-selector row metrics: the vertical padding that gives the hover band
@@ -640,11 +654,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // list's height cap below so the two can't drift apart.
   const workerRowPadY = isMobile ? 4 : 6
   const workerRowGapY = 4
-  // Worker selector list: cap at ~10 rows and scroll the rest so a long worker
-  // list never sprawls down the sidebar. Row height = its line height plus its
-  // own vertical padding, plus the gap to the next row.
-  const workerListMax = (optLineNum + workerRowPadY * 2 + workerRowGapY) * 10
-
   // Horizontal content inset; mobile gets more breathing room on both sides.
   // The section dividers use a matching negative horizontal margin so they
   // stay edge-to-edge.
@@ -656,76 +665,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const contentPadX = isMobile ? 24 : 20
   const hrX = -contentPadX
 
-  // ── Worker-selector height ──
-  // The divider under the selector doubles as its resize handle: dragging it
-  // changes the list's height cap (the list keeps scrolling internally), the
-  // value persists across reloads, and a double-click restores the default.
-  const [selectorHeight, setSelectorHeight] = useState<number | null>(loadSelectorHeight)
-  const selectorH = selectorHeight ?? workerListMax
-  const [selectorResizing, setSelectorResizing] = useState(false)
-  const [selectorHandleHover, setSelectorHandleHover] = useState(false)
-  const startSelectorResize = (e: ReactMouseEvent) => {
-    e.preventDefault()
-    const startY = e.clientY
-    const startH = selectorH
-    setSelectorResizing(true)
-    const onMove = (ev: MouseEvent) => {
-      const max = Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.6)
-      const next = Math.min(Math.max(startH + (ev.clientY - startY), MIN_SELECTOR_HEIGHT), max)
-      setSelectorHeight(next)
-      globalThis.localStorage?.setItem(SELECTOR_HEIGHT_KEY, String(next))
-    }
-    const onUp = () => {
-      setSelectorResizing(false)
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      document.body.style.cursor = ''
-    }
-    document.body.style.cursor = 'ns-resize'
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }
-  const resetSelectorHeight = () => {
-    setSelectorHeight(null)
-    globalThis.localStorage?.removeItem(SELECTOR_HEIGHT_KEY)
-  }
   // Hidden where the selector has no job: the management panels
   // (projects/templates/providers), the approvals inbox, and the views whose
   // main area is itself a worker list. Its separator is hidden too, so those
   // surfaces don't leave a stray line.
   const selectorShown = !panel && view !== 'workers' && view !== 'programs' && view !== 'mcp' && view !== 'approvals'
-  // Visible grip on that divider, drawn exactly like the sidebar's width grip
-  // (a 5px rounded pill riding the divider line, dimmed until hovered) so the
-  // two handles read as the same affordance in different directions.
-  const selectorHandleActive = selectorResizing || selectorHandleHover
-  const selectorDivider = selectorShown ? (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      title={t('sidebar.selector.resize')}
-      onMouseDown={startSelectorResize}
-      onDoubleClick={resetSelectorHeight}
-      onMouseEnter={() => setSelectorHandleHover(true)}
-      onMouseLeave={() => setSelectorHandleHover(false)}
-      style={{
-        // The grip is 15px tall (5px padding + 5px pill) with the line at its
-        // centre, i.e. 7.5px in from each edge. An 8px margin therefore puts
-        // the line 15.5px from the list above and from the section below —
-        // the same spacing a plain 16px rule gives, so a collapsed title is
-        // centred here exactly as it is between two plain dividers.
-        position: 'relative', margin: '8px ' + hrX + 'px', padding: '5px 0',
-        cursor: 'ns-resize', userSelect: 'none',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}
-    >
-      <span style={{ position: 'absolute', left: 0, right: 0, top: '50%', borderTop: '1px solid ' + colors.border }} />
-      <span style={{
-        position: 'relative', width: 30, height: 5, borderRadius: 3,
-        background: selectorHandleActive ? colors.textDim : colors.textDimmed,
-        transition: 'background 0.15s',
-      }} />
-    </div>
-  ) : null
   // Inter-row gap for the options list. Kept at 0 so the rows sit flush: with
   // the hover background bleeding full-width, neighbouring hovered rows read as
   // one continuous strip with no gap between their backgrounds. Vertical spacing
@@ -747,8 +691,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       : { ...base, boxShadow: 'inset 0 -2px 0 ' + colors.accent }
   }
 
-  const workerRowStyle = (id: string, last = false): CSSProperties => ({
-    background: hoverId === id ? colors.bgLight : 'transparent',
+  const workerRowStyle = (id: string, last = false, active = false): CSSProperties => ({
+    // Multi-select rows carry a checkbox as their selected mark; single-select
+    // rows have none, so the selected row gets a background instead.
+    background: active && workerSelectMode === 'single'
+      ? colors.bg
+      : hoverId === id ? colors.bgLight : 'transparent',
     // The last row keeps its full padding (hover band height) and cancels it
     // with a negative margin, for the same reason as navRow.
     padding: `${workerRowPadY}px ${contentPadX}px`,
@@ -905,75 +853,51 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       {mode === 'project' && (<>
       {sectionHeader('projectViews', t('sidebar.projectViews'))}
       {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
-      <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-      {sectionHeader('projectResources', t('sidebar.projectResources'), 0)}
+      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
       {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
 
       {/* Worker selector list — see selectorShown for where it is left out.
           Its separator goes with it, so those surfaces get no stray line. */}
       {selectorShown && (
-        <>
+        <div style={{
+          // Fill the remaining sidebar height: the list is the flexible part,
+          // so it grows into the space instead of stopping at a fixed row cap.
+          flex: sectionOpen('workerSelector') ? 1 : '0 0 auto',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}>
           <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-          {sectionHeader('workerSelector', t('sidebar.workerSelector'), 0)}
+          {sectionHeader('workerSelector', t('sidebar.workerSelector'), 0, (
+            <span
+              onClick={e => e.stopPropagation()}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
+            >
+              <span
+                onClick={() => setWorkerSelectMode(m => m === 'single' ? 'multi' : 'single')}
+                title={workerSelectMode === 'single'
+                  ? t('sidebar.workerSelector.mode.toMulti')
+                  : t('sidebar.workerSelector.mode.toSingle')}
+                className="btn-hover"
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
+              >
+                {workerSelectMode === 'single'
+                  ? t('sidebar.workerSelector.mode.multi')
+                  : t('sidebar.workerSelector.mode.single')}
+              </span>
+              <span
+                onClick={() => setShowWorkerPicker(true)}
+                title={filterOn
+                  ? t('sidebar.workerSelector.filter.active')
+                  : t('sidebar.workerSelector.filter.tooltip')}
+                className="btn-hover"
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? '#fff' : colors.textMuted, border: '1px solid ' + (filterOn ? colors.accent : colors.border), borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px', background: filterOn ? colors.accent : undefined }}
+              >
+                {t('sidebar.workerSelector.filter')}
+              </span>
+            </span>
+          ))}
           {sectionOpen('workerSelector') && (<>
-        	  {/* Control row: the search box and the action buttons share the width evenly
-              by count — two widgets (search + expand) each get 1/2, three
-              (search + expand + "view all"/clear-filter when something is
-              selected) each get 1/3. The buttons container flexes with that
-              count and its two members split the container, so every label
-              always has room. The box is sized to the buttons and the worker
-              rows below so the whole selector reads at one size/height. */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', marginBottom: 11 }}>
-            <input
-              value={workerQuery}
-              onChange={e => setWorkerQuery(e.target.value)}
-              placeholder={t('sidebar.workerSelector.searchPlaceholder')}
-  	            className="niq-input"
-              style={{
-                flex: '1 1 0',
-                minWidth: 0,
-                boxSizing: 'border-box',
-                // Same total height as the expand button beside it: its line
-                // height plus its 3px vertical padding and 1px border.
-                height: optLineNum + 8,
-                border: '1px solid ' + colors.border,
-                borderRadius: 3,
-                padding: '0 8px',
-                // Sit on the sidebar's own background like the expand button
-                // next to it (a native input would otherwise paint the UA's
-                // default field background, which ignores the theme).
-                background: colors.inputBg,
-                color: colors.text,
-                fontSize: optSize,
-                outline: 'none',
-              }}
-            />
-  	          {selectorWorkers.length > 0 && (
-                <div style={{ flex: '0 1 auto', display: 'flex', gap: 8, alignItems: 'stretch' }}>
-                  <span
-                    onClick={() => setShowWorkerPicker(true)}
-                    title={t('sidebar.workerSelector.expand')}
-                    className="btn-hover"
-                    style={{ flex: '0 0 auto', cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: optSize, lineHeight: optLine, padding: '3px 8px' }}
-                  >
-                    {t('sidebar.workerSelector.expandShort')}
-                  </span>
-                  {/* "View all / clear filter": once something is selected, drop
-                      the selection with a normal bordered button to the right of
-                      the expand one — the current filter's companion. */}
-	                {selectorSelected.size > 0 && (
-                    <span
-                      onClick={onClearWorkers}
-                      title={t('sidebar.workerSelector.clearFilter')}
-                      className="btn-hover"
-                      style={{ flex: '0 0 auto', cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: optSize, lineHeight: optLine, padding: '3px 8px' }}
-                    >
-                      {t('sidebar.workerSelector.viewAll')}
-                    </span>
-                  )}
-                </div>
-              )}
-  	          </div>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -983,7 +907,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               the rows themselves, see workerRowStyle) run edge-to-edge like
               the view rows above instead of stopping at the scroll container's
               padding. */}
-          <div style={{ flexShrink: 0, overflowY: 'auto', overflowX: 'hidden', maxHeight: selectorH, margin: '0 -' + contentPadX + 'px' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}>
           {selectorList.map((w, rowIdx) => {
             const lastRow = rowIdx === selectorList.length - 1
             const isActive = view === 'talk'
@@ -1000,14 +924,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   onMouseLeave={() => setHoverId(null)}
                   onOpenMenu={(pos) => openRowMenu(pos, w.id)}
                   {...dragPropsFor(w.id)}
-                  style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow), w.id)}
+                  style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow, isActive), w.id)}
                 >
-                  <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+                  {workerSelectMode !== 'single' && (
+                    <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+                  )}
                   {nameNode(w, isActive)}
-                  {onOpenDetail && hoverId === 'worker:' + w.id && (
+                  {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
                     <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
                   )}
-                  {pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
+                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
                 </ContextMenuSurface>
               )
             }
@@ -1020,18 +946,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 onMouseLeave={() => setHoverId(null)}
                 onOpenMenu={(pos) => openRowMenu(pos, w.id)}
                 {...dragPropsFor(w.id)}
-                style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow), w.id)}
+                style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow, isActive), w.id)}
               >
-                <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+                {workerSelectMode !== 'single' && (
+                  <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+                )}
                 <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, minWidth: 0 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
                     {nameNode(w, isActive)}
-                    {onOpenDetail && hoverId === 'worker:' + w.id && (
+                    {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
                       <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
                     )}
                   </span>
-                  {w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
-                  {pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
+                  {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
+                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
                 </span>
               </ContextMenuSurface>
             )
@@ -1042,7 +970,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               leaving a blank stretch under the header. */}
           {selectorList.length === 0 && (
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, padding: '2px ' + contentPadX + 'px' }}>
-              {q
+              {filterOn
                 ? t('sidebar.workerSelector.noMatch')
                 : shownSelectorWorkers.length > 0
                   ? t('sidebar.workerSelector.allSlept')
@@ -1052,7 +980,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           </div>
           </>)}
 
-        </>
+        </div>
       )}
       </>)}
 
@@ -1068,7 +996,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               onClick={() => { onSelectPanel(p); onNavigate() }}
               onMouseEnter={() => setHoverId(p)}
               onMouseLeave={() => setHoverId(null)}
-              style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: -6 } : null), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
+              style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: -workerRowPadY } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
             >
               <span style={{ flex: 1 }}>{PANEL_LABELS[p]}{activePanel === p ? ' \u25C9' : ''}</span>
             </div>
@@ -1166,13 +1094,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       {showWorkerPicker && (
         <WorkerPickerModal
           title={t('sidebar.workerSelector')}
-          // The expanded view shows the full selectable set with its own search
-          // + tag filter + online-status filter — it is primarily where you
-          // find and pick workers, so it must not be pre-narrowed by the inline
-          // sidebar list (neither its search nor its online-only rule).
+          // The same filter rules as the inline list: this dialog is their
+          // configurator, and closing it leaves the rules applied to the
+          // sidebar. Selection behaves like the inline rows (single or multi).
           workers={selectorWorkers}
           selected={selectorSelected}
-          onToggle={(id) => { if (view === 'talk') onToggleWorker(id); else onToggleFilterWorker(id) }}
+          onToggle={(id) => pickWorker(id, false)}
+          filter={workerFilter}
+          onFilterChange={setWorkerFilter}
+          selectMode={workerSelectMode}
+          onSelectModeChange={setWorkerSelectMode}
           onMention={onMention}
           onOpenDetail={onOpenDetail}
           onClose={() => setShowWorkerPicker(false)}
@@ -1290,7 +1221,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8 }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number }) {
+function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode }) {
   const { t } = useI18n()
   const [hover, setHover] = useState(false)
   return (
@@ -1305,11 +1236,12 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         display: 'flex', alignItems: 'center', gap: 8,
         marginTop,
         marginBottom: collapsed ? 0 : marginBottom,
-        color: colors.text, fontSize: size,
+        color: colors.textDim, fontSize: size, fontWeight: 400,
         cursor: 'pointer', userSelect: 'none',
       }}
     >
       <span style={{ flex: 1, minWidth: 0 }}>{label}</span>
+      {right}
       {collapsed && (
         <svg
           width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"

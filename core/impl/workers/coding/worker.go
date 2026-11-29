@@ -1,39 +1,33 @@
-// Package coding provides the coding reason worker — a reason-family worker that
-// runs PARALLEL to the generic reason worker (same shared mechanism
+// Package coding provides the coding reason worker — a reason-family worker
+// that runs PARALLEL to the generic reason worker (same shared mechanism
 // core/impl/reason, its own composition), tuned for coding work.
 //
-// It differs from the generic reason worker in exactly two ways:
+// The tool surface and every mechanism are the reason worker's: message /
+// request / run, the same dispatch, budget, prompt and lifecycle. Coding adds
+// only policy:
 //
-//   - the tool-list policy (ToolListBuilder) can run in "ptc" mode: the model
-//     sees only the program worker's tools (plus this worker's own self tools)
-//     and drives work through script programs (program.run), discovering other
-//     workers' tools via the directory worker FROM INSIDE a script;
 //   - compaction keeps a coding working set (the files already edited) in the
-//     carried digest.
+//     carried digest;
+//   - a bound workspace worker's tool guide and the project's AGENT.md are
+//     seeded as transcript messages, so a task worker does not spend its first
+//     rounds discovering what it was given.
 //
-// Everything else — the reasoning round, budget, tool dispatch, system-prompt
-// rendering, lifecycle — is inherited from reason.BaseReasonWorker.
+// Everything else is inherited from reason.BaseReasonWorker.
 package coding
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+
 	reasonBase "github.com/niq-run/niq/core/impl/reason"
 	"github.com/niq-run/niq/core/impl/reason/transcript"
 	reasonworkers "github.com/niq-run/niq/core/impl/workers/reason"
+	"github.com/niq-run/niq/core/impl/workers/workspace"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
-	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
-)
-
-// Tool-list modes.
-const (
-	// ToolModeNormal uses the reason worker's minimal surface unchanged:
-	// message, request, and run.
-	ToolModeNormal = "normal"
-	// ToolModePTC (Programmatic Tool Call) exposes only message and run.
-	// Other workers are found from inside a script with directory search and
-	// asked for their contract with worker.help / worker.discover.
-	ToolModePTC = "ptc"
 )
 
 // Config holds the configuration for a coding reason worker.
@@ -59,7 +53,24 @@ type Config struct {
 
 	MaxPayloadBytes int
 	SeedMessages    []llm.Message
-	Readme          string
+
+	// Whoami / Focus seed worker.readme ("who I am" / "what I am working on").
+	// Runtime updates live in the worker's snapshot and override these on
+	// restore.
+	Whoami string
+	Focus  string
+
+	// PatchConfig writes a partial edit to this worker's own declaration. The
+	// assembly injects it; nil means no declaration store.
+	PatchConfig func(map[string]any) error
+
+	// WorkspaceWorkerID, when set, is the workspace worker this coding worker is
+	// bound to. Its tool guide is seeded into the transcript.
+	WorkspaceWorkerID string
+	// WorkspaceCwd is the project directory the coding worker works in.
+	// AGENT.md (or AGENTS.md) is read from it and seeded as a transcript
+	// message.
+	WorkspaceCwd string
 
 	// Collaborators is the reason-worker collaboration whitelist: nil (default)
 	// means every reason peer is visible, a non-nil slice is an allowlist (empty
@@ -70,14 +81,6 @@ type Config struct {
 	// and run conventions (see reasonBase.Config).
 	TimerWorkerID   string
 	ProgramWorkerID string
-
-	// ToolMode selects the tool-list policy: ToolModeNormal (default) or
-	// ToolModePTC.
-	//
-	// PTC's tool surface is fixed: message + run. The program worker is the
-	// invocation channel; discovery is reached from inside the script with
-	// sdk.call, not as a listed tool.
-	ToolMode string
 }
 
 // Worker is the coding reason worker: it embeds the shared reasoning mechanism.
@@ -87,122 +90,119 @@ type Worker struct {
 
 // NewWorker assembles a coding reason worker.
 func NewWorker(cfg Config) *Worker {
-	mode := cfg.ToolMode
-	if mode == "" {
-		mode = ToolModeNormal
-	}
-	// Coding compaction directive: keep the working set in the carried digest.
-	compactDirective := cfg.CompactDirective
-	if compactDirective == "" {
-		compactDirective = reasonworkers.FallbackCompactDirective + compactionAddendum
-	}
-
-	programs := cfg.Programs
-	if mode == ToolModePTC {
-		// Seed the PTC guidance as a locked instruction program so it renders in
-		// the system prompt every round.
-		programs = append([]program.Program{ptcInstructionProgram()}, programs...)
-	}
+	compactDirective := compactionDirective(cfg.CompactDirective)
 
 	base := reasonBase.NewBaseReasonWorker(reasonBase.Config{
-		ID:              cfg.ID,
-		Bus:             cfg.Bus,
-		Provider:        cfg.Provider,
-		ProviderSources: cfg.ProviderSources,
-		ProviderName:    cfg.ProviderName,
-		ProviderModel:   cfg.ProviderModel,
-		Programs:        programs,
-		EventConverters: cfg.EventConverters,
-		Transcript:      cfg.Transcript,
-		ReasoningEffort: cfg.ReasoningEffort,
-		OnDurableChange: cfg.OnDurableChange,
-		BudgetSoft:      cfg.BudgetSoft,
-		BudgetHard:      cfg.BudgetHard,
-		TailTokens:      cfg.TailTokens,
-		MaxPayloadBytes: cfg.MaxPayloadBytes,
-		SeedMessages:    cfg.SeedMessages,
-		Readme:          cfg.Readme,
-		Collaborators:   cfg.Collaborators,
-		TimerWorkerID:   cfg.TimerWorkerID,
-		ProgramWorkerID: cfg.ProgramWorkerID,
-		ToolListBuilder: toolListBuilder(mode),
+		ID:               cfg.ID,
+		Bus:              cfg.Bus,
+		Provider:         cfg.Provider,
+		ProviderSources:  cfg.ProviderSources,
+		ProviderName:     cfg.ProviderName,
+		ProviderModel:    cfg.ProviderModel,
+		Programs:         cfg.Programs,
+		EventConverters:  cfg.EventConverters,
+		Transcript:       cfg.Transcript,
+		ReasoningEffort:  cfg.ReasoningEffort,
+		OnDurableChange:  cfg.OnDurableChange,
+		BudgetSoft:       cfg.BudgetSoft,
+		BudgetHard:       cfg.BudgetHard,
+		TailTokens:       cfg.TailTokens,
+		MaxPayloadBytes:  cfg.MaxPayloadBytes,
+		SeedMessages:     seedMessages(cfg),
+		Whoami:           cfg.Whoami,
+		Focus:            cfg.Focus,
+		AllowLabelUpdate: true, // coding display names track the task
+		PatchConfig:      cfg.PatchConfig,
+		Collaborators:    cfg.Collaborators,
+		TimerWorkerID:    cfg.TimerWorkerID,
+		ProgramWorkerID:  cfg.ProgramWorkerID,
+		ToolListBuilder:  reasonBase.DefaultToolListBuilder,
 		// Announce as "coding" (not the default "reason") so peers, the
 		// directory and the control plane see the accurate type.
 		WorkerType: "coding",
 	})
 
 	// Reuse the default reason-family toolkit (message / request /
-	// context.compress / program.*) — the coding worker shares the baseline and
-	// only differs in its tool-list policy and compaction.
+	// context.compress / program.*) — coding shares the baseline.
 	reasonworkers.RegisterDefaultExtensions(base, compactDirective)
 
 	return &Worker{BaseReasonWorker: base}
 }
 
-// ptcScope is PTC's visible range: message and run, nothing else.
-//
-// PTC is "scripts in place of direct sends", so request is left out: everything
-// the model does goes through a script, including discovery (the directory is
-// reached with sdk.call, not as a tool).
-var ptcScope = reasonBase.ToolScope{
-	Own: []event.EventType{reasonBase.TypeMessage, reasonBase.TypeRunProgram},
+// agentFileMaxRunes caps the project instructions seeded from AGENT.md. A
+// pathological file must not fill the context on the first round.
+const agentFileMaxRunes = 32_000
+
+// seedMessages builds the coding-specific transcript prefix: the bound
+// workspace's tool guide, then the project's AGENT.md. Both are messages, not
+// system prompt: they are working material, compactable, and the model can
+// re-read the files if they age out.
+func seedMessages(cfg Config) []llm.Message {
+	var out []llm.Message
+	if id := strings.TrimSpace(cfg.WorkspaceWorkerID); id != "" {
+		var b strings.Builder
+		b.WriteString("[bound workspace: ")
+		b.WriteString(id)
+		b.WriteString("]\n")
+		if cwd := strings.TrimSpace(cfg.WorkspaceCwd); cwd != "" {
+			b.WriteString("Work in ")
+			b.WriteString(cwd)
+			b.WriteString("; use this worker for every file and shell action.\n\n")
+		} else {
+			b.WriteString("Use this worker for every file and shell action.\n\n")
+		}
+		b.WriteString(workspace.ReadmeText)
+		out = append(out, userMessage(b.String()))
+
+		if schema, err := json.MarshalIndent(workspace.SchemaDump(), "", "  "); err == nil {
+			out = append(out, userMessage(
+				"[bound workspace capability schemas: "+id+"]\n\n```json\n"+string(schema)+"\n```"))
+		}
+	}
+	if cwd := strings.TrimSpace(cfg.WorkspaceCwd); cwd != "" {
+		if text, ok := readAgentFile(cwd); ok {
+			out = append(out, userMessage(text))
+		}
+	}
+	return append(out, cfg.SeedMessages...)
 }
 
-// toolListBuilder returns the LLM tool-list policy for the mode.
-//
-// Normal mode is the reason worker's minimal scope, unchanged — message, request
-// and the directory worker's surface. Being a coding agent does not widen the
-// tool list; the one coding-specific policy is PTC, which swaps
-// discovery-by-request for scripted invocation by adding the program worker and
-// dropping request (see ptcScope).
-func toolListBuilder(mode string) reasonBase.ToolListBuilder {
-	if mode != ToolModePTC {
-		return reasonBase.DefaultToolListBuilder
+func userMessage(text string) llm.Message {
+	return llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
 	}
-	return reasonBase.ScopedToolListBuilder(ptcScope)
 }
 
-// ptcInstructionProgram is the locked instruction seeded in PTC mode: it tells
-// the model how to work when its tool list is only message and run.
-func ptcInstructionProgram() program.Program {
-	name := "coding-ptc-tooling"
-	text := `## PTC tool mode
-Your tool list holds just two tools: message, and run. There is no request tool and no directory tool — run is how you reach everything. You write a script; inside it, await sdk.call(target, event, arguments) sends exactly the event a request would, and program.run executes it under your identity as the caller's delegate.
-
-**Discover** from inside the script:
-- await sdk.call("directory", "search", {}) — the roster of workers;
-- await sdk.call("directory", "search", { query: "..." }) — narrow by keyword;
-- await sdk.call(target, "worker.discover", {}) — one worker's capability events, each with "parameters" (request schema), "response" (reply schema, when declared) and "desc"; worker.help gives the event index, worker.readme the narrative.
-Discover once up front, then act; avoid re-listing tools you already looked up.
-
-**Execute** with run. Two modes:
-- source: pass the script inline for a one-off;
-- path: store it first (touch + write) and run it by path to reuse.
-
-The script API (inside the script; the sandbox has no imports — no require/import/dynamic import() — and no filesystem, process or network access; only the JavaScript builtins plus sdk):
-- await sdk.call(target, event, args) — invoke a capability as a normal request and get its reply VALUE: a string for prose, a real JS object/array for a structured reply (check the target's "response" via its worker.discover contract, then read the fields directly — no JSON.parse). A tool-level failure comes back as a result, not an exception (bash exiting 3 resolves "Exit code: 3"); only an unknown worker / failed / rejected request throws. Fan out with Promise.all — calls are concurrent.
-- await sdk.message(target, text) — the fire-and-forget sibling of call: sends a worker.input note (append mode) and resolves once it is on the bus. The recipient answers nothing; use it instead of sdk.call(target, "worker.input", {text}).
-- sdk.result(payload) — string verbatim, other values JSON; last call wins. A top-level return of a payload does the same when sdk.result is never called. With neither, the result is "".
-- sdk.log(text) — comes back to you after the result under "--- script log ---" (tail-capped); use it to trace a long run.
-- sdk.args — the run args object (defaults to {}); read stored scripts' inputs from here.
-The body is async (top-level await works). A script error is reported with the failing line of your own source, so a failing run is fixable in one round.
-
-Note: there is no request tool in this mode — to invoke anything, do it inside a script via sdk.call. Context compaction happens automatically under budget pressure; you do not need to call it.
-
-Prefer one script that performs the whole sequence (act, then summarise) over many separate tool calls.`
-	return program.Program{
-		Meta: program.Meta{
-			Name:        name,
-			ContentType: program.ContentTypeInstruction,
-			Description: "How to work in PTC tool mode: message and run only; discover and act from inside the script.",
-			Locked:      true,
-		},
-		EntryContent: program.ProgramContent{
-			Name:     name,
-			FormType: program.FormTypePrompt,
-			Content:  text,
-		},
+// readAgentFile reads the project's agent instructions: AGENT.md first, then
+// the common AGENTS.md spelling. A missing or empty file is not an error.
+func readAgentFile(dir string) (string, bool) {
+	for _, name := range []string{"AGENT.md", "AGENTS.md"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		text := strings.TrimSpace(string(raw))
+		if text == "" {
+			return "", false
+		}
+		runes := []rune(text)
+		if len(runes) > agentFileMaxRunes {
+			text = string(runes[:agentFileMaxRunes]) + "\n\n[truncated: " + name + " exceeds the seed cap]"
+		}
+		return "[project instructions: " + name + "]\n\n" + text, true
 	}
+	return "", false
+}
+
+// compactionDirective resolves the summarizer prompt and appends the coding
+// working-set addendum. The addendum is appended AFTER the caller's override,
+// so a custom compact_directive cannot silently drop it.
+func compactionDirective(override string) string {
+	if override == "" {
+		override = reasonworkers.FallbackCompactDirective
+	}
+	return override + compactionAddendum
 }
 
 // compactionAddendum is appended to the summarizer directive so a compacted

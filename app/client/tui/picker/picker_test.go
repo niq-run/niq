@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/client/tui/term"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
@@ -169,5 +170,127 @@ func TestProjectRowsAlignWideIDs(t *testing.T) {
 	}
 	if a, b := term.DisplayWidth(rows[0]), term.DisplayWidth(rows[1]); a != b {
 		t.Fatalf("rows have different widths (%d vs %d):\n%s\n%s", a, b, rows[0], rows[1])
+	}
+}
+
+// TestPickerRowsGatewayGroup pins the second group below projects: the cursor
+// can move into the gateway rows, while the separator and label are skipped.
+func TestPickerRowsGatewayGroup(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "work", URL: "https://gw.example", Auth: gateways.Auth{Token: "niq_t"}}); err != nil {
+		t.Fatal(err)
+	}
+	projects := []contract.View{{ID: "a"}, {ID: "b"}}
+	rows, disabled, ids, start := pickerRows(projects, f, 0)
+	if start != len(projects)+2 || len(ids) != 2 || ids[0] != "" || ids[1] != "work" {
+		t.Fatalf("start=%d ids=%v rows=%d", start, ids, len(rows))
+	}
+	if len(disabled) != len(rows) || !disabled[len(projects)] || !disabled[len(projects)+1] {
+		t.Fatalf("separator/label not disabled: %v", disabled)
+	}
+	if disabled[start] || disabled[start+1] {
+		t.Fatalf("gateway rows disabled: %v", disabled)
+	}
+	if !strings.Contains(rows[start+1], "work") || strings.Contains(strings.Join(rows, "\n"), "niq_t") {
+		t.Fatalf("gateway rows = %v (must show id, never the token)", rows[start:])
+	}
+}
+
+// TestPickerCursorReachesGateways checks that arrowing down from the last
+// project lands on the first gateway row, not on the group label.
+func TestPickerCursorReachesGateways(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "work", URL: "https://gw.example"}); err != nil {
+		t.Fatal(err)
+	}
+	projects := []contract.View{{ID: "a", Running: true}, {ID: "b", Running: true}}
+	rows, disabled, _, start := pickerRows(projects, f, 0)
+	m := &menu{options: rows, disabled: disabled}
+	m.refresh = func(c int) []string {
+		r, _, _, _ := pickerRows(projects, f, c)
+		return r
+	}
+	// From the first row, one Down per row; the last press should land on the
+	// first gateway row and Enter should return its index.
+	keys := []key{keyDown, keyDown, keyEnter}
+	got, err := m.loop(script(keys...), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != start {
+		t.Fatalf("enter at index %d, want the first gateway row %d (cursor %d)", got, start, m.cursor)
+	}
+	// The gateway row under the cursor must look like a project row: same dot
+	// and the same selection chip on a bracketed name.
+	selectedRow, _, _, _ := pickerRows(projects, f, start)
+	row := selectedRow[start]
+	if !strings.Contains(row, cursorDot(true)) || !strings.Contains(row, term.Selected("[local]")) {
+		t.Fatalf("gateway row style differs from project rows: %q", row)
+	}
+}
+
+// TestGatewayManagerRowStyle pins the manager rows to the picker's table
+// grammar: a cursor dot, a bracketed name with the selection chip, and an
+// active marker that does not double as a cursor.
+func TestGatewayManagerRowStyle(t *testing.T) {
+	o := GatewayOption{ID: "work", Label: "work", Active: true}
+	selected := gatewayOptionRow(o, 0, 0)
+	idle := gatewayOptionRow(o, 0, -1)
+	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[work]")) {
+		t.Fatalf("selected row = %q", selected)
+	}
+	if strings.Contains(idle, cursorDot(true)) || !strings.Contains(idle, "active") {
+		t.Fatalf("idle row = %q", idle)
+	}
+}
+
+// TestGatewayManagerRowsAlignment pins the manager's initial cursor and the
+// path to its last action: ids must stay aligned with rows even though the
+// separator and group label are skipped, and the first row shows a dot before
+// any key is pressed.
+func TestGatewayManagerRowsAlignment(t *testing.T) {
+	opts := []GatewayOption{{ID: "", Label: "local", Active: true}, {ID: "work", Label: "work"}}
+	rows, disabled, ids := gatewayManagerRows(opts, 0)
+	if len(rows) != len(ids) || len(rows) != len(disabled) {
+		t.Fatalf("rows=%d ids=%d disabled=%d", len(rows), len(ids), len(disabled))
+	}
+	if !strings.Contains(rows[0], cursorDot(true)) {
+		t.Fatalf("first row has no cursor dot before any key: %q", rows[0])
+	}
+	export := len(opts) + 2
+	if ids[export] != "\x00export" || !disabled[export-1] || !disabled[export-2] {
+		t.Fatalf("export row misplaced: ids=%q disabled=%v", ids, disabled)
+	}
+	selectedRows, _, _ := gatewayManagerRows(opts, export)
+	selected := selectedRows[export]
+	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[生成远程配置文件]")) {
+		t.Fatalf("export row has no visible cursor: %q", selected)
+	}
+	m := &menu{options: rows, disabled: disabled}
+	m.refresh = func(c int) []string {
+		r, _, _ := gatewayManagerRows(opts, c)
+		return r
+	}
+	keys := []key{}
+	for i := 0; i < len(opts); i++ {
+		keys = append(keys, keyDown)
+	}
+	keys = append(keys, keyEnter)
+	got, err := m.loop(script(keys...), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != export {
+		t.Fatalf("enter at %d, want the export row %d", got, export)
 	}
 }
