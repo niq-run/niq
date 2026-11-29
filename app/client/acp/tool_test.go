@@ -189,9 +189,6 @@ func TestToolUpdateCarriesCardMetadata(t *testing.T) {
 	if update["rawInput"] != "print(2+2)" {
 		t.Fatalf("update lost rawInput: %v", update["rawInput"])
 	}
-	if ri, ok := update["rawInput"].(map[string]any); !ok || ri["source"] != "print(2+2)" {
-		t.Fatalf("update lost rawInput: %v", update["rawInput"])
-	}
 
 	// The card metadata is dropped when the turn ends.
 	sess.dropToolCards("t1")
