@@ -49,12 +49,13 @@ func sliceStyled(s string, from, to int) string { return term.Slice(s, from, to)
 type bandKind = term.BandKind
 
 const (
-	bandNone  = term.BandNone
-	bandUser  = term.BandUser
-	bandTool  = term.BandTool
-	bandCode  = term.BandCode
-	bandError = term.BandError
-	bandWarn  = term.BandWarn
+	bandNone   = term.BandNone
+	bandUser   = term.BandUser
+	bandTool   = term.BandTool
+	bandCode   = term.BandCode
+	bandError  = term.BandError
+	bandWarn   = term.BandWarn
+	bandScript = term.BandScript
 )
 
 func blockSurface(band bandKind) string                    { return term.BlockSurface(band) }

@@ -85,6 +85,8 @@ func Main(spec Spec) {
 		err = runRestart(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "update":
 		err = runUpdate(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "token":
+		err = runToken(os.Args[2:])
 	case len(os.Args) > 1 && (os.Args[1] == "completion" || os.Args[1] == "complete"):
 		err = runCompletion(os.Args[2:])
 	case len(os.Args) > 1:
@@ -277,6 +279,8 @@ func printUsage() {
 		{"niq restart [-p]", "restart the control plane; -p also restarts the running projects"},
 		{"niq update", "install the latest release with npm"},
 		{"niq -p <project>", "enter a project directly in the terminal (the only project by default)"},
+		{"niq token new <name>", "mint an API token for a programmatic caller; plaintext shown once"},
+		{"niq token list / revoke <name>", "manage existing API tokens"},
 		{"niq completion <shell>", "print a completion script: bash, zsh or fish"},
 		{"niq --version", "print the version"},
 	})

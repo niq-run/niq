@@ -421,6 +421,7 @@ const (
 	BandCode
 	BandError
 	BandWarn
+	BandScript
 )
 
 // shade is one surface: an RGB triplet for Truecolor and an ANSI-256 index for
@@ -431,7 +432,7 @@ type shade struct {
 }
 
 type palette struct {
-	user, tool, code, err, warn shade
+	user, tool, code, err, warn, script shade
 }
 
 var darkPalette = palette{
@@ -442,14 +443,17 @@ var darkPalette = palette{
 	code: shade{26, 29, 35, 234},
 	err:  shade{91, 40, 42, 52},
 	warn: shade{62, 49, 26, 58},
+	// script is the yellow surface a run card sits on.
+	script: shade{70, 62, 26, 58},
 }
 
 var lightPalette = palette{
-	user: shade{226, 234, 246, 254},
-	tool: shade{222, 233, 225, 194}, // okhsl(156 21% 91%)
-	code: shade{242, 244, 248, 255},
-	err:  shade{238, 226, 225, 224}, // okhsl(24 23% 91%)
-	warn: shade{239, 231, 219, 230},
+	user:   shade{226, 234, 246, 254},
+	tool:   shade{222, 233, 225, 194}, // okhsl(156 21% 91%)
+	code:   shade{242, 244, 248, 255},
+	err:    shade{238, 226, 225, 224}, // okhsl(24 23% 91%)
+	warn:   shade{239, 231, 219, 230},
+	script: shade{247, 241, 205, 230},
 }
 
 var themePalette, lightTheme = loadPalette()
@@ -484,6 +488,8 @@ func BlockSurface(band BandKind) string {
 		s = themePalette.err
 	case BandWarn:
 		s = themePalette.warn
+	case BandScript:
+		s = themePalette.script
 	default:
 		return bg
 	}
@@ -600,6 +606,8 @@ func (b BandKind) Bg() string {
 		s = themePalette.err
 	case BandWarn:
 		s = themePalette.warn
+	case BandScript:
+		s = themePalette.script
 	default:
 		return ""
 	}

@@ -114,6 +114,8 @@ func (s *server) handle(m inMessage) {
 		s.handleCancel(m)
 	case "session/set_config_option":
 		s.handleSetConfigOption(m)
+	case "_session/steering":
+		s.handleSteer(m)
 	default:
 		if len(m.ID) == 0 {
 			s.log.Printf("ignoring notification %q", m.Method)
@@ -157,6 +159,14 @@ func (s *server) handleInitialize(m inMessage) {
 		},
 		"agentInfo":   map[string]any{"name": "niq-acp", "version": Version},
 		"authMethods": []any{},
+		// The agent picker's icon (SVG markup); editors that support it
+		// render this instead of a fallback glyph.
+		"icon": agentIcon,
+		// The _session/steering extension: mid-turn user messages without
+		// cancelling the running turn (the reason's default append mode).
+		"_meta": map[string]any{
+			"steering": map[string]any{"supported": true},
+		},
 	})
 }
 

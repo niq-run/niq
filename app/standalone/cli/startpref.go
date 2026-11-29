@@ -91,12 +91,18 @@ func rememberStartAddr(addr string) error {
 	return writeStartPref(p)
 }
 
-// authConfigured reports whether basic-auth credentials exist on disk. A remote
-// bind without them serves anyone who can reach the port, so both the prompt
-// and the resolver refuse to take such a bind.
+// authConfigured reports whether any gateway credential exists on disk: the
+// basic-auth pair or at least one API token. A remote bind without either
+// serves anyone who can reach the port, so both the prompt and the resolver
+// refuse to take such a bind.
 func authConfigured() bool {
-	cfg, err := gateway.LoadAuth(store.AuthConfigPath())
-	return err == nil && cfg.User != "" && cfg.Pass != ""
+	if cfg, err := gateway.LoadAuth(store.AuthConfigPath()); err == nil && cfg.User != "" && cfg.Pass != "" {
+		return true
+	}
+	if tokens, err := gateway.LoadTokenStore(store.TokensPath()); err == nil {
+		return tokens.Len() > 0
+	}
+	return false
 }
 
 // bindChoice is the operator's answer to "who may reach the gateway?".
@@ -225,7 +231,7 @@ func resolveStartAddr(req startRequest, ask askBind, auth bool) (string, error) 
 // errRemoteNeedsAuth is the --remote/preference precondition failure: exposing
 // the plane is only allowed once a credential exists.
 func errRemoteNeedsAuth() error {
-	return fmt.Errorf("--remote needs basic auth first: start with `niq --auth user:pass --remote`, or write credentials to %s", shortPath(store.AuthConfigPath()))
+	return fmt.Errorf("--remote needs credentials first: niq token new <name> (API token) or niq --auth user:pass --remote")
 }
 
 // warnUnprotectedPreference explains why a remembered remote bind was skipped

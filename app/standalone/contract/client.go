@@ -13,13 +13,15 @@ import (
 
 // Client talks to a niq gateway's project endpoints. It holds no session: a
 // caller can point one at any instance, local or remote, and the fields are
-// just the base URL, the transport it uses, and the optional basic-auth
-// credentials a remote gateway requires.
+// just the base URL, the transport it uses, and the optional credentials a
+// remote gateway requires — a basic-auth pair for humans, or a named API
+// token (Token) for a programmatic caller. Token wins when both are set.
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
 	User    string
 	Pass    string
+	Token   string
 }
 
 // New returns a client for baseURL (e.g. "http://127.0.0.1:9527").
@@ -102,10 +104,15 @@ func (c *Client) do(method, path string, body io.Reader, out any) error {
 	return nil
 }
 
-// authorize attaches the client's basic-auth credentials, when configured. A
-// gateway on another machine is protected by basic auth; the same client also
-// reaches a loopback gateway, which ignores the header.
+// authorize attaches the client's credentials, when configured: an API token
+// as a Bearer header (the programmatic path), else the basic-auth pair. A
+// gateway on another machine is protected by one of the two; the same client
+// also reaches a loopback gateway, which ignores the header.
 func (c *Client) authorize(req *http.Request) {
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		return
+	}
 	if c.User != "" || c.Pass != "" {
 		req.SetBasicAuth(c.User, c.Pass)
 	}

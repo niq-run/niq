@@ -30,6 +30,10 @@ type gatewayConfig struct {
 type authConfig struct {
 	User string `json:"user"`
 	Pass string `json:"pass"`
+	// Token is a gateway API token (`niq token new`): the programmatic
+	// counterpart of the basic-auth pair, named and individually revocable.
+	// Preferred over user/pass when both are set.
+	Token string `json:"token,omitempty"`
 }
 
 // loadConfig reads <root>/common/acp.json (or $NIQ_ACP_CONFIG), then applies
@@ -58,6 +62,9 @@ func loadConfig() (config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("NIQ_ACP_GATEWAY_AUTH")); v != "" {
 		cfg.Gateway.Auth = parseAuthSpec(v)
+	}
+	if v := strings.TrimSpace(os.Getenv("NIQ_ACP_GATEWAY_TOKEN")); v != "" {
+		cfg.Gateway.Auth.Token = v
 	}
 	if v := strings.TrimSpace(os.Getenv("NIQ_ACP_PROJECT")); v != "" {
 		cfg.Project = v

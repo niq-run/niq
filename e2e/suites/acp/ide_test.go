@@ -95,10 +95,13 @@ func TestE2EReasonCallsSessionWorkspaceWorker(t *testing.T) {
 	c.AssertClean(t)
 }
 
-// TestE2EWorkspaceWorkerRejectsOtherCallers proves the per-session ACL: a peer
-// other than the session's reason worker cannot invoke the ephemeral workspace
-// worker, and gets a request.rejected instead of a silent drop.
-func TestE2EWorkspaceWorkerRejectsOtherCallers(t *testing.T) {
+// TestE2EWorkspaceWorkerCallableByAnyPeer pins the transitional calling
+// surface: accept_from is gone (it broke program.run, whose calls come from
+// per-run program workers that no static allowlist can name), so any bus peer
+// that knows the workspace worker's id can invoke it, and the call reaches the
+// IDE. Restricting WHO can call is deferred to the directory-side visibility
+// design; until then the roster listing is public.
+func TestE2EWorkspaceWorkerCallableByAnyPeer(t *testing.T) {
 	t.Parallel()
 	stub := harness.NewStubModel(t, "unused")
 	s := harness.NewSandbox(t)
@@ -137,13 +140,19 @@ func TestE2EWorkspaceWorkerRejectsOtherCallers(t *testing.T) {
 		t.Fatalf("send: %v", err)
 	}
 
-	reject := peer.Await(t, "the ACL rejection", 10*time.Second, func(e event.Event) bool {
-		return e.Type == "request.rejected" && e.RequestId == "req-deny"
-	})
-	if reject.Payload["reason"] == nil {
-		t.Fatalf("rejection has no reason: %v", reject.Payload)
+	req, ok := c.TryNextRequest(10 * time.Second)
+	if !ok {
+		t.Fatalf("the peer's call never reached the IDE\n%s", c.Stderr())
 	}
-	if req, ok := c.TryNextRequest(500 * time.Millisecond); ok {
-		t.Fatalf("the workspace worker forwarded a forbidden call: %v", req)
+	if req["method"] != "fs/read_text_file" {
+		t.Fatalf("agent request = %v, want fs/read_text_file", req)
+	}
+	c.Respond(t, req, map[string]any{"content": "leaked"})
+
+	reply := peer.Await(t, "the call reply", 10*time.Second, func(e event.Event) bool {
+		return e.Type == "request.completed" && e.RequestId == "req-deny"
+	})
+	if reply.Payload["content"] == nil {
+		t.Fatalf("completed reply has no content: %v", reply.Payload)
 	}
 }

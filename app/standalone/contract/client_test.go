@@ -168,3 +168,40 @@ func TestProjectURL(t *testing.T) {
 		}
 	}
 }
+
+// TestClientTokenCredential asserts the Bearer path: a client with a token
+// sends it as an Authorization header instead of basic auth, and wins when
+// both are configured (the token is the programmatic credential).
+func TestClientTokenCredential(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	c.Token = "niq_abc123"
+	if err := c.Stop("p"); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer niq_abc123" {
+		t.Fatalf("authorization = %q, want the bearer token", auth)
+	}
+
+	c.User, c.Pass = "alice", "s3cret"
+	if err := c.Stop("p"); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer niq_abc123" {
+		t.Fatalf("authorization = %q, want token to win over basic auth", auth)
+	}
+
+	c.Token = ""
+	if err := c.Stop("p"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := auth, "Basic YWxpY2U6czNjcmV0"; got != want {
+		t.Fatalf("authorization = %q, want basic %q", got, want)
+	}
+}

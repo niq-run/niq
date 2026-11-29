@@ -96,6 +96,10 @@ type chat struct {
 	lines      []string
 	userLines  []int // transcript line index where each user message starts
 	linesDirty bool
+	// toggles maps a transcript line to the id of the run card whose expand/collapse
+	// hint sits on that line; expanded is the set of run cards shown in full.
+	toggles  map[int]string
+	expanded map[string]bool
 
 	vp        layout.Viewport // transcript scroll window (standalone component)
 	sel       selection       // mouse text selection over the transcript
@@ -560,6 +564,37 @@ func (c *chat) cellAt(row, col int) (selPoint, bool) {
 		col = w
 	}
 	return selPoint{line: line, col: col}, true
+}
+
+// expandClick toggles the run card whose expand/collapse hint sits on the clicked
+// screen row, and reports whether it did. It runs before text selection so a click
+// on the hint flips the card instead of starting a drag.
+func (c *chat) expandClick(row int) bool {
+	if len(c.toggles) == 0 || row < 0 || row >= c.viewHeight() {
+		return false
+	}
+	id, ok := c.toggles[c.vp.First()+row]
+	if !ok {
+		return false
+	}
+	c.toggleExpand(id)
+	return true
+}
+
+// toggleExpand opens or closes a run card's source. The viewport's first line is
+// held fixed so the page does not scroll: the card just grows downward, and the
+// lines above it stay put.
+func (c *chat) toggleExpand(id string) {
+	if c.expanded == nil {
+		c.expanded = map[string]bool{}
+	}
+	c.expanded[id] = !c.expanded[id]
+	top := c.vp.First()
+	c.vp.Follow = false
+	c.linesDirty = true
+	c.rebuild()
+	c.vp.ScrollTo(top)
+	c.sel.clear()
 }
 
 // dragTo extends the mouse selection, scrolling the transcript when the pointer

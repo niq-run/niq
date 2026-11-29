@@ -17,10 +17,33 @@ import (
 // fakeGateway is the minimal slice of the niq gateway the ACP server talks to:
 // a running project, worker creation, input, and an SSE stream that answers one
 // scripted turn.
-func fakeGateway(t *testing.T) (*httptest.Server, <-chan map[string]string) {
+//
+// fakeGatewayT bundles the server with the channels a test uses to observe and
+// steer it. hold, while open, keeps the event stream from emitting after an
+// input lands — the busy-window tests close it when the running turn should
+// finish. modes carries every input_mode the agent posted.
+type fakeGatewayT struct {
+	srv      *httptest.Server
+	switched chan map[string]string
+	modes    chan string
+	hold     chan struct{}
+}
+
+// fakeGateway is the plain variant: the stream emits as soon as an input
+// lands.
+func fakeGateway(t *testing.T) *fakeGatewayT {
+	gw := fakeGatewayHeld(t)
+	close(gw.hold)
+	return gw
+}
+
+// fakeGatewayHeld leaves hold open: a test drives the turn's completion.
+func fakeGatewayHeld(t *testing.T) *fakeGatewayT {
 	t.Helper()
 	trigger := make(chan struct{}, 1)
 	switched := make(chan map[string]string, 1)
+	modes := make(chan string, 16)
+	hold := make(chan struct{})
 	var mu sync.Mutex
 	currentModel := "stub-model"
 
@@ -61,6 +84,14 @@ func fakeGateway(t *testing.T) (*httptest.Server, <-chan map[string]string) {
 		})
 	})
 	mux.HandleFunc("/p/demo/api/input", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			InputMode string `json:"input_mode"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		select {
+		case modes <- body.InputMode:
+		default:
+		}
 		select {
 		case trigger <- struct{}{}:
 		default:
@@ -82,6 +113,11 @@ func fakeGateway(t *testing.T) (*httptest.Server, <-chan map[string]string) {
 		case <-r.Context().Done():
 			return
 		}
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
 		events := []string{
 			`{"id":"e1","type":"reason.start","worker_id":"acp-test","trace_id":"t1","timestamp":1}`,
 			`{"id":"e2","type":"reason.text_delta","worker_id":"acp-test","trace_id":"t1","timestamp":2,"transient":true,"payload":{"text":"hello"}}`,
@@ -96,14 +132,14 @@ func fakeGateway(t *testing.T) (*httptest.Server, <-chan map[string]string) {
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, switched
+	return &fakeGatewayT{srv: srv, switched: switched, modes: modes, hold: hold}
 }
 
 func TestSessionPromptStreamsAndEndsTurn(t *testing.T) {
-	gw, _ := fakeGateway(t)
+	gw := fakeGateway(t)
 	t.Setenv("NIQ_HOME", t.TempDir())
 	t.Setenv("NIQ_ACP_CONFIG", "")
-	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.URL)
+	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.srv.URL)
 	t.Setenv("NIQ_ACP_PROJECT", "demo")
 
 	inR, inW := io.Pipe()
@@ -186,10 +222,10 @@ func TestSessionPromptStreamsAndEndsTurn(t *testing.T) {
 // TestSessionPromptUnsupported prevents a silent contract drift: M1 is text
 // only, so a prompt with no text must be rejected, not treated as empty input.
 func TestSessionPromptUnsupported(t *testing.T) {
-	gw, _ := fakeGateway(t)
+	gw := fakeGateway(t)
 	t.Setenv("NIQ_HOME", t.TempDir())
 	t.Setenv("NIQ_ACP_CONFIG", "")
-	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.URL)
+	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.srv.URL)
 	t.Setenv("NIQ_ACP_PROJECT", "demo")
 
 	inR, inW := io.Pipe()
@@ -217,10 +253,11 @@ func TestSessionPromptUnsupported(t *testing.T) {
 // "select" config option, and session/set_config_option switches the worker's
 // provider/model and returns the refreshed options.
 func TestSessionSetConfigOption(t *testing.T) {
-	gw, switched := fakeGateway(t)
+	gw := fakeGateway(t)
+	switched := gw.switched
 	t.Setenv("NIQ_HOME", t.TempDir())
 	t.Setenv("NIQ_ACP_CONFIG", "")
-	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.URL)
+	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.srv.URL)
 	t.Setenv("NIQ_ACP_PROJECT", "demo")
 
 	inR, inW := io.Pipe()
@@ -287,4 +324,186 @@ func TestSessionSetConfigOption(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the provider switch never reached the gateway")
 	}
+}
+
+// steerTestEnv sets up an agent over the held fake gateway and returns frame
+// helpers, so a test can interleave prompts and steering while the first turn
+// is still in flight. send issues a request and returns its response; frames
+// seen on the way (notifications, responses to other requests) are buffered
+// and waitResult retrieves them later by id. notify pulls one frame in order.
+func steerTestEnv(t *testing.T, gw *fakeGatewayT) (
+	send func(id int, method string, params any) map[string]any,
+	notify func() map[string]any,
+	waitResult func(id float64, timeout time.Duration) map[string]any,
+	issue func(id int, method string, params any),
+) {
+	t.Helper()
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_ACP_CONFIG", "")
+	t.Setenv("NIQ_ACP_GATEWAY_URL", gw.srv.URL)
+	t.Setenv("NIQ_ACP_PROJECT", "demo")
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() { inW.Close(); outR.Close() })
+	go func() { _ = Run(inR, outW, io.Discard) }()
+
+	br := bufio.NewReader(outR)
+	pending := map[float64]map[string]any{}
+	held := []map[string]any{} // notifications seen while hunting a response
+
+	next := func() map[string]any {
+		t.Helper()
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("decode %s: %v", line, err)
+		}
+		return m
+	}
+	notify = func() map[string]any {
+		t.Helper()
+		if len(held) > 0 {
+			m := held[0]
+			held = held[1:]
+			return m
+		}
+		return next()
+	}
+	waitResult = func(id float64, timeout time.Duration) map[string]any {
+		t.Helper()
+		if m, ok := pending[id]; ok {
+			delete(pending, id)
+			return m
+		}
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			m := next()
+			if fid, ok := m["id"].(float64); ok {
+				if fid == id {
+					return m
+				}
+				pending[fid] = m
+				continue
+			}
+			held = append(held, m)
+		}
+		t.Fatalf("no response for id %v within %s", id, timeout)
+		return nil
+	}
+	issue = func(id int, method string, params any) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		if _, err := fmt.Fprintln(inW, string(b)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	send = func(id int, method string, params any) map[string]any {
+		t.Helper()
+		issue(id, method, params)
+		return waitResult(float64(id), 5*time.Second)
+	}
+
+	send(1, "initialize", map[string]any{"protocolVersion": 1})
+	send(2, "session/new", map[string]any{"cwd": "/tmp"})
+	return send, notify, waitResult, issue
+}
+
+// TestSessionSteering covers the `_session/steering` extension: advertised in
+// initialize, "injected" on a busy session, echo of the steered text,
+// "startedNewTurn" when idle, and "promptRequired" on request. The translation
+// is uniform: no input_mode is ever set — the reason's default append stance
+// serves both an idle turn and a busy one.
+func TestSessionSteering(t *testing.T) {
+	gw := fakeGatewayHeld(t)
+	send, notify, waitResult, issue := steerTestEnv(t, gw)
+
+	// initialize must advertise the extension.
+	// Prompt #1 occupies the turn: its stream is held open until we close it,
+	// so the request is issued without awaiting its response.
+	issue(10, "session/prompt", map[string]any{"sessionId": "demo:acp-test", "prompt": []map[string]any{{"type": "text", "text": "first"}}})
+	select {
+	case mode := <-gw.modes:
+		if mode != "" {
+			t.Fatalf("prompt 1 input_mode = %q, want empty", mode)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("prompt 1 never reached the gateway")
+	}
+
+	// Steer mid-turn: the agent must append, not reject.
+	resp := send(11, "_session/steering", map[string]any{
+		"sessionId": "demo:acp-test",
+		"prompt":    []map[string]any{{"type": "text", "text": "keep going"}},
+	})
+	result, _ := resp["result"].(map[string]any)
+	if result["outcome"] != "injected" {
+		t.Fatalf("steer outcome = %v, want injected (resp %v)", result["outcome"], resp)
+	}
+	select {
+	case mode := <-gw.modes:
+		if mode != "" {
+			t.Fatalf("steer input_mode = %q, want empty (the agent adds nothing)", mode)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("steered input never reached the gateway")
+	}
+	// Delivery confirmation: the steered text echoes as a user chunk.
+	for {
+		m := notify()
+		if m["method"] == "session/update" {
+			u, _ := m["params"].(map[string]any)["update"].(map[string]any)
+			if u["sessionUpdate"] == "user_message_chunk" && u["content"].(map[string]any)["text"] == "keep going" {
+				break
+			}
+		}
+	}
+
+	// Release the turn: the held prompt ends.
+	close(gw.hold)
+	for _, id := range []float64{10} {
+		m := waitResult(id, 3*time.Second)
+		result, _ := m["result"].(map[string]any)
+		if result["stopReason"] != "end_turn" {
+			t.Fatalf("prompt %v stopReason = %v, want end_turn", id, result["stopReason"])
+		}
+	}
+
+	// promptRequired: nothing stored, client must use session/prompt.
+	resp = send(15, "_session/steering", map[string]any{
+		"sessionId": "demo:acp-test",
+		"prompt":    []map[string]any{{"type": "text", "text": "only if busy"}},
+		"_meta":     map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}},
+	})
+	result, _ = resp["result"].(map[string]any)
+	if result["outcome"] != "promptRequired" || result["reason"] != "noRunningTurn" {
+		t.Fatalf("promptRequired outcome = %v", result)
+	}
+	select {
+	case mode := <-gw.modes:
+		t.Fatalf("promptRequired stored an input (mode %q)", mode)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	// Idle steering starts a new turn.
+	resp = send(14, "_session/steering", map[string]any{
+		"sessionId": "demo:acp-test",
+		"prompt":    []map[string]any{{"type": "text", "text": "next"}},
+	})
+	result, _ = resp["result"].(map[string]any)
+	if result["outcome"] != "startedNewTurn" {
+		t.Fatalf("idle steer outcome = %v, want startedNewTurn", result["outcome"])
+	}
+	select {
+	case mode := <-gw.modes:
+		if mode != "" {
+			t.Fatalf("idle steer input_mode = %q, want empty", mode)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle steer never reached the gateway")
+	}
+
 }

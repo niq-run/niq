@@ -151,6 +151,11 @@ func (s *session) replay(ctx context.Context) error {
 }
 
 func (s *session) replayEvent(ev contract.Event) {
+	// Round-watchdog bookkeeping persisted before the transient change still
+	// sits in the store; a replay must not turn it into tool cards either.
+	if isWatchdogNoise(ev) {
+		return
+	}
 	switch string(ev.Type) {
 	case "worker.input":
 		if targetsWorker(ev, s.workerID) {

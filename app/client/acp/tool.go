@@ -1,6 +1,8 @@
 package acp
 
 import (
+	"encoding/json"
+
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/contract"
@@ -21,13 +23,44 @@ func toolCallID(ev contract.Event) string {
 }
 
 func (s *server) sendToolCall(sessionID string, ev contract.Event) {
+	id := toolCallID(ev)
+	title, kind := toolPresentation(ev)
+	// A program run's argument IS the script: present the source itself as the
+	// invocation parameter instead of a {"source": …} wrapper, so the card
+	// reads like any other tool call whose input is the thing being run.
+	var rawInput any = ev.Payload
+	if ev.Type == "run" {
+		if src := payloadString(ev.Payload, "source"); src != "" {
+			rawInput = src
+		} else if p := payloadString(ev.Payload, "path"); p != "" {
+			rawInput = map[string]any{"path": p}
+		}
+	}
 	update := map[string]any{
 		"sessionUpdate": "tool_call",
-		"toolCallId":    toolCallID(ev),
-		"title":         toolTitle(ev),
-		"kind":          toolKind(string(ev.Type)),
+		"toolCallId":    id,
+		"title":         title,
+		"kind":          kind,
 		"status":        "pending",
-		"rawInput":      ev.Payload,
+		"rawInput":      rawInput,
+	}
+	if sess, ok := s.session(sessionID); ok {
+		sess.recordToolCard(id, toolCard{title: title, kind: kind, rawInput: rawInput})
+	}
+	// Editors render content blocks, not rawInput: without this the tool card
+	// shows only its title and the invocation's arguments (a run's script, a
+	// request's arguments) are invisible to the user. A run's script is fenced
+	// markdown so clients that render content as markdown show it as code.
+	if body := toolArgsSummary(ev.Payload); body != "" {
+		if ev.Type == "run" {
+			if src := payloadString(ev.Payload, "source"); src != "" {
+				body = "```js\n" + body + "\n```"
+			}
+		}
+		update["content"] = []any{map[string]any{
+			"type":    "content",
+			"content": map[string]any{"type": "text", "text": body},
+		}}
 	}
 	if p := payloadString(ev.Payload, "path"); p != "" {
 		update["locations"] = []any{map[string]any{"path": p}}
@@ -35,10 +68,46 @@ func (s *server) sendToolCall(sessionID string, ev contract.Event) {
 	s.notifyUpdate(sessionID, update)
 }
 
+// toolArgsSummary renders the invocation's arguments as compact JSON for the
+// tool card. A run's script is the interesting part and gets a slightly
+// friendlier shape. Truncated so a huge program does not flood the card.
+func toolArgsSummary(payload map[string]any) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	if src, ok := payload["source"].(string); ok && len(payload) == 1 {
+		body := src
+		if len(body) > 2000 {
+			body = body[:2000] + "\n… (truncated)"
+		}
+		return body
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	out := string(b)
+	if len(out) > 2000 {
+		out = out[:2000] + "… (truncated)"
+	}
+	return out
+}
+
 func (s *server) sendToolUpdate(sessionID string, ev contract.Event) {
+	id := toolCallID(ev)
 	update := map[string]any{
 		"sessionUpdate": "tool_call_update",
-		"toolCallId":    toolCallID(ev),
+		"toolCallId":    id,
+	}
+	// Editors merge the update into the card by id and reset every omitted
+	// field: an update without title/kind/rawInput turns the card into a bare
+	// "Tool" showing only the result. Carry the recorded metadata back.
+	if sess, ok := s.session(sessionID); ok {
+		if card, known := sess.toolCardMeta(id); known {
+			update["title"] = card.title
+			update["kind"] = card.kind
+			update["rawInput"] = card.rawInput
+		}
 	}
 	switch string(ev.Type) {
 	case "request.completed":
@@ -78,6 +147,19 @@ func toolTitle(ev contract.Event) string {
 		return name + " → " + target
 	}
 	return name
+}
+
+// toolPresentation picks a card's title and kind. The generic mapping is
+// toolTitle + toolKind, with one exception: a program run. Zed renders kind
+// "execute" as a Run Command card and treats the title as a shell command —
+// a sandboxed script is neither, so it gets kind "other" and stays a plain
+// tool call whose input parameter is the script itself (set in sendToolCall).
+func toolPresentation(ev contract.Event) (string, string) {
+	title, kind := toolTitle(ev), toolKind(string(ev.Type))
+	if ev.Type == "run" {
+		kind = "other"
+	}
+	return title, kind
 }
 
 // toolKind maps a niq event name to ACP's coarse presentation category.

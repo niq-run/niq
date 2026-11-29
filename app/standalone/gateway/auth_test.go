@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestStartupAuthSpecPersistsAndReloads verifies a spec writes credentials to
@@ -174,5 +175,139 @@ func TestParseAuthSpec(t *testing.T) {
 		if u != tc.wantUser || p != tc.wantPass || ok != tc.wantOK {
 			t.Fatalf("ParseAuthSpec(%q) = (%q,%q,%v), want (%q,%q,%v)", tc.spec, u, p, ok, tc.wantUser, tc.wantPass, tc.wantOK)
 		}
+	}
+}
+
+func TestBearerTokenAuth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	tokens, err := LoadTokenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := tokens.New("ci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := tokens.New("ci") // same name replaces: the rotation path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated == plain {
+		t.Fatal("rotation produced the same plaintext")
+	}
+
+	hit := false
+	h := BasicAuthExempt("alice", "s3cret", tokens, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))
+
+	call := func(remote, bearer string) *httptest.ResponseRecorder {
+		hit = false
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = remote
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// The rotated token works from a non-loopback peer without basic auth.
+	if rr := call("203.0.113.7:5555", rotated); !hit || rr.Code != http.StatusOK {
+		t.Fatalf("bearer: hit=%v code=%d, want hit with 200", hit, rr.Code)
+	}
+	// The pre-rotation plaintext is gone.
+	if rr := call("203.0.113.7:5555", plain); hit || rr.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked: hit=%v code=%d, want 401", hit, rr.Code)
+	}
+	// A bad token must not fall back to basic auth, and must not advertise a
+	// basic challenge to a non-browser caller.
+	rr := call("203.0.113.7:5555", "niq_wrong")
+	if hit || rr.Code != http.StatusUnauthorized || rr.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("bad bearer: hit=%v code=%d www=%q, want clean 401", hit, rr.Code, rr.Header().Get("WWW-Authenticate"))
+	}
+	// No Authorization header still accepts the basic-auth pair.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "203.0.113.7:5555"
+	req.SetBasicAuth("alice", "s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if !hit || rr.Code != http.StatusOK {
+		t.Fatalf("basic: hit=%v code=%d, want hit with 200", hit, rr.Code)
+	}
+}
+
+// TestTokenOnlyGateActivation: a deployment that configured tokens but no
+// basic-auth pair still gates remote access — tokens alone must be a complete
+// opt-in.
+func TestTokenOnlyGateActivation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	tokens, err := LoadTokenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := tokens.New("acp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := false
+	h := BasicAuthExempt("", "", tokens, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "203.0.113.7:5555"
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if hit || rr.Code != http.StatusUnauthorized {
+		t.Fatalf("no-cred: hit=%v code=%d, want 401", hit, rr.Code)
+	}
+
+	req = httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "203.0.113.7:5555"
+	req.Header.Set("Authorization", "Bearer "+plain)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if !hit || rr.Code != http.StatusOK {
+		t.Fatalf("bearer: hit=%v code=%d, want hit with 200", hit, rr.Code)
+	}
+}
+
+// TestTokenStoreSeesOutOfBandEdits: the gateway loads the store once at
+// startup, but the CLI edits the file afterwards; a token minted (or revoked)
+// after startup must be honored without a restart.
+func TestTokenStoreSeesOutOfBandEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	tokens, err := LoadTokenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens.Len() != 0 {
+		t.Fatal("fresh store should be empty")
+	}
+
+	// A second handle plays the CLI against the gateway's in-memory store.
+	cliStore, err := LoadTokenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cliStore.New("late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// mtime granularity on some filesystems is coarse; make the change visible.
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tokens.Verify(plain); !ok {
+		t.Fatal("token minted after startup was not seen")
+	}
+
+	if _, err := cliStore.Revoke("late"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, future.Add(2*time.Second), future.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tokens.Verify(plain); ok {
+		t.Fatal("token revoked after startup still verifies")
 	}
 }

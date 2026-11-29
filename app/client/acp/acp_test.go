@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,5 +194,121 @@ func TestWorkspaceReminder(t *testing.T) {
 	}
 	if plain := (&session{}).withWorkspaceReminder(blocks); len(plain) != 1 {
 		t.Fatalf("no-workspace blocks = %d, want 1", len(plain))
+	}
+}
+
+// TestHandleEventTraceFollowsRounds pins the event-stream mapping: the
+// session's trace follows our worker's newest round (a steer mid-turn starts
+// a fresh trace and the turn ends on that round), other workers' rounds are
+// ignored, and a response from a preempted trace does not end the turn.
+func TestHandleEventTraceFollowsRounds(t *testing.T) {
+	sess := &session{id: "p:w", workerID: "w", turnStarted: true}
+	sess.srv = &server{}
+
+	// Our worker opens round A.
+	if _, done := sess.handleEvent(contract.Event{Type: "reason.start", WorkerID: "w", TraceID: "A"}); done {
+		t.Fatalf("round A start ended the turn")
+	}
+	if sess.trace != "A" {
+		t.Fatalf("trace = %q, want A", sess.trace)
+	}
+
+	// Round A streamed deltas (as a streaming provider would), so responses
+	// must not be forwarded wholesale.
+	sess.sawText = true
+
+	// Another worker's round must not hijack the session.
+	if stop, done := sess.handleEvent(contract.Event{Type: "reason.start", WorkerID: "other", TraceID: "X"}); done || stop != "" {
+		t.Fatalf("foreign reason.start ended the turn (%q)", stop)
+	}
+	if sess.trace != "A" || !sess.turnStarted {
+		t.Fatalf("foreign round changed state: trace=%q turnStarted=%v", sess.trace, sess.turnStarted)
+	}
+
+	// A steer mid-turn: our worker opens round B with a fresh trace.
+	if _, done := sess.handleEvent(contract.Event{Type: "reason.start", WorkerID: "w", TraceID: "B"}); done {
+		t.Fatalf("round B start ended the turn")
+	}
+	if sess.trace != "B" {
+		t.Fatalf("trace = %q, want B (follow the newest round)", sess.trace)
+	}
+
+	// The preempted round's response arrives late: not our turn's end.
+	if _, done := sess.handleEvent(contract.Event{Type: "reason.response", WorkerID: "w", TraceID: "A", Payload: map[string]any{"content": []any{"late"}}}); done {
+		t.Fatalf("stale round A response ended the turn")
+	}
+
+	// Round B's response ends the turn.
+	stop, done := sess.handleEvent(contract.Event{Type: "reason.response", WorkerID: "w", TraceID: "B", Payload: map[string]any{"content": []any{"done"}}})
+	if !done || stop != "end_turn" {
+		t.Fatalf("round B response: done=%v stop=%q, want end_turn", done, stop)
+	}
+}
+
+// TestEventTextDeltaKey pins the delta extraction: thinking_delta and
+// text_delta carry their payload under "delta", not "text"/"content". Missing
+// this key blanked the live stream — no thinking chunks, no streaming text —
+// leaving only the durable response fallback.
+func TestEventTextDeltaKey(t *testing.T) {
+	d := contract.Event{Type: "reason.thinking_delta", Payload: map[string]any{"delta": "thinking…"}}
+	if got := eventText(d); got != "thinking…" {
+		t.Fatalf("thinking_delta text = %q", got)
+	}
+	td := contract.Event{Type: "reason.text_delta", Payload: map[string]any{"delta": "text…"}}
+	if got := eventText(td); got != "text…" {
+		t.Fatalf("text_delta text = %q", got)
+	}
+	resp := contract.Event{Type: "reason.response", Payload: map[string]any{"content": []any{"a", "b"}}}
+	if got := eventText(resp); got != "ab" {
+		t.Fatalf("response text = %q", got)
+	}
+}
+
+// TestIsWatchdogNoise pins the round-watchdog filter: the reason's defensive
+// timeout arm, reply and cancellation all carry the niq_wd_ request-id prefix
+// and must never surface as tool cards.
+func TestIsWatchdogNoise(t *testing.T) {
+	arm := contract.Event{Type: "timeout", RequestID: "niq_wd_1795926212"}
+	if !isWatchdogNoise(arm) {
+		t.Fatal("watchdog arm not recognized")
+	}
+	reply := contract.Event{Type: "request.completed", RequestID: "niq_wd_1795926212"}
+	if !isWatchdogNoise(reply) {
+		t.Fatal("watchdog reply not recognized")
+	}
+	real := contract.Event{Type: "run", RequestID: "call_01"}
+	if isWatchdogNoise(real) {
+		t.Fatal("a real tool call flagged as watchdog noise")
+	}
+	anon := contract.Event{Type: "timeout"}
+	if isWatchdogNoise(anon) {
+		t.Fatal("request-less event flagged as watchdog noise")
+	}
+}
+
+// TestReplayDropsWatchdogNoise pins the history path: worker.readme.update-era
+// stores still hold watchdog `timeout` events persisted before the transient
+// change; a session/load replay must not turn them into tool cards.
+func TestReplayDropsWatchdogNoise(t *testing.T) {
+	var buf bytes.Buffer
+	srv := &server{tr: newTransport(strings.NewReader(""), &buf), log: log.New(io.Discard, "", 0), sessions: map[string]*session{}}
+	sess := &session{id: "demo:r", srv: srv, workerID: "r", turnStarted: true, trace: "t1"}
+	srv.sessions[sess.id] = sess
+
+	sess.replayEvent(contract.Event{
+		Type: "timeout", WorkerID: "r", RequestID: "niq_wd_1795926212", TraceID: "t1",
+		Payload: map[string]any{"duration_ms": 600000},
+	})
+	if buf.Len() != 0 {
+		t.Fatalf("watchdog replay emitted %s", buf.String())
+	}
+
+	// A real tool call in the same replay still shows.
+	sess.replayEvent(contract.Event{
+		Type: "run", WorkerID: "r", RequestID: "call_1", TraceID: "t1",
+		Payload: map[string]any{"source": "print(1)"},
+	})
+	if buf.Len() == 0 {
+		t.Fatal("real tool call was dropped too")
 	}
 }

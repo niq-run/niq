@@ -3,15 +3,36 @@ package acp
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/niq-run/niq/app/standalone/contract"
 )
 
+// agentIcon is the 品字形 menubar logo, served as the initialize result's
+// icon so the editor's agent picker shows niq's mark. Copied from
+// app/client/desktop/src-tauri/icons/tray.svg — go:embed cannot reach across
+// package directories.
+//
+//go:embed icon.svg
+var agentIcon string
+
 var errSessionBusy = errors.New("session is busy: a prompt is already running")
+
+// watchdogRequestPrefix tags the reason worker's round-watchdog bookkeeping
+// (arm, reply, cancellation). Keep in sync with
+// core/impl/reason/capability.go watchdogCallIDPrefix and the WebUI's
+// WATCHDOG_REQUEST_PREFIX — a local copy, so niq-acp does not import the LLM
+// stack just for a string.
+const watchdogRequestPrefix = "niq_wd_"
+
+func isWatchdogNoise(ev contract.Event) bool {
+	return ev.RequestID != "" && strings.HasPrefix(ev.RequestID, watchdogRequestPrefix)
+}
 
 // session is one ACP conversation: one reason worker on one project, plus the
 // live event subscription that feeds its turn.
@@ -38,6 +59,20 @@ type session struct {
 	turnStarted   bool
 	cancelPending bool
 	trace         string
+
+	// toolCards remembers what each in-flight tool card looked like at
+	// tool_call time. Editors merge tool_call_update into the card by
+	// toolCallId, and an update that omits title/kind/rawInput resets the card
+	// to a bare "Tool" with only the result — so every update carries the
+	// recorded metadata back. Entries are dropped when their turn ends.
+	toolCards map[string]toolCard
+}
+
+// toolCard is the presentation metadata of one dispatched tool call.
+type toolCard struct {
+	title    string
+	kind     string
+	rawInput any
 }
 
 // newSession ensures the project is running, creates a reason worker, opens the
@@ -55,6 +90,9 @@ func (s *server) newSession(ctx context.Context, cwd string) (string, error) {
 	spec := map[string]any{
 		"type": "reason",
 		"id":   "acp-" + randomHex(4),
+		// One tag groups every ACP-created reason worker: the fleet roster and
+		// the WebUI's worker list can filter them out (or in) as a class.
+		"tags": []string{"acp"},
 	}
 	if p := s.cfg.reasonParams(); len(p) > 0 {
 		spec["params"] = p
@@ -150,13 +188,8 @@ func (s *session) Prompt(ctx context.Context, blocks []contract.Block) (string, 
 	if cancelledEarly {
 		return "cancelled", nil
 	}
-
-	blocks = s.withWorkspaceReminder(blocks)
-	if err := s.srv.client.SendInput(s.projectID, contract.Input{
-		Content: blocks,
-		Targets: []string{s.workerID},
-	}); err != nil {
-		return "", fmt.Errorf("send input: %w", err)
+	if err := s.sendInput(blocks); err != nil {
+		return "", err
 	}
 
 	for {
@@ -191,10 +224,99 @@ func (s *session) withWorkspaceReminder(blocks []contract.Block) []contract.Bloc
 	return append([]contract.Block{{Type: "text", Text: text}}, blocks...)
 }
 
+// recordToolCard stores the presentation metadata of a dispatched call, keyed
+// by its ACP toolCallId.
+func (s *session) recordToolCard(id string, card toolCard) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.toolCards == nil {
+		s.toolCards = map[string]toolCard{}
+	}
+	s.toolCards[id] = card
+}
+
+// toolCardMeta returns the stored metadata for an id, if still known.
+func (s *session) toolCardMeta(id string) (toolCard, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	card, ok := s.toolCards[id]
+	return card, ok
+}
+
+// dropToolCards clears the metadata recorded for a finished turn's trace.
+func (s *session) dropToolCards(trace string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.toolCards {
+		if strings.HasPrefix(id, trace+":") {
+			delete(s.toolCards, id)
+		}
+	}
+}
+
+// sendInput posts one user message to the reason worker. No input_mode is
+// set: the reason's default is append — the supplement-without-interrupt
+// stance that serves both a fresh turn (idle) and a steer (busy). niq-acp is
+// a translator; it never picks a stronger mode on its own.
+func (s *session) sendInput(blocks []contract.Block) error {
+	blocks = s.withWorkspaceReminder(blocks)
+	if err := s.srv.client.SendInput(s.projectID, contract.Input{
+		Content: blocks,
+		Targets: []string{s.workerID},
+	}); err != nil {
+		return fmt.Errorf("send input: %w", err)
+	}
+	return nil
+}
+
+// Steer implements the `_session/steering` extension's outcome machine: send a
+// user message without cancelling whatever is running. A busy session gets the
+// message appended (input_mode append — supplements the ongoing thought and
+// schedules a fresh round without interrupting the in-flight call, which is
+// exactly steer semantics); an idle one starts a new turn like session/prompt,
+// unless the client asked to be told to use session/prompt instead
+// (idleBehavior "promptRequired").
+func (s *session) Steer(ctx context.Context, blocks []contract.Block, idleBehavior string) (string, error) {
+	s.mu.Lock()
+	busy := s.busy
+	s.mu.Unlock()
+	if busy {
+		if err := s.sendInput(blocks); err != nil {
+			return "", err
+		}
+		// Delivery confirmation, as the extension prescribes: echo the text
+		// so the client sees the message land in the running turn.
+		var text strings.Builder
+		for _, b := range blocks {
+			text.WriteString(b.Text)
+		}
+		s.srv.sendUpdate(s.id, "user_message_chunk", "", text.String())
+		return "injected", nil
+	}
+	if idleBehavior == "promptRequired" {
+		return "promptRequired", nil
+	}
+	// A new turn, but the steering request returns at once; the turn's output
+	// arrives as session/update notifications and the eventual stopReason has
+	// no requester. The goroutine owns the turn (busy flag, cancel, stream
+	// draining) until it ends.
+	go func() {
+		_, _ = s.Prompt(ctx, blocks)
+	}()
+	return "startedNewTurn", nil
+}
+
 // handleEvent folds one bus event into the turn. The trace is latched from
 // reason.start; input events are published with trace_id == their own event id,
 // and the reason worker carries that trace for the whole round.
 func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
+	// Round-watchdog bookkeeping (the reason's defensive timeout arm, reply and
+	// cancellation all carry the niq_wd_ request-id prefix, see
+	// core/impl/reason/capability.go watchdogCallIDPrefix) is mechanism noise:
+	// never shown as a tool call, matching the WebUI's filter.
+	if isWatchdogNoise(ev) {
+		return "", false
+	}
 	// Bus tool calls are ordinary events with a RequestId: the reason worker
 	// dispatches the capability type, and the owner answers with request.*.
 	if s.turnStarted && s.matches(ev) {
@@ -211,10 +333,16 @@ func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
 
 	switch ev.Type {
 	case "reason.start":
-		s.turnStarted = true
-		if s.trace == "" {
-			s.trace = ev.TraceID
+		// Only our worker's rounds, and always follow the newest one: a
+		// steer (append) mid-turn makes the reason schedule a fresh round,
+		// and every round carries its own trace. The turn ends on that new
+		// round's response — locking the first trace would hang the waiter
+		// forever — while other workers' rounds must not hijack the session.
+		if ev.WorkerID != s.workerID {
+			return "", false
 		}
+		s.turnStarted = true
+		s.trace = ev.TraceID
 	case "reason.thinking_delta":
 		if s.turnStarted && s.matches(ev) {
 			if text := eventText(ev); text != "" {

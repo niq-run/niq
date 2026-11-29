@@ -15,6 +15,7 @@ func (c config) client() *contract.Client {
 	cl := contract.New(c.Gateway.URL)
 	cl.User = c.Gateway.Auth.User
 	cl.Pass = c.Gateway.Auth.Pass
+	cl.Token = c.Gateway.Auth.Token
 	cl.HTTP.Timeout = 60 * time.Second
 	return cl
 }
