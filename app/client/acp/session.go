@@ -23,6 +23,17 @@ var agentIcon string
 
 var errSessionBusy = errors.New("session is busy: a prompt is already running")
 
+// watchdogRequestPrefix tags the reason worker's round-watchdog bookkeeping
+// (arm, reply, cancellation). Keep in sync with
+// core/impl/reason/capability.go watchdogCallIDPrefix and the WebUI's
+// WATCHDOG_REQUEST_PREFIX — a local copy, so niq-acp does not import the LLM
+// stack just for a string.
+const watchdogRequestPrefix = "niq_wd_"
+
+func isWatchdogNoise(ev contract.Event) bool {
+	return ev.RequestID != "" && strings.HasPrefix(ev.RequestID, watchdogRequestPrefix)
+}
+
 // session is one ACP conversation: one reason worker on one project, plus the
 // live event subscription that feeds its turn.
 type session struct {
@@ -252,6 +263,13 @@ func (s *session) Steer(ctx context.Context, blocks []contract.Block, idleBehavi
 // reason.start; input events are published with trace_id == their own event id,
 // and the reason worker carries that trace for the whole round.
 func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
+	// Round-watchdog bookkeeping (the reason's defensive timeout arm, reply and
+	// cancellation all carry the niq_wd_ request-id prefix, see
+	// core/impl/reason/capability.go watchdogCallIDPrefix) is mechanism noise:
+	// never shown as a tool call, matching the WebUI's filter.
+	if isWatchdogNoise(ev) {
+		return "", false
+	}
 	// Bus tool calls are ordinary events with a RequestId: the reason worker
 	// dispatches the capability type, and the owner answers with request.*.
 	if s.turnStarted && s.matches(ev) {

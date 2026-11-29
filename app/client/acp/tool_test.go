@@ -97,3 +97,53 @@ func TestToolKind(t *testing.T) {
 		}
 	}
 }
+
+// TestToolArgsSummary pins the tool card's visible content: the invocation's
+// arguments must reach the editor as a content block (editors render content,
+// not rawInput), with a run's script getting the friendlier raw form.
+func TestToolArgsSummary(t *testing.T) {
+	if got := toolArgsSummary(map[string]any{}); got != "" {
+		t.Fatalf("empty payload summary = %q", got)
+	}
+	run := map[string]any{"source": "print(1+1)"}
+	if got := toolArgsSummary(run); got != "print(1+1)" {
+		t.Fatalf("run summary = %q", got)
+	}
+	req := map[string]any{"target": "directory", "query": ""}
+	if got := toolArgsSummary(req); got == "" || !strings.Contains(got, `"target":"directory"`) {
+		t.Fatalf("request summary = %q", got)
+	}
+	huge := map[string]any{"source": strings.Repeat("x", 3000)}
+	got := toolArgsSummary(huge)
+	if len(got) > 2100 || !strings.Contains(got, "truncated") {
+		t.Fatalf("huge source not truncated: len=%d", len(got))
+	}
+}
+
+// TestSendToolCallCarriesContent asserts the outgoing tool_call frame carries
+// the args as a content block, so the editor shows what the tool was invoked
+// with (editors render content, not rawInput).
+func TestSendToolCallCarriesContent(t *testing.T) {
+	var buf bytes.Buffer
+	srv := &server{tr: newTransport(strings.NewReader(""), &buf), log: log.New(io.Discard, "", 0)}
+	srv.sendToolCall("demo:r", contract.Event{
+		Type: "run", WorkerID: "r", TargetWorkerID: "program",
+		RequestID: "call9", TraceID: "t1",
+		Payload: map[string]any{"source": "print(1+1)"},
+	})
+	update := decodeUpdate(t, &buf)
+	if update["sessionUpdate"] != "tool_call" {
+		t.Fatalf("update = %v", update["sessionUpdate"])
+	}
+	if update["rawInput"] == nil {
+		t.Fatal("rawInput missing")
+	}
+	content, _ := update["content"].([]any)
+	if len(content) != 1 {
+		t.Fatalf("content blocks = %d, want 1", len(content))
+	}
+	cb := content[0].(map[string]any)["content"].(map[string]any)
+	if cb["text"] != "print(1+1)" {
+		t.Fatalf("content text = %q", cb["text"])
+	}
+}

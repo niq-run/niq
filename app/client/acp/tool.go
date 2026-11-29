@@ -1,6 +1,8 @@
 package acp
 
 import (
+	"encoding/json"
+
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/contract"
@@ -29,10 +31,44 @@ func (s *server) sendToolCall(sessionID string, ev contract.Event) {
 		"status":        "pending",
 		"rawInput":      ev.Payload,
 	}
+	// Editors render content blocks, not rawInput: without this the tool card
+	// shows only its title and the invocation's arguments (a run's script, a
+	// request's arguments) are invisible to the user.
+	if body := toolArgsSummary(ev.Payload); body != "" {
+		update["content"] = []any{map[string]any{
+			"type":    "content",
+			"content": map[string]any{"type": "text", "text": body},
+		}}
+	}
 	if p := payloadString(ev.Payload, "path"); p != "" {
 		update["locations"] = []any{map[string]any{"path": p}}
 	}
 	s.notifyUpdate(sessionID, update)
+}
+
+// toolArgsSummary renders the invocation's arguments as compact JSON for the
+// tool card. A run's script is the interesting part and gets a slightly
+// friendlier shape. Truncated so a huge program does not flood the card.
+func toolArgsSummary(payload map[string]any) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	if src, ok := payload["source"].(string); ok && len(payload) == 1 {
+		body := src
+		if len(body) > 2000 {
+			body = body[:2000] + "\n… (truncated)"
+		}
+		return body
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	out := string(b)
+	if len(out) > 2000 {
+		out = out[:2000] + "… (truncated)"
+	}
+	return out
 }
 
 func (s *server) sendToolUpdate(sessionID string, ev contract.Event) {

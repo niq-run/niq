@@ -243,3 +243,44 @@ func TestHandleEventTraceFollowsRounds(t *testing.T) {
 		t.Fatalf("round B response: done=%v stop=%q, want end_turn", done, stop)
 	}
 }
+
+// TestEventTextDeltaKey pins the delta extraction: thinking_delta and
+// text_delta carry their payload under "delta", not "text"/"content". Missing
+// this key blanked the live stream — no thinking chunks, no streaming text —
+// leaving only the durable response fallback.
+func TestEventTextDeltaKey(t *testing.T) {
+	d := contract.Event{Type: "reason.thinking_delta", Payload: map[string]any{"delta": "thinking…"}}
+	if got := eventText(d); got != "thinking…" {
+		t.Fatalf("thinking_delta text = %q", got)
+	}
+	td := contract.Event{Type: "reason.text_delta", Payload: map[string]any{"delta": "text…"}}
+	if got := eventText(td); got != "text…" {
+		t.Fatalf("text_delta text = %q", got)
+	}
+	resp := contract.Event{Type: "reason.response", Payload: map[string]any{"content": []any{"a", "b"}}}
+	if got := eventText(resp); got != "ab" {
+		t.Fatalf("response text = %q", got)
+	}
+}
+
+// TestIsWatchdogNoise pins the round-watchdog filter: the reason's defensive
+// timeout arm, reply and cancellation all carry the niq_wd_ request-id prefix
+// and must never surface as tool cards.
+func TestIsWatchdogNoise(t *testing.T) {
+	arm := contract.Event{Type: "timeout", RequestID: "niq_wd_1795926212"}
+	if !isWatchdogNoise(arm) {
+		t.Fatal("watchdog arm not recognized")
+	}
+	reply := contract.Event{Type: "request.completed", RequestID: "niq_wd_1795926212"}
+	if !isWatchdogNoise(reply) {
+		t.Fatal("watchdog reply not recognized")
+	}
+	real := contract.Event{Type: "run", RequestID: "call_01"}
+	if isWatchdogNoise(real) {
+		t.Fatal("a real tool call flagged as watchdog noise")
+	}
+	anon := contract.Event{Type: "timeout"}
+	if isWatchdogNoise(anon) {
+		t.Fatal("request-less event flagged as watchdog noise")
+	}
+}
