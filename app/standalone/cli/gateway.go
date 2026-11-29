@@ -331,19 +331,25 @@ func writeRemoteGatewayConfig(out, bound string) (string, error) {
 	if err != nil || port == "" {
 		return "", fmt.Errorf("local gateway has no usable address (%q)", bound)
 	}
-	auth, err := gateway.LoadAuth(store.AuthConfigPath())
+	// The credential is a freshly minted API token, independent of the
+	// gateway's basic-auth pair: tokens.json only stores digests, so no
+	// existing token can be recovered — minting a dedicated one for the
+	// export is the only way to put a usable secret in the file. Each
+	// generation rotates it, revoking earlier exports.
+	tokens, err := gateway.LoadTokenStore(store.TokensPath())
 	if err != nil {
 		return "", err
 	}
-	if auth.User == "" || auth.Pass == "" {
-		return "", fmt.Errorf("the local gateway has no credentials — set them first: niq --auth user:pass --remote")
+	plain, err := tokens.New("remote")
+	if err != nil {
+		return "", fmt.Errorf("mint the remote token: %w", err)
 	}
 	ip := localAddress()
 	file := &gateways.File{
 		Active: "remote",
 		Entries: []gateways.Entry{{
 			ID: "remote", URL: "http://" + net.JoinHostPort(ip, port),
-			Auth: gateways.Auth{User: auth.User, Pass: auth.Pass},
+			Auth: gateways.Auth{Token: plain},
 		}},
 	}
 	b, err := json.MarshalIndent(file, "", "  ")

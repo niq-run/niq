@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/niq-run/niq/app/client/gateways"
+	"github.com/niq-run/niq/app/standalone/gateway"
 )
 
 func captureStdout(t *testing.T, fn func() error) (string, error) {
@@ -176,10 +178,7 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	if err := os.MkdirAll(common, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(common, "auth.json"),
-		[]byte(`{"user":"alice","pass":"s3cret"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(common, "tokens.json"))
 	out := filepath.Join(t.TempDir(), "niq-gateway.json")
 	path, err := writeRemoteGatewayConfig(out, "127.0.0.1:9527")
 	if err != nil || path != out {
@@ -190,8 +189,21 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(b)
-	if !strings.Contains(text, `"user": "alice"`) || !strings.Contains(text, `"pass": "s3cret"`) || !strings.Contains(text, ":9527") {
+	if !strings.Contains(text, `"token": "niq_`) || !strings.Contains(text, ":9527") {
 		t.Fatalf("generated config = %s", text)
+	}
+	// The export's token is a real, verifiable credential in the token store.
+	tokens, err := gateway.LoadTokenStore(filepath.Join(common, "tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported := gateways.File{}
+	if err := json.Unmarshal(b, &exported); err != nil {
+		t.Fatal(err)
+	}
+	plain := exported.Entries[0].Auth.Token
+	if _, ok := tokens.Verify(plain); !ok {
+		t.Fatal("the exported token does not verify against the token store")
 	}
 	info, err := os.Stat(out)
 	if err != nil {
@@ -201,12 +213,4 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
 	}
 
-	// Without credentials generation refuses instead of writing an unusable
-	// loopback config.
-	if err := os.Remove(filepath.Join(common, "auth.json")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writeRemoteGatewayConfig(out, "127.0.0.1:9527"); err == nil {
-		t.Fatal("generation without credentials should fail")
-	}
 }
