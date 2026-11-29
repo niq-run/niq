@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,14 @@ import (
 
 	"github.com/niq-run/niq/app/standalone/contract"
 )
+
+// agentIcon is the 品字形 menubar logo, served as the initialize result's
+// icon so the editor's agent picker shows niq's mark. Copied from
+// app/client/desktop/src-tauri/icons/tray.svg — go:embed cannot reach across
+// package directories.
+//
+//go:embed icon.svg
+var agentIcon string
 
 var errSessionBusy = errors.New("session is busy: a prompt is already running")
 

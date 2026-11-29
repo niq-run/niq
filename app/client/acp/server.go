@@ -159,6 +159,9 @@ func (s *server) handleInitialize(m inMessage) {
 		},
 		"agentInfo":   map[string]any{"name": "niq-acp", "version": Version},
 		"authMethods": []any{},
+		// The agent picker's icon (SVG markup); editors that support it
+		// render this instead of a fallback glyph.
+		"icon": agentIcon,
 		// The _session/steering extension: mid-turn user messages without
 		// cancelling the running turn (the reason's default append mode).
 		"_meta": map[string]any{
