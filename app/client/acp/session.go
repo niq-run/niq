@@ -59,6 +59,20 @@ type session struct {
 	turnStarted   bool
 	cancelPending bool
 	trace         string
+
+	// toolCards remembers what each in-flight tool card looked like at
+	// tool_call time. Editors merge tool_call_update into the card by
+	// toolCallId, and an update that omits title/kind/rawInput resets the card
+	// to a bare "Tool" with only the result — so every update carries the
+	// recorded metadata back. Entries are dropped when their turn ends.
+	toolCards map[string]toolCard
+}
+
+// toolCard is the presentation metadata of one dispatched tool call.
+type toolCard struct {
+	title    string
+	kind     string
+	rawInput map[string]any
 }
 
 // newSession ensures the project is running, creates a reason worker, opens the
@@ -205,6 +219,36 @@ func (s *session) withWorkspaceReminder(blocks []contract.Block) []contract.Bloc
 这条消息来自一个 ACP 客户端（编辑器）。该客户端同时提供了 id 为 %q 的 acp_workspace_worker，用于读写文件和执行命令；如果用户要求查看/编辑文件或运行命令，请通过 request 调用这个 worker（event 为 ide.read_text_file / ide.write_text_file / ide.exec）。
 </system-reminder>`, s.ide.id)
 	return append([]contract.Block{{Type: "text", Text: text}}, blocks...)
+}
+
+// recordToolCard stores the presentation metadata of a dispatched call, keyed
+// by its ACP toolCallId.
+func (s *session) recordToolCard(id string, card toolCard) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.toolCards == nil {
+		s.toolCards = map[string]toolCard{}
+	}
+	s.toolCards[id] = card
+}
+
+// toolCardMeta returns the stored metadata for an id, if still known.
+func (s *session) toolCardMeta(id string) (toolCard, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	card, ok := s.toolCards[id]
+	return card, ok
+}
+
+// dropToolCards clears the metadata recorded for a finished turn's trace.
+func (s *session) dropToolCards(trace string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.toolCards {
+		if strings.HasPrefix(id, trace+":") {
+			delete(s.toolCards, id)
+		}
+	}
 }
 
 // sendInput posts one user message to the reason worker. No input_mode is

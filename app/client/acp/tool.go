@@ -23,13 +23,18 @@ func toolCallID(ev contract.Event) string {
 }
 
 func (s *server) sendToolCall(sessionID string, ev contract.Event) {
+	id := toolCallID(ev)
+	title, kind := toolTitle(ev), toolKind(string(ev.Type))
 	update := map[string]any{
 		"sessionUpdate": "tool_call",
-		"toolCallId":    toolCallID(ev),
-		"title":         toolTitle(ev),
-		"kind":          toolKind(string(ev.Type)),
+		"toolCallId":    id,
+		"title":         title,
+		"kind":          kind,
 		"status":        "pending",
 		"rawInput":      ev.Payload,
+	}
+	if sess, ok := s.session(sessionID); ok {
+		sess.recordToolCard(id, toolCard{title: title, kind: kind, rawInput: ev.Payload})
 	}
 	// Editors render content blocks, not rawInput: without this the tool card
 	// shows only its title and the invocation's arguments (a run's script, a
@@ -72,9 +77,20 @@ func toolArgsSummary(payload map[string]any) string {
 }
 
 func (s *server) sendToolUpdate(sessionID string, ev contract.Event) {
+	id := toolCallID(ev)
 	update := map[string]any{
 		"sessionUpdate": "tool_call_update",
-		"toolCallId":    toolCallID(ev),
+		"toolCallId":    id,
+	}
+	// Editors merge the update into the card by id and reset every omitted
+	// field: an update without title/kind/rawInput turns the card into a bare
+	// "Tool" showing only the result. Carry the recorded metadata back.
+	if sess, ok := s.session(sessionID); ok {
+		if card, known := sess.toolCardMeta(id); known {
+			update["title"] = card.title
+			update["kind"] = card.kind
+			update["rawInput"] = card.rawInput
+		}
 	}
 	switch string(ev.Type) {
 	case "request.completed":

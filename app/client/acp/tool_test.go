@@ -147,3 +147,46 @@ func TestSendToolCallCarriesContent(t *testing.T) {
 		t.Fatalf("content text = %q", cb["text"])
 	}
 }
+
+// TestToolUpdateCarriesCardMetadata pins the merge contract: editors reset
+// every omitted field on tool_call_update, so the update must carry the
+// recorded title/kind/rawInput back — otherwise the card collapses to a bare
+// "Tool" showing only the result.
+func TestToolUpdateCarriesCardMetadata(t *testing.T) {
+	var buf bytes.Buffer
+	srv := &server{tr: newTransport(strings.NewReader(""), &buf), log: log.New(io.Discard, "", 0), sessions: map[string]*session{}}
+	sess := &session{id: "demo:r", srv: srv, workerID: "r", turnStarted: true, trace: "t1"}
+	srv.sessions[sess.id] = sess
+
+	srv.sendToolCall(sess.id, contract.Event{
+		Type: "run", WorkerID: "r", TargetWorkerID: "program",
+		RequestID: "call7", TraceID: "t1",
+		Payload: map[string]any{"source": "print(2+2)"},
+	})
+	call := decodeUpdate(t, &buf)
+	if call["title"] != "run → program" || call["kind"] != "execute" {
+		t.Fatalf("tool_call title/kind = %v/%v", call["title"], call["kind"])
+	}
+
+	srv.sendToolUpdate(sess.id, contract.Event{
+		Type: "request.completed", WorkerID: "program", TargetWorkerID: "r",
+		RequestID: "call7", TraceID: "t1",
+		Payload: map[string]any{"result": "4"},
+	})
+	update := decodeUpdate(t, &buf)
+	if update["sessionUpdate"] != "tool_call_update" {
+		t.Fatalf("update = %v", update["sessionUpdate"])
+	}
+	if update["title"] != "run → program" || update["kind"] != "execute" {
+		t.Fatalf("update lost the card title/kind: %v/%v", update["title"], update["kind"])
+	}
+	if ri, ok := update["rawInput"].(map[string]any); !ok || ri["source"] != "print(2+2)" {
+		t.Fatalf("update lost rawInput: %v", update["rawInput"])
+	}
+
+	// The card metadata is dropped when the turn ends.
+	sess.dropToolCards("t1")
+	if _, known := sess.toolCardMeta("t1:call7"); known {
+		t.Fatal("card metadata survived the turn")
+	}
+}
