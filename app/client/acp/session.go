@@ -259,10 +259,16 @@ func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
 
 	switch ev.Type {
 	case "reason.start":
-		s.turnStarted = true
-		if s.trace == "" {
-			s.trace = ev.TraceID
+		// Only our worker's rounds, and always follow the newest one: a
+		// steer (append) mid-turn makes the reason schedule a fresh round,
+		// and every round carries its own trace. The turn ends on that new
+		// round's response — locking the first trace would hang the waiter
+		// forever — while other workers' rounds must not hijack the session.
+		if ev.WorkerID != s.workerID {
+			return "", false
 		}
+		s.turnStarted = true
+		s.trace = ev.TraceID
 	case "reason.thinking_delta":
 		if s.turnStarted && s.matches(ev) {
 			if text := eventText(ev); text != "" {
