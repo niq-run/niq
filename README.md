@@ -37,6 +37,49 @@ Installation (three channels), upgrading, every command and flag, server
 deployment and the environment variables are all in
 **[doc/install-and-cli.md](doc/install-and-cli.md)**.
 
+## Extending niq: write a worker
+
+A worker is niq's basic extension unit — an actor with an identity on the bus
+that registers events and answers them. Everything in niq is one, so a new
+capability is not bolted on: it is another worker joining the bus.
+
+The fastest way to write one is the TypeScript worker SDK:
+
+```sh
+npx @niq.run/hello-worker --state-dir ~/.hello
+```
+
+`hello` is the reference worker built on
+[@niq.run/worker-sdk](https://www.npmjs.com/package/@niq.run/worker-sdk): a
+complete, small worker — durable state, served events with declared schemas,
+`worker.readme`, config patching, graceful shutdown, fake-bus tests. Copy it,
+rename the events, and you have a worker; its README is the full guide
+([source](https://github.com/niq-run/workers)).
+
+Go works too: [`sdk/go/worker`](sdk/go/worker/README.md) is the startup
+scaffolding for a remote worker — it dials the gateway bus over HTTP/SSE,
+announces presence, and runs the dispatch loop, so a Go program only registers
+its capabilities:
+
+```go
+w, _ := worker.New(worker.Options{
+    BusURL:     busURL,   // http://<gateway>/p/<project>/bus
+    WorkerID:   "weather",
+    Credential: cred,     // minted when the remote worker is provisioned
+    Type:       "weather",
+})
+w.Register(worker.Extension{
+    Event:       "weather.now",
+    Parameters:  map[string]any{"city": map[string]any{"type": "string"}},
+    Response:    map[string]any{"type": "string"},
+}, func(evt event.Event) { /* reply with w.ReplyCompleted */ })
+w.Run(ctx)
+```
+
+The bus identity (publish/subscribe grants) is provisioned with the
+credential, not by the SDK — broadcast delivery depends on it, while directed
+calls always arrive.
+
 ## Model provider
 
 The `reason` worker talks to an LLM provider. Provider settings (endpoint, model, API key) live in `~/.niq/common/providers/provider.json`; `api_key` and header values support environment-variable expansion — e.g. `"api_key": "${OPENAI_API_KEY}"` keeps secrets out of stored files.
