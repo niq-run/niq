@@ -17,32 +17,34 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return coreworker.SpawnSpec{}, err
 	}
 	p := cfg.Params
-	// tool_mode is the only coding-specific knob. PTC's program/directory peers
-	// are part of the PTC contract, not configuration.
-	toolMode, _ := p["tool_mode"].(string)
+	workspaceID, _ := p["workspace"].(string)
+	cwd, _ := p["cwd"].(string)
 
 	connect := specConnect(ctx, in.id, "coding", cfg, in.pubAllow, in.subAllow)
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return coding.NewWorker(coding.Config{
-			ID:               in.id,
-			Provider:         in.providerSources.Default(),
-			ProviderSources:  in.providerSources,
-			ProviderName:     in.pname,
-			ProviderModel:    in.pmodel,
-			Programs:         in.programs,
-			EventConverters:  in.events,
-			Bus:              ch,
-			BudgetSoft:       in.budgetSoft,
-			BudgetHard:       in.budgetHard,
-			TailTokens:       in.tailTokens,
-			CompactDirective: in.compactDirective,
-			Readme:           in.readme,
-			Collaborators:    in.collaborators,
-			TimerWorkerID:    "timer",
-			ProgramWorkerID:  "program",
-			MaxPayloadBytes:  20 * 1024,
-			SeedMessages:     in.seedBrief,
-			ToolMode:         toolMode,
+			ID:                in.id,
+			Provider:          in.providerSources.Default(),
+			ProviderSources:   in.providerSources,
+			ProviderName:      in.pname,
+			ProviderModel:     in.pmodel,
+			Programs:          in.programs,
+			EventConverters:   in.events,
+			Bus:               ch,
+			BudgetSoft:        in.budgetSoft,
+			BudgetHard:        in.budgetHard,
+			TailTokens:        in.tailTokens,
+			CompactDirective:  in.compactDirective,
+			Whoami:            in.whoami,
+			Focus:             in.focus,
+			PatchConfig:       in.patchConfig,
+			WorkspaceWorkerID: workspaceID,
+			WorkspaceCwd:      cwd,
+			Collaborators:     in.collaborators,
+			TimerWorkerID:     "timer",
+			ProgramWorkerID:   "program",
+			MaxPayloadBytes:   20 * 1024,
+			SeedMessages:      in.seedBrief,
 			OnDurableChange: func() {
 				if err := ctx.Manager.Checkpoint(in.id); err != nil {
 					log.Printf("[project] checkpoint %s: %v", in.id, err)
@@ -57,11 +59,11 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 // ── spawn contract ──
 var spawnParamsCoding = []builtin.ParamSpec{
 	{Name: "instruction"}, {Name: "goal"}, {Name: "brief"},
-	{Name: "programs"}, {Name: "events"}, {Name: "readme"},
+	{Name: "programs"}, {Name: "events"}, {Name: "whoami"}, {Name: "focus"},
 	{Name: "provider"}, {Name: "model"}, {Name: "collaborators"},
 	{Name: "budget_soft"}, {Name: "budget_hard"},
 	{Name: "tail_tokens"}, {Name: "keep_tail"}, {Name: "compact_directive"},
-	{Name: "tool_mode"},
+	{Name: "workspace"}, {Name: "cwd"},
 }
 
 func registerCoding(ctx builtin.BuildContext, reg *builtin.Registry) {

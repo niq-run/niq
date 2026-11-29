@@ -89,7 +89,8 @@ type BaseWorker struct {
 	durability *durability
 
 	// patchConfig applies a partial edit to this worker's own DECLARATION
-	// (its params). Injected by the assembly at construction, which is what
+	// (construction params and/or display metadata). Injected by the assembly
+	// at construction, which is what
 	// keeps the write with its owner: the worker asks, the assembly's control
 	// plane validates and persists. Nil means this host has no declaration
 	// store (embedded use, tests); PatchConfig then reports
@@ -162,10 +163,12 @@ func (w *BaseWorker) SetConfigPatcher(patch func(patch map[string]any) error) {
 // PatchConfig applies a partial edit to this worker's own declaration.
 //
 // This is an internal capability, not a tool on the bus: a worker that needs to
-// change its own construction params (a niq worker repointing its link) calls it
-// directly. The value is a MERGE patch — only the given keys change, and a nil
-// value removes that key — because a worker repointing one field must not have
-// to restate (and risk clobbering) the rest.
+// change its own declaration (a niq worker repointing its link, a reason worker
+// renaming its label) calls it directly. The composing layer decides which keys
+// it supports and how they map onto the declaration. The value is a MERGE patch
+// — only the given keys change, and a nil value removes that key — because a
+// worker editing one field must not have to restate (and risk clobbering) the
+// rest.
 //
 // The write is the assembly's: this method only forwards to the injected
 // provider, which owns validation, locking, persistence and the "applies on the

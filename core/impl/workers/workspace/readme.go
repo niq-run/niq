@@ -104,3 +104,9 @@ Boundary and mode:
   code and stderr to decide what happened.
 - mount.add / mount.remove / mode.set / approver.set are durable: they survive a
   restart.`
+
+// ReadmeText is the static part of the workspace guide: tool names, the path
+// boundary and the controls, without live mounts/mode. A coding worker bound to
+// a workspace seeds it into its transcript, so it does not spend a discovery
+// round learning the tools it was given.
+const ReadmeText = workspaceReadme

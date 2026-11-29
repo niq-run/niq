@@ -46,7 +46,7 @@ construct. `Registry.Validate` reports `no builder for type` for it.
 | type | what its builder wires |
 |---|---|
 | `reason` | the reasoning worker: provider and model resolution, programs, event converters, budgets, a checkpoint hook for a runtime provider switch |
-| `coding` | the same family plus `tool_mode` |
+| `coding` | the same family plus a bound workspace / `AGENT.md` seed and the coding compaction addendum |
 | `workspace` | a filesystem backend over its mounts; derives its id from the first mount when none is given |
 | `program` | the filesystem `Store` plus the in-process QuickJS `Executor` for a project's programs |
 | `host` | the lifecycle control plane itself — its backend is this control plane |

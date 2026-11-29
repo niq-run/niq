@@ -93,11 +93,24 @@ type Config struct {
 
 	SeedMessages []llm.Message
 
-	// Readme is this worker's own description — what it is responsible for and
-	// what it has recently been working on. It is the seed of the worker's
-	// readme (worker.readme); runtime updates by the worker itself live in its
-	// snapshot and override this value on restore.
-	Readme string
+	// Whoami is the one-line identity this worker uses as its presence
+	// description ("who I am"); Focus is the longer Markdown note about what it
+	// is working on. Together they render worker.readme. Runtime updates live in
+	// the snapshot and override these seeds on restore.
+	Whoami string
+	Focus  string
+
+	// AllowLabelUpdate enables the label field of worker.readme.update. It
+	// routes through PatchConfig, so the worker can rename itself in the
+	// declaration (the WebUI's display name). Off by default: only workers
+	// whose display name tracks their task (coding, task-oriented reason)
+	// should turn it on.
+	AllowLabelUpdate bool
+
+	// PatchConfig writes a partial edit to this worker's own declaration. The
+	// assembly injects it; nil means no declaration store (embedded use). For a
+	// reason worker the only supported key is "label".
+	PatchConfig func(map[string]any) error
 
 	// WorkerType is the type label this worker announces in its presence
 	// (worker.ready payload, and the baseworker AnnounceReady type). Defaults to
@@ -171,32 +184,37 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 	}
 
 	w := &BaseReasonWorker{
-		BaseWorker:      baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
-		llmProvider:     initialProvider,
-		providerSources: cfg.ProviderSources,
-		providerName:    cfg.ProviderName,
-		providerModel:   cfg.ProviderModel,
-		transcript:      cfg.Transcript,
-		eventConverters: cfg.EventConverters,
-		programs:        programState{Applied: cfg.Programs},
-		requestTracker:  requesttracker.NewRequestTracker(),
-		toolListBuilder: toolListBuilder,
-		budgetSoft:      cfg.BudgetSoft,
-		budgetHard:      cfg.BudgetHard,
-		tailTokens:      cfg.TailTokens,
-		reasoningEffort: cfg.ReasoningEffort,
-		readme:          cfg.Readme,
-		workerType:      workerTypeOrDefault(cfg.WorkerType),
-		collaborators:   collaborators,
-		excludedPeers:   make(map[string]bool),
-		peers:           make(map[string]string),
-		timerWorkerID:   cfg.TimerWorkerID,
-		programWorkerID: cfg.ProgramWorkerID,
+		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
+		llmProvider:      initialProvider,
+		providerSources:  cfg.ProviderSources,
+		providerName:     cfg.ProviderName,
+		providerModel:    cfg.ProviderModel,
+		transcript:       cfg.Transcript,
+		eventConverters:  cfg.EventConverters,
+		programs:         programState{Applied: cfg.Programs},
+		requestTracker:   requesttracker.NewRequestTracker(),
+		toolListBuilder:  toolListBuilder,
+		budgetSoft:       cfg.BudgetSoft,
+		budgetHard:       cfg.BudgetHard,
+		tailTokens:       cfg.TailTokens,
+		reasoningEffort:  cfg.ReasoningEffort,
+		whoami:           cfg.Whoami,
+		focus:            cfg.Focus,
+		allowLabelUpdate: cfg.AllowLabelUpdate,
+		workerType:       workerTypeOrDefault(cfg.WorkerType),
+		collaborators:    collaborators,
+		excludedPeers:    make(map[string]bool),
+		peers:            make(map[string]string),
+		timerWorkerID:    cfg.TimerWorkerID,
+		programWorkerID:  cfg.ProgramWorkerID,
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleSetLLMProvider).
 	w.SetOnDurableChange(cfg.OnDurableChange)
-	w.SetPresence(baseworker.Presence{Type: w.workerType, Description: w.readme})
+	if cfg.PatchConfig != nil {
+		w.SetConfigPatcher(cfg.PatchConfig)
+	}
+	w.SetPresence(baseworker.Presence{Type: w.workerType, Description: w.identityLine()})
 	if len(cfg.SeedMessages) > 0 {
 		w.transcript.Apply(transcript.InputPatch{Messages: cfg.SeedMessages})
 	}
@@ -374,10 +392,10 @@ type reasonState struct {
 	// the applied set outright. Read-only compatibility — snapshots taken before
 	// the ledger existed carry it instead of ProgramState.
 	Programs []program.Program `json:"programs,omitempty"`
-	// Readme is the worker's self-description. A pointer distinguishes "never
-	// set at runtime" (old snapshots, keep the config seed) from "cleared by the
-	// worker" (empty string, override the seed).
-	Readme *string `json:"readme,omitempty"`
+	// Whoami / Focus are the worker's self-description. Both are always
+	// persisted; an empty whoami falls back to the worker type in presence.
+	Whoami string `json:"whoami,omitempty"`
+	Focus  string `json:"focus,omitempty"`
 	// Requests is the tracker's blob: the tool calls still in flight when the
 	// snapshot was taken. Both halves of one wait (the transcript's placeholder
 	// and the tracker's entry) are captured together, so a [pending] message is
@@ -432,10 +450,10 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	// config — no "edited" flag, unlike Provider. The applied set and its pending
 	// ledger travel together, so a restart owes exactly the same apply.
 	state.ProgramState = w.programs.copy()
-	// Readme: always persist the current value, including empty (the worker may
-	// have deliberately cleared its description).
-	readme := w.readme
-	state.Readme = &readme
+	// Self-description: always persist the current value, including empty (the
+	// worker may have deliberately cleared its identity or focus).
+	state.Whoami = w.whoami
+	state.Focus = w.focus
 	return json.Marshal(state)
 }
 
@@ -491,12 +509,13 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 	// so a program change recorded here must wait for a reset boundary rather than
 	// be rendered on the first round after the restart.
 	w.promptSent = len(w.transcript.Render()) > 0
-	// A readme updated by the worker itself wins over the config seed. Absent
-	// (older snapshots) keeps the seed.
-	if s.Readme != nil {
-		w.readme = *s.Readme
-		w.SetDescription(w.readme)
-	}
+	// A self-description updated by the worker itself wins over the config
+	// seed. Older snapshots carry no whoami/focus: the identity falls back to
+	// the worker type, and the seed is migrated into the declaration by hand
+	// (this change is deliberately breaking; see the design note).
+	w.whoami = s.Whoami
+	w.focus = s.Focus
+	w.SetDescription(w.identityLine())
 	// Re-applying the selection rebuilds the provider, so the worker really
 	// uses it rather than only reporting it. A stale selection (the provider or
 	// model is no longer configured) is not fatal: note it and stay on the
@@ -561,9 +580,11 @@ type BaseReasonWorker struct {
 	// already gone out, so a program change must wait for a cache reset boundary
 	// instead of being rendered immediately. Runtime only: a restored transcript
 	// implies a sent prompt (see Restore).
-	promptSent     bool
-	readme         string // the worker's own description (worker.readme)
-	requestTracker *requesttracker.RequestTracker
+	promptSent       bool
+	whoami           string // one-line identity (presence description)
+	focus            string // Markdown note about current work (readme body)
+	allowLabelUpdate bool   // worker.readme.update may write the declaration label
+	requestTracker   *requesttracker.RequestTracker
 	// toolCallSeq mints globally-unique tool-call ids for calls whose model
 	// omitted one. It must be monotonic across rounds (not per-turn) because the
 	// tracker persists pending calls between rounds — a per-turn "call_0" would

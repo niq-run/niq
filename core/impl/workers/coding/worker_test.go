@@ -2,9 +2,14 @@ package coding
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	reasonBase "github.com/niq-run/niq/core/impl/reason"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/itfs/llm"
 )
 
 // stubChannel is a minimal WorkerSideChannel so the worker can be constructed
@@ -21,18 +26,19 @@ func (stubChannel) Receive(context.Context) (<-chan event.Event, error) {
 }
 func (stubChannel) Close() error { return nil }
 
-// announce feeds a worker.ready watch as if a peer had announced it.
-func announce(w *Worker, workerID, workerType string, events ...string) {
-	watch := make([]map[string]any, 0, len(events))
-	for _, e := range events {
-		watch = append(watch, map[string]any{"event": e, "desc": e})
-	}
-	w.HandleWorkerReady(event.New(event.TypeWorkerReady, workerID, map[string]any{
-		"worker_id": workerID,
-		"type":      workerType,
-		"watch":     watch,
-	}))
+// recordingChannel captures sends so a test can inspect replies.
+type recordingChannel struct {
+	sent []event.Event
 }
+
+func (c *recordingChannel) ID() string { return "rec" }
+func (c *recordingChannel) Send(_ context.Context, evt event.Event, _ ...string) error {
+	c.sent = append(c.sent, evt)
+	return nil
+}
+func (c *recordingChannel) Broadcast(context.Context, event.Event) error        { return nil }
+func (c *recordingChannel) Receive(context.Context) (<-chan event.Event, error) { return nil, nil }
+func (c *recordingChannel) Close() error                                        { return nil }
 
 func toolNames(w *Worker) map[string]bool {
 	names := map[string]bool{}
@@ -42,88 +48,38 @@ func toolNames(w *Worker) map[string]bool {
 	return names
 }
 
-func newCoding(t *testing.T, mode string) *Worker {
-	t.Helper()
-	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}, ToolMode: mode})
-	// Peers: the program worker and a workspace worker.
-	announce(w, "program", "program", "search", "read", "run")
-	announce(w, "workspace", "workspace", "bash")
-	announce(w, "directory", "directory", "search", "describe")
-	return w
+func transcriptText(w *Worker) string {
+	var b strings.Builder
+	for _, m := range w.Transcript().Render() {
+		for _, c := range m.Content {
+			if c.Type == llm.ContentText {
+				b.WriteString(c.Text)
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
 }
 
-// TestPTCModeExposesRunAndDiscovery verifies PTC lists exactly three kinds of
-// tool: message and run. PTC puts scripts in place of direct sends, so
-// request is gone; discovery happens inside the script, so the directory is not a
-// tool either.
-func TestPTCModeExposesMessageAndRunProgram(t *testing.T) {
-	w := newCoding(t, ToolModePTC)
-	// The worker's own contract arrives through its self-directed ready.
-	announce(w, "coder", "reason", "message", "run")
+// TestToolSurfaceMatchesReason pins the alignment: coding exposes exactly the
+// reason worker's default whitelist (message / request / run). There is no PTC
+// tool-mode branch any more.
+func TestToolSurfaceMatchesReason(t *testing.T) {
+	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
 	names := toolNames(w)
 
-	for _, want := range []string{"message", "run"} {
-		if !names[want] {
-			t.Errorf("PTC tool list missing %q (got %v)", want, names)
-		}
-	}
-	for _, unwanted := range []string{
-		"request", "program__run", "program__search", "program__read",
-		"directory__search", "directory__describe", "workspace__bash",
-	} {
-		if names[unwanted] {
-			t.Errorf("PTC tool list must not include %q (got %v)", unwanted, names)
-		}
-	}
-	if len(names) != 2 {
-		t.Errorf("PTC should expose exactly 2 tools, got %v", names)
-	}
-}
-
-// TestPTCModeKeepsMessageButDropsRequestAndFocusTools verifies PTC keeps the
-// agent-to-agent message channel but drops the request escape hatch (peer calls
-// must go through program.run) and the focus-excluded self tools.
-func TestPTCModeKeepsMessageButDropsRequestAndFocusTools(t *testing.T) {
-	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}, ToolMode: ToolModePTC})
-	// The worker's own full contract (Internal included), as it sends itself.
-	announce(w, "coder", "reason", "message", "run", "request", "context.compress", "program.query", "program.attach", "program.detach")
-	announce(w, "program", "program", "run")
-	announce(w, "directory", "directory", "search", "describe")
-	announce(w, "workspace", "workspace", "bash")
-
-	names := toolNames(w)
-	for _, want := range []string{"message", "run"} {
-		if !names[want] {
-			t.Errorf("PTC should keep %q (got %v)", want, names)
-		}
-	}
-	for _, unwanted := range []string{"request", "context_compress", "program_query", "program_attach", "program_detach", "workspace__bash"} {
-		if names[unwanted] {
-			t.Errorf("PTC must drop %q (got %v)", unwanted, names)
-		}
-	}
-}
-
-// TestNormalModeUsesCoreSurface verifies normal mode is the reason worker's tool
-// list, unchanged: the three built-in sends and nothing else. Peer capability
-// workers and the directory are reached through request; the worker's own meta
-// tools (context.compress, program.*) stay out of the list.
-func TestNormalModeUsesCoreSurface(t *testing.T) {
-	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}, ToolMode: ToolModeNormal})
-	announce(w, "coder", "reason", "message", "request", "run", "context.compress", "program.query", "program.attach", "program.detach")
-	announce(w, "workspace", "workspace", "bash")
-	announce(w, "directory", "directory", "search", "describe")
-
-	names := toolNames(w)
 	for _, want := range []string{"message", "request", "run"} {
 		if !names[want] {
-			t.Errorf("normal mode should keep %q (got %v)", want, names)
+			t.Errorf("coding tool list missing %q (got %v)", want, names)
 		}
 	}
-	for _, unwanted := range []string{"directory__search", "directory__describe", "workspace__bash", "context_compress", "program_query", "program_attach", "program_detach"} {
+	for _, unwanted := range []string{"context_compress", "program_query", "program_attach", "program_detach", "directory__search", "workspace__bash"} {
 		if names[unwanted] {
-			t.Errorf("normal mode must drop %q (got %v)", unwanted, names)
+			t.Errorf("coding tool list must not include %q (got %v)", unwanted, names)
 		}
+	}
+	if len(names) != 3 {
+		t.Errorf("coding should expose exactly message/request/run, got %v", names)
 	}
 }
 
@@ -132,9 +88,7 @@ func TestNormalModeUsesCoreSurface(t *testing.T) {
 // while being hidden from the agent's own LLM tool list.
 func TestProviderToolsRegisteredButHidden(t *testing.T) {
 	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
-	announce(w, "coder", "reason", "message", "provider.switch", "provider.list", "provider.current")
 
-	// Registered: peers can still call them.
 	have := map[string]bool{}
 	for _, e := range w.Extensions() {
 		have[string(e.Event)] = true
@@ -145,46 +99,96 @@ func TestProviderToolsRegisteredButHidden(t *testing.T) {
 		}
 	}
 
-	// Hidden from the model.
 	names := toolNames(w)
 	for _, unwanted := range []string{"provider_switch", "provider_list", "provider_current"} {
 		if names[unwanted] {
 			t.Errorf("provider tool %q must not be in the LLM tool list (got %v)", unwanted, names)
 		}
 	}
-	if !names["message"] {
-		t.Error("message should stay in the LLM tool list")
+}
+
+// TestCompactionAddendumSurvivesCustomDirective verifies the coding working-set
+// addendum is appended after the caller's override, not only to the fallback.
+func TestCompactionAddendumSurvivesCustomDirective(t *testing.T) {
+	custom := compactionDirective("summarize briefly")
+	if !strings.HasPrefix(custom, "summarize briefly") {
+		t.Fatalf("custom directive lost: %q", custom)
+	}
+	if !strings.Contains(custom, "CODING session") {
+		t.Fatalf("coding addendum must follow a custom directive: %q", custom)
+	}
+
+	fallback := compactionDirective("")
+	if !strings.Contains(fallback, "Summarize the following") {
+		t.Fatalf("fallback directive missing: %q", fallback)
+	}
+	if !strings.Contains(fallback, "CODING session") {
+		t.Fatalf("coding addendum must follow the fallback: %q", fallback)
 	}
 }
 
-// TestPTCSeedsInstructionProgram verifies PTC mode seeds the locked tooling
-// instruction that explains discovery via directory + execution via program.run.
-func TestPTCSeedsInstructionProgram(t *testing.T) {
-	w := newCoding(t, ToolModePTC)
-	found := false
-	for _, p := range w.ProgramsLocked() {
-		if p.Name == "coding-ptc-tooling" {
-			found = true
-			if !p.Locked {
-				t.Error("PTC tooling instruction should be locked")
-			}
-			if p.EntryContent.Content == "" {
-				t.Error("PTC tooling instruction should carry content")
-			}
+// TestWorkspaceAndAgentSeeds verifies the bound workspace guide and the
+// project's AGENT.md become transcript messages (not system prompt).
+func TestWorkspaceAndAgentSeeds(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENT.md"), []byte("Use tabs, run go test."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(Config{
+		ID:                "coder",
+		Bus:               stubChannel{},
+		WorkspaceWorkerID: "ws",
+		WorkspaceCwd:      dir,
+	})
+
+	got := transcriptText(w)
+	for _, want := range []string{
+		"[bound workspace: ws]",
+		"workspace — files and shell",
+		"[bound workspace capability schemas: ws]",
+		`"event": "bash"`,
+		`"parameters"`,
+		"[project instructions: AGENT.md]",
+		"Use tabs, run go test.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("transcript seed missing %q:\n%s", want, got)
 		}
 	}
-	if !found {
-		t.Fatal("PTC mode should seed the coding-ptc-tooling instruction program")
+
+	// Seeds are messages, not system-prompt programs.
+	for _, p := range w.ProgramsLocked() {
+		if strings.Contains(p.EntryContent.Content, "bound workspace") {
+			t.Fatal("workspace seed must not be a system-prompt program")
+		}
 	}
 }
 
-// TestNormalModeDoesNotSeedPTCInstruction verifies the PTC instruction is only
-// present in PTC mode.
-func TestNormalModeDoesNotSeedPTCInstruction(t *testing.T) {
-	w := newCoding(t, ToolModeNormal)
-	for _, p := range w.ProgramsLocked() {
-		if p.Name == "coding-ptc-tooling" {
-			t.Fatal("normal mode must not seed the PTC instruction")
-		}
+// TestNoSeedsWithoutWorkspace verifies an unbound coding worker starts with an
+// empty transcript (the spawner's brief is added by the assembly).
+func TestNoSeedsWithoutWorkspace(t *testing.T) {
+	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
+	if got := transcriptText(w); got != "" {
+		t.Fatalf("unbound coding worker should have no seed messages, got %q", got)
+	}
+}
+
+// TestLabelUpdateEnabledWithoutDeclarationStore verifies coding turns the label
+// field on: with no patcher injected the update still succeeds for whoami/focus
+// and reports that the label could not be persisted.
+func TestLabelUpdateEnabledWithoutDeclarationStore(t *testing.T) {
+	ch := &recordingChannel{}
+	w := NewWorker(Config{ID: "coder", Bus: ch})
+
+	evt := event.New(reasonBase.TypeReadmeUpdate, "caller", map[string]any{"label": "task x"})
+	evt.RequestId = "r1"
+	w.DispatchExtension(evt)
+
+	if len(ch.sent) != 1 || ch.sent[0].Type != event.TypeRequestCompleted {
+		t.Fatalf("reply = %+v, want request.completed", ch.sent)
+	}
+	msg := event.ReplyText(ch.sent[0].Payload)
+	if !strings.Contains(msg, "label not persisted") {
+		t.Fatalf("reply = %q, want the no-store note", msg)
 	}
 }

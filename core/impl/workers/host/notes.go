@@ -231,9 +231,12 @@ These decide what the worker is and what it pays attention to:
   ` + "`{\"name\", \"content_type\": \"instruction\"|\"playbook\", \"description\"?, \"content\"?}`" + `.
   Instructions stay in the system prompt; playbooks are behavior the worker can
   load on demand. When non-empty, ` + "`instruction`" + ` is ignored.
-- ` + "`readme`" + ` (string) — seed for ` + "`worker.readme`" + `, the self-description peers and the
-  WebUI read. Markdown is rendered by the WebUI; keep it short. The worker can
-  revise it itself later.
+- ` + "`whoami`" + ` (string) — one-line identity, used as the presence description and the
+  ` + "`worker.readme`" + ` heading. Keep it short.
+- ` + "`focus`" + ` (string) — Markdown note about what the worker is working on; the
+  worker can revise it itself later.
+- ` + "`allow_label_update`" + ` (boolean) — let the worker write its declaration label
+  through ` + "`worker.readme.update`" + `. Off by default.
 - ` + "`events`" + ` (array of event types) — events this worker should convert into input,
   e.g. ` + "`[\"github.issue.new\"]`" + `.
 - ` + "`subscriptions`" + ` (array) — broadcast subscriptions; entries are an event type

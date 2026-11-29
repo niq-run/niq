@@ -38,7 +38,7 @@ Division between the loop and dispatch:
 | `process.go` | event dispatch `process` + handlers (abort/timeout/tool-result/input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
 | `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeElapseReminder` (configured timer); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
 | `provider.go` | provider management, exposed through the extension mechanism: `ProviderSources` / `ProviderInfo` + `registerBaseExtensions` (provider.switch/list/current) + `setActiveProvider` / `resolveContextWindow` |
-| `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.readme`, with runtime updates persisted in the snapshot |
+| `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.whoami` / `params.focus`, with runtime updates persisted in the snapshot |
 | `llmerror.go` | LLM error policy: context overflow → compression request, rate limit → backoff reminder, 4xx → fail, else retry |
 | `systemprompt.go` | renders the system prompt from the applied program set (a pure function of it — see "System prompt stability" below) |
 | `programs.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
@@ -202,7 +202,7 @@ must not turn into one.
 - `worker.readme` (peer-facing) returns the current text, so the recall flow is:
   search the roster (directory), then read the candidates' readmes / ask their
   worker.discover to confirm which worker is the right one — and what it is busy with right now.
-- `worker.readme.update { readme }` replaces it. It is advertised like the
+- `worker.readme.update { whoami, focus, label? }` updates them. `label` is the declaration's display name and is gated by `AllowLabelUpdate`. It is advertised like the
   read half: the WebUI and authorized peers can discover it in the roster, and
   the bus ACL — not the announcement — decides who may send the update.
 - The value is durable. An update signals the host to checkpoint; `Snapshot`

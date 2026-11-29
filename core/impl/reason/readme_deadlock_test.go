@@ -24,14 +24,14 @@ func TestReadmeThroughProcessDoesNotDeadlock(t *testing.T) {
 			return e
 		}},
 		{"update", func() event.Event {
-			e := event.New(TypeReadmeUpdate, "r1", map[string]any{"readme": " new role "})
+			e := event.New(TypeReadmeUpdate, "r1", map[string]any{"whoami": " new role "})
 			e.RequestId = "req-upd"
 			return e
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newTestChannel(), Readme: "seed text"})
+			w := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: newTestChannel(), Whoami: "seed", Focus: "text"})
 			done := make(chan struct{})
 			go func() {
 				w.process(context.Background(), tc.evt())

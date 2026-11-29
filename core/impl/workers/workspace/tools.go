@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
@@ -24,6 +25,113 @@ const maxBashTimeoutSec = 300 // 5 minutes
 // A caller can override it per-call (capped at maxBashTimeoutSec) or pass 0
 // to disable the timeout entirely.
 const defaultBashTimeoutSec = 30
+
+type toolSpec struct {
+	desc   string
+	params map[string]any
+	// resp documents the reply shape (the capability's Response half), so a
+	// caller — or a PTC script written before the call — knows what it gets.
+	resp map[string]any
+}
+
+var toolSpecs = map[string]toolSpec{
+	"read": {
+		resp: baseworker.StringSchema("file content with line numbers"),
+		desc: "Read the contents of a file within the workspace. Returns content with line numbers. Supports offset/limit pagination for large files.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path":   map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
+			"offset": map[string]any{"type": "integer", "description": "1-indexed line number to start reading from. Defaults to 1."},
+			"limit":  map[string]any{"type": "integer", "description": "Maximum number of lines to read. Defaults to 2000."},
+		}, "required": []any{"path"}},
+	},
+	"readImg": {
+		resp: baseworker.ObjectSchema(map[string]any{"content": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"type": map[string]any{"type": "string", "enum": []string{"image"}}, "mime": map[string]any{"type": "string"}, "data": map[string]any{"type": "string", "description": "bare base64 (no data: prefix)"}}))}),
+		desc: "Read an image file within the workspace and return it to the model as a viewable image (not text). Supports png/jpeg/gif; the long edge is capped at 1568px and the image is re-encoded, so it is a normalized snapshot rather than a byte-exact copy. Use this to let the model see screenshots, UI mockups, diagrams, and charts.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path": map[string]any{"type": "string", "description": "Path to the image. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
+		}, "required": []any{"path"}},
+	},
+	"write": {
+		resp: baseworker.StringSchema("confirmation that the file was written"),
+		desc: "Write content to a file within the workspace. Overwrites the entire file. Creates parent directories if needed.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path":    map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
+			"content": map[string]any{"type": "string", "description": "Full content to write to the file."},
+		}, "required": []any{"path", "content"}},
+	},
+	"edit": {
+		resp: baseworker.StringSchema("confirmation listing the applied edits"),
+		desc: "Edit a file by applying one or more find-and-replace operations. Each edit specifies old_text and new_text. Uses fuzzy Unicode quote normalization as fallback.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path": map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
+			"edits": map[string]any{"type": "array", "description": "Array of {old_text, new_text} objects to apply.", "items": map[string]any{
+				"type": "object", "properties": map[string]any{
+					"old_text": map[string]any{"type": "string", "description": "The exact text to find."},
+					"new_text": map[string]any{"type": "string", "description": "The replacement text."},
+				}, "required": []any{"old_text", "new_text"}},
+			},
+		}, "required": []any{"path", "edits"}},
+	},
+	"bash": {
+		resp: baseworker.StringSchema("\"Exit code: <n>\\nSTDOUT:\\n<out>\\nSTDERR:\\n<err>\"; output over 20KB is truncated to head + tail; a timeout keeps the partial output and appends a notice"),
+		desc: "Run a shell command within the workspace. Returns exit code, stdout, and stderr. Output larger than 20KB is truncated to its head and tail. On timeout the command is killed and the partial output is preserved alongside a timeout notice.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"command": map[string]any{"type": "string", "description": "The shell command to execute."},
+			"cwd":     map[string]any{"type": "string", "description": "Working directory. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory. Defaults to the primary mount."},
+			"timeout": map[string]any{"type": "integer", "description": "Timeout in seconds (optional, defaults to 30, capped at 300; 0 disables the timeout)."},
+		}, "required": []any{"command"}},
+	},
+	"grep": {
+		resp: baseworker.StringSchema("matching lines as file:line:content"),
+		desc: "Search files recursively using grep -rn. Returns file:line:content matches.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"pattern": map[string]any{"type": "string", "description": "Regex pattern to search for."},
+			"path":    map[string]any{"type": "string", "description": "Directory to search. Defaults to the primary mount."},
+			"include": map[string]any{"type": "string", "description": "File glob to include (e.g. *.go)."},
+			"exclude": map[string]any{"type": "string", "description": "File glob to exclude (e.g. *_test.go)."},
+		}, "required": []any{"pattern"}},
+	},
+	"find": {
+		resp: baseworker.StringSchema("matching paths, one per line"),
+		desc: "Find files by name glob using find -name.",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path":    map[string]any{"type": "string", "description": "Directory to search. Defaults to the primary mount."},
+			"pattern": map[string]any{"type": "string", "description": "Filename glob pattern (e.g. *.go)."},
+		}, "required": []any{"pattern"}},
+	},
+	"ls": {
+		resp: baseworker.StringSchema("one entry per line, marked [file] or [dir]"),
+		desc: "List directory contents. Returns a structured summary with entries marked as [file] or [dir].",
+		params: map[string]any{"type": "object", "properties": map[string]any{
+			"path": map[string]any{"type": "string", "description": "Directory to list. Defaults to the primary mount."},
+		}},
+	},
+}
+
+// SchemaDump renders the declared tool schemas as discover's detail entries:
+// {event, desc, parameters, response}. A coding worker bound to this workspace
+// seeds it into the transcript so it starts with the full contract, not just
+// the prose guide.
+func SchemaDump() []map[string]any {
+	names := make([]string, 0, len(toolSpecs))
+	for name := range toolSpecs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		sp := toolSpecs[name]
+		entry := map[string]any{"event": name, "desc": sp.desc}
+		if len(sp.params) > 0 {
+			entry["parameters"] = sp.params
+		}
+		if len(sp.resp) > 0 {
+			entry["response"] = sp.resp
+		}
+		out = append(out, entry)
+	}
+	return out
+}
 
 func (w *WorkspaceWorker) buildHandlers() {
 	m := make(map[string]worker.ToolFunc)
@@ -221,87 +329,7 @@ func (w *WorkspaceWorker) publishFailed(callerID, callID, toolName string, err e
 // supports them) are registered.
 func (w *WorkspaceWorker) registerExtensions() {
 	ctx := context.Background()
-	type spec struct {
-		desc   string
-		params map[string]any
-		// resp documents the reply shape (the capability's Response half), so a
-		// caller — or a PTC script written before the call — knows what it gets.
-		resp map[string]any
-	}
-	specs := map[string]spec{
-		"read": {
-			resp: baseworker.StringSchema("file content with line numbers"),
-			desc: "Read the contents of a file within the workspace. Returns content with line numbers. Supports offset/limit pagination for large files.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path":   map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
-				"offset": map[string]any{"type": "integer", "description": "1-indexed line number to start reading from. Defaults to 1."},
-				"limit":  map[string]any{"type": "integer", "description": "Maximum number of lines to read. Defaults to 2000."},
-			}, "required": []any{"path"}},
-		},
-		"readImg": {
-			resp: baseworker.ObjectSchema(map[string]any{"content": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"type": map[string]any{"type": "string", "enum": []string{"image"}}, "mime": map[string]any{"type": "string"}, "data": map[string]any{"type": "string", "description": "bare base64 (no data: prefix)"}}))}),
-			desc: "Read an image file within the workspace and return it to the model as a viewable image (not text). Supports png/jpeg/gif; the long edge is capped at 1568px and the image is re-encoded, so it is a normalized snapshot rather than a byte-exact copy. Use this to let the model see screenshots, UI mockups, diagrams, and charts.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path": map[string]any{"type": "string", "description": "Path to the image. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
-			}, "required": []any{"path"}},
-		},
-		"write": {
-			resp: baseworker.StringSchema("confirmation that the file was written"),
-			desc: "Write content to a file within the workspace. Overwrites the entire file. Creates parent directories if needed.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path":    map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
-				"content": map[string]any{"type": "string", "description": "Full content to write to the file."},
-			}, "required": []any{"path", "content"}},
-		},
-		"edit": {
-			resp: baseworker.StringSchema("confirmation listing the applied edits"),
-			desc: "Edit a file by applying one or more find-and-replace operations. Each edit specifies old_text and new_text. Uses fuzzy Unicode quote normalization as fallback.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path": map[string]any{"type": "string", "description": "Path to the file. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory."},
-				"edits": map[string]any{"type": "array", "description": "Array of {old_text, new_text} objects to apply.", "items": map[string]any{
-					"type": "object", "properties": map[string]any{
-						"old_text": map[string]any{"type": "string", "description": "The exact text to find."},
-						"new_text": map[string]any{"type": "string", "description": "The replacement text."},
-					}, "required": []any{"old_text", "new_text"}},
-				},
-			}, "required": []any{"path", "edits"}},
-		},
-		"bash": {
-			resp: baseworker.StringSchema("\"Exit code: <n>\\nSTDOUT:\\n<out>\\nSTDERR:\\n<err>\"; output over 20KB is truncated to head + tail; a timeout keeps the partial output and appends a notice"),
-			desc: "Run a shell command within the workspace. Returns exit code, stdout, and stderr. Output larger than 20KB is truncated to its head and tail. On timeout the command is killed and the partial output is preserved alongside a timeout notice.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"command": map[string]any{"type": "string", "description": "The shell command to execute."},
-				"cwd":     map[string]any{"type": "string", "description": "Working directory. Relative paths resolve against the primary mount (the first mount); absolute paths are accepted when they fall inside any mounted directory. Defaults to the primary mount."},
-				"timeout": map[string]any{"type": "integer", "description": "Timeout in seconds (optional, defaults to 30, capped at 300; 0 disables the timeout)."},
-			}, "required": []any{"command"}},
-		},
-		"grep": {
-			resp: baseworker.StringSchema("matching lines as file:line:content"),
-			desc: "Search files recursively using grep -rn. Returns file:line:content matches.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"pattern": map[string]any{"type": "string", "description": "Regex pattern to search for."},
-				"path":    map[string]any{"type": "string", "description": "Directory to search. Defaults to the primary mount."},
-				"include": map[string]any{"type": "string", "description": "File glob to include (e.g. *.go)."},
-				"exclude": map[string]any{"type": "string", "description": "File glob to exclude (e.g. *_test.go)."},
-			}, "required": []any{"pattern"}},
-		},
-		"find": {
-			resp: baseworker.StringSchema("matching paths, one per line"),
-			desc: "Find files by name glob using find -name.",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path":    map[string]any{"type": "string", "description": "Directory to search. Defaults to the primary mount."},
-				"pattern": map[string]any{"type": "string", "description": "Filename glob pattern (e.g. *.go)."},
-			}, "required": []any{"pattern"}},
-		},
-		"ls": {
-			resp: baseworker.StringSchema("one entry per line, marked [file] or [dir]"),
-			desc: "List directory contents. Returns a structured summary with entries marked as [file] or [dir].",
-			params: map[string]any{"type": "object", "properties": map[string]any{
-				"path": map[string]any{"type": "string", "description": "Directory to list. Defaults to the primary mount."},
-			}},
-		},
-	}
-	for name, sp := range specs {
+	for name, sp := range toolSpecs {
 		if _, ok := w.handlers[name]; !ok {
 			continue
 		}

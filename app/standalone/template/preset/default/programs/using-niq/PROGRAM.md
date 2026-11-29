@@ -131,8 +131,9 @@ spawned worker joins `project.json`, so it survives a project restart;
   An attach or detach takes effect immediately as a `[system]` note in your
   conversation; the system prompt's program section is re-rendered at the next
   context compression, so the change is already in force before then.
-- **README is identity** — `worker.readme.update` is how peers understand you.
-  Refresh the "current focus" half when it moves; keep it short and first person.
+- **README is identity** — `worker.readme.update { whoami, focus }` is how peers
+  understand you. `whoami` is the one-line identity shown in the worker list;
+  refresh `focus` as work moves. Keep both short and first person.
 
 ## 8. Behaviour
 
