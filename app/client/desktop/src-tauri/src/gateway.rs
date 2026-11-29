@@ -136,6 +136,38 @@ pub fn status_url(bin: &Path) -> Option<String> {
     Some(url.trim_end_matches('/').to_string())
 }
 
+/// The active gateway id (empty = built-in local), for the menu's checkmark.
+pub fn active_gateway_id() -> String {
+    let root = match std::env::var("NIQ_HOME") {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home),
+        _ => match std::env::var("HOME") {
+            Ok(home) => PathBuf::from(home).join(".niq"),
+            Err(_) => return String::new(),
+        },
+    };
+    let Ok(text) = std::fs::read_to_string(root.join("common").join("gateways.json")) else {
+        return String::new();
+    };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return String::new();
+    };
+    file.get("active").and_then(|v| v.as_str()).unwrap_or("").to_string()
+}
+
+/// A cheap signature of the gateway file: its raw contents. The native menu is
+/// rebuilt when this changes, so entries added in another client show up here
+/// without restarting the shell.
+pub fn gateway_signature() -> String {
+    let root = match std::env::var("NIQ_HOME") {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home),
+        _ => match std::env::var("HOME") {
+            Ok(home) => PathBuf::from(home).join(".niq"),
+            Err(_) => return String::new(),
+        },
+    };
+    std::fs::read_to_string(root.join("common").join("gateways.json")).unwrap_or_default()
+}
+
 /// The active entry from the shared gateway list (`~/.niq/common/gateways.json`),
 /// or None when there is no list / no active choice. Returns (url, has_token).
 fn active_gateway_entry() -> Option<(String, bool)> {
@@ -393,8 +425,11 @@ mod menu_tests {
         set_active("b").unwrap();
         let (url, _) = active_gateway_entry().unwrap();
         assert_eq!(url, "https://b");
+        assert_eq!(active_gateway_id(), "b");
+        assert!(gateway_signature().contains("\"b\""));
         set_active("").unwrap();
         assert!(active_gateway_entry().is_none());
+        assert_eq!(active_gateway_id(), "");
         assert!(set_active("missing").is_err());
         #[cfg(unix)]
         {
