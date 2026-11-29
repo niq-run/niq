@@ -16,7 +16,7 @@ func TestThinkingBlockShort(t *testing.T) {
 		t.Fatalf("rows = %d, want 3: %q", len(r.body), r.body)
 	}
 	plain := stripANSI(strings.Join(r.body, "\n"))
-	if !strings.HasPrefix(plain, " thinking: one\n two\n three") {
+	if !strings.HasPrefix(plain, "thinking: one\ntwo\nthree") {
 		t.Fatalf("body = %q", plain)
 	}
 	if r.band != bandNone {

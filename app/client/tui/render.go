@@ -620,13 +620,13 @@ func thinkingBlock(text string, width int) rendered {
 	for i, row := range rows {
 		switch {
 		case row == thinkingMarker:
-			lines = append(lines, " "+gray(fmt.Sprintf("··· %d lines omitted ···", omitted)))
+			lines = append(lines, gray(fmt.Sprintf("··· %d lines omitted ···", omitted)))
 		case i == 0:
-			lines = append(lines, " "+grayBold(label)+gray(row))
+			lines = append(lines, grayBold(label)+gray(row))
 		case row == "":
 			lines = append(lines, "")
 		default:
-			lines = append(lines, " "+gray(row))
+			lines = append(lines, gray(row))
 		}
 	}
 	return rendered{body: lines, band: bandNone}
@@ -774,7 +774,7 @@ func renderBlock(lines []string, band bandKind, width int) []string {
 	}
 	bg = blockSurface(band)
 	padX := 1
-	if band == bandCode || band == bandScript {
+	if band == bandCode {
 		padX = 0
 	}
 	padded := make([]string, 0, len(lines)+2)
