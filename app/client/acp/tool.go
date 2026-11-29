@@ -49,8 +49,14 @@ func (s *server) sendToolCall(sessionID string, ev contract.Event) {
 	}
 	// Editors render content blocks, not rawInput: without this the tool card
 	// shows only its title and the invocation's arguments (a run's script, a
-	// request's arguments) are invisible to the user.
+	// request's arguments) are invisible to the user. A run's script is fenced
+	// markdown so clients that render content as markdown show it as code.
 	if body := toolArgsSummary(ev.Payload); body != "" {
+		if ev.Type == "run" {
+			if src := payloadString(ev.Payload, "source"); src != "" {
+				body = "```js\n" + body + "\n```"
+			}
+		}
 		update["content"] = []any{map[string]any{
 			"type":    "content",
 			"content": map[string]any{"type": "text", "text": body},

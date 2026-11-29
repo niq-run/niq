@@ -143,7 +143,7 @@ func TestSendToolCallCarriesContent(t *testing.T) {
 		t.Fatalf("content blocks = %d, want 1", len(content))
 	}
 	cb := content[0].(map[string]any)["content"].(map[string]any)
-	if cb["text"] != "print(1+1)" {
+	if cb["text"] != "```js\nprint(1+1)\n```" {
 		t.Fatalf("content text = %q", cb["text"])
 	}
 }
