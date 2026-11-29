@@ -114,6 +114,8 @@ func (s *server) handle(m inMessage) {
 		s.handleCancel(m)
 	case "session/set_config_option":
 		s.handleSetConfigOption(m)
+	case "_session/steering":
+		s.handleSteer(m)
 	default:
 		if len(m.ID) == 0 {
 			s.log.Printf("ignoring notification %q", m.Method)
@@ -157,6 +159,11 @@ func (s *server) handleInitialize(m inMessage) {
 		},
 		"agentInfo":   map[string]any{"name": "niq-acp", "version": Version},
 		"authMethods": []any{},
+		// The _session/steering extension: mid-turn user messages without
+		// cancelling the running turn (niq's input_mode "append").
+		"_meta": map[string]any{
+			"steering": map[string]any{"supported": true},
+		},
 	})
 }
 
@@ -193,9 +200,22 @@ func (s *server) handlePrompt(m inMessage) {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"prompt"`
+		Meta struct {
+			Niq struct {
+				InputMode string `json:"input_mode"`
+			} `json:"niq.run"`
+		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(m.Params, &p); err != nil {
 		_ = s.tr.fail(m.ID, codeInvalidParams, "invalid session/prompt params: "+err.Error())
+		return
+	}
+	mode := p.Meta.Niq.InputMode
+	switch mode {
+	case "", "append", "interrupt", "schedule":
+	default:
+		_ = s.tr.fail(m.ID, codeInvalidParams,
+			`_meta["niq.run"].input_mode must be "append", "interrupt" or "schedule", got `+mode)
 		return
 	}
 	sess, ok := s.session(p.SessionID)
@@ -214,7 +234,7 @@ func (s *server) handlePrompt(m inMessage) {
 		return
 	}
 
-	stop, err := sess.Prompt(s.ctx, blocks)
+	stop, err := sess.Prompt(s.ctx, blocks, mode)
 	if err != nil {
 		switch {
 		case errors.Is(err, errSessionBusy):
