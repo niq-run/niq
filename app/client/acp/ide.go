@@ -44,6 +44,7 @@ func startIDEWorker(ctx context.Context, srv *server, projectID, sessionID, reas
 	created, err := srv.client.CreateWorker(projectID, map[string]any{
 		"id":        id,
 		"type":      "ide",
+		"tags":      []string{"acp"},
 		"placement": "unmanaged-process",
 		// One-shot: the host registers a memory-only identity and mints a fresh
 		// token; the assembly revokes it on worker.gone.

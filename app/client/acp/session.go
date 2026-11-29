@@ -90,6 +90,9 @@ func (s *server) newSession(ctx context.Context, cwd string) (string, error) {
 	spec := map[string]any{
 		"type": "reason",
 		"id":   "acp-" + randomHex(4),
+		// One tag groups every ACP-created reason worker: the fleet roster and
+		// the WebUI's worker list can filter them out (or in) as a class.
+		"tags": []string{"acp"},
 	}
 	if p := s.cfg.reasonParams(); len(p) > 0 {
 		spec["params"] = p
