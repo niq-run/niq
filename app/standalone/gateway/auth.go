@@ -116,22 +116,26 @@ func ParseAuthSpec(spec string) (user, pass string, ok bool) {
 // user/pass configured the handler is a straight pass-through. Works for both
 // the project WebUI and the control-plane SPA.
 func BasicAuth(user, pass string, next http.Handler) http.Handler {
-	return BasicAuthExempt(user, pass, nil, next)
+	return BasicAuthExempt(user, pass, nil, nil, next)
 }
 
-// BasicAuthExempt is BasicAuth with an escape hatch: requests for which exempt
-// returns true skip the gate entirely. It exists for routes that carry their
-// own credential — the project bus proxy authenticates a worker with its signed
+// BasicAuthExempt is BasicAuth with an escape hatch and a token store: requests
+// for which exempt returns true skip the gate entirely, and a request carrying
+// `Authorization: Bearer <token>` is checked against tokens instead of the
+// basic-auth pair. The exempt hatch exists for routes that carry their own
+// credential — the project bus proxy authenticates a worker with its signed
 // bus token, so forcing the gateway's basic auth as well would make one caller
-// hold two unrelated secrets. The exempt predicate decides by request, so the
+// hold two unrelated secrets. The bearer path exists for programmatic callers
+// (CI, TUI, niq-acp): a named, individually revocable credential instead of the
+// operator's shared password. The exempt predicate decides by request, so the
 // rest of the surface keeps the normal gate.
-func BasicAuthExempt(user, pass string, exempt func(*http.Request) bool, next http.Handler) http.Handler {
+func BasicAuthExempt(user, pass string, tokens *TokenStore, exempt func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if exempt != nil && exempt(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !authGate(w, r, user, pass) {
+		if !authGate(w, r, user, pass, tokens) {
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -140,11 +144,25 @@ func BasicAuthExempt(user, pass string, exempt func(*http.Request) bool, next ht
 
 // authGate reports whether the request may proceed; when it may not it has
 // already answered 401 with a challenge. Auth is opt-in: with no credentials
-// configured the handler is a pass-through (the operator chose not to
-// authenticate), and loopback peers are always let through.
-func authGate(w http.ResponseWriter, r *http.Request, user, pass string) bool {
-	if !authEnabled(user, pass) || isLoopbackRemote(r.RemoteAddr) {
+// configured (neither a basic-auth pair nor any API token) the handler is a
+// pass-through (the operator chose not to authenticate), and loopback peers
+// are always let through. A request
+// presenting a Bearer credential is judged by the token store alone — a
+// programmatic caller holding a token has no reason to also carry the
+// basic-auth pair, and a bad token must not silently fall back to it.
+func authGate(w http.ResponseWriter, r *http.Request, user, pass string, tokens *TokenStore) bool {
+	if isLoopbackRemote(r.RemoteAddr) {
 		return true
+	}
+	if !authEnabled(user, pass) && (tokens == nil || tokens.Len() == 0) {
+		return true
+	}
+	if tok, ok := bearerToken(r); ok {
+		if _, valid := tokens.Verify(tok); valid {
+			return true
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		return false
 	}
 	gotUser, gotPass, ok := r.BasicAuth()
 	if !ok || !secureEqual(gotUser, user) || !secureEqual(gotPass, pass) {
@@ -153,6 +171,18 @@ func authGate(w http.ResponseWriter, r *http.Request, user, pass string) bool {
 		return false
 	}
 	return true
+}
+
+// bearerToken extracts the credential from `Authorization: Bearer <token>`.
+// ok is false when the header is absent or names another scheme, in which case
+// the caller falls through to basic auth.
+func bearerToken(r *http.Request) (tok string, ok bool) {
+	h := r.Header.Get("Authorization")
+	if len(h) < 8 || !strings.EqualFold(h[:7], "Bearer ") {
+		return "", false
+	}
+	tok = strings.TrimSpace(h[7:])
+	return tok, tok != ""
 }
 
 // isLoopbackRemote reports whether the peer address is a loopback IP

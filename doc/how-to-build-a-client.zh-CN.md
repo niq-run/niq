@@ -353,6 +353,13 @@ NIQ_WORKER_CREDENTIAL=<token>
 SDK 用 `readBusEnv()` 读它们；现成的 `@niq.run/interface-worker` 读同一段（`niq-interface config
 import`）或一个 JSON 凭证文件。token 是一个身份的凭证 —— 请妥善保管。
 
+**控制面凭证。** 总线之上的所有接口（`/api/*`、项目数据 API）对非 loopback
+访问方由 HTTP basic auth 保护。程序化调用方不应该持有操作员的密码：用
+`niq token new <name>` 铸一个命名 API token，改用
+`Authorization: Bearer <token>` 发送。token 与 basic auth 保护同一面、创建时明文只显示一次
+（`common/tokens.json` 里只存摘要），并且可以单独撤销（`niq token revoke`）。
+总线代理两者都不需要 —— 上面的 worker token 就是它的凭证。
+
 worker 自身的代码（基类、扩展注册表、连接/宣告顺序、回复、测试）不必在这里抄，直接看 SDK 自己的文档：
 `sdk/ts/README.md`，以及 https://github.com/niq-run/workers 下的参考 worker（`hello` 最典型）。
 

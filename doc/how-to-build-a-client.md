@@ -413,6 +413,15 @@ The SDK reads these with `readBusEnv()`; the ready-made
 or a JSON credential file. The token is one identity's credential — keep it
 private.
 
+**Control-plane credentials.** Everything above the bus (`/api/*`, project
+data APIs) is protected by HTTP basic auth for non-loopback peers. A
+programmatic caller should not hold the operator's password: mint a named API
+token with `niq token new <name>` and send it as
+`Authorization: Bearer <token>` instead. Tokens gate the same surface as
+basic auth, are shown once at creation (only digests are stored in
+`common/tokens.json`), and are revocable individually (`niq token revoke`).
+The bus proxy needs neither — the worker token above is its credential.
+
 For the worker code itself — the base classes, the extension registry, the
 connect/announce order, replying, and tests — follow the SDK's own guide:
 `sdk/ts/README.md`, and the reference workers under

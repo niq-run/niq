@@ -62,14 +62,29 @@ func Run(opts Options) error {
 	for _, m := range opts.UI {
 		c.Mount(m)
 	}
+	// API tokens for programmatic callers: loaded before the auth decision so
+	// a token-only deployment counts as "authenticated" and silences the
+	// exposed-bind warning.
+	tokens, err := LoadTokenStore(store.TokensPath())
+	if err != nil {
+		log.Printf("[gateway] load token store: %v", err)
+	}
+	c.SetTokenStore(tokens)
+
 	if user, pass, enabled, warning := StartupAuth(opts.Addr, opts.Auth, store.AuthConfigPath()); enabled {
 		c.SetBasicAuth(user, pass)
 		log.Printf("[gateway] WebUI remote access protected with basic auth (localhost stays open)")
 	} else if warning != "" {
-		// Auth is opt-in. Say clearly that an exposed bind is unauthenticated, and
-		// also put it in the service log: a background start has no stderr to show.
-		log.Printf("[gateway] %s", warning)
-		fmt.Fprintln(os.Stderr, warning)
+		if tokens.Len() > 0 {
+			// Bearer tokens protect remote callers; the warning below only
+			// knows about basic auth.
+			log.Printf("[gateway] WebUI remote access protected with API tokens (localhost stays open)")
+		} else {
+			// Auth is opt-in. Say clearly that an exposed bind is unauthenticated, and
+			// also put it in the service log: a background start has no stderr to show.
+			log.Printf("[gateway] %s", warning)
+			fmt.Fprintln(os.Stderr, warning)
+		}
 	}
 	// Bind here rather than inside Start so OnReady can report the resolved
 	// address; Start reuses the already-bound listener.
@@ -101,6 +116,10 @@ type Gateway struct {
 
 	authUser string // basic-auth user for non-loopback access ("" = disabled)
 	authPass string
+
+	// tokens holds the named API credentials programmatic callers present as
+	// Bearer tokens. nil or empty means no token is configured.
+	tokens *TokenStore
 
 	// vault is the shared credential store this plane manages. It lives at the
 	// standalone layer because credentials are a user resource, not a project
@@ -137,6 +156,14 @@ func isBusRequest(r *stdhttp.Request) bool {
 // is empty.
 func (c *Gateway) SetBasicAuth(user, pass string) {
 	c.authUser, c.authPass = user, pass
+}
+
+// SetTokenStore installs the API-token credentials a remote caller may present
+// as `Authorization: Bearer <token>`. It complements, not replaces, basic
+// auth: humans keep the browser-native pair, programs hold a named, revocable
+// token instead of the shared password.
+func (c *Gateway) SetTokenStore(tokens *TokenStore) {
+	c.tokens = tokens
 }
 
 // PortInUseError reports that the listen address is already taken. The
@@ -225,7 +252,7 @@ func (c *Gateway) Start(ctx context.Context) error {
 	// narrower method but a wider path).
 	mux.HandleFunc("/", c.handleUI)
 
-	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, isBusRequest, mux))}
+	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, c.tokens, isBusRequest, mux))}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

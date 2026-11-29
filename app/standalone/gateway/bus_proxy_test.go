@@ -158,7 +158,7 @@ func TestBusRequestScope(t *testing.T) {
 func TestBasicAuthExempt(t *testing.T) {
 	hit := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true })
-	h := BasicAuthExempt("alice", "s3cret", func(r *http.Request) bool {
+	h := BasicAuthExempt("alice", "s3cret", nil, func(r *http.Request) bool {
 		return isBusRequest(r)
 	}, next)
 

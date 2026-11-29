@@ -79,6 +79,16 @@ func AuthConfigPath() string {
 	return filepath.Join(Root(), "common", "auth.json")
 }
 
+// TokensPath returns the gateway API-token file: <root>/common/tokens.json, or
+// the NIQ_TOKENS_CONFIG override. Entries hold only token digests; the file
+// itself is still owner-only.
+func TokensPath() string {
+	if p := os.Getenv("NIQ_TOKENS_CONFIG"); p != "" {
+		return p
+	}
+	return filepath.Join(Root(), "common", "tokens.json")
+}
+
 // ProviderConfigPath returns provider.json: <root>/common/providers/provider.json,
 // or the NIQ_PROVIDER_CONFIG override.
 func ProviderConfigPath() string {
