@@ -253,3 +253,39 @@ func TestGatewayManagerRowStyle(t *testing.T) {
 		t.Fatalf("idle row = %q", idle)
 	}
 }
+
+// TestGatewayManagerRowsAlignment pins the manager's initial cursor and the
+// path to its last action: ids must stay aligned with rows even though the
+// separator and group label are skipped, and the first row shows a dot before
+// any key is pressed.
+func TestGatewayManagerRowsAlignment(t *testing.T) {
+	opts := []GatewayOption{{ID: "", Label: "local", Active: true}, {ID: "work", Label: "work"}}
+	rows, disabled, ids := gatewayManagerRows(opts, 0)
+	if len(rows) != len(ids) || len(rows) != len(disabled) {
+		t.Fatalf("rows=%d ids=%d disabled=%d", len(rows), len(ids), len(disabled))
+	}
+	if !strings.Contains(rows[0], cursorDot(true)) {
+		t.Fatalf("first row has no cursor dot before any key: %q", rows[0])
+	}
+	export := len(opts) + 2
+	if ids[export] != "\x00export" || !disabled[export-1] || !disabled[export-2] {
+		t.Fatalf("export row misplaced: ids=%q disabled=%v", ids, disabled)
+	}
+	m := &menu{options: rows, disabled: disabled}
+	m.refresh = func(c int) []string {
+		r, _, _ := gatewayManagerRows(opts, c)
+		return r
+	}
+	keys := []key{}
+	for i := 0; i < len(opts); i++ {
+		keys = append(keys, keyDown)
+	}
+	keys = append(keys, keyEnter)
+	got, err := m.loop(script(keys...), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != export {
+		t.Fatalf("enter at %d, want the export row %d", got, export)
+	}
+}

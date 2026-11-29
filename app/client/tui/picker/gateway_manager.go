@@ -17,36 +17,42 @@ type GatewayOption struct {
 // RunGatewayManager is the `niq g` screen: choose which gateway is active, or
 // generate a remote-ready config for the local gateway. It reuses the picker's
 // in-place menu so the rows look exactly like the project list.
-func RunGatewayManager(opts []GatewayOption, onSelect func(string) error, onExport func() (string, error)) error {
-	const exportID = "\x00export"
-	build := func(cursor int) ([]string, []bool) {
-		rows := make([]string, 0, len(opts)+4)
-		disabled := make([]bool, 0, len(opts)+4)
-		for i, o := range opts {
-			rows = append(rows, gatewayOptionRow(o, i, cursor))
-			disabled = append(disabled, false)
-		}
-		rows = append(rows, "", bracketed("actions"), "  "+term.Bold("[生成远程配置文件]"))
-		disabled = append(disabled, true, true, false)
-		return rows, disabled
-	}
-	rows, disabled := build(-1)
-	ids := make([]string, 0, len(opts)+1)
-	for _, o := range opts {
+// gatewayManagerRows builds the manager's rows, their disabled flags and a
+// parallel id slice. The two filler rows (separator + group label) carry
+// skipID so the cursor can step over them while ids stay index-aligned.
+func gatewayManagerRows(opts []GatewayOption, cursor int) ([]string, []bool, []string) {
+	const (
+		exportID = "\x00export"
+		skipID   = "\x00skip"
+	)
+	rows := make([]string, 0, len(opts)+4)
+	disabled := make([]bool, 0, len(opts)+4)
+	ids := make([]string, 0, len(opts)+3)
+	for i, o := range opts {
+		rows = append(rows, gatewayOptionRow(o, i, cursor))
+		disabled = append(disabled, false)
 		ids = append(ids, o.ID)
 	}
-	ids = append(ids, exportID)
+	rows = append(rows, "", bracketed("actions"), "  "+term.Bold("[生成远程配置文件]"))
+	disabled = append(disabled, true, true, false)
+	ids = append(ids, skipID, skipID, exportID)
+	return rows, disabled, ids
+}
 
+func RunGatewayManager(opts []GatewayOption, onSelect func(string) error, onExport func() (string, error)) error {
+	const exportID = "\x00export"
+	rows, disabled, ids := gatewayManagerRows(opts, 0)
 	list := &menu{
 		title: bracketed("gateways") + "\n" +
 			term.Dim("↑/↓ move · enter select active / generate config · q quit"),
 		options:    rows,
 		disabled:   disabled,
+		cursor:     0,
 		keep:       true,
 		statusLine: true,
 	}
 	list.refresh = func(cursor int) []string {
-		r, _ := build(cursor)
+		r, _, _ := gatewayManagerRows(opts, cursor)
 		return r
 	}
 
@@ -64,8 +70,14 @@ func RunGatewayManager(opts []GatewayOption, onSelect func(string) error, onExpo
 		if chosen < 0 {
 			return nil
 		}
+		if chosen >= len(ids) {
+			continue
+		}
 		id := ids[chosen]
-		if id == exportID {
+		switch id {
+		case "\x00skip":
+			continue
+		case exportID:
 			path, err := onExport()
 			if err != nil {
 				list.status = term.Red(err.Error())
@@ -82,12 +94,8 @@ func RunGatewayManager(opts []GatewayOption, onSelect func(string) error, onExpo
 		for i := range opts {
 			opts[i].Active = opts[i].ID == id
 		}
-		name := id
-		if name == "" {
-			name = "local"
-		}
-		list.status = "active → " + term.Bold(name)
-		list.options, list.disabled = build(list.cursor)
+		list.status = "active → " + term.Bold(id)
+		list.options, list.disabled, _ = gatewayManagerRows(opts, list.cursor)
 	}
 }
 
