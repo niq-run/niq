@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"github.com/niq-run/niq/app/client/tui/picker"
 	"github.com/niq-run/niq/app/standalone/contract"
 	"github.com/niq-run/niq/app/standalone/gateway"
+	"golang.org/x/term"
+
+	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store"
 )
 
@@ -43,6 +47,8 @@ func runGateway(args []string) error {
 		return nil
 	case "export":
 		return gatewayExport(args[1:])
+	case "generate":
+		return gatewayGenerate(args[1:])
 	case "import":
 		return gatewayImport(args[1:])
 	default:
@@ -315,34 +321,38 @@ func runGatewayManager() error {
 }
 
 // generateRemoteGatewayConfig writes a one-entry gateways.json for another
-// machine from this machine's running gateway and its basic-auth credentials.
-// Tokens cannot be recovered (only digests are stored), so basic auth is the
-// supported path here.
+// machine from this machine's running gateway, minting a dedicated API token
+// under the name the user enters (one per remote client, revocable with
+// `niq token revoke <name>`).
 func generateRemoteGatewayConfig() (string, error) {
+	name, err := askTokenName()
+	if err != nil {
+		return "", err
+	}
 	st, ok := readShellState()
 	if !ok || !isRunning(st) {
 		return "", fmt.Errorf("no local gateway is running — start it first: niq w")
 	}
-	return writeRemoteGatewayConfig("niq-gateway.json", st.Bound)
+	return writeRemoteGatewayConfig("niq-gateway.json", name, st.Bound)
 }
 
-func writeRemoteGatewayConfig(out, bound string) (string, error) {
+func writeRemoteGatewayConfig(out, name, bound string) (string, error) {
 	_, port, err := net.SplitHostPort(bound)
 	if err != nil || port == "" {
 		return "", fmt.Errorf("local gateway has no usable address (%q)", bound)
 	}
-	// The credential is a freshly minted API token, independent of the
-	// gateway's basic-auth pair: tokens.json only stores digests, so no
-	// existing token can be recovered — minting a dedicated one for the
-	// export is the only way to put a usable secret in the file. Each
-	// generation rotates it, revoking earlier exports.
+	// The credential is a freshly minted API token named by the user,
+	// independent of the gateway's basic-auth pair: tokens.json only stores
+	// digests, so no existing token can be recovered. One token per remote
+	// client means handing one out never invalidates another, and `niq token
+	// revoke <name>` revokes exactly that machine.
 	tokens, err := gateway.LoadTokenStore(store.TokensPath())
 	if err != nil {
 		return "", err
 	}
-	plain, err := tokens.New("remote")
+	plain, err := tokens.New(name)
 	if err != nil {
-		return "", fmt.Errorf("mint the remote token: %w", err)
+		return "", fmt.Errorf("mint the remote token %s: %w", name, err)
 	}
 	ip := localAddress()
 	file := &gateways.File{
@@ -379,4 +389,73 @@ func localAddress() string {
 		}
 	}
 	return "<host>"
+}
+
+// askTokenName asks for the remote token's name. Reusing an existing name
+// rotates that token (the old export stops working), so it asks for
+// confirmation first.
+func askTokenName() (string, error) {
+	fmt.Print("token name [remote]: ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && err.Error() != "EOF" {
+		return "", err
+	}
+	name := helper.SafeName(strings.TrimSpace(line))
+	if name == "" {
+		name = "remote"
+	}
+	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	if err != nil {
+		return "", err
+	}
+	exists := false
+	for _, t := range tokens.List() {
+		if t.Name == name {
+			exists = true
+			break
+		}
+	}
+	if exists {
+		fmt.Printf("token %q already exists — generate again and rotate it? [y/N]: ", name)
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		if answer != "y" && answer != "yes" {
+			return "", fmt.Errorf("cancelled — choose another name or revoke %q first", name)
+		}
+	}
+	return name, nil
+}
+
+// gatewayGenerate is the scriptable form of the manager's export action:
+// `niq gateway generate [--name x] [-o path]`.
+func gatewayGenerate(args []string) error {
+	fs := flag.NewFlagSet("niq gateway generate", flag.ContinueOnError)
+	name := fs.String("name", "", "API token name for this remote client (default: remote; prompted when omitted)")
+	out := fs.String("out", "niq-gateway.json", "Output file (0600)")
+	fs.StringVar(out, "o", "niq-gateway.json", "shorthand for --out")
+	if err := fs.Parse(args); err != nil {
+		return helpOrErr(err)
+	}
+	tokenName := *name
+	if tokenName == "" {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			tokenName = "remote"
+		} else {
+			var err error
+			tokenName, err = askTokenName()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	st, ok := readShellState()
+	if !ok || !isRunning(st) {
+		return fmt.Errorf("no local gateway is running — start it first: niq w")
+	}
+	path, err := writeRemoteGatewayConfig(*out, tokenName, st.Bound)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("generated %s (token %q, 0600 — copy it to the remote machine)\n", path, tokenName)
+	return nil
 }
