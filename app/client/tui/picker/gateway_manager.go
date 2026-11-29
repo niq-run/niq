@@ -33,7 +33,16 @@ func gatewayManagerRows(opts []GatewayOption, cursor int) ([]string, []bool, []s
 		disabled = append(disabled, false)
 		ids = append(ids, o.ID)
 	}
-	rows = append(rows, "", bracketed("actions"), "  "+term.Bold("[生成远程配置文件]"))
+	exportIndex := len(opts) + 2
+	exportDot := ""
+	if cursor >= 0 {
+		exportDot = cursorDot(cursor == exportIndex)
+	}
+	exportName := term.Bold("[生成远程配置文件]")
+	if cursor == exportIndex {
+		exportName = term.Selected("[生成远程配置文件]")
+	}
+	rows = append(rows, "", bracketed("actions"), exportDot+exportName)
 	disabled = append(disabled, true, true, false)
 	ids = append(ids, skipID, skipID, exportID)
 	return rows, disabled, ids

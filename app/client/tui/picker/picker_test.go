@@ -271,6 +271,11 @@ func TestGatewayManagerRowsAlignment(t *testing.T) {
 	if ids[export] != "\x00export" || !disabled[export-1] || !disabled[export-2] {
 		t.Fatalf("export row misplaced: ids=%q disabled=%v", ids, disabled)
 	}
+	selectedRows, _, _ := gatewayManagerRows(opts, export)
+	selected := selectedRows[export]
+	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[生成远程配置文件]")) {
+		t.Fatalf("export row has no visible cursor: %q", selected)
+	}
 	m := &menu{options: rows, disabled: disabled}
 	m.refresh = func(c int) []string {
 		r, _, _ := gatewayManagerRows(opts, c)
