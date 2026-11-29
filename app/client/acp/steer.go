@@ -10,17 +10,20 @@ import (
 // also implemented by the Claude and Codex agents) for sending a user message
 // while a turn is running — steer, not interrupt. ACP v1 core has no such
 // method: a second session/prompt is rejected, and session/cancel is the only
-// core-level action on a running turn. niq's input modes map onto the
-// extension's outcomes directly:
+// core-level action on a running turn.
 //
-//	turn running  → input_mode "append"   → outcome "injected"
-//	idle          → new turn (default)    → outcome "startedNewTurn"
-//	idle + client
-//	wants a prompt → nothing stored       → outcome "promptRequired"
+// The translation is uniform: every user message — steering or prompt — goes
+// to the reason worker with no input_mode at all, and the reason's default
+// stance (append) does the right thing in both states. When idle, append
+// schedules a fresh round, i.e. an ordinary turn; when busy, it supplements
+// the ongoing thought and schedules the next round without interrupting the
+// in-flight call. niq-acp only answers with the extension's receipt:
 //
-// The other two niq modes are reachable through session/prompt's
-// _meta["niq.run"].input_mode: "interrupt" preempts the running turn with the
-// new message, "schedule" parks it for when the system is idle.
+//	turn running  → "injected"
+//	idle          → "startedNewTurn" (default) or, when the client asked to
+//	                be told otherwise (idleBehavior "promptRequired"),
+//	                "promptRequired" + reason "noRunningTurn" with nothing
+//	                stored
 func (s *server) handleSteer(m inMessage) {
 	var p struct {
 		SessionID string `json:"sessionId"`

@@ -39,12 +39,6 @@ type session struct {
 	turnStarted   bool
 	cancelPending bool
 	trace         string
-
-	// turnEnd is closed once when the turn's owner returns, with turnStop
-	// holding the stop reason. Mode-carrying inputs that ride a running turn
-	// wait on it instead of competing with the owner for stream events.
-	turnEnd  chan struct{}
-	turnStop string
 }
 
 // newSession ensures the project is running, creates a reason worker, opens the
@@ -139,94 +133,44 @@ func (s *session) readLoop(ctx context.Context) {
 
 // Prompt sends one user turn and blocks until it ends. It returns the ACP stop
 // reason ("end_turn" or "cancelled").
-//
-// mode passes niq's input_mode through ("", "append", "interrupt" or
-// "schedule"; see the reason worker's handleInput for the semantics). With a
-// mode set the call is allowed on a busy session — the message rides the
-// running turn instead of owning it, waiting for its owner to finish — while
-// an empty mode keeps the strict one-prompt-at-a-time rule ACP v1 clients
-// expect.
-func (s *session) Prompt(ctx context.Context, blocks []contract.Block, mode string) (string, error) {
+func (s *session) Prompt(ctx context.Context, blocks []contract.Block) (string, error) {
 	s.mu.Lock()
 	if s.busy {
-		if mode == "" {
-			s.mu.Unlock()
-			return "", errSessionBusy
-		}
-		// A mode-carrying input supplements the running turn: it must not
-		// reset the turn's bookkeeping (trace, sawText) or steal the busy
-		// flag, and it must not join the owner's event loop — two waiters on
-		// one stream would compete for events, and the rider would never see
-		// the turn end. It waits for the owner's broadcast instead.
-		done := s.turnEnd
 		s.mu.Unlock()
-		if err := s.sendInput(blocks, mode); err != nil {
-			return "", err
-		}
-		if done == nil { // the owner finished between the check and here
-			return "end_turn", nil
-		}
-		select {
-		case <-done:
-			s.mu.Lock()
-			stop := s.turnStop
-			s.mu.Unlock()
-			return stop, nil
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+		return "", errSessionBusy
 	}
-
-	end := make(chan struct{})
 	s.busy, s.sawText, s.turnStarted, s.trace = true, false, false, ""
-	s.turnEnd, s.turnStop = end, ""
 	cancelledEarly := s.cancelPending
 	s.cancelPending = false
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		s.busy = false
-		s.turnEnd = nil
 		s.mu.Unlock()
 	}()
 	if cancelledEarly {
-		s.finishTurn(end, "cancelled")
 		return "cancelled", nil
 	}
-	if err := s.sendInput(blocks, mode); err != nil {
-		s.finishTurn(end, "end_turn")
+	if err := s.sendInput(blocks); err != nil {
 		return "", err
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
-			s.finishTurn(end, "cancelled")
 			return "", ctx.Err()
 		case <-s.cancelRequested:
 			_ = s.srv.client.Abort(s.projectID, s.workerID)
-			s.finishTurn(end, "cancelled")
 			return "cancelled", nil
 		case err := <-s.streamErr:
-			s.finishTurn(end, "end_turn")
 			return "", fmt.Errorf("event stream: %w", err)
 		case ev := <-s.events:
 			stop, done := s.handleEvent(ev)
 			if done {
-				s.finishTurn(end, stop)
 				return stop, nil
 			}
 		}
 	}
-}
-
-// finishTurn publishes the owner's stop reason to any riders and releases the
-// turn. Call this on every owner exit path.
-func (s *session) finishTurn(end chan struct{}, stop string) {
-	s.mu.Lock()
-	s.turnStop = stop
-	s.mu.Unlock()
-	close(end)
 }
 
 // withWorkspaceReminder tells the model which connection-scoped workspace
@@ -243,14 +187,15 @@ func (s *session) withWorkspaceReminder(blocks []contract.Block) []contract.Bloc
 	return append([]contract.Block{{Type: "text", Text: text}}, blocks...)
 }
 
-// sendInput posts one user message to the reason worker. mode passes niq's
-// input_mode through; "" keeps the worker's default (append).
-func (s *session) sendInput(blocks []contract.Block, mode string) error {
+// sendInput posts one user message to the reason worker. No input_mode is
+// set: the reason's default is append — the supplement-without-interrupt
+// stance that serves both a fresh turn (idle) and a steer (busy). niq-acp is
+// a translator; it never picks a stronger mode on its own.
+func (s *session) sendInput(blocks []contract.Block) error {
 	blocks = s.withWorkspaceReminder(blocks)
 	if err := s.srv.client.SendInput(s.projectID, contract.Input{
-		Content:   blocks,
-		Targets:   []string{s.workerID},
-		InputMode: mode,
+		Content: blocks,
+		Targets: []string{s.workerID},
 	}); err != nil {
 		return fmt.Errorf("send input: %w", err)
 	}
@@ -259,17 +204,17 @@ func (s *session) sendInput(blocks []contract.Block, mode string) error {
 
 // Steer implements the `_session/steering` extension's outcome machine: send a
 // user message without cancelling whatever is running. A busy session gets the
-// message appended — niq's input_mode "append" supplements the ongoing thought
-// and schedules a fresh round without interrupting the in-flight call, which is
-// exactly steer semantics. An idle session starts a new turn like
-// session/prompt, unless the client asked to be told to use session/prompt
-// instead (idleBehavior "promptRequired").
+// message appended (input_mode append — supplements the ongoing thought and
+// schedules a fresh round without interrupting the in-flight call, which is
+// exactly steer semantics); an idle one starts a new turn like session/prompt,
+// unless the client asked to be told to use session/prompt instead
+// (idleBehavior "promptRequired").
 func (s *session) Steer(ctx context.Context, blocks []contract.Block, idleBehavior string) (string, error) {
 	s.mu.Lock()
 	busy := s.busy
 	s.mu.Unlock()
 	if busy {
-		if err := s.sendInput(blocks, "append"); err != nil {
+		if err := s.sendInput(blocks); err != nil {
 			return "", err
 		}
 		// Delivery confirmation, as the extension prescribes: echo the text
@@ -286,9 +231,10 @@ func (s *session) Steer(ctx context.Context, blocks []contract.Block, idleBehavi
 	}
 	// A new turn, but the steering request returns at once; the turn's output
 	// arrives as session/update notifications and the eventual stopReason has
-	// no requester.
+	// no requester. The goroutine owns the turn (busy flag, cancel, stream
+	// draining) until it ends.
 	go func() {
-		_, _ = s.Prompt(ctx, blocks, "")
+		_, _ = s.Prompt(ctx, blocks)
 	}()
 	return "startedNewTurn", nil
 }

@@ -413,8 +413,10 @@ func steerTestEnv(t *testing.T, gw *fakeGatewayT) (
 }
 
 // TestSessionSteering covers the `_session/steering` extension: advertised in
-// initialize, "injected" (niq's append mode) on a busy session, echo of the
-// steered text, "startedNewTurn" when idle, and "promptRequired" on request.
+// initialize, "injected" on a busy session, echo of the steered text,
+// "startedNewTurn" when idle, and "promptRequired" on request. The translation
+// is uniform: no input_mode is ever set — the reason's default append stance
+// serves both an idle turn and a busy one.
 func TestSessionSteering(t *testing.T) {
 	gw := fakeGatewayHeld(t)
 	send, notify, waitResult, issue := steerTestEnv(t, gw)
@@ -443,8 +445,8 @@ func TestSessionSteering(t *testing.T) {
 	}
 	select {
 	case mode := <-gw.modes:
-		if mode != "append" {
-			t.Fatalf("steer input_mode = %q, want append", mode)
+		if mode != "" {
+			t.Fatalf("steer input_mode = %q, want empty (the agent adds nothing)", mode)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("steered input never reached the gateway")
@@ -460,34 +462,9 @@ func TestSessionSteering(t *testing.T) {
 		}
 	}
 
-	// A second prompt with an explicit input_mode also rides the running turn
-	// (its response only arrives when the turn ends, so it is issued too).
-	issue(12, "session/prompt", map[string]any{
-		"sessionId": "demo:acp-test",
-		"prompt":    []map[string]any{{"type": "text", "text": "later"}},
-		"_meta":     map[string]any{"niq.run": map[string]any{"input_mode": "schedule"}},
-	})
-	select {
-	case mode := <-gw.modes:
-		if mode != "schedule" {
-			t.Fatalf("prompt 2 input_mode = %q, want schedule", mode)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("prompt 2 never reached the gateway")
-	}
-
-	// An invalid mode is a clean param error.
-	if m := send(13, "session/prompt", map[string]any{
-		"sessionId": "demo:acp-test",
-		"prompt":    []map[string]any{{"type": "text", "text": "x"}},
-		"_meta":     map[string]any{"niq.run": map[string]any{"input_mode": "bogus"}},
-	}); m["error"] == nil {
-		t.Fatalf("bogus input_mode accepted: %v", m)
-	}
-
-	// Release the turn: the held prompt and the schedule rider both end.
+	// Release the turn: the held prompt ends.
 	close(gw.hold)
-	for _, id := range []float64{10, 12} {
+	for _, id := range []float64{10} {
 		m := waitResult(id, 3*time.Second)
 		result, _ := m["result"].(map[string]any)
 		if result["stopReason"] != "end_turn" {
