@@ -48,16 +48,15 @@ func startIDEWorker(ctx context.Context, srv *server, projectID, sessionID, reas
 		// One-shot: the host registers a memory-only identity and mints a fresh
 		// token; the assembly revokes it on worker.gone.
 		"ephemeral": true,
-		// Only this session's reason worker may call it. Together with the
-		// absence of a worker.ready broadcast below, this keeps the worker out
-		// of the fleet's roster and unreachable by everyone else.
-		"accept_from": []string{reasonID},
 		// A bare string is the config spelling of "this type, any target"
-		// (PublishPattern sets Target "*" when it unmarshals a string).
+		// (PublishPattern sets Target "*" when it unmarshals a string). The
+		// worker.ready grant covers both the presence broadcast and the
+		// directed answer to the directory's health probe.
 		"publish": []string{"request.*", "worker.ready"},
-		// Avoid the "*" default with a type the directory no longer broadcasts;
-		// directed calls and directed discover need no subscription.
-		"subscriptions": []string{"worker.discover"},
+		// The directory's worker.health probe is a broadcast, so answering it
+		// requires receiving broadcasts of that type. Directed events (tool
+		// calls, worker.discover) bypass the subscription ACL entirely.
+		"subscriptions": []string{"worker.health"},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create %s: %w", id, err)
@@ -86,10 +85,14 @@ func newIDEWorker(ctx context.Context, srv *server, busURL, id, cred, sessionID,
 		Description: "IDE bridge: read/write files and run terminal commands through the IDE.",
 	})
 	w.register(caps)
-	// Deliberately no AnnounceReady: this worker is session-private. The reason
-	// knows its id from the create reply and calls it with request; the
-	// directory never learns it, so no other worker can address it. SetPresence
-	// still gives a correct contract if the reason asks with worker.discover.
+	// Announce presence so the directory's roster lists this worker: the
+	// reason is told to discover peers from the directory, and program.call
+	// validates every target against that roster — an invisible worker makes
+	// ide.* calls fail with "unknown worker". Visibility control (who sees it
+	// in the roster) is a directory-side design, tracked in the design doc;
+	// until it exists the worker is publicly listed, and calling it is guarded
+	// by the bus ACL alone.
+	w.base.AnnounceReady()
 	go w.loop(ctx, ch)
 	return w, nil
 }
