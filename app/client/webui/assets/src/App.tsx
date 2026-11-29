@@ -69,6 +69,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   streamingMode: false,
   responseOnly: false,
   collapseEvents: false,
+  fontScale: 1,
 }
 function loadViewSettings(): ViewSettings {
   try {
@@ -345,6 +346,15 @@ export default function App() {
   const toggleViewSetting = (k: ViewSettingKey) => {
     setViewSettings(vs => {
       const next = { ...vs, [k]: !vs[k] }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Font size is a choice rather than a switch, so it has its own setter (and
+  // skips toggleViewSetting, whose boolean flip would corrupt the multiplier).
+  const setFontScale = (fontScale: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fontScale }
       try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
       return next
     })
@@ -1492,7 +1502,7 @@ export default function App() {
             </strong>
             {mode === 'project' && !panel && view === 'talk' && (
               <span style={{ marginLeft: 'auto' }}>
-                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} />
+                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} />
               </span>
             )}
           </div>
@@ -1585,6 +1595,7 @@ export default function App() {
               responseOnly={viewSettings.responseOnly}
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
+              onFontScale={setFontScale}
               isMobile={isMobile}
               onDecide={handleDecide}
               pendingApprovals={pendingApprovalCount}

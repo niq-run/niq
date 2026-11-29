@@ -10,7 +10,7 @@ import {
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
-import ContextUsagePanel, { type UsageAnchor } from '../../components/ContextUsagePanel'
+import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { AT_BOTTOM_PX, TALK_SCROLL_CLASS } from './useChatScroll'
 import { captureElementAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
@@ -61,57 +61,10 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // has the same left-click (mention) and right-click (detail / focus)
 // affordances as the top badge.
 function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
-  const { colors, t, humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, bubbleMax, isMobile } = ctx
-  const hasLeft = !!usage?.left
-  const hasRight = !!usage?.right
-  // The label opens the usage breakdown when the worker reported one; older
-  // responses (or providers without usage) keep the plain tooltip.
-  const meta = usage?.meta
-  const canOpen = !!meta?.breakdown?.length
-  const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
-  const labelRef = useRef<HTMLSpanElement>(null)
-  const openPanel = () => {
-    const r = labelRef.current?.getBoundingClientRect()
-    if (!r || !canOpen) return
-    setAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
-  }
+  const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, bubbleMax, isMobile } = ctx
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: bubbleMax, margin: '2px 0 16px' }}>
-      {usage && (hasLeft || hasRight) && (
-        <span
-          ref={labelRef}
-          // Marks the opener so the panel's outside-click handler does not treat
-          // a tap on it as "dismiss" (that would close then immediately reopen).
-          data-usage-label=""
-          title={canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain')}
-          className={canOpen ? 'btn-hover' : undefined}
-          role={canOpen ? 'button' : undefined}
-          onClick={canOpen ? (e) => { e.stopPropagation(); if (anchor) setAnchor(null); else openPanel() } : undefined}
-          style={{
-            // The row's bubbleMax is the only cap: the label takes whatever the
-            // trailing badge leaves, instead of a second (percentage) cap that
-            // cut text while space was still unused.
-            display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center',
-            columnGap: 12, rowGap: 2, textAlign: 'right',
-            fontSize: fontSizes.xs, color: colors.textDimmed, userSelect: 'none',
-            cursor: canOpen ? 'pointer' : undefined, borderRadius: 3, padding: '1px 4px',
-            minWidth: 0, flexShrink: 1,
-          }}
-        >
-          {/* The two halves break onto separate lines when they cannot share
-              one; each only ellipsizes if it alone is wider than the row. */}
-          {hasLeft && (
-            <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {usage.left}
-            </span>
-          )}
-          {hasRight && (!isMobile || !hasLeft) && (
-            <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {usage.right}
-            </span>
-          )}
-        </span>
-      )}
+      {usage && <UsageLabel usage={usage} isMobile={isMobile} />}
       <WorkerBadge
         id={workerId}
         show={true}
@@ -124,9 +77,6 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
         onFocusWorker={onFocusWorker}
         displayName={displayName}
       />
-      {anchor && meta && (
-        <ContextUsagePanel meta={meta} anchor={anchor} onClose={() => setAnchor(null)} />
-      )}
     </div>
   )
 }
@@ -237,9 +187,20 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // Track the last DISPLAYED avatar's worker id. Avatars render for reason
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
-  const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean }[] = []
+  const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // A round's accounting arrives on reason.end, immediately before the tool
+  // calls that round dispatched (same trace). Keep the latest value per trace,
+  // so a tool card can show the LLM call that produced it.
+  const roundUsage = new Map<string, UsageParts>()
   let lastAvatarId = ''
   for (const evt of relevantEvents) {
+    if (evt.type === 'reason.end') {
+      const key = evt.trace_id || ''
+      const u = getUsageParts(evt, ctx.t)
+      if (u.left || u.right) roundUsage.set(key, u)
+      else roundUsage.delete(key)
+      continue
+    }
     if (isReasonBoundary(evt.type)) continue
     // Response-only mode hides the intermediate process — thinking, reasoning
     // interruptions, tool invocations (the domain-typed request starters) and
@@ -256,7 +217,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const showBadge = shouldShowAvatar && evt.worker_id !== lastAvatarId &&
       evt.type !== 'reason.interrupted' && evt.type !== 'request.cancel'
     if (showBadge) lastAvatarId = evt.worker_id
-    rowFacts.push({ evt, alignRight, showBadge })
+    rowFacts.push({ evt, alignRight, showBadge, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
 
   // Trailing avatar: at the end of every speaker run (the last row sharing one
@@ -311,7 +272,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const callId = toolCallId(evt)
         const resultEvt = resultByRequestId[callId]
         const partial = toolPartials[callId] || ''
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} ctx={ctx} />
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} ctx={ctx} />
       }
     }
   }

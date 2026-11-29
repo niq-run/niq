@@ -393,7 +393,7 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 	if errors.Is(err, errRateLimitBackoff) {
 		// A retry reminder is already scheduled; end the round quietly. The
 		// reminder (a worker.input) triggers the next attempt — no tryReason here.
-		w.broadcastReasonEnd(traceID, StopReasonRateLimited)
+		w.broadcastReasonEnd(traceID, StopReasonRateLimited, nil)
 		w.isReasoning = false
 		w.mu.Unlock()
 		return
@@ -402,7 +402,7 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 	if reasonCtx.Err() != nil {
 		log.Printf("[reason %s] reasoning interrupted", w.ID())
 		w.interruptReason = "" // consumed; don't let it leak into a later round
-		w.broadcastReasonEnd(traceID, StopReasonInterrupted)
+		w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
 		w.isReasoning = false
 		w.mu.Unlock()
 		w.tryReason(ctx)
@@ -433,7 +433,7 @@ func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string
 	})
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
-	w.broadcastReasonEnd(traceID, StopReasonInterrupted)
+	w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
 	w.isReasoning = false
 	w.mu.Unlock()
 	w.tryReason(ctx)
@@ -521,14 +521,14 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 		if hasTextBlock(finalMsg) {
 			w.broadcastResponse(finalMsg, traceID)
 		}
-		w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason))
+		w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg)
 		w.handleToolCalls(ctx, toolCalls, traceID)
 		return
 	}
 
 	// Text-only response: publish content, then signal reasoning end.
-	w.broadcastResponse(finalMsg, traceID)                         // reason.response — text content
-	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason)) // reason.end — lifecycle signal
+	w.broadcastResponse(finalMsg, traceID)                                    // reason.response — text content
+	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg) // reason.end — lifecycle signal + the round's usage
 
 	w.isReasoning = false
 	w.mu.Unlock()
@@ -937,11 +937,23 @@ const (
 	StopReasonRateLimited StopReason = "rate_limited" // 429: round paused for reminder-based backoff
 )
 
-func (w *BaseReasonWorker) broadcastReasonEnd(traceID string, stopReason StopReason) {
-	evt := event.New(TypeReasonEnd, w.ID(), map[string]any{
+// broadcastReasonEnd closes a round. msg is the completed round when there was
+// one: its usage rides along so a consumer can attribute the round's cost — the
+// tool calls it dispatched come right after this event on the same trace, which
+// is how the UI hangs the accounting on those tool cards without putting a
+// "meta" key into the tool arguments themselves.
+func (w *BaseReasonWorker) broadcastReasonEnd(traceID string, stopReason StopReason, msg *llm.Message) {
+	payload := map[string]any{
 		"worker_id":   w.ID(),
 		"stop_reason": string(stopReason),
-	})
+	}
+	if msg != nil {
+		// Same shape as reason.response's meta, so consumers share one parser.
+		if u := usageMeta(*msg, w.contextWindow, w.roundBreakdown); u != nil {
+			payload["meta"] = map[string]any{"usage": u}
+		}
+	}
+	evt := event.New(TypeReasonEnd, w.ID(), payload)
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
 }
@@ -987,7 +999,7 @@ func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID str
 	})
 	errEvt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), errEvt)
-	w.broadcastReasonEnd(traceID, StopReasonError)
+	w.broadcastReasonEnd(traceID, StopReasonError, nil)
 	w.isReasoning = false
 	w.mu.Unlock()
 	w.tryReason(ctx)

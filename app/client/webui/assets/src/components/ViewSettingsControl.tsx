@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
-import { useI18n } from '../i18n'
+import { useI18n, type StringKey } from '../i18n'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -37,12 +37,23 @@ function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
   )
 }
 
+// The conversation text sizes offered by the popover. Multipliers over the
+// theme's body size; the labels are localized, the multipliers are not
+// (they are what gets persisted).
+const FONT_SCALES: { value: number; label: StringKey }[] = [
+  { value: 0.9, label: 'view.fontSize.small' },
+  { value: 1, label: 'view.fontSize.standard' },
+  { value: 1.15, label: 'view.fontSize.large' },
+  { value: 1.3, label: 'view.fontSize.xlarge' },
+]
+
 // The talk view's settings, moved here from the sidebar: a plain text trigger
 // with a small popover. Reused on desktop (the view header) and in the mobile
 // top bar, where there is no in-view header.
-export default function ViewSettingsControl({ settings, onToggle }: {
+export default function ViewSettingsControl({ settings, onToggle, onFontScale }: {
   settings: ViewSettings
   onToggle: (k: ViewSettingKey) => void
+  onFontScale: (n: number) => void
 }) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -88,13 +99,40 @@ export default function ViewSettingsControl({ settings, onToggle }: {
       {open && (
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
-          minWidth: 220, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 6,
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
         }}>
           {rows.map(r => (
             <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} dark={dark} />
           ))}
+          {/* Text size: a choice, not a switch — four steps, the active one
+              filled. It scales message bodies only (a reply, and what someone
+              sent); tool cards, thinking, code and the rest of the UI keep their
+              designed size. */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+            <span style={{ color: colors.textMuted, fontSize: fontSizes.sm }}>{t('view.fontSize')}</span>
+            <div style={{ display: 'flex', gap: 2 }}>
+              {FONT_SCALES.map(o => {
+                const active = Math.abs((settings.fontScale ?? 1) - o.value) < 0.01
+                return (
+                  <span
+                    key={o.value}
+                    onClick={() => onFontScale(o.value)}
+                    className={active ? undefined : 'btn-hover'}
+                    style={{
+                      cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                      padding: '2px 7px', borderRadius: 3, fontSize: fontSizes.xs,
+                      background: active ? colors.accent : 'transparent',
+                      color: active ? colors.bg : colors.textDim,
+                    }}
+                  >
+                    {t(o.label)}
+                  </span>
+                )
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

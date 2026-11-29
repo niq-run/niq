@@ -260,8 +260,16 @@ export interface ViewSettings {
   // sit between responses into one collapsed row, so a turn reads as
   // input → [12 process events] → response.
   collapseEvents: boolean
+  // Reading text size of the conversation, as a multiplier over the theme's
+  // body size (1 = as designed). It applies to message bodies (a reply, and a
+  // message someone sent) and nothing else: tool cards, thinking, code and the
+  // chrome keep their designed size.
+  fontScale: number
 }
-export type ViewSettingKey = keyof ViewSettings
+
+// ViewSettingKey names the settings the popover renders as on/off switches.
+// fontScale is not one of them: it is a choice, edited by its own control.
+export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents'
 
 // ContextInfo is what /api/context returns: which mode the SPA is in and, in
 // project mode, which project it is attached to.

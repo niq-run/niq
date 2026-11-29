@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes } from '../theme'
+import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
 import { getContentText, oneLine, splitSystemReminder } from './talk-utils'
 import { makeMdComponents } from './MarkdownComponents'
@@ -47,6 +47,7 @@ function ResponseCard({ text, dark, colors, t }: {
   const [copied, setCopied] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const timer = useRef<number | undefined>(undefined)
+  const fontScale = useFontScale()
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
@@ -64,7 +65,7 @@ function ResponseCard({ text, dark, colors, t }: {
         background: colors.bgLight,
         border: '1px solid ' + colors.border,
         padding: '12px 16px',
-        fontSize: fontSizes.md,
+        fontSize: Math.round(fontSizes.md * fontScale),
         lineHeight: 1.6,
         color: colors.text,
       }}

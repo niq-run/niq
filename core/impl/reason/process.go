@@ -71,7 +71,7 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	hadReasoning := w.cancelReason != nil
 	if !hadReasoning {
 		// No reasoning round was in flight to publish the interrupt lifecycle.
-		w.broadcastReasonEnd(w.currentTraceID, StopReasonAborted)
+		w.broadcastReasonEnd(w.currentTraceID, StopReasonAborted, nil)
 	}
 
 	// Cancel current running reason
