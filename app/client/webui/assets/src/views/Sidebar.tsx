@@ -209,7 +209,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           }}
           onBlur={() => { if (!renamingRef.current) setRenaming(null) }}
           style={{
-            minWidth: 0, flexShrink: 1, width: 90, outline: 'none',
+            minWidth: 0,
+            flex: '1 1 auto',
+            width: 'auto',
+            // Mirror the checkbox + row gap on the right, so the field itself
+            // is centred in the (resizable) sidebar content area. In single
+            // mode there is no checkbox, so no inset is needed.
+            marginRight: workerSelectMode === 'single' ? 0 : checkSize + 6,
+            outline: 'none',
             background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
             border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
             borderRadius: 3, padding: '0 4px',
@@ -923,10 +930,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                     <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
                   )}
                   {nameNode(w, isActive)}
-                  {onOpenDetail && hoverId === 'worker:' + w.id && (
+                  {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
                     <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
                   )}
-                  {pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
+                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
                 </ContextMenuSurface>
               )
             }
@@ -945,14 +952,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
                 )}
                 <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, minWidth: 0 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
                     {nameNode(w, isActive)}
-                    {onOpenDetail && hoverId === 'worker:' + w.id && (
+                    {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
                       <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
                     )}
                   </span>
-                  {w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
-                  {pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
+                  {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
+                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
                 </span>
               </ContextMenuSurface>
             )
