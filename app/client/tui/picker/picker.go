@@ -609,7 +609,7 @@ func pickerRows(projects []contract.View, gws *gateways.File, cursor int) ([]str
 		}
 	}
 	firstGateway := len(rows)
-	for _, id := range ids {
+	for i, id := range ids {
 		entry, _ := gws.Find(id)
 		label := id
 		if label == "" {
@@ -619,12 +619,24 @@ func pickerRows(projects []contract.View, gws *gateways.File, cursor int) ([]str
 		if where == "" {
 			where = "this machine"
 		}
-		marker := "  "
-		if gws.Active == id {
-			marker = "* "
+		// The gateway rows use the same table grammar as the project rows: the
+		// cursor dot, a bracketed name that takes the selection chip, and one
+		// status column. Otherwise the cursor appears to stop at the last
+		// project even though the keys already reach this group.
+		selected := cursor == firstGateway+i
+		dot := ""
+		if cursor >= 0 {
+			dot = cursorDot(selected)
 		}
-		rows = append(rows, fmt.Sprintf("  %s%-*s  %s%s", marker, idWidth, label, where,
-			term.Dim("  "+entry.Auth.Method())))
+		name := term.Bold("["+label+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(label))
+		if selected {
+			name = term.Selected("["+label+"]") + strings.Repeat(" ", idWidth-term.DisplayWidth(label))
+		}
+		trailing := term.Dim("  " + entry.Auth.Method())
+		if gws.Active == id {
+			trailing += term.Dim("  active")
+		}
+		rows = append(rows, fmt.Sprintf("%s%s  %s  %s%s", dot, name, term.Dim("gateway"), where, trailing))
 		disabled = append(disabled, false)
 	}
 	return rows, disabled, ids, firstGateway

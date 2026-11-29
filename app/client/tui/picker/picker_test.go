@@ -200,3 +200,41 @@ func TestPickerRowsGatewayGroup(t *testing.T) {
 		t.Fatalf("gateway rows = %v (must show id, never the token)", rows[start:])
 	}
 }
+
+// TestPickerCursorReachesGateways checks that arrowing down from the last
+// project lands on the first gateway row, not on the group label.
+func TestPickerCursorReachesGateways(t *testing.T) {
+	t.Setenv("NIQ_HOME", t.TempDir())
+	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
+	f, err := gateways.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(gateways.Entry{ID: "work", URL: "https://gw.example"}); err != nil {
+		t.Fatal(err)
+	}
+	projects := []contract.View{{ID: "a", Running: true}, {ID: "b", Running: true}}
+	rows, disabled, _, start := pickerRows(projects, f, 0)
+	m := &menu{options: rows, disabled: disabled}
+	m.refresh = func(c int) []string {
+		r, _, _, _ := pickerRows(projects, f, c)
+		return r
+	}
+	// From the first row, one Down per row; the last press should land on the
+	// first gateway row and Enter should return its index.
+	keys := []key{keyDown, keyDown, keyEnter}
+	got, err := m.loop(script(keys...), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != start {
+		t.Fatalf("enter at index %d, want the first gateway row %d (cursor %d)", got, start, m.cursor)
+	}
+	// The gateway row under the cursor must look like a project row: same dot
+	// and the same selection chip on a bracketed name.
+	selectedRow, _, _, _ := pickerRows(projects, f, start)
+	row := selectedRow[start]
+	if !strings.Contains(row, cursorDot(true)) || !strings.Contains(row, term.Selected("[local]")) {
+		t.Fatalf("gateway row style differs from project rows: %q", row)
+	}
+}
