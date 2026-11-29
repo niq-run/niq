@@ -180,7 +180,8 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	}
 	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(common, "tokens.json"))
 	out := filepath.Join(t.TempDir(), "niq-gateway.json")
-	path, err := writeRemoteGatewayConfig(out, "127.0.0.1:9527")
+	out2 := filepath.Join(t.TempDir(), "niq-gateway-2.json")
+	path, err := writeRemoteGatewayConfig(out, "remote", "127.0.0.1:9527")
 	if err != nil || path != out {
 		t.Fatalf("generate: %q %v", path, err)
 	}
@@ -204,6 +205,29 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	plain := exported.Entries[0].Auth.Token
 	if _, ok := tokens.Verify(plain); !ok {
 		t.Fatal("the exported token does not verify against the token store")
+	}
+	// Generating again under the same name rotates the token: the new export
+	// works, the old one stops.
+	if _, err := writeRemoteGatewayConfig(out2, "remote", "127.0.0.1:9527"); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(out2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported2 := gateways.File{}
+	if err := json.Unmarshal(b2, &exported2); err != nil {
+		t.Fatal(err)
+	}
+	plain2 := exported2.Entries[0].Auth.Token
+	if plain2 == plain {
+		t.Fatal("second generation reused the same token")
+	}
+	if _, ok := tokens.Verify(plain2); !ok {
+		t.Fatal("rotated token does not verify")
+	}
+	if _, ok := tokens.Verify(plain); ok {
+		t.Fatal("old token still verifies after rotation")
 	}
 	info, err := os.Stat(out)
 	if err != nil {
