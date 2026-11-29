@@ -456,7 +456,7 @@ func controlHeader(st *shellState) string {
 	if u := remoteURL(st.Bound); u != "" {
 		w("%s %s\n", label("remote", 8), brand(u))
 	} else if helper.IsLoopbackBind(st.Bound) && !authConfigured() {
-		w("%s %s\n", label("remote", 8), dim("off — needs auth first: niq --auth user:pass"))
+		w("%s %s\n", label("remote", 8), dim("off — needs auth first: niq token new <name> or niq --auth user:pass"))
 	}
 	w("%s %s\n", label("log", 8), shortPath(shellLogPath()))
 	w("%s %s\n", label("stop", 8), "niq stop")

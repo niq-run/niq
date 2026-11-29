@@ -8,7 +8,7 @@ WEBUI := app/client/webui/assets
 # Quiet npm down with: make build NPM_LOGLEVEL=notice
 NPM_LOGLEVEL ?= http
 
-.PHONY: install build niq webui desktop desktop-sidecar dist-desktop app snapshot npm-publish e2e e2e-cli e2e-bus e2e-worker
+.PHONY: install build niq niq-acp webui desktop desktop-sidecar dist-desktop app snapshot npm-publish e2e e2e-cli e2e-bus e2e-worker e2e-acp
 
 # The Tauri CLI comes in two flavours: `cargo tauri` (cargo install tauri-cli) or
 # a standalone `tauri` (npm i -g @tauri-apps/cli, prebuilt — much faster). Both
@@ -21,20 +21,22 @@ TAURI ?= $(shell command -v tauri 2>/dev/null)
 # whenever that toolchain is present and quietly skips it otherwise, so a
 # CLI-only machine still builds. `make desktop` always tries.
 DESKTOP_TOOLCHAIN := $(shell { test -x "$(CARGO)" && { test -n "$(TAURI)" || "$(CARGO)" tauri --version >/dev/null 2>&1; }; } >/dev/null 2>&1 && echo yes)
-BUILD_PARTS := webui niq $(if $(DESKTOP_TOOLCHAIN),desktop)
+BUILD_PARTS := webui niq niq-acp $(if $(DESKTOP_TOOLCHAIN),desktop)
 
 # `make build` on its own is everything this machine can build. make has no
 # notion of a subcommand — a word after `build` is another goal, not an argument
 # — so `build` contributes prerequisites only when it stands alone, and each
 # part is a target of its own:
 #
-#	make build              webui, the CLI, and (with Rust) the desktop app
+#	make build              webui, the CLI, the ACP agent, and (with Rust) the desktop app
 #	make build webui        just the bundle
 #	make build niq          just the CLI, embedding the bundle as it is
+#	make build niq-acp      just the ACP agent binary
 #	make build niq webui    the bundle, then the CLI
 #	make build desktop      just the installable app
 #
-# `make niq` / `make webui` / `make desktop` mean the same without the prefix.
+# `make niq` / `make niq-acp` / `make webui` / `make desktop` mean the same
+# without the prefix.
 # The native macOS app lives in the clients repository.
 ifneq (,$(strip $(filter-out build,$(MAKECMDGOALS))))
 BUILD_PREREQ :=
@@ -79,6 +81,15 @@ GO_BUILD = go build -trimpath -ldflags "-s -w -X main.version=$(shell git descri
 niq:
 	@echo "go: building ./bin/niq…"
 	$(GO_BUILD)
+
+GO_BUILD_ACP = go build -trimpath -ldflags "-s -w -X github.com/niq-run/niq/app/client/acp.Version=$(VERSION)" -o ./bin/niq-acp ./app/client/acp/cmd/
+
+# The ACP agent (niq-acp): the stdio JSON-RPC process an ACP editor spawns as a
+# subprocess. It embeds nothing — no webui dependency — and needs no build-time
+# stamp beyond its version.
+niq-acp:
+	@echo "go: building ./bin/niq-acp…"
+	$(GO_BUILD_ACP)
 
 # The installable desktop shell: bundles the CLI as a Tauri sidecar and opens the
 # gateway's own WebUI. The project lives in app/client/desktop; releasing it is
@@ -143,6 +154,9 @@ e2e-bus:
 e2e-worker:
 	go test -tags e2e ./e2e/suites/worker -count=1 -timeout 600s
 
+e2e-acp:
+	go test -tags e2e ./e2e/suites/acp -count=1 -timeout 600s
+
 snapshot:
 	goreleaser release --snapshot --clean --config app/publish/cmd/.goreleaser.yaml
 	./app/publish/npm/publish-npm.sh "$(VERSION:v%=%)" ./dist --dry-run
@@ -164,6 +178,12 @@ define install_steps
 	ln -sf "$(shell pwd)/bin/niq" $(PREFIX)/niq
 	-@if [ "$$NIQ_NO_COMPLETION" != "1" ]; then "$(PREFIX)/niq" completion install; fi
 	@echo "niq installed → $(PREFIX)/niq"
+	@if [ -x "$(shell pwd)/bin/niq-acp" ]; then \
+		ln -sf "$(shell pwd)/bin/niq-acp" $(PREFIX)/niq-acp; \
+		echo "niq-acp installed → $(PREFIX)/niq-acp"; \
+	else \
+		echo "niq-acp: not built — 'make build' includes it; skipping the link"; \
+	fi
 	@echo "Make sure $(PREFIX) is in your PATH"
 endef
 
