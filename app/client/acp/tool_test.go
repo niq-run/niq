@@ -164,11 +164,14 @@ func TestToolUpdateCarriesCardMetadata(t *testing.T) {
 		Payload: map[string]any{"source": "print(2+2)"},
 	})
 	call := decodeUpdate(t, &buf)
-	// A program run deliberately uses kind "other" and a script-preview title:
-	// Zed renders kind "execute" as a Run Command card and parses the title as
-	// a shell command, which a sandboxed script is not.
-	if call["title"] != "run: print(2+2)" || call["kind"] != "other" {
+	// A program run stays a plain tool call (kind "other" so Zed does not
+	// render it as a Run Command shell) whose invocation parameter is the
+	// script itself.
+	if call["title"] != "run → program" || call["kind"] != "other" {
 		t.Fatalf("tool_call title/kind = %v/%v", call["title"], call["kind"])
+	}
+	if call["rawInput"] != "print(2+2)" {
+		t.Fatalf("rawInput = %v, want the script as the parameter", call["rawInput"])
 	}
 
 	srv.sendToolUpdate(sess.id, contract.Event{
@@ -180,8 +183,11 @@ func TestToolUpdateCarriesCardMetadata(t *testing.T) {
 	if update["sessionUpdate"] != "tool_call_update" {
 		t.Fatalf("update = %v", update["sessionUpdate"])
 	}
-	if update["title"] != "run: print(2+2)" || update["kind"] != "other" {
+	if update["title"] != "run → program" || update["kind"] != "other" {
 		t.Fatalf("update lost the card title/kind: %v/%v", update["title"], update["kind"])
+	}
+	if update["rawInput"] != "print(2+2)" {
+		t.Fatalf("update lost rawInput: %v", update["rawInput"])
 	}
 	if ri, ok := update["rawInput"].(map[string]any); !ok || ri["source"] != "print(2+2)" {
 		t.Fatalf("update lost rawInput: %v", update["rawInput"])
