@@ -8,21 +8,20 @@ import (
 	"testing"
 	"time"
 
-	reasonBase "github.com/niq-run/niq/core/impl/reason"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 )
 
-// summarizeProvider routes Complete (summarizer) to a fixed digest, recording
+// compactionSummarizer routes Complete (summarizer) to a fixed digest, recording
 // the summarizer's system prompt so tests can assert on update-mode behavior.
-type summarizeProvider struct {
+type compactionSummarizer struct {
 	mu          sync.Mutex
 	seenPrompt  string
 	summarized  string
 	chatMessage llm.Message
 }
 
-func (p *summarizeProvider) Complete(_ context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {
+func (p *compactionSummarizer) Complete(_ context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seenPrompt = req.Context.SystemPrompt
@@ -32,7 +31,7 @@ func (p *summarizeProvider) Complete(_ context.Context, req *llm.CompletionReque
 	}}, nil
 }
 
-func (p *summarizeProvider) CompleteStream(_ context.Context, req *llm.CompletionRequest) (*llm.EventStream, error) {
+func (p *compactionSummarizer) CompleteStream(_ context.Context, req *llm.CompletionRequest) (*llm.EventStream, error) {
 	p.mu.Lock()
 	// Only a summarization request carries exactly one user message (the
 	// projection); record the prompt on that shape only so the worker's
@@ -57,9 +56,9 @@ func (p *summarizeProvider) CompleteStream(_ context.Context, req *llm.Completio
 	return es, nil
 }
 
-func (p *summarizeProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
+func (p *compactionSummarizer) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
 
-func (p *summarizeProvider) prompt() string {
+func (p *compactionSummarizer) prompt() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.seenPrompt
@@ -79,9 +78,9 @@ func isSummarizeRequest(req *llm.CompletionRequest) bool {
 // flows through Config) but without starting the watch loop — enough for
 // exercising the context meta ops synchronously from a test. The context edit
 // is driven by handleContextOp, which edits the transcript directly.
-func newReasonBase(t *testing.T, prov llm.LLMProvider, tailTokens int, seed []llm.Message) *reasonBase.BaseReasonWorker {
+func newReasonBase(t *testing.T, prov llm.LLMProvider, tailTokens int, seed []llm.Message) *BaseReasonWorker {
 	t.Helper()
-	w := reasonBase.NewBaseReasonWorker(reasonBase.Config{
+	w := NewBaseReasonWorker(Config{
 		ID: "r1", Provider: prov, Bus: newMockChannel(),
 		TailTokens: tailTokens, SeedMessages: seed,
 	})
@@ -92,7 +91,7 @@ func newReasonBase(t *testing.T, prov llm.LLMProvider, tailTokens int, seed []ll
 // streamed text deltas rather than a non-streaming response, so streaming-only
 // gateways work for compaction.
 func TestSummarizeAccumulatesStreamedText(t *testing.T) {
-	prov := &summarizeProvider{summarized: "s1",
+	prov := &compactionSummarizer{summarized: "s1",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	got, err := summarize(context.Background(), prov, "projection", "directive", "")
 	if err != nil {
@@ -200,7 +199,7 @@ func TestCurrentDigestNegative(t *testing.T) {
 // TestCompactionUpdateMode verifies a second compaction detects the carried
 // digest and sends it to the summarizer for incremental merging.
 func TestCompactionUpdateMode(t *testing.T) {
-	prov := &summarizeProvider{summarized: "v2",
+	prov := &compactionSummarizer{summarized: "v2",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	seed := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText,
@@ -212,7 +211,7 @@ func TestCompactionUpdateMode(t *testing.T) {
 	}
 	w := newReasonBase(t, prov, 1, seed)
 
-	handleContextOp(w, event.New(reasonBase.TypeContextCompress, "me", nil), "")
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
 
 	waitCond(t, 2*time.Second, func() bool {
 		return strings.Contains(prov.prompt(), "v1: goal=fix bug")
@@ -247,7 +246,7 @@ func firstText(m llm.Message) string {
 // the completion is for observation only and the transcript carries no
 // compress tool pair.
 func TestCompactionAutoPathNoToolMarker(t *testing.T) {
-	prov := &summarizeProvider{summarized: "s1",
+	prov := &compactionSummarizer{summarized: "s1",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	seed := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "step1"}}},
@@ -255,7 +254,7 @@ func TestCompactionAutoPathNoToolMarker(t *testing.T) {
 	}
 	w := newReasonBase(t, prov, 1, seed)
 
-	handleContextOp(w, event.New(reasonBase.TypeContextCompress, "me", nil), "")
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
 
 	waitCond(t, 2*time.Second, func() bool {
 		msgs := w.Messages()
@@ -284,7 +283,7 @@ func TestCompactionAutoPathNoToolMarker(t *testing.T) {
 // run via handleContextOp, compacts the transcript asynchronously and
 // schedules the next round.
 func TestMetaCompressViaUpdateRequested(t *testing.T) {
-	prov := &summarizeProvider{summarized: "hard-budget",
+	prov := &compactionSummarizer{summarized: "hard-budget",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	seed := make([]llm.Message, 0, 6)
 	for i := 0; i < 6; i++ {
@@ -293,7 +292,7 @@ func TestMetaCompressViaUpdateRequested(t *testing.T) {
 	}
 	w := newReasonBase(t, prov, 2, seed)
 
-	handleContextOp(w, event.New(reasonBase.TypeContextCompress, "me", nil), "")
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
 
 	waitCond(t, 2*time.Second, func() bool {
 		msgs := w.Messages()

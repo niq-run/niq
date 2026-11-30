@@ -1,6 +1,6 @@
 // The default reason worker's extension toolkit: the generic tools
 // (send_message / request) and the context meta op (compress).
-// These are deliberately outside pkg/reason — they are the default worker's
+// These are deliberately outside core/impl/workers/reason — they are the default worker's
 // own choice of tools, not part of the shared reasoning mechanism. They are
 // implemented entirely through the mechanism's exported accessors
 // (ReplyCompleted / ReplyFailed / CurrentTraceID / Transcript / TryReason /
@@ -18,8 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
-	reasonBase "github.com/niq-run/niq/core/impl/reason"
-	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
@@ -39,17 +38,17 @@ import (
 // (e.g. the coding worker) reuses the same baseline while adding its own
 // differences (tool-list policy, compaction directive). compactDirective is the
 // summarizer override (empty for the built-in fallback).
-func RegisterDefaultExtensions(w *reasonBase.BaseReasonWorker, compactDirective string) {
+func RegisterDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 	registerDefaultExtensions(w, compactDirective)
 }
 
-func registerDefaultExtensions(w *reasonBase.BaseReasonWorker, compactDirective string) {
+func registerDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 	obj := func(props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "properties": props}
 	}
 
 	w.Register(baseworker.Extension{
-		Event: reasonBase.TypeMessage,
+		Event: TypeMessage,
 		// Internal: a worker's own addressed-messaging tool is not something
 		// peers should be able to call, so it is announced only to itself.
 		Internal:    true,
@@ -65,10 +64,10 @@ func registerDefaultExtensions(w *reasonBase.BaseReasonWorker, compactDirective 
 	})
 
 	w.Register(baseworker.Extension{
-		Event: reasonBase.TypeRequest,
+		Event: TypeRequest,
 		// Internal: this is the worker's own directed-call escape hatch — peers
 		// call it here only indirectly (a peer reason invokes its own request).
-		// The actual forwarding is done in handleToolCalls (pkg/reason): the
+		// The actual forwarding is done in handleToolCalls (core/impl/workers/reason): the
 		// peer capability event goes out under THIS call's id, so no second
 		// placeholder is needed. This handler is defensive only (normally never
 		// reached).
@@ -124,7 +123,7 @@ func registerDefaultExtensions(w *reasonBase.BaseReasonWorker, compactDirective 
 	w.Register(baseworker.Extension{
 		// The event type comes from the mechanism, so the emitter
 		// (invokeContextCompress) and this handler cannot drift apart.
-		Event:       reasonBase.TypeContextCompress,
+		Event:       TypeContextCompress,
 		Response:    baseworker.StringSchema("how much was compacted"),
 		Description: "Compact your own context history: older messages are replaced by a summary, the most recent messages are kept.",
 		Parameters: obj(map[string]any{
@@ -189,19 +188,11 @@ func registerDefaultExtensions(w *reasonBase.BaseReasonWorker, compactDirective 
 	})
 }
 
-// The default worker's own LLM-facing tools, each its own event type (see the
-// request-response convention in pkg/reason). The fleet roster deliberately
-// lives on the directory worker, not here: a reason worker must not treat peer
-// reasons' ready events as callable tools, and discovery is the directory's
-// service.
-// TypeMessage / TypeRequest are the default worker's generated self tools:
-// message (fire-and-forget worker.input) and request (forward a peer capability
-// call and await its request.completed via the normal tracker).
-const (
-	TypeMessage    event.EventType = reasonBase.TypeMessage
-	TypeRequest    event.EventType = reasonBase.TypeRequest
-	TypeRunProgram event.EventType = reasonBase.TypeRunProgram
-)
+// The default worker's own LLM-facing tools are TypeMessage / TypeRequest /
+// TypeRunProgram, declared with the rest of the package's event types (see
+// reason.go). The fleet roster deliberately lives on the directory worker, not
+// here: a reason worker must not treat peer reasons' ready events as callable
+// tools, and discovery is the directory's service.
 
 // TypeProgramQuery / TypeProgramAttach / TypeProgramDetach are the program
 // management extensions: read this worker's instruction/playbook list, mount one
@@ -220,7 +211,7 @@ const (
 
 // handleSendMessage serves the send_message tool: forwards the text to the
 // target worker as a worker.input event and replies with a tool result.
-func handleSendMessage(w *reasonBase.BaseReasonWorker, callID, toolName, callerID, traceID string, args map[string]any) {
+func handleSendMessage(w *BaseReasonWorker, callID, toolName, callerID, traceID string, args map[string]any) {
 	target, _ := args["target"].(string)
 	text, _ := args["text"].(string)
 	if target == "" || text == "" {
@@ -269,7 +260,7 @@ func handleSendMessage(w *reasonBase.BaseReasonWorker, callID, toolName, callerI
 // overrideDirective is the program-provided summarizer prompt (empty for the
 // built-in fallback); the requester may additionally carry a directive (compress
 // focus) in the payload, which is appended to the resolved compaction directive.
-func handleContextOp(w *reasonBase.BaseReasonWorker, evt event.Event, overrideDirective string) {
+func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective string) {
 	traceID := evt.TraceID
 
 	directive := overrideDirective
@@ -346,7 +337,7 @@ func handleContextOp(w *reasonBase.BaseReasonWorker, evt event.Event, overrideDi
 // Extension handlers are invoked from process(), which holds w.mu for the
 // whole dispatch — use the *Locked accessors and never take w.mu here
 // (sync.Mutex is not reentrant; locking would self-deadlock the event loop).
-func handleProgramQuery(w *reasonBase.BaseReasonWorker, evt event.Event) {
+func handleProgramQuery(w *BaseReasonWorker, evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	// Read-only query: its result is transient, not durable history. The program
 	// list travels as structured JSON, not a pre-encoded string.
@@ -358,7 +349,7 @@ func handleProgramQuery(w *reasonBase.BaseReasonWorker, evt event.Event) {
 // first to replace it.
 //
 // The mutation lands in the ledger, not in the applied set the system prompt
-// renders (see pkg/reason/programs.go): the prompt is the head of every request,
+// renders (see core/impl/workers/reason/programs.go): the prompt is the head of every request,
 // so re-rendering it here would invalidate the provider's entire cached prefix.
 // The change is therefore carried into the conversation as a [system] note and
 // reaches the prompt at the next reset boundary. It still raises the
@@ -370,7 +361,7 @@ func handleProgramQuery(w *reasonBase.BaseReasonWorker, evt event.Event) {
 // the program worker to be read on demand. See buildInstruction.
 //
 // Runs inside process() with w.mu held (see handleProgramQuery).
-func handleProgramAttach(w *reasonBase.BaseReasonWorker, evt event.Event) {
+func handleProgramAttach(w *BaseReasonWorker, evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	p, err := programFromArgs(tc.Args)
 	if err != nil {
@@ -396,7 +387,7 @@ func handleProgramAttach(w *reasonBase.BaseReasonWorker, evt event.Event) {
 // next reset boundary.
 //
 // Runs inside process() with w.mu held (see handleProgramQuery).
-func handleProgramDetach(w *reasonBase.BaseReasonWorker, evt event.Event) {
+func handleProgramDetach(w *BaseReasonWorker, evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	name, _ := tc.Args["name"].(string)
 	if name == "" {
@@ -426,7 +417,7 @@ const programNoteMaxBytes = 8 * 1024
 // force in the meantime. A worker that has never sent a request folds the
 // change into the prompt directly (see prepareReasoning), so a note there would
 // only duplicate it.
-func noteProgramOp(w *reasonBase.BaseReasonWorker, op reasonBase.ProgramOp) {
+func noteProgramOp(w *BaseReasonWorker, op ProgramOp) {
 	if !w.PromptSentLocked() {
 		return
 	}
@@ -439,9 +430,9 @@ func noteProgramOp(w *reasonBase.BaseReasonWorker, op reasonBase.ProgramOp) {
 // programOpNote renders one ledger entry as the [system] note the model reads.
 // It is derived from the same ProgramOp the ledger stores, so the account and
 // the transcript cannot disagree.
-func programOpNote(op reasonBase.ProgramOp) string {
+func programOpNote(op ProgramOp) string {
 	switch op.Kind {
-	case reasonBase.ProgramOpAttach:
+	case ProgramOpAttach:
 		if op.Program == nil {
 			return fmt.Sprintf("[system] Program %q was attached.", op.Name)
 		}
@@ -469,7 +460,7 @@ func programOpNote(op reasonBase.ProgramOp) string {
 		}
 		return fmt.Sprintf("[system] A new playbook program %q is now available to you: %s [%s]. Read it with program__read(%q) when the situation fits.",
 			p.Name, description, strings.Join(fields, ", "), programPath(p))
-	case reasonBase.ProgramOpDetach:
+	case ProgramOpDetach:
 		if op.ContentType == program.ContentTypeInstruction {
 			return fmt.Sprintf("[system] Instruction program %q has been detached: its rules are no longer in force — disregard them from now on.", op.Name)
 		}

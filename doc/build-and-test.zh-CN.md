@@ -97,7 +97,7 @@ go test -race ./app/standalone/...                    # 并发敏感的包
 | worker 控制面 | `app/standalone/worker`、`worker/builtin`（含 `worker/builtin/workers`）、`worker/process` |
 | 存储与配置 | `app/standalone/store`、`store/migrate`、`template` |
 | 机制 | `core/impl/eventbus`（含 `transport/httptrans`）、`workerctl`、`busctl`、`iface`、`embedws` |
-| worker | `core/impl/reason`、`core/impl/workers/*` |
+| worker | `core/impl/workers/reason`、`core/impl/workers/*` |
 | provider | `core/impl/provider/{openai,openairesponses,anthropic}` |
 
 ### 端到端测试套件

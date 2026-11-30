@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
 )

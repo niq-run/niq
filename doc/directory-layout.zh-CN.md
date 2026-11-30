@@ -24,10 +24,9 @@ niq/
 │       ├── workerctl/           #   活实例机制：build/spawn/snapshot/suspend/resume/restart/destroy
 │       ├── busctl/               #   总线身份控制面（Store 注入，Store 适配在形态里）
 │       ├── eventbus/             #   engine、registry（运行时身份投影）、HTTP transport
-│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason / timer / workspace
+│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason（推理引擎与 transcript 也在这里）/ timer / workspace
 │       ├── iface/                #   interface worker 基类
 │       ├── baseworker/           #   工具/presence 的公共实现
-│       ├── reason/               #   推理引擎（transcript、provider 适配）
 │       ├── provider/             #   LLM 供应商实现
 │       └── embedws/              #   workspace 的文件系统后端
 │

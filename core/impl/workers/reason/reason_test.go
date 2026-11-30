@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 )
@@ -508,7 +508,7 @@ func TestMixedRoundPublishesLeadingText(t *testing.T) {
 			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "context_compress", ToolArguments: "{}"},
 		},
 	}}
-	_, ch, _ := startWorker(t, prov)
+	_, ch, _ := startBaseWorker(t, prov)
 
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "go", "input_mode": "default"})
 

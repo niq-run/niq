@@ -105,7 +105,7 @@ Where the tests live, roughly by area:
 | worker control plane | `app/standalone/worker`, `worker/builtin` (+ `worker/builtin/workers`), `worker/process` |
 | storage and config | `app/standalone/store`, `store/migrate`, `template` |
 | mechanisms | `core/impl/eventbus` (+ `transport/httptrans`), `workerctl`, `busctl`, `iface`, `embedws` |
-| workers | `core/impl/reason`, `core/impl/workers/*` |
+| workers | `core/impl/workers/reason`, `core/impl/workers/*` |
 | providers | `core/impl/provider/{openai,openairesponses,anthropic}` |
 
 ### End-to-end suites

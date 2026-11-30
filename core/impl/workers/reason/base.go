@@ -4,10 +4,16 @@
 // convention, capability discovery and announcement over the bus, provider
 // management, and system-prompt construction.
 //
+// The package also carries the generic reason worker itself (Worker /
+// NewWorker) and the default extension toolkit that worker layers on top of
+// the mechanism (send_message / request / context.compress). A reason-family
+// worker therefore has one package to look at for both halves — the mechanism
+// it inherits and the generic worker's own composition.
+//
 // Two self-contained sub-domains live in subpackages: the transcript
-// construction core (pkg/reason/transcript) and the outgoing request
-// tracker (pkg/reason/requesttracker). The generic worker base and its
-// extension registry live in pkg/baseworker.
+// construction core (core/impl/workers/reason/transcript) and the outgoing
+// request tracker (core/impl/workers/reason/requesttracker). The generic
+// worker base and its extension registry live in core/impl/baseworker.
 //
 // This package deliberately contains no notion of *what* the worker is
 // attending to. The split is:
@@ -33,8 +39,8 @@ import (
 	"sync"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/reason/requesttracker"
-	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/impl/workers/reason/requesttracker"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -55,9 +61,11 @@ const (
 	DefaultTailTokens = 10000
 )
 
-// Config holds the inputs to BaseReasonWorker — the pieces a reasoning node
-// needs. The embedding worker assembles a Config (its goals, programs,
-// converters, transcript) and calls NewBaseReasonWorker.
+// Config holds the inputs to a reason worker: the pieces a reasoning node
+// needs, shared by NewBaseReasonWorker (the mechanism alone) and NewWorker
+// (the mechanism plus the generic worker's default toolkit). An embedding
+// worker assembles a Config with its own goals, programs, converters and
+// transcript, then calls NewBaseReasonWorker.
 type Config struct {
 	ID              string
 	Bus             corebus.WorkerSideChannel
@@ -84,6 +92,12 @@ type Config struct {
 	BudgetSoft float64
 	BudgetHard float64
 	TailTokens int
+
+	// CompactDirective overrides the summarizer prompt the generic worker's
+	// compaction uses (see compactor.go). It is the worker's own context
+	// strategy, not the mechanism's: NewBaseReasonWorker ignores it and only
+	// NewWorker passes it to the default toolkit.
+	CompactDirective string
 
 	// MaxPayloadBytes caps a single text payload (tool result, external input
 	// message) folded into the transcript; oversized payloads are truncated to
@@ -238,7 +252,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 // ── Mechanism accessors for embedding workers ───────────────────────────────
 //
 // These expose the mechanism's operations to reason-family workers so their
-// extension handlers can be implemented outside pkg/reason without reaching
+// extension handlers can be implemented outside core/impl/workers/reason without reaching
 // into unexported state. The default worker's toolkit (send_message, request,
 // context.compress) lives in pkg/worker/reason and is built on exactly
 // these.

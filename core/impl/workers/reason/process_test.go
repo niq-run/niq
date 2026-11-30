@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/reason/requesttracker"
+	"github.com/niq-run/niq/core/impl/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 )
@@ -193,7 +193,7 @@ func TestEventPatternSourceFilter(t *testing.T) {
 // TestAbortParksTools verifies an abort event parks pending tools and records
 // the abort in the
 func TestAbortParksTools(t *testing.T) {
-	w, _, _ := startWorker(t, &staticProvider{})
+	w, _, _ := startBaseWorker(t, &staticProvider{})
 	// Simulate a pending tool call.
 	w.mu.Lock()
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
@@ -210,7 +210,7 @@ func TestAbortParksTools(t *testing.T) {
 // TestLateToolResult verifies a result arriving after a call was parked is
 // appended as a contextualized late message, not a duplicate tool message.
 func TestLateToolResult(t *testing.T) {
-	w, _, _ := startWorker(t, &staticProvider{})
+	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
 	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
@@ -244,7 +244,7 @@ func TestLateToolResult(t *testing.T) {
 // runs — a request that never answers can no longer leave the worker waiting
 // forever with nothing to wake it.
 func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
-	w, ch, _ := startWorker(t, &staticProvider{})
+	w, ch, _ := startBaseWorker(t, &staticProvider{})
 	w.timerWorkerID = "timer"
 	w.Register(baseworker.Extension{Event: TypeMessage, Internal: true, Description: "message"}, func(event.Event) {})
 
@@ -271,7 +271,7 @@ func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 // worker so it can incorporate the real result instead of leaving a stale
 // "interrupted" answer.
 func TestLateToolResultWakesReason(t *testing.T) {
-	w, _, _ := startWorker(t, &staticProvider{})
+	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
 	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
@@ -297,7 +297,7 @@ func TestLateToolResultWakesReason(t *testing.T) {
 // appended to the transcript and the wake is deferred until the in-flight call
 // settles (its own resolution path sets needReason once Resolved).
 func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
-	w, _, _ := startWorker(t, &staticProvider{})
+	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
 	w.needReason = false
 	// c1 is parked (input-preempted), c2 is still in flight (Pending).
@@ -326,7 +326,7 @@ func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 // an explicit abort does NOT wake a round: the user asked to stop, so the
 // worker stays quiet until the next input.
 func TestLateToolResultAbortStaysQuiet(t *testing.T) {
-	w, _, _ := startWorker(t, &staticProvider{})
+	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
 	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
@@ -349,7 +349,7 @@ func TestLateToolResultAbortStaysQuiet(t *testing.T) {
 // records the cause for parking.
 func TestInputAppendIsGentle(t *testing.T) {
 	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
-	w, ch, _ := startWorker(t, prov)
+	w, ch, _ := startBaseWorker(t, prov)
 
 	// Hold a reasoning round in flight.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "hello", "input_mode": "default"})
@@ -383,7 +383,7 @@ func TestInputAppendIsGentle(t *testing.T) {
 // explicit "interrupt" input_mode.
 func TestDefaultInputIsGentle(t *testing.T) {
 	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
-	w, ch, _ := startWorker(t, prov)
+	w, ch, _ := startBaseWorker(t, prov)
 
 	// Hold a reasoning round in flight by providing an explicit interrupt.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "hello", "input_mode": "interrupt"})
@@ -415,7 +415,7 @@ func TestDefaultInputIsGentle(t *testing.T) {
 // still cancels an in-flight reasoning call — interrupt is opt-in, not lost.
 func TestInterruptInputStillInterrupts(t *testing.T) {
 	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
-	_, ch, _ := startWorker(t, prov)
+	_, ch, _ := startBaseWorker(t, prov)
 
 	// Hold a reasoning round in flight.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "go", "input_mode": "interrupt"})

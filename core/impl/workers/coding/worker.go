@@ -1,6 +1,6 @@
 // Package coding provides the coding reason worker — a reason-family worker
 // that runs PARALLEL to the generic reason worker (same shared mechanism
-// core/impl/reason, its own composition), tuned for coding work.
+// core/impl/workers/reason, its own composition), tuned for coding work.
 //
 // The tool surface and every mechanism are the reason worker's: message /
 // request / run, the same dispatch, budget, prompt and lifecycle. Coding adds
@@ -21,9 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	reasonBase "github.com/niq-run/niq/core/impl/reason"
-	"github.com/niq-run/niq/core/impl/reason/transcript"
-	reasonworkers "github.com/niq-run/niq/core/impl/workers/reason"
+	"github.com/niq-run/niq/core/impl/workers/reason"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	"github.com/niq-run/niq/core/impl/workers/workspace"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -33,9 +32,9 @@ import (
 // Config holds the configuration for a coding reason worker.
 type Config struct {
 	ID              string
-	EventConverters []reasonBase.EventConverter
+	EventConverters []reason.EventConverter
 	Provider        llm.LLMProvider
-	ProviderSources reasonBase.ProviderSources
+	ProviderSources reason.ProviderSources
 	ProviderName    string
 	ProviderModel   string
 	Programs        []program.Program
@@ -74,25 +73,25 @@ type Config struct {
 
 	// Collaborators is the reason-worker collaboration whitelist: nil (default)
 	// means every reason peer is visible, a non-nil slice is an allowlist (empty
-	// = none). See reasonBase.Config.Collaborators.
+	// = none). See reason.Config.Collaborators.
 	Collaborators []string
 
 	// TimerWorkerID / ProgramWorkerID are the configured targets of the timer
-	// and run conventions (see reasonBase.Config).
+	// and run conventions (see reason.Config).
 	TimerWorkerID   string
 	ProgramWorkerID string
 }
 
 // Worker is the coding reason worker: it embeds the shared reasoning mechanism.
 type Worker struct {
-	*reasonBase.BaseReasonWorker
+	*reason.BaseReasonWorker
 }
 
 // NewWorker assembles a coding reason worker.
 func NewWorker(cfg Config) *Worker {
 	compactDirective := compactionDirective(cfg.CompactDirective)
 
-	base := reasonBase.NewBaseReasonWorker(reasonBase.Config{
+	base := reason.NewBaseReasonWorker(reason.Config{
 		ID:               cfg.ID,
 		Bus:              cfg.Bus,
 		Provider:         cfg.Provider,
@@ -116,7 +115,7 @@ func NewWorker(cfg Config) *Worker {
 		Collaborators:    cfg.Collaborators,
 		TimerWorkerID:    cfg.TimerWorkerID,
 		ProgramWorkerID:  cfg.ProgramWorkerID,
-		ToolListBuilder:  reasonBase.DefaultToolListBuilder,
+		ToolListBuilder:  reason.DefaultToolListBuilder,
 		// Announce as "coding" (not the default "reason") so peers, the
 		// directory and the control plane see the accurate type.
 		WorkerType: "coding",
@@ -124,7 +123,7 @@ func NewWorker(cfg Config) *Worker {
 
 	// Reuse the default reason-family toolkit (message / request /
 	// context.compress / program.*) — coding shares the baseline.
-	reasonworkers.RegisterDefaultExtensions(base, compactDirective)
+	reason.RegisterDefaultExtensions(base, compactDirective)
 
 	return &Worker{BaseReasonWorker: base}
 }
@@ -200,7 +199,7 @@ func readAgentFile(dir string) (string, bool) {
 // so a custom compact_directive cannot silently drop it.
 func compactionDirective(override string) string {
 	if override == "" {
-		override = reasonworkers.FallbackCompactDirective
+		override = reason.FallbackCompactDirective
 	}
 	return override + compactionAddendum
 }

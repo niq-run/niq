@@ -14,8 +14,7 @@ import (
 	"log"
 	"strings"
 
-	"github.com/niq-run/niq/core/impl/reason"
-	"github.com/niq-run/niq/core/impl/reason/transcript"
+	"github.com/niq-run/niq/core/impl/workers/reason/transcript"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 )
 
@@ -47,7 +46,7 @@ const programDigestHint = "\n\nThe worker's mounted programs live in the system 
 // compress can be a no-op when the whole transcript already fits within the tail
 // token budget (no digest head applied), which callers must observe rather than
 // report a misleading success.
-func compactTranscript(w *reason.BaseReasonWorker, ctx context.Context, directive string) (bool, error) {
+func compactTranscript(w *BaseReasonWorker, ctx context.Context, directive string) (bool, error) {
 	t := w.Transcript()
 	msgs := t.BeginEdit()
 	projection := projectTranscript(msgs)

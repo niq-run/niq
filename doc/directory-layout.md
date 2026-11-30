@@ -30,10 +30,9 @@ niq/
 │       ├── workerctl/           #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
 │       ├── busctl/               #   bus identity control plane (Store injected; the adapter lives in the form)
 │       ├── eventbus/             #   engine, registry (runtime identity projection), HTTP transport
-│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason / timer / workspace
+│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason (the reasoning engine and its transcript live here too) / timer / workspace
 │       ├── iface/                #   the interface-worker base class
 │       ├── baseworker/           #   shared implementation for tools and presence
-│       ├── reason/               #   the reasoning engine (transcript, provider adapters)
 │       ├── provider/             #   LLM provider implementations
 │       └── embedws/              #   the filesystem backend for workspaces
 │

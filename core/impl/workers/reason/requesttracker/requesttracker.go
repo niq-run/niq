@@ -40,7 +40,7 @@ import (
 //   - why a reasoning round was interrupted (abort / input preemption) or a
 //     new one triggered (reminder / timeout).
 //
-// Handlers in pkg/reason produce them, and the tracker carries them on parked
+// Handlers in core/impl/workers/reason produce them, and the tracker carries them on parked
 // requests so late results can be framed.
 type PreemptCause string
 

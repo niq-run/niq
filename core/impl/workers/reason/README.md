@@ -1,10 +1,16 @@
-# reason — the domain-agnostic reasoning base
+# reason — the reasoning mechanism and its generic worker
 
 `reason` is niq's domain-agnostic reasoning mechanism, shared by every
 reason-family worker (e.g. the generic reason worker).
 It consumes events from the bus, calls the LLM, and publishes outcomes as
 events. An embedding worker composes its own subscriptions, tools, event
 conversion and goals (programs) onto `BaseReasonWorker`.
+
+The package also ships that generic worker itself — `Worker` / `NewWorker`
+(worker.go) — together with the default extension toolkit it adds on top of the
+mechanism (defaults.go, compactor.go). The mechanism and the one worker built
+from it live together, so a reason-family worker has a single package to look
+at for both halves.
 
 ## Architecture
 
@@ -25,7 +31,7 @@ watch() — the event-fetch goroutine
 
 Division between the loop and dispatch:
 
-- **worker.go** — the event loop goroutine (`watch`) + the `tryReason` decision gate, next to the `Start`/`Stop` lifecycle that runs them.
+- **base.go** — the event loop goroutine (`watch`) + the `tryReason` decision gate, next to the `Start`/`Stop` lifecycle that runs them.
 - **process.go** — `process` dispatch + its handlers + event→transcript-input
   translation.
 
@@ -33,7 +39,7 @@ Division between the loop and dispatch:
 
 | File | Responsibility |
 |---|---|
-| `worker.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
+| `base.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
 | `reason.go` | the reasoning round: prepareReasoning / consumeStream / finishReasoning + the worker's own event-type constants (lifecycle `reason.*` broadcasts + the generated self tools `message` / `request`) + tool dispatch handleToolCalls + `handleContextBudget` (context-window pressure) + tool-call id synthesis |
 | `process.go` | event dispatch `process` + handlers (abort/timeout/tool-result/input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
 | `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeElapseReminder` (configured timer); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
@@ -41,14 +47,22 @@ Division between the loop and dispatch:
 | `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.whoami` / `params.focus`, with runtime updates persisted in the snapshot |
 | `llmerror.go` | LLM error policy: context overflow → compression request, rate limit → backoff reminder, 4xx → fail, else retry |
 | `systemprompt.go` | renders the system prompt from the applied program set (a pure function of it — see "System prompt stability" below) |
-| `programs.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
+| `programs_ledger.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
+
+The generic worker built on this mechanism:
+
+| File | Responsibility |
+|---|---|
+| `worker.go` | `Worker` + `NewWorker` — the generic "reason" worker: `BaseReasonWorker` plus the default extension toolkit |
+| `defaults.go` | the default toolkit: `send_message` / `request` / `run` and `context.compress`, plus the `program.*` management extensions, each as its own event type |
+| `compactor.go` | the worker's own context strategy: shrink this worker's transcript in response to `context.compress`, and the `FallbackCompactDirective` summarizer prompt |
 
 Self-contained sub-domains extracted as subpackages:
 
 | Package | Responsibility |
 |---|---|
-| `core/impl/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with meta-edit buffering |
-| `core/impl/reason/requesttracker` | `RequestTracker` — lifecycle of the requests this worker issued under each capability's own event type (Pending/Parked, late results) + `PreemptCause` (why a wait/round was preempted) |
+| `core/impl/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with meta-edit buffering |
+| `core/impl/workers/reason/requesttracker` | `RequestTracker` — lifecycle of the requests this worker issued under each capability's own event type (Pending/Parked, late results) + `PreemptCause` (why a wait/round was preempted) |
 
 Note on vocabulary: a tool call has two names. On the **LLM side** the
 transcript holds tool calls (`ToolPlaceholdersPatch`, `ToolResultPatch`, ...).
@@ -70,9 +84,10 @@ capability.go) is the same fact projected for the LLM tool list; it is own-only.
 Peers are not a capability source: a worker that wants a peer's contract asks
 the peer with `worker.discover`.
 
-The generic tools (`send_message`, `request`) and the context meta op
-(`context.compress`) are **not** here — they are the default reason worker's own
-toolkit (`core/impl/workers/reason`). The mechanism only declares
+The generic tools (`send_message`, `request`, `run`) and the context meta op
+(`context.compress`) are **not** part of the mechanism even though they live in
+this package — they are the generic worker's own toolkit (`defaults.go`,
+`compactor.go`), registered by `NewWorker`. The mechanism only declares
 the `context.compress` convention and fires it under window pressure; shrinking
 the transcript is the worker's strategy.
 
@@ -123,7 +138,7 @@ Other events are dispatched by `process`:
 A reason worker serves tools through the extension registry (core/impl/baseworker):
 each registered extension declares the event it responds to and the handler
 that serves it. The LLM-facing tool list is the builder's view over the worker's
-own registry (core/impl/reason/capability.go), narrowed by `ToolScope.Own`.
+own registry (core/impl/workers/reason/capability.go), narrowed by `ToolScope.Own`.
 Each capability is invoked under its own event type (the old `tool.request`
 dispatch event is retired); invoking any capability is answered with the one
 request-response convention:
@@ -221,7 +236,7 @@ call_id would violate the pairing invariant). This pairing invariant lives in
 the transcript (transcript.go); the worker translates its lifecycle into sealed
 `TranscriptPatch` variants handed to the transcript.
 
-`RequestTracker` (core/impl/reason/requesttracker) records only requests still being awaited:
+`RequestTracker` (core/impl/workers/reason/requesttracker) records only requests still being awaited:
 - **Pending** — active, the reasoner is still waiting.
 - **Parked** — no longer awaited, kept in case a late result arrives
   (`ParkCause` distinguishes input/timeout/abort/restart).

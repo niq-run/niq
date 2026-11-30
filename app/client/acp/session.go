@@ -25,7 +25,7 @@ var errSessionBusy = errors.New("session is busy: a prompt is already running")
 
 // watchdogRequestPrefix tags the reason worker's round-watchdog bookkeeping
 // (arm, reply, cancellation). Keep in sync with
-// core/impl/reason/capability.go watchdogCallIDPrefix and the WebUI's
+// core/impl/workers/reason/capability.go watchdogCallIDPrefix and the WebUI's
 // WATCHDOG_REQUEST_PREFIX — a local copy, so niq-acp does not import the LLM
 // stack just for a string.
 const watchdogRequestPrefix = "niq_wd_"
@@ -312,7 +312,7 @@ func (s *session) Steer(ctx context.Context, blocks []contract.Block, idleBehavi
 func (s *session) handleEvent(ev contract.Event) (stop string, done bool) {
 	// Round-watchdog bookkeeping (the reason's defensive timeout arm, reply and
 	// cancellation all carry the niq_wd_ request-id prefix, see
-	// core/impl/reason/capability.go watchdogCallIDPrefix) is mechanism noise:
+	// core/impl/workers/reason/capability.go watchdogCallIDPrefix) is mechanism noise:
 	// never shown as a tool call, matching the WebUI's filter.
 	if isWatchdogNoise(ev) {
 		return "", false

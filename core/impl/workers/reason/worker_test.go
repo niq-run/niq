@@ -77,75 +77,7 @@ func (m *mockChannel) hasErrorResponse() bool {
 	return false
 }
 
-// ── LLM providers ───────────────────────────────────────────────────────────
-
-// staticProvider returns a fixed completion immediately. Used for tests that
-// just need a deterministic reasoning round to complete.
-type staticProvider struct {
-	msg llm.Message
-}
-
-func (p *staticProvider) Complete(context.Context, *llm.CompletionRequest) (*llm.CompletionResponse, error) {
-	return &llm.CompletionResponse{Message: p.msg}, nil
-}
-func (p *staticProvider) CompleteStream(_ context.Context, _ *llm.CompletionRequest) (*llm.EventStream, error) {
-	es := llm.NewEventStream()
-	es.Push(llm.EventTextStart{})
-	es.Push(llm.EventTextEnd{})
-	es.End(p.msg)
-	return es, nil
-}
-func (p *staticProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
-
-// blockingProvider blocks CompleteStream until its ctx is cancelled or release
-// is closed, letting a test hold a reasoning round in flight.
-type blockingProvider struct {
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (p *blockingProvider) Complete(ctx context.Context, _ *llm.CompletionRequest) (*llm.CompletionResponse, error) {
-	p.once.Do(func() { close(p.started) })
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-p.release:
-	}
-	return &llm.CompletionResponse{Message: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}, nil
-}
-func (p *blockingProvider) CompleteStream(ctx context.Context, _ *llm.CompletionRequest) (*llm.EventStream, error) {
-	p.once.Do(func() { close(p.started) })
-	es := llm.NewEventStream()
-	go func() {
-		select {
-		case <-ctx.Done():
-			es.Abort(ctx.Err())
-		case <-p.release:
-			es.Push(llm.EventTextStart{})
-			es.Push(llm.EventTextDelta{Delta: "hi"})
-			es.Push(llm.EventTextEnd{})
-			es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop",
-				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}})
-		}
-	}()
-	return es, nil
-}
-func (p *blockingProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
-
 // ── helpers ─────────────────────────────────────────────────────────────────
-
-func waitCond(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timeout waiting for %s", msg)
-}
 
 func startWorker(t *testing.T, prov llm.LLMProvider) (*Worker, *mockChannel, context.CancelFunc) {
 	t.Helper()

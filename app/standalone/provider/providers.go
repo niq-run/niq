@@ -9,7 +9,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/reason"
+	"github.com/niq-run/niq/core/impl/workers/reason"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
 )

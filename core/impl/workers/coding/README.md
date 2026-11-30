@@ -1,7 +1,7 @@
 # coding — the coding reason worker
 
 `coding` is a reason-family worker that runs **parallel to** the generic reason
-worker: same shared mechanism (`core/impl/reason` — the reasoning round, budget,
+worker: same shared mechanism (`core/impl/workers/reason` — the reasoning round, budget,
 tool dispatch, system-prompt rendering, lifecycle), its own composition and
 policy for coding work.
 

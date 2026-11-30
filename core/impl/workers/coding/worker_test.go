@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	reasonBase "github.com/niq-run/niq/core/impl/reason"
+	"github.com/niq-run/niq/core/impl/workers/reason"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 )
@@ -180,7 +180,7 @@ func TestLabelUpdateEnabledWithoutDeclarationStore(t *testing.T) {
 	ch := &recordingChannel{}
 	w := NewWorker(Config{ID: "coder", Bus: ch})
 
-	evt := event.New(reasonBase.TypeReadmeUpdate, "caller", map[string]any{"label": "task x"})
+	evt := event.New(reason.TypeReadmeUpdate, "caller", map[string]any{"label": "task x"})
 	evt.RequestId = "r1"
 	w.DispatchExtension(evt)
 

@@ -126,7 +126,7 @@ func (p *rateLimitProvider) ListModels(context.Context) ([]llm.ModelInfo, error)
 
 func TestRateLimitRoundTrip(t *testing.T) {
 	prov := &rateLimitProvider{failures: 1}
-	w, ch, _ := startWorker(t, prov)
+	w, ch, _ := startBaseWorker(t, prov)
 
 	// The timer worker is injected at assembly; the backoff resolves elapse
 	// through this id, not through a discovered capability.

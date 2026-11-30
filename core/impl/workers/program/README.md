@@ -157,6 +157,6 @@ prompt immediately: the prompt is the head of every request, so changing it woul
 invalidate the provider's whole prefix cache. The operation is recorded in a
 ledger, stated in the conversation as a `[system]` note (so it is in force at
 once), and only folded into the system prompt at the next compaction — see
-"System prompt stability and the program ledger" in `core/impl/reason/README.md`.
+"System prompt stability and the program ledger" in `core/impl/workers/reason/README.md`.
 `program_query` therefore reports the effective list, including a change whose
 prompt render is still pending.

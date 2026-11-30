@@ -16,7 +16,7 @@
 // extensions without deadlocking.
 //
 // This registry is generic bus machinery: it knows nothing about LLMs. The
-// LLM-facing naming conventions built on top of it live in pkg/reason. The
+// LLM-facing naming conventions built on top of it live in core/impl/workers/reason. The
 // peer-facing view of what this worker offers is Contract() — the same fact,
 // rendered on demand for a directed worker.discover.
 package baseworker
