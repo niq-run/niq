@@ -6,8 +6,9 @@
 
 # Local builds
 bin/
-# This committed npm shim must not be swept up by `bin/` above.
+# These committed npm shims must not be swept up by `bin/` above.
 !app/publish/npm/bin/
+!app/publish/npm-acp/bin/
 
 # GoReleaser output (repo root)
 /dist/
