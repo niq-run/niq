@@ -112,7 +112,7 @@ func noisyEvent(ev contract.Event) bool {
 		return true
 	}
 	// Round-watchdog bookkeeping carries this request-id prefix (see
-	// core/impl/workers/reason capability.go watchdogCallIDPrefix). Its arm is transient,
+	// core/workers/reason capability.go watchdogCallIDPrefix). Its arm is transient,
 	// but the timer's reply is not (the engine only keeps the reply out of durable
 	// history), so filter by the prefix too rather than leaning on Transient alone.
 	if strings.HasPrefix(ev.RequestID, "niq_wd_") {

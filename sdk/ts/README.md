@@ -367,7 +367,7 @@ Early, moving fast. Pre-1.0; the wire protocol is stabilizing alongside
 `node >= 18` (uses global `fetch` and `ReadableStream`).
 ## Interface worker
 
-`InterfaceWorker` is the TS mirror of Go's `core/impl/iface`: a worker whose job
+`InterfaceWorker` is the TS mirror of Go's `core/kit/iface`: a worker whose job
 is a seam between the bus and an external world (a chat-platform bridge, an admin
 UI, a notifier). It faces the bus like any worker, and holds `Backend`s behind it.
 

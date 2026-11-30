@@ -30,15 +30,15 @@ import (
 	"time"
 
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	eventbusapi "github.com/niq-run/niq/core/impl/eventbus/api"
-	"github.com/niq-run/niq/core/impl/iface"
-	programBase "github.com/niq-run/niq/core/impl/workers/program"
-	"github.com/niq-run/niq/core/impl/workers/reason"
-	workspaceBase "github.com/niq-run/niq/core/impl/workers/workspace"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
+	programBase "github.com/niq-run/niq/core/workers/program"
+	"github.com/niq-run/niq/core/workers/reason"
+	workspaceBase "github.com/niq-run/niq/core/workers/workspace"
 )
 
 // ContextInfo tells the single SPA which mode it is in: control (no project
@@ -1268,7 +1268,7 @@ func (s *Server) handleWorkerProviders(w http.ResponseWriter, r *http.Request) {
 // handleWorkerContext serves GET /api/workers/{id}/context: it asks a reason
 // worker for its context state (the context.status event) and passes the
 // worker's JSON snapshot through unchanged. The shape belongs to the reason
-// worker (see core/impl/workers/reason/contextstatus.go); the server is a transport,
+// worker (see core/workers/reason/contextstatus.go); the server is a transport,
 // so a field added there reaches the UI without a change here.
 func (s *Server) handleWorkerContext(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

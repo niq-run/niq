@@ -40,10 +40,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/httptrans"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
 // Extension is the capability a worker serves: the event type is its identity,

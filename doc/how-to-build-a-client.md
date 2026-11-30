@@ -118,7 +118,7 @@ flowchart TB
 | **Gateway** | the entry point: the one HTTP endpoint everything reaches — auth, `/api/*`, `/p/{id}` proxy, UI mounts. It lists projects, manages the shared resources, and starts/stops a project instance, but never runs one | `app/standalone/gateway` |
 | **Launcher** | starts/stops/restarts a project by `exec`-ing the binary with a private verb | `app/standalone/launcher` |
 | **Project process** | one project's runtime — an independent process: bus, event store, worker control plane, and its interface worker + data port | `app/standalone/project` (+ `project/api`) |
-| **Core** | contracts (`core/itfs/*`) and deployment-agnostic mechanisms (`core/impl/*`) | `core/` |
+| **Core** | contracts (`core/itfs/*`) and deployment-agnostic implementations, in three layers: `core/kit/*` (parts), `core/runtime/*` (mechanisms), `core/workers/*` (products) | `core/` |
 
 Dependencies only point **`app → core`**. Forms (`standalone`, `cluster`) are
 peers. A client imports `app/standalone/contract` and nothing else from the
@@ -198,7 +198,7 @@ call — `SetHandler` — before `Start`, so the backend can build its outward s
 already knowing how to reach inward.
 
 The WebUI is exactly this shape: `project/api`'s `*Server` is the backend; the
-interface worker (`core/impl/iface`) is joined at process startup
+interface worker (`core/kit/iface`) is joined at process startup
 (`joinWebUIWorker` in `project/run.go`), and `SetHandler` hands the app its bus
 handle before it binds HTTP.
 
@@ -530,7 +530,7 @@ flowchart TD
 |---|---|
 | mirror the reference out-of-tree client | `app/client/tui` (esp. `chat.go`, `picker/`, `live/`) |
 | see the in-tree SPA's data contract | `app/standalone/contract/talk.go`, `app/client/webui` |
-| understand the interface worker | `core/impl/iface/README.md`, `iface.go` |
+| understand the interface worker | `core/kit/iface/README.md`, `iface.go` |
 | see the data port and its bus half | `app/standalone/project/api/README.md`, `iface.go`, `server.go` |
 | wire the WebUI worker in | `app/standalone/project/run.go` (`joinWebUIWorker`, `runAssembly`) |
 | declare a third-party process | `app/standalone/worker/README.md`, `backend.go`, `process/` |

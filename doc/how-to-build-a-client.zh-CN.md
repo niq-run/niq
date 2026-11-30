@@ -98,7 +98,7 @@ flowchart TB
 | **网关** | 入口：所有东西到达的唯一 HTTP 端点 —— auth、`/api/*`、`/p/{id}` 代理、UI 挂载。它列项目、管共享资源、启停项目实例，但从不亲自运行项目 | `app/standalone/gateway` |
 | **launcher** | 用一个私有 verb `exec` 自己来启动/停止/重启项目 | `app/standalone/launcher` |
 | **project 进程** | 单个项目的运行时（一个独立进程）：总线、事件存储、worker 控制面，以及它的 interface worker + 数据口 | `app/standalone/project`（+ `project/api`） |
-| **core** | 契约（`core/itfs/*`）与不依赖部署形态的机制（`core/impl/*`） | `core/` |
+| **core** | 契约（`core/itfs/*`）与不依赖部署形态的实现，分三层：`core/kit/*`（零件）、`core/runtime/*`（机制）、`core/workers/*`（成品） | `core/` |
 
 依赖只允许 **`app → core`** 单向；形态（`standalone`、`cluster`）之间是同级。客户端只 import
 `app/standalone/contract`，不再碰形态里的别的东西，所以同一份客户端代码可以连本地或远程网关。
@@ -168,7 +168,7 @@ worker 拥有总线；朝外的一切属于 backend：怎么渲染、怎么连�
 —— `SetHandler` —— 且在 `Start` 之前，于是 backend 可以在搭起朝外的那一侧时，就已经知道怎么向内
 够到总线。
 
-WebUI 正是这个形状：`project/api` 的 `*Server` 是 backend；interface worker（`core/impl/iface`）
+WebUI 正是这个形状：`project/api` 的 `*Server` 是 backend；interface worker（`core/kit/iface`）
 由进程启动时接入（`project/run.go` 的 `joinWebUIWorker`），`SetHandler` 在 app 绑定 HTTP 之前把总线
 句柄交给它。
 
@@ -454,7 +454,7 @@ flowchart TD
 |---|---|
 | 照抄一个仓外客户端 | `app/client/tui`（尤其 `chat.go`、`picker/`、`live/`） |
 | 看内嵌 SPA 的数据契约 | `app/standalone/contract/talk.go`、`app/client/webui` |
-| 理解 interface worker | `core/impl/iface/README.md`、`iface.go` |
+| 理解 interface worker | `core/kit/iface/README.md`、`iface.go` |
 | 看数据口与它的总线半边 | `app/standalone/project/api/README.md`、`iface.go`、`server.go` |
 | 看 WebUI worker 怎么接进来 | `app/standalone/project/run.go`（`joinWebUIWorker`、`runAssembly`） |
 | 声明一个三方进程 | `app/standalone/worker/README.md`、`backend.go`、`process/` |

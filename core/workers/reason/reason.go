@@ -1,0 +1,1006 @@
+// LLM reasoning round.
+//
+// reason: one-shot LLM call → text response or tool calls with placeholders
+package reason
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/niq-run/niq/core/itfs/event"
+	llm "github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/workers/reason/requesttracker"
+	"github.com/niq-run/niq/core/workers/reason/transcript"
+)
+
+func (w *BaseReasonWorker) reason(ctx context.Context) {
+	// Phase 1: Setup (lock). Park leftover tools, snapshot state, build request.
+	traceID, req := w.prepareReasoning()
+
+	// Phase 2: Streaming LLM call.
+	w.broadcastReasonStart(traceID)
+
+	reasonCtx, cancel := context.WithCancel(ctx)
+	w.mu.Lock()
+	w.cancelReason = cancel
+	w.mu.Unlock()
+
+	stream, err := w.openStream(reasonCtx, req, traceID)
+	if err != nil {
+		w.handleStreamStartError(ctx, reasonCtx, traceID, err)
+		return
+	}
+
+	outcome := w.consumeStream(reasonCtx, stream, traceID)
+
+	// Phase 3: State update (lock).
+	w.mu.Lock()
+	w.cancelReason = nil
+
+	if outcome.interrupted {
+		w.finishInterrupted(ctx, traceID, outcome)
+		return
+	}
+	if outcome.streamErr != nil {
+		w.broadcastErrorAndEnd(ctx, traceID, outcome.streamErr)
+		return
+	}
+
+	finalMsg, err := w.finalMessage(stream)
+	if err != nil {
+		w.broadcastErrorAndEnd(ctx, traceID, err)
+		return
+	}
+	w.finishReasoning(ctx, traceID, finalMsg)
+}
+
+// prepareReasoning snapshots the reasoning state under lock and builds the
+// completion request: parks leftover tools, captures the trace and current
+// messages, and assembles the request with the current tool set. Returns
+// after releasing the lock.
+func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.CompletionRequest) {
+	w.mu.Lock()
+	w.isReasoning = true
+	w.activeTimeout = "" // each reasoning starts with no active timeout timer
+	w.activeTimeoutProvider = ""
+
+	// Park any pending tools from the previous reasoning before taking the
+	// snapshot, so the LLM sees the parked context. The cause is taken from
+	// immediateReasoningCause if set; otherwise it is the NEUTRAL superseded
+	// cause — never Input, which would falsely tell the model the user typed.
+	cause := w.immediateReasoningCause
+	if cause == "" {
+		cause = requesttracker.PreemptCauseSuperseded
+	}
+	w.immediateReasoningCause = ""
+	w.parkPending(cause)
+
+	// Program ledger settlement. Applied is the only input of the system prompt,
+	// so it may only change at a moment whose cache cost is already being paid:
+	// before the first request this worker ever sends (nothing is cached), or
+	// after a reset boundary (a compaction committed — ApplyProgramsAtNextRound).
+	// Folding here, inside the same critical section that builds the request, is
+	// what keeps "new transcript with the old prompt" from ever being sent.
+	if !w.promptSent || w.programs.ApplyPending {
+		if ops := w.programs.Apply(); len(ops) > 0 {
+			log.Printf("[reason %s] applied %d program change(s) to the system prompt", w.ID(), len(ops))
+		}
+	}
+	w.promptSent = true
+
+	traceID = w.currentTraceID
+	tools := w.LLMToolDefs()
+	msgs := w.transcript.Render()
+	if !w.modelSupportsImages() {
+		// A text-only model cannot ingest image content blocks; downgrade them to
+		// a textual hint before handing the messages to the provider (the
+		// transcript itself is untouched — this is a send-time copy).
+		msgs = sanitizeImages(msgs)
+	}
+	c := &llm.Context{
+		SystemPrompt:    w.buildInstruction(),
+		Messages:        msgs,
+		Tools:           tools,
+		ReasoningEffort: w.reasoningEffort,
+	}
+	// Ask for the model's declared output cap. Without it every round falls
+	// back to the adapter's own default (Anthropic hardcodes 4096), which
+	// silently truncates models that can write far more. The cap belongs to
+	// the selected model, so a switch re-derives it (resolveMaxOutput).
+	if w.maxOutput > 0 {
+		maxTokens := w.maxOutput
+		c.MaxTokens = &maxTokens
+	}
+	req = &llm.CompletionRequest{Context: c}
+	if len(tools) > 0 {
+		req.ToolChoice = llm.ToolChoiceAuto
+	}
+	// Size the prompt's parts while the exact request is in hand: this is the
+	// only moment the transcript state, tool list and program set all match the
+	// bytes about to be sent.
+	w.roundBreakdown = w.contextBreakdown(c)
+	w.mu.Unlock()
+
+	return traceID, req
+}
+
+// modelSupportsImages reports whether the currently selected provider/model is
+// expected to accept image content blocks. It is the runtime gate that decides
+// whether image blocks are sanitized before a round is sent.
+//
+// Known modalities come from the provider sources' per-model InputTypes (the
+// source of truth mirrors resolveContextWindow). When the selected model
+// reports no modalities (an empty or unknown list), it defaults to true: better
+// to send the image and let a capable model see it than to silently drop it,
+// and a provider error on a genuinely text-only model is caught by normal error
+// handling. Only an explicit modality list that excludes image turns the gate off.
+func (w *BaseReasonWorker) modelSupportsImages() bool {
+	if w.providerSources == nil {
+		return true
+	}
+	model := w.providerModel
+	for _, info := range w.providerSources.List() {
+		if info.Name != w.providerName {
+			continue
+		}
+		if model == "" {
+			model = info.Default
+		}
+		for _, m := range info.ModelDetails {
+			if m.ID != model {
+				continue
+			}
+			if len(m.InputTypes) == 0 {
+				return true // unknown -> assume image-capable
+			}
+			for _, in := range m.InputTypes {
+				if isImageInputType(in) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// isImageInputType reports whether a modality token describes image input.
+func isImageInputType(t string) bool {
+	switch t {
+	case "image", "image_input", "image_url", "vision", "multimodal":
+		return true
+	}
+	return false
+}
+
+// sanitizeImages returns a copy of messages with every image content block
+// replaced by a textual hint, so a text-only model still learns what was
+// attempted without receiving bytes it cannot consume. Text / thinking / tool
+// blocks pass through unchanged. It never mutates the input slice.
+func sanitizeImages(msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, 0, len(msgs))
+	for _, m := range msgs {
+		needCopy := false
+		for _, b := range m.Content {
+			if b.Type == llm.ContentImage {
+				needCopy = true
+				break
+			}
+		}
+		if !needCopy {
+			out = append(out, m)
+			continue
+		}
+		newContent := make([]llm.ContentBlock, len(m.Content))
+		for i, b := range m.Content {
+			if b.Type == llm.ContentImage {
+				newContent[i] = llm.ContentBlock{Type: llm.ContentText,
+					Text: "[image omitted: the active model does not support image inputs]"}
+				continue
+			}
+			newContent[i] = b
+		}
+		m.Content = newContent
+		out = append(out, m)
+	}
+	return out
+}
+
+// openStream starts the LLM stream, retrying on transient errors. Error
+// policy (what to retry, and what recovery to schedule for a terminal error)
+// lives in llmerror.go.
+func (w *BaseReasonWorker) openStream(reasonCtx context.Context, req *llm.CompletionRequest, traceID string) (*llm.EventStream, error) {
+	var stream *llm.EventStream
+	err := retry(reasonCtx, 5, func() (bool, error) {
+		s, callErr := w.llmProvider.CompleteStream(reasonCtx, req)
+		if callErr == nil {
+			stream = s
+			w.resetRateLimitBackoff()
+			return false, nil
+		}
+		return w.decideLLMError(reasonCtx, traceID, callErr)
+	})
+	return stream, err
+}
+
+// renderTranscriptLocked returns the current transcript for a caller that is
+// NOT holding w.mu. It takes the lock itself: Render() is only safe under the
+// mutex (transcripts are passive; the caller serializes access), so callers
+// outside the lock must go through this wrapper rather than Render() directly.
+func (w *BaseReasonWorker) renderTranscriptLocked() []llm.Message {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.transcript.Render()
+}
+
+// retry executes fn up to maxRetries times with exponential backoff.
+// fn returns (shouldRetry, error). If shouldRetry is true and error is
+// non-nil, retries after backoff. Otherwise stops immediately.
+func retry(ctx context.Context, maxRetries int, fn func() (bool, error)) error {
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		shouldRetry, err := fn()
+		if err == nil {
+			return nil
+		}
+		if !shouldRetry || attempt == maxRetries {
+			return err
+		}
+		backoff := time.Duration(1<<uint(attempt)) * time.Second
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// streamOutcome summarizes the result of consuming an LLM stream.
+type streamOutcome struct {
+	interrupted     bool
+	streamErr       error
+	partialThinking string
+	partialText     string
+}
+
+// consumeStream reads deltas off the stream, batching them into periodic
+// delta events, until the stream ends or the reasoning is interrupted. On
+// interruption it drains the stream and preserves any partial content
+// into the transcript so the next reasoning can continue from it.
+func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.EventStream, traceID string) streamOutcome {
+	var (
+		thinkingBuf     strings.Builder
+		textBuf         strings.Builder
+		streamErr       error
+		partialThinking string
+		partialText     string
+	)
+
+	// Deltas are huddled into periodic batch events, so the webui streams live
+	// text in coarse chunks rather than per-token. 3s keeps the back-and-forth
+	// between the reason worker and the UI low while still feeling live for a
+	// human reading the output; flush cadence is the only "sync" here.
+	const batchInterval = 3 * time.Second
+	ticker := time.NewTicker(batchInterval)
+	defer ticker.Stop()
+
+	flushBatches := func() {
+		if thinkingBuf.Len() > 0 {
+			w.broadcastThinkingDelta(thinkingBuf.String(), traceID)
+			thinkingBuf.Reset()
+		}
+		if textBuf.Len() > 0 {
+			w.broadcastTextDelta(textBuf.String(), traceID)
+			textBuf.Reset()
+		}
+	}
+
+	streamDone := false
+	interrupted := false
+
+	for !streamDone {
+		select {
+		case <-reasonCtx.Done():
+			// Interrupted: abort or new input preempted the reasoning. Save
+			// accumulated content before flushing (flush resets buffers).
+			interrupted = true
+			partialThinking = thinkingBuf.String()
+			partialText = textBuf.String()
+			drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			stream.Drain(drainCtx)
+			drainCancel()
+			flushBatches()
+			// Preserve partial content to the working context.
+			if partialThinking != "" || partialText != "" {
+				var blocks []llm.ContentBlock
+				if partialThinking != "" {
+					blocks = append(blocks, llm.ContentBlock{Type: llm.ContentThinking, Text: partialThinking})
+				}
+				if partialText != "" {
+					blocks = append(blocks, llm.ContentBlock{Type: llm.ContentText, Text: partialText})
+				}
+				w.mu.Lock()
+				w.transcript.Apply(transcript.PartialOutputPatch{Message: llm.Message{
+					Role:       llm.RoleAssistant,
+					Content:    blocks,
+					StopReason: "interrupted",
+				}})
+				w.mu.Unlock()
+			}
+			streamDone = true
+
+		case <-ticker.C:
+			// Interval elapsed (3s): flush accumulated deltas as batch events.
+			flushBatches()
+
+		case evt, ok := <-stream.C():
+			if !ok {
+				// Stream exhausted: flush remaining content, then get final message.
+				flushBatches()
+				streamDone = true
+				break
+			}
+			switch e := evt.(type) {
+			case llm.EventThinkingDelta:
+				// Thinking delta: accumulate for batch flush.
+				thinkingBuf.WriteString(e.Delta)
+			case llm.EventTextDelta:
+				// Text delta: accumulate for batch flush.
+				textBuf.WriteString(e.Delta)
+			case llm.EventError:
+				// Stream error: flush what we have, surface in Phase 3.
+				streamErr = e.Err
+				flushBatches()
+				streamDone = true
+			}
+		}
+	}
+
+	return streamOutcome{
+		interrupted:     interrupted,
+		streamErr:       streamErr,
+		partialThinking: partialThinking,
+		partialText:     partialText,
+	}
+}
+
+// finalMessage retrieves the final message from a completed stream.
+//
+// The 5s timeout is a hang-guard, not a normal path: End/Abort always populate
+// the stream's result channel before closing its events channel, so by the time
+// the stream is exhausted Result returns immediately. The bound only matters if
+// a provider ends a stream without delivering a final message — it turns that
+// into an error instead of hanging the reasoning goroutine forever.
+func (w *BaseReasonWorker) finalMessage(stream *llm.EventStream) (llm.Message, error) {
+	resultCtx, resultCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer resultCancel()
+	return stream.Result(resultCtx)
+}
+
+// handleStreamStartError handles a failure to open the LLM stream. If the
+// request was interrupted (abort or new input preempted the reasoning), it
+// broadcasts the interrupted lifecycle quietly; otherwise it surfaces the error.
+func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx context.Context, traceID string, err error) {
+	w.mu.Lock()
+	w.cancelReason = nil
+
+	if errors.Is(err, errRateLimitBackoff) {
+		// A retry reminder is already scheduled; end the round quietly. The
+		// reminder (a worker.input) triggers the next attempt — no tryReason here.
+		w.broadcastReasonEnd(traceID, StopReasonRateLimited, nil)
+		w.isReasoning = false
+		w.mu.Unlock()
+		return
+	}
+
+	if reasonCtx.Err() != nil {
+		log.Printf("[reason %s] reasoning interrupted", w.ID())
+		w.interruptReason = "" // consumed; don't let it leak into a later round
+		w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
+		w.isReasoning = false
+		w.mu.Unlock()
+		w.tryReason(ctx)
+		return
+	}
+
+	w.broadcastErrorAndEnd(ctx, traceID, err)
+}
+
+// finishInterrupted broadcasts the interrupted lifecycle for reasoning that
+// was cancelled mid-stream. The partial content is preserved in the
+//
+//	Expects w.mu to be held; unlocks it and calls tryReason before
+//
+// returning.
+func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string, out streamOutcome) {
+	cause := w.interruptReason
+	w.interruptReason = "" // consumed; don't let it leak into a later round
+	if cause == "" {
+		cause = "unknown"
+	}
+	preserved := out.partialThinking + out.partialText
+	log.Printf("[reason %s] reasoning interrupted (cause=%s, preserved=%d chars)", w.ID(), cause, len(preserved))
+	evt := event.New(TypeReasonInterrupted, w.ID(), map[string]any{
+		"reason":          string(cause),
+		"preserved_chars": len(preserved),
+		"preserved_text":  preserved,
+	})
+	evt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), evt)
+	w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
+	w.isReasoning = false
+	w.mu.Unlock()
+	w.tryReason(ctx)
+}
+
+// finishReasoning completes a successful reasoning: records the final
+// message, publishes thinking blocks, and either dispatches tool calls or
+// broadcasts the text response. Expects w.mu to be held; unlocks it and calls
+// tryReason before returning.
+func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, finalMsg llm.Message) {
+	log.Printf("[reason %s] LLM response: stop_reason=%s, content_blocks=%d",
+		w.ID(), finalMsg.StopReason, len(finalMsg.Content))
+
+	// The applied assistant message is the model's response verbatim (tool calls
+	// included); handleToolCalls dispatches those calls as ordinary tools. There
+	// is no "meta" variant anymore: every tool call, including self-editing
+	// context ops, flows through the same placeholder + dispatch lifecycle.
+	//
+	// Stamp the producing model before the message enters the transcript, so the
+	// stored history (and the event's meta) keep their provenance after a
+	// provider switch. It is the CONFIGURED selection, not whatever model name
+	// the provider echoes back.
+	finalMsg.Model = w.activeModel()
+	appliedMsg := finalMsg
+	// Guarantee every tool call carries a stable id before it enters the
+	// transcript. Some models omit the tool_call id; an empty id makes the
+	// OpenAI-format pair (assistant tool_call + its tool_result) invalid, and
+	// because the transcript is persisted such a message is unrecoverable —
+	// every later LLM call 400s. Synthesizing here (not in the provider) keeps
+	// the guarantee provider-agnostic and ensures the matching tool_result
+	// reuses the same id via the tracker.
+	w.ensureToolCallIDs(finalMsg)
+	// Persist the round when it carries any content. An empty message is worse
+	// than skipping it: json:"content,omitempty" drops the empty slice, it
+	// restores as nil, and every later request built from this snapshot is
+	// rejected upstream with a 400 (the worker is wedged until state is wiped).
+	if len(appliedMsg.Content) > 0 {
+		w.transcript.Apply(transcript.AssistantOutputPatch{Message: appliedMsg})
+	}
+
+	// Collect tool calls and thinking blocks from the response first, so the
+	// tool placeholders can be inserted BEFORE the budget check below. This is
+	// what keeps the inline soft-budget reminder (handleContextBudget's last
+	// transcript write of the round) from ever landing between an assistant
+	// tool_call and its tool_result: placeholders are in place first, and the
+	// reminder appends after them.
+	var toolCalls []llm.ContentBlock
+	var thinkingBlocks []llm.ContentBlock
+	for _, block := range finalMsg.Content {
+		switch block.Type {
+		case llm.ContentToolCall:
+			toolCalls = append(toolCalls, block)
+		case llm.ContentThinking:
+			thinkingBlocks = append(thinkingBlocks, block)
+		}
+	}
+	if len(toolCalls) > 0 {
+		w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: toolCalls})
+	}
+
+	// Budget check: record the round's usage and act on thresholds
+	// (soft: remind, hard: emit the context.compress convention event).
+	// Expects w.mu held. Runs after the placeholders above, so its inline
+	// soft reminder is always the round's final transcript write.
+	//
+	// The accounting is recorded first and unconditionally (even with no window
+	// configured): it is what context.status reports, and it must count
+	// tool-call rounds too, which never publish a reason.response.
+	w.recordContextUsage(finalMsg)
+	w.handleContextBudget(ctx, finalMsg)
+	if len(thinkingBlocks) > 0 {
+		log.Printf("[reason %s] publishing %d thinking block(s)", w.ID(), len(thinkingBlocks))
+		w.broadcastThinking(thinkingBlocks, traceID)
+	} else {
+		log.Printf("[reason %s] no thinking blocks in response (content_blocks=%d)", w.ID(), len(finalMsg.Content))
+	}
+
+	// Publish the round's text (if any) as a durable reason.response before
+	// dispatching tool calls in a MIXED round (text + tool call). The streamed
+	// text_delta events are transient and never persisted, so such a round
+	// would otherwise lose its leading text on replay. Every completed LLM call
+	// is one reasoning round, so reason.end fires here too (the tool calls that
+	// follow belong to later rounds, each of which starts its own reason.start).
+	if len(toolCalls) > 0 {
+		if hasTextBlock(finalMsg) {
+			w.broadcastResponse(finalMsg, traceID)
+		}
+		w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg)
+		w.handleToolCalls(ctx, toolCalls, traceID)
+		return
+	}
+
+	// Text-only response: publish content, then signal reasoning end.
+	w.broadcastResponse(finalMsg, traceID)                                    // reason.response — text content
+	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg) // reason.end — lifecycle signal + the round's usage
+
+	w.isReasoning = false
+	w.mu.Unlock()
+
+	// calls tryReason again to catch overlapping events.
+	w.tryReason(ctx)
+}
+
+// hasTextBlock reports whether a message carries any text content block.
+// Mirrors broadcastResponse's content selection so the condition gates exactly
+// what broadcastResponse would emit.
+func hasTextBlock(msg llm.Message) bool {
+	for _, b := range msg.Content {
+		if b.Type == llm.ContentText && b.Text != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// handleContextBudget updates the token ledger from a completed round's final
+// message and acts on the context-window budget thresholds: reminder (soft) or
+// the context.compress convention event (hard). It runs at the end of every
+// reasoning round, so it lives next to its only caller, finishReasoning.
+// Expects w.mu held.
+//
+// The mechanism only FIRES the convention event under hard pressure — it never
+// edits the transcript and does no bookkeeping (it cannot observe the async
+// handler); shrinking is the worker's own strategy. A token ledger records the
+// latest round-trip usage (InputTokens + OutputTokens snapshot, never
+// accumulated) from the response's Usage; against the model's ContextWindow it
+// yields an occupancy ratio with two exits:
+//
+//	>= budget_soft -> guided: inject a reminder, the LLM decides to call
+//	   the context_compress tool
+//	>= budget_hard -> direct: emit the context.compress event and return;
+//	   the worker shrinks the transcript asynchronously.
+func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Message) {
+	if msg.Usage == nil || w.contextWindow <= 0 {
+		return
+	}
+	w.lastUsageTokens = msg.Usage.InputTokens + msg.Usage.OutputTokens
+
+	ratio := float64(w.lastUsageTokens) / float64(w.contextWindow)
+	switch {
+	case ratio >= w.budgetHard:
+		// Direct exit: the mechanism emits the context.compress convention
+		// event and returns. The worker responds by shrinking its transcript;
+		// the mechanism performs no edit and does no bookkeeping here (it
+		// cannot observe the async handler). Single audit path via the bus.
+		log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - requesting compress",
+			w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+		w.budgetReminded = false
+		w.invokeContextCompress(ctx)
+	case ratio >= w.budgetSoft && !w.budgetReminded:
+		// Guided exit: one reminder per crossing; the LLM decides. It is applied
+		// as the LAST transcript write of the round: finishReasoning inserts the
+		// tool placeholders BEFORE calling this, so for a tool-call round the
+		// reminder lands after the assistant tool_call + its placeholder — never
+		// between them — keeping the assistant↔tool pairing intact.
+		w.budgetReminded = true
+		log.Printf("[reason %s] context soft budget %.0f%% (%d/%d tokens) - reminding",
+			w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
+		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+			Role: llm.RoleUser,
+			Content: []llm.ContentBlock{{Type: llm.ContentText,
+				Text: fmt.Sprintf("[system] Context usage is at %d%% of the model window (%d/%d tokens). "+
+					"Consider calling the context_compress tool to summarize older history before continuing.",
+					int(ratio*100), w.lastUsageTokens, w.contextWindow)}},
+		}}})
+	case ratio < w.budgetSoft:
+		w.budgetReminded = false
+	}
+}
+
+// ensureToolCallIDs assigns a globally-unique id to every tool call in msg
+// that lacks one. It mutates the message in place: the same blocks are later
+// read by the transcript, the tracker and the tool-result patch, so a
+// synthesized id propagates to both the assistant entry and its tool_result.
+// Ids are monotonic across rounds because the tracker keeps pending calls
+// between rounds — a per-turn "call_0" would collide with a still-pending one
+// from an earlier round and mispair a result against the wrong call.
+func (w *BaseReasonWorker) ensureToolCallIDs(msg llm.Message) {
+	for i := range msg.Content {
+		if msg.Content[i].Type == llm.ContentToolCall && msg.Content[i].ToolCallID == "" {
+			msg.Content[i].ToolCallID = fmt.Sprintf("call_%d", atomic.AddUint64(&w.toolCallSeq, 1))
+		}
+	}
+}
+
+func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.ContentBlock, traceID string) {
+	busCalls := toolCalls
+
+	// Every tool call — including the worker's own self-editing context ops —
+	// is an ordinary tool: finishReasoning already inserted the matching
+	// placeholder, and these calls are dispatched to their owning worker (this
+	// worker for own capabilities) like any other. The tool-call id rides along
+	// as RequestId so the handler's request.* echo pairs with it.
+
+	// NOTE: tool placeholders are inserted in finishReasoning BEFORE the budget
+	// check (so the inline soft-budget reminder never interleaves the assistant
+	// tool_call with its result). handleToolCalls only dispatches; it does not
+	// (re)apply placeholders here.
+
+	// Resolve each call to its owning capability and dispatch it under that
+	// capability's own event type to its owner — the cap's Source (this worker
+	// for own tools, so they loop back to self; the declaring peer otherwise).
+	// Each call is registered with the tracker before it is sent, so its result
+	// always pairs back. Unknown tools (not discovered, e.g. hallucinated by the
+	// LLM) are failed immediately instead of broadcast — broadcasting confuses
+	// other workers that subscribe to those events.
+	var unavailable []string
+	dispatched := 0
+	for _, tc := range busCalls {
+		cap, ok := w.capabilityByToolName(tc.ToolName)
+		if !ok {
+			log.Printf("[reason %s] unavailable tool %s - not dispatched", w.ID(), tc.ToolName)
+			unavailable = append(unavailable, tc.ToolName)
+			w.transcript.Apply(transcript.ToolResultPatch{
+				CallID: tc.ToolCallID,
+				Name:   tc.ToolName,
+				Content: []llm.ContentBlock{{Type: llm.ContentText,
+					Text: "Unknown tool '" + tc.ToolName + "': tool not available - not dispatched."}},
+				IsErr: true,
+			})
+			continue
+		}
+		// The worker's own "request" escape hatch: the model named a peer
+		// capability (target + event + arguments) instead of the tool being in
+		// the API list. Reuse the request call's own id as the forwarded
+		// invocation's RequestId, so the peer's request.completed resolves the
+		// model's request placeholder through the normal tracker — no extra tool
+		// is ever added to the list (stable LLMToolDefs → cache-friendly).
+		if isRequestCap(cap) {
+			reqArgs := map[string]any{}
+			if tc.ToolArguments != "" {
+				if err := json.Unmarshal([]byte(tc.ToolArguments), &reqArgs); err != nil {
+					w.transcript.Apply(transcript.ToolResultPatch{
+						CallID: tc.ToolCallID, Name: tc.ToolName,
+						Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "request: bad arguments: " + err.Error()}},
+						IsErr:   true,
+					})
+					continue
+				}
+			}
+			target, _ := reqArgs["target"].(string)
+			eventType, _ := reqArgs["event"].(string)
+			args, _ := reqArgs["arguments"].(map[string]any)
+			if args == nil {
+				args = map[string]any{}
+			}
+			// A generalized call is NOT gated on a local capability table: the
+			// model learns (target, event, arguments) from the target's
+			// worker.discover and sends the event straight out.
+			// The one gate is the collaboration scope: a reason peer outside the
+			// whitelist is not a valid target, however its id was learned.
+			if target == "" || eventType == "" {
+				log.Printf("[reason %s] request: missing target or event", w.ID())
+				unavailable = append(unavailable, fmt.Sprintf("%s(%s/%s)", tc.ToolName, target, eventType))
+				w.transcript.Apply(transcript.ToolResultPatch{
+					CallID: tc.ToolCallID, Name: tc.ToolName,
+					Content: []llm.ContentBlock{{Type: llm.ContentText,
+						Text: "request needs a non-empty target and event."}},
+					IsErr: true,
+				})
+				continue
+			}
+			if !w.MayAddress(target) {
+				log.Printf("[reason %s] request to %s refused: outside collaboration scope", w.ID(), target)
+				unavailable = append(unavailable, target)
+				w.transcript.Apply(transcript.ToolResultPatch{
+					CallID: tc.ToolCallID, Name: tc.ToolName,
+					Content: []llm.ContentBlock{{Type: llm.ContentText,
+						Text: "request: " + target + " is outside this worker's collaboration scope."}},
+					IsErr: true,
+				})
+				continue
+			}
+			// Track the request call under its own id so the target's reply pairs
+			// with the model's request placeholder; the id is ALSO the RequestId
+			// we send, so no second placeholder is needed.
+			w.requestTracker.Add(target, []llm.ContentBlock{{
+				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
+			}})
+			// The timeout convention must not depend on whether the timer worker's
+			// tools happen to be in the model's tool list: a request-routed
+			// timeout arms the same round timer as a direct timeout tool call, so
+			// a minimal tool surface does not silently lose per-round timeouts.
+			if event.EventType(eventType) == timeoutTool {
+				w.activeTimeout = tc.ToolCallID
+				w.activeTimeoutProvider = target
+			}
+			w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
+			dispatched++ // a request-routed call is dispatched too (never enters callsByTarget)
+			continue
+		}
+		// The built-in run tool is request with target and event fixed:
+		// the model passes the program worker's own run arguments and the reply
+		// resolves this call through the normal tracker. The target is injected
+		// by the assembly, so a program worker with a non-default id works.
+		if isRunProgramCap(cap) {
+			provider := w.programWorkerID
+			if provider == "" {
+				log.Printf("[reason %s] run: no program worker configured", w.ID())
+				unavailable = append(unavailable, tc.ToolName)
+				w.transcript.Apply(transcript.ToolResultPatch{
+					CallID: tc.ToolCallID, Name: tc.ToolName,
+					Content: []llm.ContentBlock{{Type: llm.ContentText,
+						Text: "run: no program worker is configured."}},
+					IsErr: true,
+				})
+				continue
+			}
+			args := map[string]any{}
+			if tc.ToolArguments != "" {
+				if err := json.Unmarshal([]byte(tc.ToolArguments), &args); err != nil {
+					w.transcript.Apply(transcript.ToolResultPatch{
+						CallID: tc.ToolCallID, Name: tc.ToolName,
+						Content: []llm.ContentBlock{{Type: llm.ContentText,
+							Text: "run: bad arguments: " + err.Error()}},
+						IsErr: true,
+					})
+					continue
+				}
+			}
+			w.requestTracker.Add(provider, []llm.ContentBlock{{
+				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
+			}})
+			w.invokeCapability(context.Background(), programRunTool, provider, args, tc.ToolCallID, traceID)
+			dispatched++
+			continue
+		}
+		argsMap := map[string]any{}
+		if tc.ToolArguments != "" {
+			_ = json.Unmarshal([]byte(tc.ToolArguments), &argsMap)
+		}
+		w.requestTracker.Add(w.ID(), []llm.ContentBlock{tc})
+		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)
+		dispatched++
+	}
+
+	// The round is now waiting on at least one reply. If the model did not arm a
+	// timeout itself, arm one from the system side: a peer that never answers
+	// would otherwise stall this worker silently — no event is coming, and
+	// nothing else would ever schedule the next round.
+	if dispatched > 0 && w.activeTimeout == "" {
+		w.armRoundWatchdog(traceID)
+	}
+
+	if len(unavailable) > 0 {
+		// Surface the fact that some tool calls could not be dispatched, so
+		// the user sees it in the stream instead of a silent stall.
+		log.Printf("[reason %s] unavailable tool call(s): %s", w.ID(), strings.Join(unavailable, ", "))
+		evt := event.New(TypeReasonResponse, w.ID(), map[string]any{
+			"content":     []any{fmt.Sprintf("tool call unavailable: %s", strings.Join(unavailable, ", "))},
+			"stop_reason": "tool_unavailable",
+		})
+		evt.TraceID = traceID
+		_ = w.Channel.Broadcast(context.Background(), evt)
+	}
+	// If no tool call was actually dispatched (every call in the round was
+	// unavailable), none was added to the requestTracker, so no result event
+	// will ever arrive to schedule the next round — the worker would stall
+	// right after surfacing the "tool unavailable" error. Request a follow-up
+	// round here so the LLM can react (reach for a real tool or tell the user
+	// it cannot). When anything WAS dispatched — including a request-routed
+	// call — the peer's result resolves the tracker and sets needReason on its
+	// own; forcing one here would interrupt those in-flight tools. The forced
+	// round carries its own cause so a leftover wait it parks is framed
+	// neutrally, never as a user input.
+	if dispatched == 0 {
+		w.immediateReasoningCause = requesttracker.PreemptCauseNoDispatch
+		w.needReason = true
+	}
+	w.isReasoning = false
+	w.mu.Unlock()
+	w.tryReason(ctx)
+}
+
+func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string) {
+	var texts []any
+	for _, block := range msg.Content {
+		if block.Type == llm.ContentText {
+			texts = append(texts, block.Text)
+		}
+	}
+	payload := map[string]any{
+		"content":     texts,
+		"stop_reason": msg.StopReason,
+	}
+	// Carry the round's context usage alongside the response so the webui can
+	// surface it (e.g. next to the message's trailing avatar). Mirror of the
+	// transcript message's Usage (plus the resolved model context window, so the
+	// UI can render an occupancy percentage); omitted when the provider reported
+	// none.
+	if u := usageMeta(msg, w.contextWindow, w.roundBreakdown); u != nil {
+		payload["meta"] = map[string]any{"usage": u}
+	}
+	evt := event.New(TypeReasonResponse, w.ID(), payload)
+	evt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), evt)
+	log.Printf("[reason %s] published reason.response, text_count=%d", w.ID(), len(texts))
+}
+
+// usageMeta renders a completed message's context usage into the reason.response
+// event payload meta shape. contextWindow is the resolved model context window
+// (0 = unknown/disabled) and is carried so the UI can compute an occupancy
+// percentage. breakdown is the round's estimated prompt composition, rescaled
+// to the reported token counts so the UI's parts add up to the headline.
+// Returns nil when the message carries no usage (so the meta field is omitted
+// rather than emitted empty).
+func usageMeta(msg llm.Message, contextWindow int, breakdown []contextSection) map[string]any {
+	if msg.Usage == nil {
+		return nil
+	}
+	u := msg.Usage
+	meta := map[string]any{
+		"input_tokens":  u.InputTokens,
+		"output_tokens": u.OutputTokens,
+		"total_tokens":  u.TotalTokens,
+	}
+	// The model that produced the round. It rides with the rest of the round's
+	// accounting, so a reason.response is self-describing about which model it
+	// came from (and survives a later provider switch).
+	if msg.Model != "" {
+		meta["model"] = msg.Model
+	}
+	if contextWindow > 0 {
+		meta["context_window"] = contextWindow
+	}
+	if u.CacheReadTokens != nil {
+		meta["cache_read_tokens"] = *u.CacheReadTokens
+		// Hit rate: how much of the prompt was served from the prefix cache.
+		// Adapters normalize InputTokens to the total prompt (cache read +
+		// cache write + uncached), so this ratio is comparable across providers.
+		if pct, ok := cacheHitPercent(u.CacheReadTokens, u.InputTokens); ok {
+			meta["cache_hit_percent"] = pct
+		}
+	}
+	if u.CacheCreationTokens != nil {
+		meta["cache_creation_tokens"] = *u.CacheCreationTokens
+	}
+	// The round's prompt and generated halves: the parts are rescaled to them so
+	// they add up to the headline. Shared with context.status, so the event and
+	// the response never disagree.
+	prompt, completion := promptAndCompletion(u)
+	if b := scaleBreakdown(breakdown, prompt, completion); len(b) > 0 {
+		meta["breakdown"] = b
+	}
+	return meta
+}
+
+// This worker's own event types — its lifecycle and streaming broadcasts, plus
+// the "generated" self tools it answers to:
+//
+//	message — fire-and-forget worker.input to a peer (no result, no tracker);
+//	request — forward a peer capability call and await its request.completed
+//	          via the normal tracker (the peer's reply resolves this call's id).
+//
+// (The timer/convention contract lives in capability.go.)
+const (
+	TypeReasonStart         event.EventType = "reason.start"
+	TypeReasonEnd           event.EventType = "reason.end"
+	TypeReasonResponse      event.EventType = "reason.response"
+	TypeReasonThinking      event.EventType = "reason.thinking"
+	TypeReasonThinkingDelta event.EventType = "reason.thinking_delta"
+	TypeReasonTextDelta     event.EventType = "reason.text_delta"
+	TypeReasonInterrupted   event.EventType = "reason.interrupted"
+
+	TypeMessage event.EventType = "message"
+	TypeRequest event.EventType = "request"
+	// TypeRunProgram is the third built-in send: it executes a script program.
+	// Like request it is a convention, not a discovered capability —
+	// handleToolCalls fills in the target (the program worker) and the event
+	// (programRunTool), so the model passes the script's own arguments and
+	// nothing else.
+	//
+	// Its wire name is deliberately the program worker's own "run": the tool IS
+	// that event, pre-addressed. The two are told apart by the owner — this
+	// worker's own capability named run is the tool, program's run is a peer
+	// tool (program__run) — never by the name.
+	TypeRunProgram event.EventType = "run"
+)
+
+// programRunTool is the event the program worker serves for script execution;
+// TypeRunProgram forwards to it. Same name as the tool because it is the same
+// event, seen from the caller's side.
+const programRunTool event.EventType = "run"
+
+func (w *BaseReasonWorker) broadcastReasonStart(traceID string) {
+	evt := event.New(TypeReasonStart, w.ID(), map[string]any{
+		"worker_id": w.ID(),
+	})
+	evt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), evt)
+}
+
+// StopReason values for broadcastReasonEnd.
+// LLM provider stop reasons ("stop", "length", "tool_calls", etc.) are passed through as-is.
+type StopReason string
+
+const (
+	StopReasonInterrupted StopReason = "interrupted"  // reasoning interrupted mid-stream
+	StopReasonError       StopReason = "error"        // LLM call failed
+	StopReasonAborted     StopReason = "aborted"      // abort received, no reasoning was in flight
+	StopReasonRateLimited StopReason = "rate_limited" // 429: round paused for reminder-based backoff
+)
+
+// broadcastReasonEnd closes a round. msg is the completed round when there was
+// one: its usage rides along so a consumer can attribute the round's cost — the
+// tool calls it dispatched come right after this event on the same trace, which
+// is how the UI hangs the accounting on those tool cards without putting a
+// "meta" key into the tool arguments themselves.
+func (w *BaseReasonWorker) broadcastReasonEnd(traceID string, stopReason StopReason, msg *llm.Message) {
+	payload := map[string]any{
+		"worker_id":   w.ID(),
+		"stop_reason": string(stopReason),
+	}
+	if msg != nil {
+		// Same shape as reason.response's meta, so consumers share one parser.
+		if u := usageMeta(*msg, w.contextWindow, w.roundBreakdown); u != nil {
+			payload["meta"] = map[string]any{"usage": u}
+		}
+	}
+	evt := event.New(TypeReasonEnd, w.ID(), payload)
+	evt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), evt)
+}
+
+func (w *BaseReasonWorker) broadcastThinking(blocks []llm.ContentBlock, traceID string) {
+	log.Printf("[reason %s] publishing thinking: %d blocks, total %d chars", w.ID(), len(blocks), len(blocks[0].Text))
+	var texts []any
+	for _, b := range blocks {
+		texts = append(texts, b.Text)
+	}
+	evt := event.New(TypeReasonThinking, w.ID(), map[string]any{
+		"content": texts,
+	})
+	evt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), evt)
+}
+
+func (w *BaseReasonWorker) broadcastThinkingDelta(text, traceID string) {
+	evt := event.New(TypeReasonThinkingDelta, w.ID(), map[string]any{
+		"delta": text,
+	})
+	evt.TraceID = traceID
+	evt.Transient = true // live-streaming only, not durable history
+	_ = w.Channel.Broadcast(context.Background(), evt)
+}
+
+func (w *BaseReasonWorker) broadcastTextDelta(text, traceID string) {
+	evt := event.New(TypeReasonTextDelta, w.ID(), map[string]any{
+		"delta": text,
+	})
+	evt.TraceID = traceID
+	evt.Transient = true // live-streaming only, not durable history
+	_ = w.Channel.Broadcast(context.Background(), evt)
+}
+
+// broadcastErrorAndEnd broadcasts an error response and ends the current reasoning
+// round. Expects w.mu to be held; unlocks it and calls tryReason before returning.
+func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID string, err error) {
+	log.Printf("[reason %s] LLM error: %v", w.ID(), err)
+	errEvt := event.New(TypeReasonResponse, w.ID(), map[string]any{
+		"content":     []any{fmt.Sprintf("Error: %v", err)},
+		"stop_reason": "error",
+	})
+	errEvt.TraceID = traceID
+	_ = w.Channel.Broadcast(context.Background(), errEvt)
+	w.broadcastReasonEnd(traceID, StopReasonError, nil)
+	w.isReasoning = false
+	w.mu.Unlock()
+	w.tryReason(ctx)
+}

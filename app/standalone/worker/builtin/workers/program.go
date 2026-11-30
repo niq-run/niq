@@ -6,13 +6,14 @@ import (
 	"path/filepath"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	programworker "github.com/niq-run/niq/core/impl/workers/program"
-	"github.com/niq-run/niq/core/impl/workers/program/pgbackend"
-	"github.com/niq-run/niq/core/impl/workers/program/quickjsexec"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/workers/directory"
+	programworker "github.com/niq-run/niq/core/workers/program"
+	"github.com/niq-run/niq/core/workers/program/pgbackend"
+	"github.com/niq-run/niq/core/workers/program/quickjsexec"
 )
 
 // ── program ──
@@ -65,6 +66,9 @@ func buildProgramSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (co
 			// QuickJS Executor. Either half is swappable (a remote gateway, an
 			// object-store Store) without the worker changing.
 			Backend: programpkg.Compose(pgbackend.New(abs), quickjsexec.New(quickjsexec.Options{})),
+			// The roster lookup event is pinned here, where both workers are
+			// known, so the program worker never imports the directory package.
+			DirectoryProbeType: directory.TypeSearch,
 		})
 	}
 	cfg.ID = id

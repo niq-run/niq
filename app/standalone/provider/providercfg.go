@@ -34,10 +34,10 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/niq-run/niq/core/impl/provider/anthropic"
-	"github.com/niq-run/niq/core/impl/provider/openai"
-	"github.com/niq-run/niq/core/impl/provider/openairesponses"
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/provider/anthropic"
+	"github.com/niq-run/niq/core/kit/provider/openai"
+	"github.com/niq-run/niq/core/kit/provider/openairesponses"
 )
 
 // Entry describes one named LLM provider.

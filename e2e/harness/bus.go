@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/httptrans"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
 // BusPeer is an external participant on a project's bus: a worker the host did

@@ -45,7 +45,7 @@ listed in [Plane composition](#plane-composition) and [Files](#files).
 
 | piece | responsibility | where |
 |---|---|---|
-| `workerctl.Manager` | live instance lifecycle: build, spawn, suspend (snapshot), resume, restart, destroy, checkpoint | `core/impl/workerctl` |
+| `workerctl.Manager` | live instance lifecycle: build, spawn, suspend (snapshot), resume, restart, destroy, checkpoint | `core/runtime/workerctl` |
 | `process.Supervisor` | OS child lifecycle: launch, crash restart with backoff, stop, shutdown kill-tree | `process/` |
 | identity provisioning | mint credentials, register identities with the bus control plane | `process/provision.go` |
 | `builtin.Registry` | which types exist, how each is built, which params each reads | `builtin/registry.go` |
@@ -82,7 +82,7 @@ type Manifest struct {
 
 Bus identity — publish/subscribe grants and credentials — is **not** here. The
 bus control plane (`core/itfs/bus.Control`, implemented by
-`core/impl/busctl`) is its single owner. `params` remains the single
+`core/runtime/busctl`) is its single owner. `params` remains the single
 construction bag:
 
 | placement | params | validation |
@@ -106,7 +106,7 @@ and recovered, what a manifest is, and what happens to one.
 | `process/` | Third-party process runtime: its own input contract (`spec.go`), provisioning (`provision.go`), supervision (`supervisor.go`), log/state dir naming (`ids.go`), platform shims (unix/windows). |
 
 Runtime state (`state.json` / snapshots) is `workerctl.WorkerStore`, defined in
-`core/impl/workerctl` and implemented by `store.NewState` (`app/standalone/store`).
+`core/runtime/workerctl` and implemented by `store.NewState` (`app/standalone/store`).
 The direction is one-way by design: `store` imports this package's value types
 (`Manifest`) and owns the on-disk container around them (`WorkerSet`), while this
 package never imports `store` — it drives the `ManifestStore` interface declared

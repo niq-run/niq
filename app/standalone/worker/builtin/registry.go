@@ -10,7 +10,7 @@
 // Above this package sits `app/standalone/worker` (the control plane: manifest
 // model, placement routing, lifecycle), which knows a type only as a label it
 // passes down. Below it sit the worker implementations themselves
-// (`core/impl/workers/*`) and `worker/process` for the types that need an OS
+// (`core/workers/*`) and `worker/process` for the types that need an OS
 // child.
 package builtin
 
@@ -19,8 +19,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/niq-run/niq/core/impl/workerctl"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // SpecFunc builds one worker type. The assembly's context is the first

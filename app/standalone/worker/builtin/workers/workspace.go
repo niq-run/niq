@@ -7,11 +7,11 @@ import (
 
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	wsbackend "github.com/niq-run/niq/core/impl/embedws"
-	"github.com/niq-run/niq/core/impl/workers/workspace"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	wsbackend "github.com/niq-run/niq/core/kit/wsbackend"
+	"github.com/niq-run/niq/core/workers/workspace"
 )
 
 // ── workspace ──
