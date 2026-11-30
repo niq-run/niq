@@ -1,7 +1,9 @@
 // Package registryapi provides an HTTP API for managing the IdentityRegistry.
 //
-// It allows remote control plane tools to register, revoke, and list
-// worker identities. All requests are authenticated via API key.
+// It allows remote control plane tools to register and revoke worker
+// identities. Listing is exposed by the interface (IdentityRegistry.List) but
+// this endpoint is not wired to it yet. All requests are authenticated via
+// API key.
 //
 // API keys are stored in ~/.niq/id/api_keys.json. On first startup,
 // a key is automatically generated and printed to the console.
@@ -228,9 +230,9 @@ func (s *Server) handleListIdentities(w stdhttp.ResponseWriter, r *stdhttp.Reque
 	if !s.requireAuth(w, r) {
 		return
 	}
-	// FileIdentityRegistry doesn't have a List method, so we can't list
-	// all identities from the interface. For now, return an empty list.
-	// TODO: add List() to IdentityRegistry interface.
+	// IdentityRegistry exposes List(), but this endpoint predates it and has not
+	// been wired to the interface yet. For now, return an empty list.
+	// TODO: list identities from the registry and filter per the query.
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"identities": []string{},

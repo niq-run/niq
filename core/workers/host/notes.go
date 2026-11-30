@@ -84,8 +84,9 @@ Edit a worker's declaration without touching its runtime state.
 - Omitted fields stay as they are; an empty string, list or object clears that
   field. Every field is optional except ` + "`worker_id`" + `.
 - ` + "`label`" + ` / ` + "`tags`" + ` / ` + "`description`" + ` are display metadata: visible immediately.
-- ` + "`params`" + ` replaces the construction params WHOLESALE. Params are build input,
-  so the change applies on the next start — use ` + "`restart`" + ` to apply it now.
+- ` + "`params`" + ` merges into the construction params: only the given keys change, and
+  a null value clears that key. Params are build input, so the change applies on
+  the next start — use ` + "`restart`" + ` to apply it now.
 - Bus ACL is not editable here. Publish/subscribe grants are bus identity data,
   owned by the bus control plane, not by a worker's lifecycle backend.
 `

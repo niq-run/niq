@@ -27,8 +27,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// entryFileNames lists the recognized entry file names, in preference order.
-// PROGRAM.md is niq's own; SKILL.md is the mainstream agent skill convention.
+// entryFileNames lists the recognized entry file names. An existing entry is
+// used whichever name it has (the first one found in a directory listing);
+// Upsert creates PROGRAM.md when there is none yet. PROGRAM.md is niq's own;
+// SKILL.md is the mainstream agent skill convention.
 var entryFileNames = []string{"PROGRAM.md", "SKILL.md"}
 
 // Backend adapts wsbackend.EmbeddedBackend to program.Store.

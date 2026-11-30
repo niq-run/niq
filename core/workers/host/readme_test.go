@@ -39,11 +39,16 @@ func TestReadmeDescribesHost(t *testing.T) {
 		"directory worker",
 		"update",
 		"archive",
-		"acl.update",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("readme missing %q:\n%s", want, text)
 		}
+	}
+
+	// ACL editing was removed from the bus world: grants belong to the bus
+	// control plane, so the readme must not advertise a tool for it.
+	if strings.Contains(text, "acl.update") {
+		t.Fatalf("readme advertises a removed tool:\n%s", text)
 	}
 }
 

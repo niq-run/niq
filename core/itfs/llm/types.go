@@ -139,7 +139,9 @@ type Pricing struct {
 }
 
 // ToolDef describes a tool for the LLM API — just the schema, no worker
-// routing metadata. core/worker.Tool embeds this to add Target and Inline.
+// routing metadata. A worker declares its own tool type instead
+// (core/itfs/worker.Tool): the same schema plus a Provider field naming the
+// worker that serves it.
 type ToolDef struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`

@@ -699,7 +699,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		t.Fatalf("connect host: %v", err)
 	}
 	host := &fakeHost{BaseWorker: baseworker.NewBaseWorker("host", hostCh), reqs: make(chan map[string]any, 8)}
-	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "acl.update", "spawn"} {
+	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "spawn"} {
 		typ := typ
 		host.Register(baseworker.Extension{Event: typ}, func(evt event.Event) {
 			host.reqs <- evt.Payload
