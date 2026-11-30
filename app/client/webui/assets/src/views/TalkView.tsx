@@ -67,6 +67,15 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // side padding left barely two thirds of the screen for text, which wrapped
   // every few words. Desktop keeps the original 70%.
   const bubbleMax = isMobile ? '100%' : '70%'
+  // Centered layout: both sides share one centered column; the avatar's side is
+  // what tells them apart.
+  const centered = !!viewSettings.centered
+  // A centred column is a FIXED width, not a percentage: a percentage would keep
+  // shrinking as the window grows (a wide monitor would show the column narrower
+  // than a laptop's). `width: 100%` plus this cap lets it follow the window down
+  // once the window is narrower than the column.
+  const CENTERED_COLUMN_PX = 880
+  const columnMax = centered ? CENTERED_COLUMN_PX + 'px' : bubbleMax
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
@@ -234,13 +243,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // decision/partial/allEvents) are deliberately NOT in ctx — they're resolved
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   }), [
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   ])

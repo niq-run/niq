@@ -70,6 +70,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
+  centered: false,
 }
 function loadViewSettings(): ViewSettings {
   try {

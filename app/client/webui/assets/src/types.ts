@@ -112,6 +112,10 @@ export const RESPONSE_ONLY_TYPES = [
   'worker.abort',
   'timer.timeout',
   'reason.response',
+  // Included for its meta.usage (a round's accounting), not as a row: the view
+  // skips reason boundaries, so it renders nothing while the turn totals still
+  // cover every round — including tool-only ones, which publish no response.
+  'reason.end',
   'approval.request',
 ] as const
 
@@ -265,11 +269,15 @@ export interface ViewSettings {
   // message someone sent) and nothing else: tool cards, thinking, code and the
   // chrome keep their designed size.
   fontScale: number
+  // centered puts both sides in ONE centered column of the same width, so a
+  // message's side is told only by where its avatar sits — not by which edge the
+  // bubble hugs.
+  centered: boolean
 }
 
 // ViewSettingKey names the settings the popover renders as on/off switches.
 // fontScale is not one of them: it is a choice, edited by its own control.
-export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents'
+export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered'
 
 // ContextInfo is what /api/context returns: which mode the SPA is in and, in
 // project mode, which project it is attached to.

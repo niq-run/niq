@@ -6,7 +6,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, type UsageParts,
+  getUsageParts, computeTurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
@@ -48,7 +48,14 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
   // The current user's own messages always sit on the right, whether they
   // were directed at a reason worker or broadcast (e.g. a lone "@").
   if (evt.worker_id === ctx.humanId) return true
-  const target = evt.target_worker_id
+  // Notifications (the timer's timeout, and a reminder — which is delivered as a
+  // plain worker.input) are sent without a target: the bus stamps
+  // target_worker_id only for request/reply pairs. Their payload names the
+  // caller, and the engine records the single recipient, so either identifies
+  // who was addressed. Without this the card fell to the left as if nobody had.
+  const target = evt.target_worker_id ||
+    (typeof evt.payload?.caller_id === 'string' ? evt.payload.caller_id : '') ||
+    (evt.recipients && evt.recipients.length === 1 ? evt.recipients[0] : '')
   if (!target || !ctx.isReason(target)) return false
   if (target === evt.worker_id) return false // self-directed: own tool call
   if (!ctx.isReason(evt.worker_id)) return true // (a) system -> reason
@@ -61,9 +68,9 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // has the same left-click (mention) and right-click (detail / focus)
 // affordances as the top badge.
 function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
-  const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, bubbleMax, isMobile } = ctx
+  const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: bubbleMax, margin: '2px 0 16px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
       {usage && <UsageLabel usage={usage} isMobile={isMobile} />}
       <WorkerBadge
         id={workerId}
@@ -114,14 +121,14 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
   children: React.ReactNode
   ctx: RowCtx
 }) {
-  const { colors, t } = ctx
+  const { colors, t, centered, columnMax } = ctx
   const detail = [
     run.tools > 0 ? t('talk.processGroup.tools', { n: run.tools }) : '',
     run.thinking > 0 ? t('talk.processGroup.thinking', { n: run.thinking }) : '',
     run.other > 0 ? t('talk.processGroup.other', { n: run.other }) : '',
   ].filter(Boolean).join(' · ')
   return (
-    // Full-width wrapper, NOT capped at bubbleMax: the rows inside carry their
+    // Full-width wrapper, NOT capped at columnMax: the rows inside carry their
     // own maxWidth (a percentage), so capping the parent would shrink them to a
     // percentage of a percentage. Only the chip itself is capped.
     <div style={{ marginBottom: 12, width: '100%', minWidth: 0 }}>
@@ -136,9 +143,11 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
         className="btn-hover"
         title={open ? t('talk.processGroup.collapse') : t('talk.processGroup.expand')}
         style={{
-          display: 'flex', alignItems: 'center', gap: 8, width: '100%', maxWidth: ctx.bubbleMax, boxSizing: 'border-box',
+          display: 'flex', alignItems: 'center', gap: 8, width: '100%', maxWidth: columnMax, boxSizing: 'border-box',
           // A right-side run's chip sits on the right, where its rows would be.
-          marginLeft: run.alignRight ? 'auto' : undefined,
+          // Centered shares one column, so the chip centres with it.
+          marginLeft: centered ? 'auto' : run.alignRight ? 'auto' : undefined,
+          marginRight: centered ? 'auto' : undefined,
           cursor: 'pointer', userSelect: 'none',
           background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 2,
           padding: '4px 10px', fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDim,
@@ -188,6 +197,9 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
   const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // Per-trigger totals, keyed by the response that displays them (see
+  // computeTurnUsage). Computed once per render over the scoped list.
+  const turnUsage = computeTurnUsage(relevantEvents)
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
@@ -263,7 +275,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response':
-        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} allEvents={allEvents} />
+        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} allEvents={allEvents} turnUsage={turnUsage[evt.id]} />
       case 'approval.request': {
         const decision = decisionByRequestId[toolCallId(evt)]
         return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />
