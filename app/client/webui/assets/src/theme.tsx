@@ -32,6 +32,9 @@ export interface Palette {
   borderLight: string
   text: string
   textMuted: string
+  // Conversation reply body: one step below muted text so the largest block on
+  // screen reads softly against the bubble surface.
+  replyText: string
   textDim: string
   textDimmed: string
   accent: string
@@ -106,6 +109,7 @@ const dark: Palette = {
   borderLight: '#434343',
   text: '#e0e0e0',
   textMuted: '#ccc',
+  replyText: 'rgb(191, 189, 182)',
   textDim: '#888',
   textDimmed: '#707070',
   accent: 'rgb(60,120,180)',
@@ -155,6 +159,7 @@ const light: Palette = {
   borderLight: '#cdcdcd',
   text: '#1a1a1a',
   textMuted: '#333',
+  replyText: '#333',
   textDim: '#666',
   textDimmed: '#909090',
   accent: 'rgb(60,120,180)',

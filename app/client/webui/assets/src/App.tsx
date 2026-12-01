@@ -360,9 +360,11 @@ export default function App() {
       return next
     })
   }
-  // The talk input box's rendered height, reported by TalkInput. The sidebar's
-  // bottom band takes the same height so both panes break on one line.
+  // The talk input box's DEFAULT rendered height, reported by TalkInput on
+  // mount. The sidebar's bottom band takes the same height so both panes break
+  // on one line — but it stays at the default when the box is dragged taller.
   const [composerHeight, setComposerHeight] = useState<number | undefined>(undefined)
+  const onComposerHeight = useCallback((h: number) => setComposerHeight(prev => prev ?? h), [])
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -1624,7 +1626,8 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
-              onHeightChange={setComposerHeight}
+              centered={viewSettings.centered}
+              onHeightChange={onComposerHeight}
             />
           </div>
         ) : view === 'approvals' ? (

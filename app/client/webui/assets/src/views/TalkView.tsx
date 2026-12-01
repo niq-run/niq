@@ -4,7 +4,7 @@ import ViewSettingsControl from '../components/ViewSettingsControl'
 import { useTheme, fontSizes, FontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -74,7 +74,6 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // shrinking as the window grows (a wide monitor would show the column narrower
   // than a laptop's). `width: 100%` plus this cap lets it follow the window down
   // once the window is narrower than the column.
-  const CENTERED_COLUMN_PX = 880
   const columnMax = centered ? CENTERED_COLUMN_PX + 'px' : bubbleMax
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.

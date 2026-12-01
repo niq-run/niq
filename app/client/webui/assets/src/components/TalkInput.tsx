@@ -4,7 +4,7 @@ import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
 import { uploadFile } from '../services/api'
-import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
+import { isTalkPartnerType, CENTERED_COLUMN_PX, type StagedAttachment, type WorkerInfo } from '../types'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -117,13 +117,16 @@ interface TalkInputProps {
   // Called when the input box gains focus — App trims the list so typing is
   // crisp even if it had grown large while following.
   onFocus?: () => void
+  // Centred talk layout: keep the composer's text and controls inside the
+  // same column as the messages above, like Zed's centred composer.
+  centered?: boolean
   // Reports the box's rendered height (it changes with the dragged/expanded
   // textarea). App hands it to the sidebar so the two bottom bands end on the
   // same line.
   onHeightChange?: (height: number) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, onHeightChange }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, centered = false, onHeightChange }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -834,6 +837,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </div>
       )}
 
+      {/* In centred mode the composer's contents share the messages' column;
+          otherwise they keep the full width they have today. */}
+      <div style={centered ? { width: '100%', maxWidth: CENTERED_COLUMN_PX, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
       {/* Resize strip: the panel's top border is the drag line, and the
           grip straddles it exactly like the sidebar's grip straddles its
           vertical line (same 5x30 pill). The panel is anchored to the
@@ -938,14 +944,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         onChange={handleChange}
         onFocus={onFocus}
         onKeyDown={handleKeyDown}
-        onPaste={async (e) => {
+        onPaste={(e) => {
           // Pasted images / files stage as attachments instead of leaking into
-          // the text as a path or binary junk. A pasted folder is expanded via
-          // its directory entry so its files upload too.
-          const files = await filesFromTransfer(e.clipboardData?.items, e.clipboardData?.files ?? null)
-          if (files.length) {
+          // the text as a path or binary junk. preventDefault must happen
+          // synchronously: an await before it lets the browser paste first.
+          // Plain text has no file item, so it is left to the native paste.
+          const dt = e.clipboardData
+          if (dt && Array.from(dt.items).some(item => item.kind === 'file')) {
             e.preventDefault()
-            addFiles(files)
+            // A pasted folder is expanded via its directory entry so its files
+            // upload too.
+            void filesFromTransfer(dt.items, dt.files).then(addFiles)
           }
         }}
         className="talk-input"
@@ -1061,6 +1070,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.input.send')}
         </button>
+      </div>
       </div>
       {targetModalOpen && (
         // The sidebar's expanded picker, reused: same dialog, same search /

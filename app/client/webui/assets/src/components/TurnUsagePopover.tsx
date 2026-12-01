@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom'
 import { fontSizes, useTheme } from '../theme'
 import { useI18n, type StringKey } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { formatCompact, formatPercent, type TurnUsage } from './talk-utils'
+import { formatCompact, formatElapsed, formatPercent, type TurnUsage } from './talk-utils'
 import type { UsageAnchor } from './ContextUsagePanel'
 
 interface TurnUsagePopoverProps {
@@ -98,6 +98,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
             cached: formatCompact(turnUsage.cached),
             pct: formatPercent(hit),
             output: formatCompact(turnUsage.output),
+            elapsed: formatElapsed(turnUsage.elapsed),
           })}
         </div>
       </div>

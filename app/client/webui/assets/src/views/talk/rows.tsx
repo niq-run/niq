@@ -29,15 +29,10 @@ import type { RowCtx } from './RowCtx'
 // main render loop in TalkView reduces to "pick a row component and hand it
 // the context" instead of an inline wall of JSX per event type.
 
-// Right-side cards used to be inline-block and shrink-wrap to their content,
-// so consecutive messages had ragged widths. Give them the same fixed width as
-// the left-side cards instead, pinned to the right edge with an auto margin.
-// rowBox is the outer block of a row. Centered: ONE column of the bubble width,
-// centred, which both sides share (only the avatar's edge tells them apart).
-// Otherwise a right row stays full width and right-aligns its bubble, while a
-// left row caps at the column and hug its start.
 // rowBox is the outer block of a row. Centered: ONE column, as wide as its cap,
 // centred, shared by both sides (only the avatar's edge tells them apart).
+// Otherwise a right row stays full width and right-aligns its bubble, while a
+// left row hugs its start.
 //
 // `capped` marks the rows whose BODY has no width of its own (the response card
 // and the system notices fill the row), so the cap has to live here. Bubble rows
@@ -54,12 +49,12 @@ function rowBox(ctx: RowCtx, alignRight = false, capped = false): CSSProperties 
 
 // cardBox is the bubble inside that row. It never applies the column cap twice:
 // the row already carries it, so the bubble takes the row's full width (up to
-// its own cap) whether centred or right-aligned. A left bubble shrinks to its
-// content.
+// its own cap). Both sides use the same fixed column width in non-centred mode
+// — a left bubble that shrink-wraps its content reads ragged next to the
+// right-hand messages, and tool cards end up visibly narrower than replies.
 function cardBox(ctx: RowCtx, alignRight: boolean): CSSProperties {
   if (ctx.centered) return { width: '100%', maxWidth: '100%', boxSizing: 'border-box' }
-  if (alignRight) return { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', boxSizing: 'border-box' }
-  return { display: 'inline-block', maxWidth: ctx.columnMax }
+  return { width: '100%', maxWidth: ctx.columnMax, marginLeft: alignRight ? 'auto' : undefined, boxSizing: 'border-box' }
 }
 
 // RowBadge is the shared "avatar row for a speaker switch" wrapper used by
@@ -269,7 +264,7 @@ function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: 
 // fresh objects every render, so comparing the references would re-render every
 // response row that carries a tally each time an unrelated event arrives.
 function turnSig(u?: TurnUsage): string {
-  return u ? `${u.rounds}|${u.input}|${u.cached}|${u.output}|${u.spent}` : ''
+  return u ? `${u.rounds}|${u.input}|${u.cached}|${u.output}|${u.spent}|${u.elapsed}` : ''
 }
 // allEvents is excluded from the comparison on purpose: a live delta changes the
 // events array reference but not any already-committed response's quoted input,

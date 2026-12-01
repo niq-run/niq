@@ -132,7 +132,13 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
     // own maxWidth (a percentage), so capping the parent would shrink them to a
     // percentage of a percentage. Only the chip itself is capped.
     <div style={{ marginBottom: 12, width: '100%', minWidth: 0 }}>
-      {badge}
+      {/* The badge belongs to the same column as the chip. In centred mode the
+          wrapper above is full-width, so the badge needs its own centred cap —
+          otherwise it sits at the screen edge while the chip sits in the
+          middle. */}
+      <div style={centered ? { width: '100%', maxWidth: columnMax, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+        {badge}
+      </div>
       <div
         // A block, not background: the timeline's click-away rule leaves
         // anything inside [data-block] alone, so folding a run never wipes the

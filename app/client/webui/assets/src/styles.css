@@ -51,8 +51,11 @@ html, body {
 .md-content pre {
   padding: 10px; border-radius: 4px; overflow-x: auto; margin: 8px 0;
 }
+/* The page's own canvas (#1f1f1f = palette.bg), not a shade between it and the
+   reply bubble's #2a2a2a: a code block should read as a cut-out back to the
+   conversation surface, clearly distinct from the reply it sits in. */
 [data-theme="dark"] .md-content pre {
-  background: #262626; color: #d9d9d9;
+  background: #1f1f1f; color: #d9d9d9;
 }
 [data-theme="light"] .md-content pre {
   background: #ededed; color: #333;

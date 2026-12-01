@@ -4,7 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
-import { formatCompact, formatPercent, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
+import { formatCompact, formatElapsed, formatPercent, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
@@ -59,6 +59,7 @@ function TurnChip({ turnUsage, colors, t }: {
           input: formatCompact(turnUsage.input),
           cached: formatCompact(turnUsage.cached),
           output: formatCompact(turnUsage.output),
+          elapsed: formatElapsed(turnUsage.elapsed),
         })}
         style={{
           flexShrink: 0, marginLeft: 'auto', paddingLeft: 8,
@@ -71,6 +72,7 @@ function TurnChip({ turnUsage, colors, t }: {
         {t('turn.summary', {
           spent: formatCompact(turnUsage.spent),
           pct: formatPercent(pct),
+          elapsed: formatElapsed(turnUsage.elapsed),
         })}
       </span>
       {anchor && (
@@ -133,7 +135,7 @@ function ResponseCard({ text, dark, colors, t }: {
         lineHeight: 1.6,
         // Body text one step below full brightness (see InputRow): the reply is
         // the largest block of text, and full contrast glared on the bubble tone.
-        color: colors.textMuted,
+        color: colors.replyText,
       }}
     >
       <div className="md-content">

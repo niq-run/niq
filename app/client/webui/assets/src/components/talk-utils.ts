@@ -604,6 +604,9 @@ export interface TurnUsage {
   // generated tokens. Cache reads are excluded (they are discounted, not free,
   // so this is a token count, not money).
   spent: number
+  // elapsed is the wall-clock seconds from the trigger that opened the turn to
+  // its last completed round. Derived in the frontend from event timestamps.
+  elapsed: number
   // items is one entry per round, oldest first: the detail behind the totals.
   items: TurnRound[]
 }
@@ -639,7 +642,11 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   const out: Record<string, TurnUsage> = {}
   // Per worker accumulator for the turn being walked, plus the response that
   // will display it (advanced to each newer response of the same worker).
-  let turn = new Map<string, TurnUsage & { lastResponse?: string }>()
+  let turn = new Map<string, TurnUsage & { lastResponse?: string; startedAt: number }>()
+  // The trigger that opened the current turn. Elapsed time is measured from it
+  // to the turn's last completed round; a conversation that starts mid-turn has
+  // no trigger and falls back to the first round's own timestamp.
+  let turnStart = 0
 
   // acc returns (creating) the accumulator for a worker. It is created on a
   // response too: a round publishes reason.response BEFORE its reason.end, so
@@ -648,7 +655,7 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   const acc = (wid: string) => {
     let u = turn.get(wid)
     if (!u) {
-      u = { rounds: 0, input: 0, cached: 0, output: 0, spent: 0, items: [] }
+      u = { rounds: 0, input: 0, cached: 0, output: 0, spent: 0, elapsed: 0, items: [], startedAt: turnStart }
       turn.set(wid, u)
     }
     return u
@@ -657,8 +664,11 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   const flush = () => {
     for (const u of turn.values()) {
       if (u.lastResponse && u.rounds > 0) {
+        const start = u.startedAt || u.items[0]?.at || 0
+        const end = u.items[u.items.length - 1]?.at ?? 0
         out[u.lastResponse] = {
-          rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent, items: u.items,
+          rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
+          elapsed: Math.max(0, end - start), items: u.items,
         }
       }
     }
@@ -668,6 +678,7 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   for (const evt of events) {
     if (TURN_TRIGGERS.has(evt.type)) {
       flush()
+      turnStart = evt.timestamp
       continue
     }
     const wid = evt.worker_id
@@ -745,4 +756,18 @@ export function formatTime(ts: number): string {
     second: "2-digit",
     hour12: false,
   })
+}
+
+// formatElapsed renders a turn's wall-clock seconds compactly: sub-second
+// rounds read "1s" rather than a distracting decimal, and longer ones roll up
+// to minutes / hours. Timestamps come from the bus in whole seconds.
+export function formatElapsed(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 1) return '<1s'
+  const whole = Math.round(seconds)
+  if (whole < 60) return `${whole}s`
+  const m = Math.floor(whole / 60)
+  const s = whole % 60
+  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
 }
