@@ -15,9 +15,15 @@ export interface RowCtx {
   // Folds consecutive process rows into one collapsed group (see TalkRows).
   collapseEvents: boolean
   thinkingExpanded: boolean
-  bubbleMax: string
+  // columnMax is the width cap of a bubble's column: a percentage of the
+  // timeline normally, or a FIXED pixel width while centred (so the column does
+  // not keep shrinking as the window grows, and only shrinks with the window
+  // once the window is narrower than it).
+  columnMax: string
   tPad: string
   tFontSize: number
+  // centered puts both sides in one centered column (see ViewSettings.centered).
+  centered: boolean
   // fontScale multiplies the text size of message bodies (a response, and
   // a message a worker or the human sent). Tool/process cards ignore it: the
   // setting is about reading text, not the UI around it.

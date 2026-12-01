@@ -84,6 +84,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
     { key: 'thinkingExpanded', label: t('view.toggle.expandThinking') },
     { key: 'collapseEvents', label: t('view.toggle.collapseEvents') },
     { key: 'responseOnly', label: t('view.toggle.responseOnly') },
+    { key: 'centered', label: t('view.toggle.centered') },
   ]
 
   return (

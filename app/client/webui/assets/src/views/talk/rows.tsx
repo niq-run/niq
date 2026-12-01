@@ -14,7 +14,7 @@ import SystemReminderBlock from '../../components/SystemReminderBlock'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
   formatTime, findReferencedInput, splitSystemReminder, inputContent,
-  type UsageParts,
+  type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
 import type { EventPayload } from '../../types'
@@ -32,8 +32,34 @@ import type { RowCtx } from './RowCtx'
 // Right-side cards used to be inline-block and shrink-wrap to their content,
 // so consecutive messages had ragged widths. Give them the same fixed width as
 // the left-side cards instead, pinned to the right edge with an auto margin.
+// rowBox is the outer block of a row. Centered: ONE column of the bubble width,
+// centred, which both sides share (only the avatar's edge tells them apart).
+// Otherwise a right row stays full width and right-aligns its bubble, while a
+// left row caps at the column and hug its start.
+// rowBox is the outer block of a row. Centered: ONE column, as wide as its cap,
+// centred, shared by both sides (only the avatar's edge tells them apart).
+//
+// `capped` marks the rows whose BODY has no width of its own (the response card
+// and the system notices fill the row), so the cap has to live here. Bubble rows
+// carry their own maxWidth via cardBox — capping the row as well would apply the
+// column twice (70% of 70%).
+function rowBox(ctx: RowCtx, alignRight = false, capped = false): CSSProperties {
+  if (ctx.centered) {
+    return { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto', textAlign: 'left' }
+  }
+  const box: CSSProperties = { textAlign: alignRight ? 'right' : 'left' }
+  if (capped) box.maxWidth = ctx.columnMax
+  return box
+}
+
+// cardBox is the bubble inside that row. It never applies the column cap twice:
+// the row already carries it, so the bubble takes the row's full width (up to
+// its own cap) whether centred or right-aligned. A left bubble shrinks to its
+// content.
 function cardBox(ctx: RowCtx, alignRight: boolean): CSSProperties {
-  return alignRight ? { width: ctx.bubbleMax, marginLeft: 'auto' } : {}
+  if (ctx.centered) return { width: '100%', maxWidth: '100%', boxSizing: 'border-box' }
+  if (alignRight) return { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', boxSizing: 'border-box' }
+  return { display: 'inline-block', maxWidth: ctx.columnMax }
 }
 
 // RowBadge is the shared "avatar row for a speaker switch" wrapper used by
@@ -67,24 +93,29 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
     ? [evt.target_worker_id]
     : (evt.recipients ?? [])
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{
-          maxWidth: ctx.bubbleMax,
           minWidth: 0,
-          ...(alignRight ? cardBox(ctx, true) : { display: 'inline-block' }),
+          // Centered: one full-width column for both sides; otherwise the
+          // bubble takes the row's column width and the row's textAlign places it.
+          ...cardBox(ctx, alignRight),
           textAlign: 'left',
-          // A right-side message is the user's own input, so it wears the same
-          // surface as the composer at the bottom of the talk view.
-          background: alignRight ? colors.inputBg : colors.bgLight,
-          border: '1px solid ' + colors.border,
+          // One surface for every message; a bubble addressed to a worker is
+          // marked by a theme-blue border instead, which also separates the sides
+          // in centred layout where the position no longer does.
+          background: colors.inputBg,
+          border: '1px solid ' + (alignRight ? colors.accent : colors.border),
           padding: alignRight ? '10px 14px' : '6px 10px',
           // A message body is reading text, so it follows the view's text size;
           // everything else in the row (badges, time, trace link) stays fixed.
           fontSize: Math.round((alignRight ? fontSizes.base : fontSizes.sm) * ctx.fontScale),
           lineHeight: 1.5,
-          color: colors.text,
+          // Body text one step below the chrome's full brightness: the bubble is
+          // the largest block of text on screen, and at full contrast it glared
+          // against the (now) composer-toned surface.
+          color: colors.textMuted,
           boxSizing: 'border-box',
         }}
       >
@@ -135,17 +166,17 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // the same bubble, with a lifecycle line saying what it did below it.
   const target = evt.target_worker_id
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{
-          maxWidth: ctx.bubbleMax,
           ...cardBox(ctx, alignRight),
           textAlign: 'left',
           boxSizing: 'border-box',
-          // Same "this is my input" surface as the composer (see InputRow).
-          background: alignRight ? colors.inputBg : colors.bgLight,
-          border: '1px solid ' + colors.border,
+          // Same surface and cue as every other message bubble (see InputRow):
+          // one background, a theme-blue border on the addressed side.
+          background: colors.inputBg,
+          border: '1px solid ' + (alignRight ? colors.accent : colors.border),
           padding: ctx.tPad,
           fontSize: ctx.tFontSize,
           lineHeight: 1.5,
@@ -174,7 +205,7 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
   const dir = ctx.directionOf(evt)
   return (
-    <div key={evt.id} style={{ maxWidth: ctx.bubbleMax, marginBottom: 12 }}>
+    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
       <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 4, columnGap: 8 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
@@ -194,7 +225,7 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const reason = (evt.payload?.reason as string) || ''
   const preserved = (evt.payload?.preserved_chars as number) || 0
   return (
-    <div key={evt.id} style={{ maxWidth: ctx.bubbleMax, marginBottom: 12 }}>
+    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
       <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -217,39 +248,50 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
 
 function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx }) {
   return (
-    <div key={evt.id + '-thinking-' + ctx.thinkingExpanded} style={{ maxWidth: ctx.bubbleMax }}>
+    <div key={evt.id + '-thinking-' + ctx.thinkingExpanded} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
       <ThinkingBlock evt={evt} defaultExpanded={ctx.thinkingExpanded} />
     </div>
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, allEvents }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; allEvents: EventPayload[] }) {
+function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; allEvents: EventPayload[]; turnUsage?: TurnUsage }) {
   const ref = findReferencedInput(allEvents, evt)
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ maxWidth: ctx.bubbleMax }}>
+    <div key={evt.id} data-evt-id={evt.id} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
-      <ResponseBlock evt={evt} quotedText={ref?.text} quotedWorker={ref?.workerId} quotedEvtId={ref?.evtId} onQuoteClick={ctx.scrollToEvent} />
+      <ResponseBlock evt={evt} quotedText={ref?.text} quotedWorker={ref?.workerId} quotedEvtId={ref?.evtId} onQuoteClick={ctx.scrollToEvent} turnUsage={turnUsage} />
     </div>
   )
+}
+
+// turnSig gives a turn's totals a cheap value identity. computeTurnUsage builds
+// fresh objects every render, so comparing the references would re-render every
+// response row that carries a tally each time an unrelated event arrives.
+function turnSig(u?: TurnUsage): string {
+  return u ? `${u.rounds}|${u.input}|${u.cached}|${u.output}|${u.spent}` : ''
 }
 // allEvents is excluded from the comparison on purpose: a live delta changes the
 // events array reference but not any already-committed response's quoted input,
 // so we'd otherwise re-render every response (and re-parse its markdown) on
 // every event. The quote is recomputed only when the row itself re-renders.
 const ResponseRow = memo(ResponseRowInner, (prev, next) =>
-  prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx,
+  prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
+  turnSig(prev.turnUsage) === turnSig(next.turnUsage),
 )
 
 function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
+  // A timeout is sent without a target (see isRightAligned); its payload names
+  // the caller it fired for.
+  const target = evt.target_worker_id || (typeof evt.payload?.caller_id === 'string' ? evt.payload.caller_id : '')
   return (
-    <div key={evt.id} style={{ marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
+    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div style={{ maxWidth: ctx.bubbleMax, ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', background: colors.bgLight, border: '1px solid ' + colors.border, padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
+      <div style={{ ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', background: colors.inputBg, border: '1px solid ' + (alignRight ? colors.accent : colors.border), padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ color: colors.text }}>{t('talk.timeout')}</span>
-          {evt.target_worker_id && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(evt.target_worker_id)}</span>}
+          {target && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(target)}</span>}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
         </div>
       </div>
@@ -270,9 +312,9 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   const isExpanded = ctx.expandedContent.has(evt.id) ? !defaultExpanded : defaultExpanded
   const statusColor = decision ? (approved ? colors.toolCompleted : colors.toolFailed) : colors.toolRequested
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={{ maxWidth: ctx.bubbleMax, ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + colors.accent, padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim }}>
+      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={{ ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + colors.accent, padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim }}>
         <div onClick={() => ctx.toggleExpanded(evt.id)} style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.text, fontWeight: 600 }}>{t('talk.approval.title')}</span>
@@ -347,13 +389,12 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
   const dir = ctx.directionOf(evt, alignRight)
   const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
   return (
-    <div key={evt.id} style={{ marginBottom: 12, textAlign: alignRight ? 'right' : 'left' }}>
+    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         data-block=""
         className={!isExpanded ? 'block-card' : undefined}
         style={{
-          maxWidth: ctx.bubbleMax,
           ...cardBox(ctx, alignRight),
           textAlign: 'left',
           boxSizing: 'border-box',
