@@ -91,6 +91,67 @@ function loadCollapsedSections(): Set<string> {
   }
 }
 
+// Section order: the worker selector can sit ABOVE the project's view/resource
+// navigation instead of below it (the divider between them swaps them). A UI
+// preference in localStorage, like the width and the collapsed sections.
+const SECTION_ORDER_KEY = 'niq-sidebar-section-order'
+function loadWorkersFirst(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SECTION_ORDER_KEY) === 'workers-first'
+  } catch {
+    return false
+  }
+}
+
+// The divider between the project nav and the worker selector, carrying the
+// swap grip in its middle.
+//
+// Its hover state is LOCAL on purpose: swapping puts the divider at the other
+// end of the two blocks, which re-mounts it. A hover flag held by the parent
+// would survive that re-mount and leave the grip lit with the pointer elsewhere
+// (no mouseleave fires for an element that moved away).
+function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
+  const [hover, setHover] = useState(false)
+  return (
+    <div
+      role="button"
+      onClick={() => { setHover(false); onSwap() }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      title={label}
+      style={{
+        position: 'relative', height: 17, margin: '8px ' + x + 'px', flexShrink: 0,
+        display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
+      }}
+    >
+      <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
+      {/* Always visible: the divider is a control, not a reveal. Hover only
+          brightens it, the way the width grip on the right edge does. */}
+      <span
+        aria-hidden
+        style={{
+          position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 26, height: 16, borderRadius: 3,
+          background: hover ? colors.bgLighter : colors.bgLight,
+          border: '1px solid ' + (hover ? colors.textDim : colors.border),
+          transition: 'background 0.15s, border-color 0.15s', pointerEvents: 'none',
+        }}
+      >
+        <svg width="14" height="9" viewBox="0 0 14 9" aria-hidden>
+          {/* Two arrows side by side with a small gap: up on the left, down on
+              the right. Heads stay narrow relative to their height — a wide,
+              flat triangle stops reading as an arrow at this size. */}
+          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" fill={hover ? colors.textMuted : colors.textDim} />
+        </svg>
+      </span>
+    </div>
+  )
+}
+
 export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
   const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
   const { lang, setLang, t } = useI18n()
@@ -385,6 +446,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
   const [resizeHover, setResizeHover] = useState(false)
+  // Section order (worker selector above the project nav, or below it — the
+  // divider between them swaps them) and the hover state of its grip.
+  const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
+  const toggleSectionOrder = () => setWorkersFirst(v => {
+    const next = !v
+    try {
+      globalThis.localStorage?.setItem(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
+    } catch { /* ignore persistence failure (private mode) */ }
+    return next
+  })
   const sidebarWidthRef = useRef(sidebarWidth)
   const handleResizeStart = (e: ReactMouseEvent) => {
     e.preventDefault()
@@ -665,11 +736,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const contentPadX = isMobile ? 24 : 20
   const hrX = -contentPadX
 
+  // The swap grip between the project nav and the worker selector (see
+  // SwapDivider for why its hover state lives inside the component).
+  const swapDivider = <SwapDivider onSwap={toggleSectionOrder} colors={colors} label={t('sidebar.swapOrder')} x={hrX} />
+
   // Hidden where the selector has no job: the management panels
   // (projects/templates/providers), the approvals inbox, and the views whose
   // main area is itself a worker list. Its separator is hidden too, so those
   // surfaces don't leave a stray line.
   const selectorShown = !panel && view !== 'workers' && view !== 'programs' && view !== 'mcp' && view !== 'approvals'
+  // The swap only means something when both blocks exist: without the worker
+  // selector there is no divider to flip, and the project nav stays first.
+  const swapped = workersFirst && selectorShown
   // Inter-row gap for the options list. Kept at 0 so the rows sit flush: with
   // the hover background bleeding full-width, neighbouring hovered rows read as
   // one continuous strip with no gap between their backgrounds. Vertical spacing
@@ -851,10 +929,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           resources. Absent in control mode (no project is attached, so talk /
           events / workers are unavailable). */}
       {mode === 'project' && (<>
+      {/* Project nav first unless the order was swapped (see swapDivider). */}
+      {!swapped && (<>
       {sectionHeader('projectViews', t('sidebar.projectViews'))}
       {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
       {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
       {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      </>)}
 
       {/* Worker selector list — see selectorShown for where it is left out.
           Its separator goes with it, so those surfaces get no stray line. */}
@@ -867,8 +948,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           display: 'flex',
           flexDirection: 'column',
         }}>
-          <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-          {sectionHeader('workerSelector', t('sidebar.workerSelector'), 0, (
+          {!swapped && swapDivider}
+          {sectionHeader('workerSelector', t('sidebar.workerSelector'), swapped ? 16 : 0, (
             <span
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
@@ -982,6 +1063,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
         </div>
       )}
+
+      {/* Swapped order: the divider closes the worker block and the project nav
+          follows it (flush, like it sits above the divider otherwise). */}
+      {swapped && swapDivider}
+      {swapped && (<>
+      {sectionHeader('projectViews', t('sidebar.projectViews'), 0)}
+      {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
+      {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      </>)}
       </>)}
 
       {/* Resources — the control/root route's only section. Inside a project

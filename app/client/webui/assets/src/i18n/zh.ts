@@ -32,6 +32,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.notify.off': '审批通知已开启 — 点击关闭',
   'sidebar.notify.denied': '浏览器设置中已阻止本站的通知',
   'sidebar.tagFilter.label': '标签',
+  'sidebar.swapOrder': '交换「工作单元」与「项目视图 / 项目资源」的位置',
   'sidebar.tagFilter.placeholder': '按标签筛选',
   'sidebar.tagFilter.clear': '清除',
   'sidebar.tagFilter.none': '无标签',

@@ -31,6 +31,7 @@ export const en = {
   'sidebar.notify.off': 'approval notifications are on — click to turn off',
   'sidebar.notify.denied': 'notifications are blocked for this site in the browser settings',
   'sidebar.tagFilter.label': 'tags',
+  'sidebar.swapOrder': 'Swap the worker selector and the project sections',
   'sidebar.tagFilter.placeholder': 'filter by tag',
   'sidebar.tagFilter.clear': 'clear',
   'sidebar.tagFilter.none': 'no tags',
