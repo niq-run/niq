@@ -1171,13 +1171,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             // No worker list here — just a plain text button, styled like the
             // footer's resource link: no hover background, only a tint to the
             // accent. Clicking it does exactly what clicking the talk view does.
-            <BackToTalkLink
-              label={t('sidebar.backToTalk')}
-              colors={colors}
-              fontSize={optSize}
-              lineHeight={optLine}
+            <div
+              className="back-to-talk-link"
+              style={{ '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
               onClick={() => { setView('talk'); onNavigate() }}
-            />
+              title={t('sidebar.backToTalk')}
+            >
+              {t('sidebar.backToTalk')}
+            </div>
           ))}
 
         </div>
@@ -1424,26 +1425,6 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
         />
       )}
     </span>
-  )
-}
-
-/// The worker-selector slot's plain-text link back to talk. The hover state
-/// lives here, not in Sidebar: clicking the link switches views while the
-/// pointer is still over it, so its mouseleave never fires. Letting the node
-/// unmount on the view change drops the state, instead of leaving the accent
-/// tint stuck the next time this slot reappears.
-function BackToTalkLink({ label, colors, fontSize, lineHeight, onClick }: { label: string; colors: Palette; fontSize: number; lineHeight: string; onClick: () => void }) {
-  const [hover, setHover] = useState(false)
-  return (
-    <div
-      onClick={onClick}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      title={label}
-      style={{ padding: '2px 0', boxSizing: 'border-box', color: hover ? colors.accent : colors.textDimmed, fontSize, lineHeight, fontStyle: 'italic', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', transition: 'color 0.12s' }}
-    >
-      {label}
-    </div>
   )
 }
 

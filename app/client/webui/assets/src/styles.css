@@ -170,6 +170,20 @@ html, body {
 .block-card:hover { background: rgba(128,128,128,0.10); }
 
 /* ── Shared hover effects ── */
+/* The worker selector's plain-text link back to talk. Idle/hover colours come
+   from the theme palette as inline CSS variables; the hover itself is pure CSS
+   so a view switch under the pointer can't leave a stale highlight behind. */
+.back-to-talk-link {
+  color: var(--link-idle);
+  font-style: italic;
+  padding: 2px 0;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: color 0.12s;
+}
+.back-to-talk-link:hover { color: var(--link-hover); }
 .btn-hover:hover { background: rgba(128,128,128,0.12); }
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
