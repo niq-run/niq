@@ -19,6 +19,7 @@ export const en = {
   'sidebar.section.collapseShort': 'collapse',
   'sidebar.section.expandShort': 'expand',
   'sidebar.workerSelector': 'Worker Selector',
+  'sidebar.backToTalk': 'Back to the Talk view to continue',
   'sidebar.workerSelector.expandShort': 'expand',
   'sidebar.workerSelector.mode.single': 'single',
   'sidebar.workerSelector.mode.multi': 'multi',

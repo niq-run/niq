@@ -761,11 +761,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // SwapDivider for why its hover state lives inside the component).
   const swapDivider = <SwapDivider onSwap={toggleSectionOrder} colors={colors} label={t('sidebar.swapOrder')} x={hrX} />
 
-  // Hidden where the selector has no job: the management panels
-  // (projects/templates/providers), the approvals inbox, and the views whose
-  // main area is itself a worker list. Its separator is hidden too, so those
-  // surfaces don't leave a stray line.
-  const selectorShown = !panel && view !== 'workers' && view !== 'programs' && view !== 'mcp' && view !== 'approvals'
+  // The selector slot is a permanent part of the project sidebar: it only
+  // disappears on a management panel, where there is no project to pick from.
+  // Talk and events keep the real picker; the other views collapse it to a
+  // single "switch to talk" line so the slot (and its swap grip) stays put.
+  const selectorShown = !panel
+  const selectorIsPicker = view === 'talk' || view === 'events'
   // The swap only means something when both blocks exist: without the worker
   // selector there is no divider to flip, and the project nav stays first.
   const swapped = workersFirst && selectorShown
@@ -1038,8 +1039,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       {/* Project nav first unless the order was swapped (see swapDivider). */}
       {!swapped && projectNav}
 
-      {/* Worker selector list — see selectorShown for where it is left out.
-          Its separator goes with it, so those surfaces get no stray line. */}
+      {/* Worker selector slot — present in every project view. The header stays
+          the same everywhere; talk / events render the real worker list, while
+          the other views swap just that list for a plain text link back to the
+          conversation. Management panels still omit the whole slot. */}
       {selectorShown && (
         <div style={{
           // Fill the remaining sidebar height: the list is the flexible part,
@@ -1083,7 +1086,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           // top padding. Mirror it below the title: the list starts flush, so
           // the default 8px reads as a lopsided header.
           swapped ? 16 : 8)}
-          {sectionOpen('workerSelector') && (<>
+          {sectionOpen('workerSelector') && (selectorIsPicker ? (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -1164,7 +1167,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             </div>
           )}
           </div>
-          </>)}
+          </>) : (
+            // No worker list here — just a plain text button, styled like the
+            // footer's resource link: no hover background, only a tint to the
+            // accent. Clicking it does exactly what clicking the talk view does.
+            <BackToTalkLink
+              label={t('sidebar.backToTalk')}
+              colors={colors}
+              fontSize={optSize}
+              lineHeight={optLine}
+              onClick={() => { setView('talk'); onNavigate() }}
+            />
+          ))}
 
         </div>
       )}
@@ -1410,6 +1424,26 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
         />
       )}
     </span>
+  )
+}
+
+/// The worker-selector slot's plain-text link back to talk. The hover state
+/// lives here, not in Sidebar: clicking the link switches views while the
+/// pointer is still over it, so its mouseleave never fires. Letting the node
+/// unmount on the view change drops the state, instead of leaving the accent
+/// tint stuck the next time this slot reappears.
+function BackToTalkLink({ label, colors, fontSize, lineHeight, onClick }: { label: string; colors: Palette; fontSize: number; lineHeight: string; onClick: () => void }) {
+  const [hover, setHover] = useState(false)
+  return (
+    <div
+      onClick={onClick}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      title={label}
+      style={{ padding: '2px 0', boxSizing: 'border-box', color: hover ? colors.accent : colors.textDimmed, fontSize, lineHeight, fontStyle: 'italic', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', transition: 'color 0.12s' }}
+    >
+      {label}
+    </div>
   )
 }
 

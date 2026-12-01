@@ -19,6 +19,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.section.collapseShort': '折叠',
   'sidebar.section.expandShort': '展开',
   'sidebar.workerSelector': '工作单元选择',
+  'sidebar.backToTalk': '回到对话视图继续',
   'sidebar.workerSelector.expandShort': '展开',
   'sidebar.workerSelector.mode.single': '单选',
   'sidebar.workerSelector.mode.multi': '多选',
