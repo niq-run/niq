@@ -159,9 +159,38 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     let mut gateway_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = gateway_items;
     gateway_rows.push(&separator);
     gateway_rows.push(&stop);
+    // macOS's standard app-menu entries. Tauri's predefined items map to the
+    // native AppKit selectors, so ⌘H / ⌘⌥H and Services work as system-wide
+    // shortcuts instead of just looking like menu labels. Unsupported on the
+    // other platforms, so compiled in on macOS only.
+    #[cfg(target_os = "macos")]
+    let hide = PredefinedMenuItem::hide(app, None)?;
+    #[cfg(target_os = "macos")]
+    let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+    #[cfg(target_os = "macos")]
+    let show_all = PredefinedMenuItem::show_all(app, None)?;
+    #[cfg(target_os = "macos")]
+    let services = PredefinedMenuItem::services(app, None)?;
+    #[cfg(target_os = "macos")]
+    let sep_a = PredefinedMenuItem::separator(app)?;
+    #[cfg(target_os = "macos")]
+    let sep_b = PredefinedMenuItem::separator(app)?;
+
+    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        app_rows.push(&hide);
+        app_rows.push(&hide_others);
+        app_rows.push(&show_all);
+        app_rows.push(&sep_a);
+        app_rows.push(&services);
+        app_rows.push(&sep_b);
+    }
+    app_rows.push(&quit);
+
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
     let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_rows)?;
-    let app_menu = Submenu::with_items(app, "niq", true, &[&quit])?;
+    let app_menu = Submenu::with_items(app, "niq", true, &app_rows)?;
     Menu::with_items(app, &[&app_menu, &view, &gateway_menu])
 }
 
