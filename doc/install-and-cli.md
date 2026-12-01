@@ -602,9 +602,10 @@ shared list of local and remote gateways. ACP's `acp.json` references an entry
 by id. The **active** entry is remembered: bare `niq` goes straight to the
 project picker. `niq g` opens the gateway manager: switch the active gateway,
 or generate a remote-ready config from the local gateway's address and a
-freshly minted API token named `remote` (written to `niq-gateway.json`,
-0600 — copy it to the other machine; each generation rotates that token,
-revoking earlier exports).
+freshly minted API token under a name you enter (default `remote`;
+written to `niq-gateway.json`, 0600 — copy it to the other machine). One
+token per remote client: `niq token revoke <name>` revokes exactly that
+machine, and other clients keep working.
 The TUI picker also has a gateway group below the projects (arrow down to
 switch), and the desktop shell lists gateways in its native 网关 menu.
 `niq gateway export` prints a single-entry config (with plaintext credentials)
