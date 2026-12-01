@@ -131,7 +131,9 @@ function ResponseCard({ text, dark, colors, t }: {
         padding: '12px 16px',
         fontSize: Math.round(fontSizes.md * fontScale),
         lineHeight: 1.6,
-        color: colors.text,
+        // Body text one step below full brightness (see InputRow): the reply is
+        // the largest block of text, and full contrast glared on the bubble tone.
+        color: colors.textMuted,
       }}
     >
       <div className="md-content">

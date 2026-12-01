@@ -112,7 +112,10 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           // everything else in the row (badges, time, trace link) stays fixed.
           fontSize: Math.round((alignRight ? fontSizes.base : fontSizes.sm) * ctx.fontScale),
           lineHeight: 1.5,
-          color: colors.text,
+          // Body text one step below the chrome's full brightness: the bubble is
+          // the largest block of text on screen, and at full contrast it glared
+          // against the (now) composer-toned surface.
+          color: colors.textMuted,
           boxSizing: 'border-box',
         }}
       >
