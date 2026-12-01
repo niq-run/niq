@@ -117,12 +117,29 @@ interface TalkInputProps {
   // Called when the input box gains focus — App trims the list so typing is
   // crisp even if it had grown large while following.
   onFocus?: () => void
+  // Reports the box's rendered height (it changes with the dragged/expanded
+  // textarea). App hands it to the sidebar so the two bottom bands end on the
+  // same line.
+  onHeightChange?: (height: number) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, onHeightChange }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  // Publish the box's height to the parent, which aligns the sidebar's bottom
+  // band with this box's top border. A ResizeObserver rather than a render-time
+  // read: the box also grows from the resize drag and from attachment chips.
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el || !onHeightChange) return
+    const report = () => onHeightChange(el.getBoundingClientRect().height)
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [onHeightChange])
   const fileInputRef = useRef<HTMLInputElement>(null)
   // The @mention picker is the only picker the input opens: it addresses the
   // message to one or more workers. There is no "target"/broadcast mode — a
@@ -783,6 +800,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   return (
     <div
+      ref={rootRef}
       onDragEnter={(e) => {
         if (!e.dataTransfer?.types?.includes('Files')) return
         e.preventDefault()

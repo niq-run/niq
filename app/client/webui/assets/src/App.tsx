@@ -360,6 +360,9 @@ export default function App() {
       return next
     })
   }
+  // The talk input box's rendered height, reported by TalkInput. The sidebar's
+  // bottom band takes the same height so both panes break on one line.
+  const [composerHeight, setComposerHeight] = useState<number | undefined>(undefined)
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -1466,6 +1469,7 @@ export default function App() {
         onOpenDetail={openWorkerDetail}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
+        composerHeight={view === 'talk' ? composerHeight : undefined}
       />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -1620,6 +1624,7 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
+              onHeightChange={setComposerHeight}
             />
           </div>
         ) : view === 'approvals' ? (

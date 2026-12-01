@@ -13,6 +13,11 @@ export const en = {
   'sidebar.backToProject': 'Back to {name} project',
   'sidebar.section.collapse': 'click to collapse',
   'sidebar.section.expand': 'click to expand',
+  'sidebar.section.collapseAll': 'collapse both sections',
+  'sidebar.section.expandAll': 'expand both sections',
+  // The collapse-both control's own label (it is a text button).
+  'sidebar.section.collapseShort': 'collapse',
+  'sidebar.section.expandShort': 'expand',
   'sidebar.workerSelector': 'Worker Selector',
   'sidebar.workerSelector.expandShort': 'expand',
   'sidebar.workerSelector.mode.single': 'single',
