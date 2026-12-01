@@ -194,6 +194,12 @@ fn refresh_menu(app: &AppHandle) {
 
 /// The menu bar item: the mark alone, without its tile — a template image, so
 /// macOS tints it with the menu bar's own colour.
+///
+/// `tray-icon` 0.27 derives the image size from the PNG's pixel dimensions
+/// (scale factor 1) and caps it at 22 pt, where 0.25 pinned it to 18 pt. The
+/// transparent padding in `tray.png` is tuned to that cap: 95 px of artwork on
+/// a 144 px canvas keeps the mark at its old ~14.5 pt optical size. Do not
+/// "tighten" the padding without redoing the math.
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "tray-show", "显示窗口", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "tray-reload", "重新加载", true, None::<&str>)?;
