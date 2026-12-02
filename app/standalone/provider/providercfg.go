@@ -70,6 +70,10 @@ type Entry struct {
 	// after the built-in auth headers so they may override them. Values (and
 	// api_key) support ${VAR} / $VAR environment-variable expansion.
 	Headers map[string]string `json:"headers,omitempty"`
+	// EchoReasoningContent forces reasoning_content onto every assistant
+	// message, including when empty. Needed by DeepSeek thinking mode with
+	// tools; automatically enabled for type "deepseek".
+	EchoReasoningContent bool `json:"echo_reasoning_content,omitempty"`
 }
 
 // ModelSpec describes one model offered by a provider, with optional per-model
@@ -329,10 +333,11 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			p.Model = "deepseek-flash"
 		}
 		return openai.New(openai.Config{
-			APIKey:  p.APIKey,
-			BaseURL: p.BaseURL,
-			Model:   p.Model,
-			Headers: headers,
+			APIKey:               p.APIKey,
+			BaseURL:              p.BaseURL,
+			Model:                p.Model,
+			Headers:              headers,
+			EchoReasoningContent: true, // DeepSeek thinking mode requires it when tools are present.
 		})
 	default:
 		if p.APIKey == "" {
@@ -349,10 +354,11 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			p.Model = "gpt-4o"
 		}
 		return openai.New(openai.Config{
-			APIKey:  p.APIKey,
-			BaseURL: p.BaseURL,
-			Model:   p.Model,
-			Headers: headers,
+			APIKey:               p.APIKey,
+			BaseURL:              p.BaseURL,
+			Model:                p.Model,
+			Headers:              headers,
+			EchoReasoningContent: p.EchoReasoningContent,
 		})
 	}
 }

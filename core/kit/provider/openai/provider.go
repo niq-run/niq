@@ -35,6 +35,13 @@ type Config struct {
 	// built-in auth headers so they may override them.
 	Headers map[string]string
 
+	// EchoReasoningContent forces the reasoning_content field onto every
+	// assistant message, including when its value is empty. DeepSeek's
+	// thinking mode requires this whenever a request carries tools: even a
+	// turn that produced no visible reasoning must echo the field back, or
+	// the next request is rejected with 400.
+	EchoReasoningContent bool
+
 	// Client is an optional *http.Client. Uses http.DefaultClient if nil.
 	Client *http.Client
 }
@@ -57,22 +64,24 @@ func (c *Config) defaults() {
 
 // Provider implements llm.LLMProvider for OpenAI-compatible APIs.
 type Provider struct {
-	apiKey  string
-	baseURL string
-	model   string
-	headers map[string]string
-	client  *http.Client
+	apiKey               string
+	baseURL              string
+	model                string
+	headers              map[string]string
+	echoReasoningContent bool
+	client               *http.Client
 }
 
 // New creates a Provider from Config.
 func New(cfg Config) *Provider {
 	cfg.defaults()
 	return &Provider{
-		apiKey:  cfg.APIKey,
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		model:   cfg.Model,
-		headers: cfg.Headers,
-		client:  cfg.Client,
+		apiKey:               cfg.APIKey,
+		baseURL:              strings.TrimRight(cfg.BaseURL, "/"),
+		model:                cfg.Model,
+		headers:              cfg.Headers,
+		echoReasoningContent: cfg.EchoReasoningContent,
+		client:               cfg.Client,
 	}
 }
 
@@ -212,9 +221,11 @@ type chatRequest struct {
 type chatMessage struct {
 	Role    string `json:"role"`
 	Content any    `json:"content"`
-	// assistant messages with thinking (DeepSeek reasoning_content); only set
-	// when the message actually carries reasoning.
-	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// DeepSeek reasoning_content. A non-nil pointer is serialized even when it
+	// points to an empty string, which thinking mode requires when tools are
+	// present. Nil means the field is absent (ordinary OpenAI-compatible
+	// providers).
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 	// assistant messages with tool calls
 	ToolCalls []chatToolCall `json:"tool_calls,omitempty"`
 	// tool messages
@@ -259,7 +270,7 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 		ctx = &llm.Context{}
 	}
 
-	messages := buildMessages(ctx)
+	messages := p.buildMessages(ctx)
 
 	cr := chatRequest{
 		Model:       model,
@@ -297,7 +308,17 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 	return json.Marshal(cr)
 }
 
+// buildMessages is the default conversion used by tests and by callers that
+// do not need DeepSeek's empty-reasoning echo.
 func buildMessages(ctx *llm.Context) []chatMessage {
+	return buildMessagesWithEcho(ctx, false)
+}
+
+func (p *Provider) buildMessages(ctx *llm.Context) []chatMessage {
+	return buildMessagesWithEcho(ctx, p.echoReasoningContent)
+}
+
+func buildMessagesWithEcho(ctx *llm.Context, echoReasoningContent bool) []chatMessage {
 	var msgs []chatMessage
 
 	// System prompt becomes the first message.
@@ -309,12 +330,12 @@ func buildMessages(ctx *llm.Context) []chatMessage {
 	}
 
 	for _, m := range ctx.Messages {
-		cm, ok := messageToChat(m)
+		cm, ok := messageToChatWithEcho(m, echoReasoningContent)
 		if !ok {
 			// Skip a message with neither content nor tool calls: it is an
 			// invalid OpenAI message (400) that would poison every request
-			// built from this snapshot. See messageToChat for how such a
-			// message can appear in legacy state.
+			// built from this snapshot. See messageToChatWithEcho for how
+			// such a message can appear in legacy state.
 			continue
 		}
 		msgs = append(msgs, cm)
@@ -323,7 +344,7 @@ func buildMessages(ctx *llm.Context) []chatMessage {
 	return msgs
 }
 
-func messageToChat(m llm.Message) (chatMessage, bool) {
+func messageToChatWithEcho(m llm.Message, echoReasoningContent bool) (chatMessage, bool) {
 	cm := chatMessage{Role: string(m.Role)}
 
 	// Tool result messages carry tool_call_id.
@@ -338,8 +359,13 @@ func messageToChat(m llm.Message) (chatMessage, bool) {
 		// not folded into content — providers like DeepSeek require the field
 		// to be present on any assistant message that originally carried
 		// reasoning, and reject it when the text is merged into content.
-		if rc := reasoningToPayload(m.Content); rc != "" {
-			cm.ReasoningContent = rc
+		//
+		// In DeepSeek thinking mode with tools the field must be present even
+		// when the value is empty, so echoReasoningContent emits an explicit
+		// empty string rather than dropping the key.
+		rc := reasoningToPayload(m.Content)
+		if echoReasoningContent || rc != "" {
+			cm.ReasoningContent = &rc
 		}
 	}
 
@@ -352,7 +378,7 @@ func messageToChat(m llm.Message) (chatMessage, bool) {
 	// tool call was stripped collapses into an empty assistant message
 	// (content,omitempty restores it as nil). Drop it rather than ship it so
 	// a wedged worker can come back up instead of staying dead.
-	if cm.Role == string(llm.RoleAssistant) && cm.Content == "" && len(cm.ToolCalls) == 0 && cm.ReasoningContent == "" {
+	if cm.Role == string(llm.RoleAssistant) && cm.Content == "" && len(cm.ToolCalls) == 0 && (cm.ReasoningContent == nil || *cm.ReasoningContent == "") {
 		return chatMessage{}, false
 	}
 	return cm, true

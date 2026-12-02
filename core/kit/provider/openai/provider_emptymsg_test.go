@@ -1,6 +1,8 @@
 package openai
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -46,7 +48,66 @@ func TestMessageToChatKeepsMeaningfulAssistant(t *testing.T) {
 	if len(got[1].ToolCalls) != 1 {
 		t.Fatalf("tool call payload: got %+v", got[1].ToolCalls)
 	}
-	if got[2].ReasoningContent != "think" {
-		t.Fatalf("reasoning payload: got %q", got[2].ReasoningContent)
+	if got[2].ReasoningContent == nil || *got[2].ReasoningContent != "think" {
+		t.Fatalf("reasoning payload: got %v", got[2].ReasoningContent)
+	}
+}
+
+// TestEchoReasoningContentEmptyDocumentsDeepSeekContract verifies that in
+// DeepSeek thinking mode an assistant turn without a thinking block still
+// ships reasoning_content: "". The field must be present — not omitted — or
+// the next tools-enabled request is rejected with 400.
+func TestEchoReasoningContentEmptyDocumentsDeepSeekContract(t *testing.T) {
+	msgs := []llm.Message{
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}},
+	}
+
+	withEcho := buildMessagesWithEcho(&llm.Context{Messages: msgs}, true)
+	if len(withEcho) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(withEcho))
+	}
+	if withEcho[0].ReasoningContent == nil {
+		t.Fatal("reasoning_content must be present in echo mode, even when empty")
+	}
+	if *withEcho[0].ReasoningContent != "" {
+		t.Fatalf("expected empty reasoning_content, got %q", *withEcho[0].ReasoningContent)
+	}
+	body, err := json.Marshal(withEcho[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"reasoning_content":""`) {
+		t.Fatalf("empty reasoning_content was dropped from JSON: %s", body)
+	}
+
+	withoutEcho := buildMessages(&llm.Context{Messages: msgs})
+	if len(withoutEcho) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(withoutEcho))
+	}
+	if withoutEcho[0].ReasoningContent != nil {
+		t.Fatalf("ordinary mode must omit reasoning_content, got %v", withoutEcho[0].ReasoningContent)
+	}
+	body, err = json.Marshal(withoutEcho[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "reasoning_content") {
+		t.Fatalf("ordinary mode leaked reasoning_content: %s", body)
+	}
+}
+
+// TestEchoReasoningContentKeepsNonEmpty verifies the flag does not overwrite
+// reasoning that the transcript actually carries.
+func TestEchoReasoningContentKeepsNonEmpty(t *testing.T) {
+	msgs := []llm.Message{{
+		Role: llm.RoleAssistant,
+		Content: []llm.ContentBlock{
+			{Type: llm.ContentThinking, Text: "think"},
+			{Type: llm.ContentText, Text: "hi"},
+		},
+	}}
+	got := buildMessagesWithEcho(&llm.Context{Messages: msgs}, true)
+	if len(got) != 1 || got[0].ReasoningContent == nil || *got[0].ReasoningContent != "think" {
+		t.Fatalf("reasoning content was not preserved: %+v", got)
 	}
 }
