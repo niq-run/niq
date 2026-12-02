@@ -7,6 +7,9 @@ export interface EventPayload {
   trace_id: string
   request_id?: string
   recipients?: string[]
+  // Live-only UI queries (read-only asks such as provider.list). Delivered on
+  // the stream but never persisted; their replies carry the same request_id.
+  transient?: boolean
   payload: Record<string, any>
 }
 

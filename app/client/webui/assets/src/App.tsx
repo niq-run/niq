@@ -360,11 +360,11 @@ export default function App() {
       return next
     })
   }
-  // The talk input box's DEFAULT rendered height, reported by TalkInput on
-  // mount. The sidebar's bottom band takes the same height so both panes break
-  // on one line — but it stays at the default when the box is dragged taller.
-  const [composerHeight, setComposerHeight] = useState<number | undefined>(undefined)
-  const onComposerHeight = useCallback((h: number) => setComposerHeight(prev => prev ?? h), [])
+  // The talk input's default panel height, reported by the sidebar from its
+  // fixed bottom band. The composer sizes itself to this line; the sidebar
+  // never stretches to the composer, so a memory of a manually resized box
+  // cannot drag the sidebar's divider with it.
+  const [composerDefaultHeight, setComposerDefaultHeight] = useState<number | undefined>(undefined)
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -1471,7 +1471,7 @@ export default function App() {
         onOpenDetail={openWorkerDetail}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
-        composerHeight={view === 'talk' ? composerHeight : undefined}
+        onDefaultHeightChange={setComposerDefaultHeight}
       />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -1627,7 +1627,7 @@ export default function App() {
               attachments={attachments}
               onAttachmentsChange={setAttachments}
               centered={viewSettings.centered}
-              onHeightChange={onComposerHeight}
+              defaultPanelHeight={composerDefaultHeight}
             />
           </div>
         ) : view === 'approvals' ? (

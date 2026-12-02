@@ -57,14 +57,15 @@ html, body {
 [data-theme="dark"] .md-content pre {
   background: #1f1f1f; color: #d9d9d9;
 }
+/* Light mode uses the same cut-out as dark: the page canvas (#f2f2f2), which
+   is lighter than the #ebebeb reply bubble rather than a grey between them. */
 [data-theme="light"] .md-content pre {
-  background: #ededed; color: #333;
+  background: #f2f2f2; color: #333;
 }
-/* Thinking code blocks read the other way: slightly deeper than the page in
-   light mode (response stays slightly lighter), so the two are visually
-   distinct. */
+/* Thinking code blocks read the other way: slightly deeper than the response
+   block in light mode, so the two are visually distinct. */
 [data-theme="light"] .md-content.thinking-md pre {
-  background: #e0e0e0; color: #333;
+  background: #cfcfcf; color: #333;
 }
 .md-content pre code {
   background: none; color: inherit; padding: 0;
@@ -209,10 +210,11 @@ html, body {
 [data-theme="dark"] .event-row.selected td { background: rgba(60,120,180,0.15); }
 [data-theme="light"] .event-row.selected td { background: rgba(60,120,180,0.1); }
 
-/* ── Input placeholders (talk input, worker search boxes): dimmer than the
-   palette's dimmest text, so they read as an affordance, not a message. ── */
-[data-theme="dark"] .talk-input::placeholder, [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
-[data-theme="light"] .talk-input::placeholder, [data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
+/* ── Input placeholders (worker search boxes): dimmer than the palette's
+   dimmest text, so they read as an affordance, not a message. The talk
+   composer sets its placeholder from the palette in MarkdownComposer. ── */
+[data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
+[data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */

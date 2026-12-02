@@ -145,9 +145,21 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // doesn't start empty on first paint (the workers poll fills it instantly).
   const workerTypesLoaded = Object.keys(workerTypes).length > 0
 
+  // Panel housekeeping: readme / provider queries are asked by the interface
+  // worker to fill a detail panel, not to converse. Their request id is on the
+  // query itself and echoed by the reply, so one set drops both from the talk
+  // timeline. The events view keeps them for debugging.
+  const uiQueryIds = useMemo(() => new Set(
+    events
+      .filter(evt => evt.worker_id === humanId &&
+        (evt.transient === true || evt.type === 'worker.readme'))
+      .map(evt => evt.id)
+  ), [events, humanId])
+
   // Filter events by selected workers.
   const relevantEvents = useMemo(() => {
     return events.filter(evt => {
+      if (uiQueryIds.has(evt.request_id ?? '')) return false
       const metaCall = evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
       if (evt.type.startsWith('worker.') && evt.type !== 'worker.input' && evt.type !== 'worker.abort' && !metaCall) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
@@ -181,7 +193,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
         inReasonScope(evt.target_worker_id) ||
         (recipients || []).some(inReasonScope)
     })
-  }, [events, talkWorkers, deliveries, workerTypes, humanId])
+  }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and

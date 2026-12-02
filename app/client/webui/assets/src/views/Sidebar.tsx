@@ -66,10 +66,11 @@ interface SidebarProps {
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
   onRefreshWorkers?: () => void
-  // Height of the talk view's input box (measured by TalkInput). Used to line
-  // the project nav's block (when it sits below the worker selector) up with
-  // the composer's top border. Left out on surfaces with no composer.
-  composerHeight?: number
+  // Reports the composer height whose top border would land on the swapped
+  // project-nav divider. The sidebar's own geometry is fixed (the band no
+  // longer stretches to the composer); TalkInput uses this as its default
+  // size so the two panes break on one line.
+  onDefaultHeightChange?: (height: number | undefined) => void
 }
 
 // Sidebar resize: the draggable width range, persisted in localStorage.
@@ -119,6 +120,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   return (
     <div
       role="button"
+      data-swap-divider
       onClick={() => { setHover(false); onSwap() }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -156,7 +158,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, composerHeight }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -357,6 +359,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8) => (
     <SectionHeader
       label={label}
+      sectionId={id}
       collapsed={!sectionOpen(id)}
       onToggle={() => toggleSection(id)}
       colors={colors}
@@ -800,19 +803,54 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // top border, which is also 1px. The window height cancels out, so the
   // composer's measured height is all we need from outside.
   const footerRef = useRef<HTMLDivElement>(null)
-  const [bandMinHeight, setBandMinHeight] = useState<number | undefined>(undefined)
+  const bandRef = useRef<HTMLDivElement>(null)
+  // The sidebar is the fixed reference: measure its bottom band and footer and
+  // report the composer height that would put the composer's top border on the
+  // band's divider (the inverse of the old band-min-height formula). A
+  // ResizeObserver keeps this right when sections collapse or the language
+  // changes; the composer may then follow without ever moving this line.
+  const defaultHeightRef = useRef(onDefaultHeightChange)
+  defaultHeightRef.current = onDefaultHeightChange
   useLayoutEffect(() => {
-    if (composerHeight === undefined || !swapped || !footerRef.current) {
-      setBandMinHeight(undefined)
+    const band = bandRef.current
+    const footer = footerRef.current
+    if (!swapped || isMobile || !band || !footer) {
+      defaultHeightRef.current?.(undefined)
       return
     }
-    const dividerLineOffset = 8 + 8
-    const footerH = footerRef.current.offsetHeight
-    const target = composerHeight - footerH - 16 - 16 + dividerLineOffset
-    // Whole pixels: a fractional band height can land the divider's 1px line on
-    // a half pixel, which reads as a thin, brighter seam on a 2x display.
-    setBandMinHeight(target > 0 ? Math.round(target) : undefined)
-  }, [composerHeight, swapped, lang, isMobile])
+    const divider = band.querySelector<HTMLElement>('[data-swap-divider]')
+    const views = band.querySelector<HTMLElement>('[data-section="projectViews"]')
+    const resources = band.querySelector<HTMLElement>('[data-section="projectResources"]')
+    if (!divider || !views || !resources) {
+      defaultHeightRef.current?.(undefined)
+      return
+    }
+    const outer = (el: HTMLElement, marginTop: boolean) => {
+      const cs = getComputedStyle(el)
+      return el.offsetHeight + (marginTop ? parseFloat(cs.marginTop) || 0 : 0)
+    }
+    const report = () => {
+      // The input aligns with the COLLAPSED project nav: expanding the two
+      // sections may push the sidebar's divider up, but the composer keeps
+      // the fixed height it has when both sections are closed. Ignore each
+      // header's open-state bottom margin; the divider keeps both margins.
+      const stats = getComputedStyle(divider)
+      const collapsedBand =
+        divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
+        outer(views, true) +
+        outer(resources, true)
+      defaultHeightRef.current?.(
+        Math.round(collapsedBand + footer.offsetHeight + 16),
+      )
+    }
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(divider)
+    ro.observe(views)
+    ro.observe(resources)
+    ro.observe(footer)
+    return () => ro.disconnect()
+  }, [swapped, lang, isMobile])
 
   // The project nav (views + resources) as one block: it is rendered either
   // above or below the worker selector, and it carries the collapse-all control
@@ -1064,7 +1102,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   ? t('sidebar.workerSelector.mode.toMulti')
                   : t('sidebar.workerSelector.mode.toSingle')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
               >
                 {workerSelectMode === 'single'
                   ? t('sidebar.workerSelector.mode.multi')
@@ -1076,7 +1114,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   ? t('sidebar.workerSelector.filter.active')
                   : t('sidebar.workerSelector.filter.tooltip')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? '#fff' : colors.textMuted, border: '1px solid ' + (filterOn ? colors.accent : colors.border), borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px', background: filterOn ? colors.accent : undefined }}
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? colors.accent : colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
               >
                 {t('sidebar.workerSelector.filter')}
               </span>
@@ -1187,10 +1225,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       {/* Swapped order: the project nav sits below the worker selector, and the
           divider between them closes the worker block (flush, like it opens the
           nav otherwise). The band is pinned to the bottom of the options area
-          and given a minimum height so its divider lands on the composer's top
-          border — see bandMinHeight. */}
+          at its natural height; its measured height is the reference the
+          composer's default size is derived from, so this line never follows a
+          manually resized input. */}
       {swapped && (
-        <div style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column', minHeight: bandMinHeight }}>
+        <div ref={bandRef} style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
           {swapDivider}
           {projectNav}
         </div>
@@ -1434,12 +1473,13 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode }) {
+function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
   const [hover, setHover] = useState(false)
   return (
     <strong
       role="button"
+      data-section={sectionId}
       aria-expanded={!collapsed}
       title={collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
       onClick={onToggle}
