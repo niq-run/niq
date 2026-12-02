@@ -11,7 +11,7 @@ mod gateway;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
@@ -21,6 +21,9 @@ use tauri_plugin_shell::ShellExt;
 /// initialization scripts are appended after the plugins', and only that order
 /// lets this one wrap `window.Notification` instead of being overwritten.
 const NOTIFICATION_CLICKS: &str = include_str!("notify.js");
+
+/// Shown in the About panel and opened by the GitHub menu item.
+const GITHUB_URL: &str = "https://github.com/niq-run/niq";
 
 /// Keeps the menu bar item alive: dropping a `TrayIcon` removes it.
 struct Tray(#[allow(dead_code)] tauri::tray::TrayIcon);
@@ -159,6 +162,24 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     let mut gateway_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = gateway_items;
     gateway_rows.push(&separator);
     gateway_rows.push(&stop);
+    // The product version is stamped into both tauri.conf.json and Cargo.toml
+    // by publish/desktop/release.sh before a build, so the manifest version is
+    // the release version, not the placeholder in the committed files.
+    let about = PredefinedMenuItem::about(
+        app,
+        Some("关于 niq"),
+        Some(AboutMetadata {
+            name: Some("niq".into()),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            // macOS only renders `credits`; Windows/Linux render `website`.
+            credits: Some(GITHUB_URL.into()),
+            website: Some(GITHUB_URL.into()),
+            ..Default::default()
+        }),
+    )?;
+    let github = MenuItem::with_id(app, "github", "GitHub", true, None::<&str>)?;
+    let about_sep = PredefinedMenuItem::separator(app)?;
+
     // macOS's standard app-menu entries. Tauri's predefined items map to the
     // native AppKit selectors, so ⌘H / ⌘⌥H and Services work as system-wide
     // shortcuts instead of just looking like menu labels. Unsupported on the
@@ -176,7 +197,7 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     #[cfg(target_os = "macos")]
     let sep_b = PredefinedMenuItem::separator(app)?;
 
-    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = Vec::new();
+    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&about, &github, &about_sep];
     #[cfg(target_os = "macos")]
     {
         app_rows.push(&hide);
@@ -256,6 +277,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         "show" | "tray-show" => show_main(app),
+        "github" => open_external(GITHUB_URL),
         "reload" | "tray-reload" => {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.eval("window.location.reload()");
