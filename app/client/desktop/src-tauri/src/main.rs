@@ -209,10 +209,29 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     }
     app_rows.push(&quit);
 
+    // WebView editing shortcuts only reach the focused view when the app menu
+    // carries the standard Edit actions: without these native selectors macOS
+    // never routes ⌘C/⌘V/⌘X/⌘A/⌘Z to the WKWebView, even though its own
+    // context menu can still paste.
+    let undo = PredefinedMenuItem::undo(app, Some("撤销"))?;
+    let redo = PredefinedMenuItem::redo(app, Some("重做"))?;
+    let cut = PredefinedMenuItem::cut(app, Some("剪切"))?;
+    let copy = PredefinedMenuItem::copy(app, Some("复制"))?;
+    let paste = PredefinedMenuItem::paste(app, Some("粘贴"))?;
+    let select_all = PredefinedMenuItem::select_all(app, Some("全选"))?;
+    let edit_sep_a = PredefinedMenuItem::separator(app)?;
+    let edit_sep_b = PredefinedMenuItem::separator(app)?;
+
+    let edit = Submenu::with_items(
+        app,
+        "编辑",
+        true,
+        &[&undo, &redo, &edit_sep_a, &cut, &copy, &paste, &edit_sep_b, &select_all],
+    )?;
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
     let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_rows)?;
     let app_menu = Submenu::with_items(app, "niq", true, &app_rows)?;
-    Menu::with_items(app, &[&app_menu, &view, &gateway_menu])
+    Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
 }
 
 fn install_menu(app: &tauri::App) -> tauri::Result<()> {
