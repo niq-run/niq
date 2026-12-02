@@ -10,6 +10,7 @@ import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
+import { useTurnBackfill } from './talk/useTurnBackfill'
 import type { RowCtx } from './talk/RowCtx'
 
 interface TalkViewProps {
@@ -58,9 +59,13 @@ interface TalkViewProps {
   // whenever it changes, so App can e.g. only trim the event cache while the
   // live tail is being followed.
   onFollowChange?: (following: boolean) => void
+  // One page of older talk events, fetched without touching the rendered list.
+  // Used only to find the trigger of a turn that starts above the window (see
+  // useTurnBackfill).
+  fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -194,6 +199,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
+
+  // Turn totals for a window that starts mid-turn: the missing trigger is paged
+  // in on the side, without adding those events to the timeline.
+  const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -375,6 +384,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               resultByRequestId={resultByRequestId}
               decisionByRequestId={decisionByRequestId}
               toolPartials={toolPartials}
+              turnUsageExtra={turnUsageExtra}
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />

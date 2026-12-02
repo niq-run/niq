@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react'
+import { useRef, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTheme } from '../theme'
 import { useI18n } from '../i18n'
 
@@ -22,7 +22,6 @@ interface ResizablePanelProps {
 export default function ResizablePanel({ width, minWidth, maxWidth, onWidthChange, children }: ResizablePanelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const [hovering, setHovering] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
 
   const startDrag = (e: ReactMouseEvent) => {
@@ -54,15 +53,18 @@ export default function ResizablePanel({ width, minWidth, maxWidth, onWidthChang
     <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, display: 'flex', zIndex: 5, width, minWidth }}>
       <div
         onMouseDown={startDrag}
-        onMouseEnter={() => setHovering(true)}
-        onMouseLeave={() => setHovering(false)}
         title={t('panel.resize.tooltip')}
-        style={{ width: 12, flexShrink: 0, cursor: 'col-resize', position: 'relative', userSelect: 'none' }}
+        className="grip-control"
+        style={{
+          '--grip': colors.textDimmed,
+          '--grip-hover': colors.textDim,
+          width: 12, flexShrink: 0, cursor: 'col-resize', position: 'relative', userSelect: 'none',
+        } as CSSProperties}
       >
         {/* Thin full-height line, flush with the panel's left edge */}
         <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 1, background: colors.border }} />
         {/* Grip centered on the line, painted above it */}
-        <div style={{ position: 'absolute', top: '50%', right: -2, width: 5, height: 30, marginTop: -15, borderRadius: 3, background: hovering ? colors.textDim : colors.textDimmed, zIndex: 1, transition: 'background 0.15s' }} />
+        <div className="grip" style={{ position: 'absolute', top: '50%', right: -2, width: 5, height: 30, marginTop: -15, borderRadius: 3, zIndex: 1 }} />
       </div>
       {/* Panel content overlays the list beneath; a soft left shadow marks the edge */}
       <div ref={panelRef} style={{ flex: 1, minWidth: 0, display: 'flex', height: '100%', boxShadow: '-3px 0 8px rgba(0,0,0,0.15)' }}>

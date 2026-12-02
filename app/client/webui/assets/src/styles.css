@@ -188,6 +188,32 @@ html, body {
   transition: color 0.12s;
 }
 .back-to-talk-link:hover { color: var(--link-hover); }
+/* A section's expand caret brightens via :hover, not a React flag: a flag can
+   outlive the pointer (the header re-renders when the section collapses, and
+   no mouseleave fires for a node that was replaced), leaving the caret stuck
+   on the accent colour. */
+.section-arrow { color: var(--section-arrow); transition: color 0.12s; }
+.section-header:hover .section-arrow { color: var(--section-arrow-hover); }
+
+/* Drag grips (sidebar edge, panel edge, composer's top rule) and the nav swap
+   grip brighten through :hover for the same reason, and it keeps the hit area
+   (the strip) and the painted pill in one rule. */
+.grip-control .grip { background: var(--grip); transition: background 0.15s; }
+.grip-control:hover .grip { background: var(--grip-hover); }
+.swap-grip {
+  background: var(--swap-bg);
+  border: 1px solid var(--swap-border);
+  transition: background 0.15s, border-color 0.15s;
+}
+.swap-divider:hover .swap-grip { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
+.swap-grip svg path { fill: var(--swap-glyph); transition: fill 0.15s; }
+.swap-divider:hover .swap-grip svg path { fill: var(--swap-glyph-hover); }
+
+/* Project list rows open on a plain click; the background makes the whole card
+   read as one target. Only rows that can navigate get it. */
+.project-row { transition: background 0.12s; }
+.project-row-open:hover { background: rgba(128,128,128,0.10); }
+.project-row-open:active { background: rgba(128,128,128,0.16); }
 .btn-hover:hover { background: rgba(128,128,128,0.12); }
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }

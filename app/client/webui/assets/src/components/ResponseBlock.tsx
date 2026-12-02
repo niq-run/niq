@@ -4,7 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
-import { formatCompact, formatElapsed, formatPercent, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
+import { formatCompact, formatDateTime, formatElapsed, formatPercent, formatTime, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
@@ -20,6 +20,9 @@ interface ResponseBlockProps {
   // The trigger's accumulated cost, when this reply is the one that shows it
   // (the turn's last response). See computeTurnUsage.
   turnUsage?: TurnUsage
+  // The streaming tail is not a real event yet (its synthetic timestamp moves
+  // with every delta), so it hides the clock until the response commits.
+  showTimestamp?: boolean
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -103,8 +106,11 @@ async function copyText(text: string) {
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, dark, colors, t }: {
+function ResponseCard({ text, timestamp, dark, colors, t }: {
   text: string
+  // When the response landed; shown in the footer, at the end of the copy row.
+  // Undefined while streaming, when there is no final time yet.
+  timestamp?: number
   dark: boolean
   colors: any
   t: (k: any) => string
@@ -141,8 +147,8 @@ function ResponseCard({ text, dark, colors, t }: {
       <div className="md-content">
         <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
       </div>
-      {/* Bottom-left copy affordance. */}
-      <div style={{ display: 'flex', justifyContent: 'flex-start', marginTop: 8 }}>
+      {/* Footer: copy on the left, when the reply landed on the right. */}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
         <span
           onClick={copy}
           className="btn-hover"
@@ -154,6 +160,14 @@ function ResponseCard({ text, dark, colors, t }: {
         >
           {copied ? t('response.copied') : t('response.copy')}
         </span>
+        {timestamp !== undefined && (
+          <span
+            title={formatDateTime(timestamp)}
+            style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap' }}
+          >
+            {formatTime(timestamp)}
+          </span>
+        )}
       </div>
       {menu && (
         <CopyMenu
@@ -214,7 +228,7 @@ function CopyMenu({ x, y, copied, onCopy, onClose, t, colors }: {
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick, turnUsage }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -231,7 +245,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} dark={dark} colors={colors} t={t} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} dark={dark} colors={colors} t={t} />
       </div>
     )
   }
@@ -288,7 +302,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} dark={dark} colors={colors} t={t} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} dark={dark} colors={colors} t={t} />
     </div>
   )
 }

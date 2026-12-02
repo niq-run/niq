@@ -62,7 +62,7 @@ export default function StreamingTail({ traces, responseOnly, ctx }: {
             )}
             {showText && (
               <GrowingHeight>
-                <ResponseBlock evt={synthetic('reason.response', text)} />
+                <ResponseBlock evt={synthetic('reason.response', text)} showTimestamp={false} />
               </GrowingHeight>
             )}
           </div>

@@ -630,10 +630,17 @@ export interface TurnRound {
 // an agent's), and a timer firing.
 const TURN_TRIGGERS = new Set(['worker.input', 'timer.timeout'])
 
+export const isTurnTrigger = (type: string) => TURN_TRIGGERS.has(type)
+
 // computeTurnUsage walks the conversation in order and returns the running totals
 // for each worker, keyed by the response event that should carry them: the last
 // response so far. Attaching them there — instead of to every response — keeps
 // the number from repeating when one trigger produced several replies.
+//
+// A turn whose trigger is not in the walked list is left out entirely. Loading a
+// history page can start in the middle of a turn, and a total that begins there
+// would present a partial subtotal as the turn's cost; the chip appears once the
+// trigger row itself is loaded.
 //
 // Only reason.end is counted: one per LLM call, with that call's usage. A call's
 // reason.response carries the same numbers, so counting both would double it;
@@ -643,9 +650,9 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   // Per worker accumulator for the turn being walked, plus the response that
   // will display it (advanced to each newer response of the same worker).
   let turn = new Map<string, TurnUsage & { lastResponse?: string; startedAt: number }>()
-  // The trigger that opened the current turn. Elapsed time is measured from it
-  // to the turn's last completed round; a conversation that starts mid-turn has
-  // no trigger and falls back to the first round's own timestamp.
+  // The trigger that opened the current turn; 0 means the walk started in the
+  // middle of one (the trigger is older than the loaded window). Elapsed time is
+  // measured from it to the turn's last completed round.
   let turnStart = 0
 
   // acc returns (creating) the accumulator for a worker. It is created on a
@@ -663,8 +670,10 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
 
   const flush = () => {
     for (const u of turn.values()) {
-      if (u.lastResponse && u.rounds > 0) {
-        const start = u.startedAt || u.items[0]?.at || 0
+      // No trigger inside the window: this is a fragment of a turn, not the
+      // turn, so it carries no chip (see the function comment).
+      if (u.lastResponse && u.rounds > 0 && u.startedAt > 0) {
+        const start = u.startedAt
         const end = u.items[u.items.length - 1]?.at ?? 0
         out[u.lastResponse] = {
           rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
@@ -676,7 +685,7 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   }
 
   for (const evt of events) {
-    if (TURN_TRIGGERS.has(evt.type)) {
+    if (isTurnTrigger(evt.type)) {
       flush()
       turnStart = evt.timestamp
       continue
@@ -740,22 +749,36 @@ export function findReferencedInput(events: EventPayload[], responseEvt: EventPa
 
 // ── Time formatting ──
 
-// Full timestamp for the event detail panel. Rows show the time of day only
-// (density: the list is almost always today), but a single event you opened on
-// purpose needs its date — and the year, since a store outlives the calendar.
-export function formatDateTime(ts: number): string {
-  const d = new Date(ts * 1000)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${formatTime(ts)}`
-}
+const pad2 = (n: number) => String(n).padStart(2, "0")
 
-export function formatTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString([], {
+// The clock alone, in the reader's own time zone.
+function clock(d: Date): string {
+  return d.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
   })
+}
+
+// Full timestamp for the event detail panel and for hover titles.
+export function formatDateTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clock(d)}`
+}
+
+// Row timestamps: today reads as the clock alone (most of the list is today),
+// anything older gains its date, and a previous year also the year — so a long
+// history is readable without opening each event.
+export function formatTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  const now = new Date()
+  const time = clock(d)
+  if (d.toDateString() === now.toDateString()) return time
+  const monthDay = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return d.getFullYear() === now.getFullYear()
+    ? `${monthDay} ${time}`
+    : `${d.getFullYear()}-${monthDay} ${time}`
 }
 
 // formatElapsed renders a turn's wall-clock seconds compactly: sub-second

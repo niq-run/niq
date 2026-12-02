@@ -6,7 +6,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, computeTurnUsage, type UsageParts,
+  getUsageParts, computeTurnUsage, type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
@@ -31,6 +31,9 @@ export interface TalkRowsProps {
   resultByRequestId: Record<string, EventPayload>
   decisionByRequestId: Record<string, EventPayload>
   toolPartials: Record<string, string>
+  // Turn totals recovered by paging above the window (useTurnBackfill). These
+  // override the local computation, which has no trigger for those turns.
+  turnUsageExtra?: Record<string, TurnUsage>
   ctx: RowCtx
 }
 
@@ -164,7 +167,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, ctx }: TalkRowsProps) {
   // The blocks the reader has unfolded, keyed by the stable visible-block id.
   // A run keeps its key as events grow at either end, so the open state survives
   // a prepend/append; a split produces new keys, which start folded. Purely
@@ -188,8 +191,9 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // the streak, so a single speaker's avatar stays until the speaker switches.
   const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
   // Per-trigger totals, keyed by the response that displays them (see
-  // computeTurnUsage). Computed once per render over the scoped list.
-  const turnUsage = computeTurnUsage(relevantEvents)
+  // computeTurnUsage). Computed once per render over the scoped list; a turn
+  // whose trigger is above the window comes from the backfill instead.
+  const turnUsage = { ...computeTurnUsage(relevantEvents), ...turnUsageExtra }
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.

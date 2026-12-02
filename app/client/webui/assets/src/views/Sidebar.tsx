@@ -111,47 +111,49 @@ function loadWorkersFirst(): boolean {
 // The divider between the project nav and the worker selector, carrying the
 // swap grip in its middle.
 //
-// Its hover state is LOCAL on purpose: swapping puts the divider at the other
-// end of the two blocks, which re-mounts it. A hover flag held by the parent
-// would survive that re-mount and leave the grip lit with the pointer elsewhere
-// (no mouseleave fires for an element that moved away).
+// Hover is CSS-only. Swapping puts the divider at the other end of the two
+// blocks, which remounts it; a JS flag can outlive that (no mouseleave fires
+// for a node that moved away) and leave the grip lit under a pointer elsewhere.
 function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
-  const [hover, setHover] = useState(false)
   return (
     <div
       role="button"
       data-swap-divider
-      onClick={() => { setHover(false); onSwap() }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+      className="swap-divider"
+      onClick={onSwap}
       title={label}
       style={{
+        '--swap-bg': colors.bgLight,
+        '--swap-bg-hover': colors.bgLighter,
+        '--swap-border': colors.border,
+        '--swap-border-hover': colors.textDim,
+        '--swap-glyph': colors.textDim,
+        '--swap-glyph-hover': colors.textMuted,
         position: 'relative', height: 17, margin: '8px ' + x + 'px', flexShrink: 0,
         display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
-      }}
+      } as CSSProperties}
     >
       <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
       {/* Always visible: the divider is a control, not a reveal. Hover only
           brightens it, the way the width grip on the right edge does. */}
       <span
         aria-hidden
+        className="swap-grip"
         style={{
           position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           width: 26, height: 16, borderRadius: 3,
-          background: hover ? colors.bgLighter : colors.bgLight,
-          border: '1px solid ' + (hover ? colors.textDim : colors.border),
-          transition: 'background 0.15s, border-color 0.15s', pointerEvents: 'none',
+          pointerEvents: 'none',
         }}
       >
         <svg width="14" height="9" viewBox="0 0 14 9" aria-hidden>
           {/* Two arrows side by side with a small gap: up on the left, down on
               the right. Heads stay narrow relative to their height — a wide,
               flat triangle stops reading as an arrow at this size. */}
-          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" fill={hover ? colors.textMuted : colors.textDim} />
-          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" fill={hover ? colors.textMuted : colors.textDim} />
-          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" fill={hover ? colors.textMuted : colors.textDim} />
-          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" />
+          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" />
+          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" />
+          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" />
         </svg>
       </span>
     </div>
@@ -1476,7 +1478,6 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // leaves the lone title centred in its strip.
 function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
-  const [hover, setHover] = useState(false)
   return (
     <strong
       role="button"
@@ -1484,9 +1485,10 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
       aria-expanded={!collapsed}
       title={collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
       onClick={onToggle}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+      className="section-header"
       style={{
+        '--section-arrow': colors.textDim,
+        '--section-arrow-hover': colors.accent,
         display: 'flex', alignItems: 'center', gap: 8,
         marginTop,
         marginBottom: collapsed ? 0 : marginBottom,
@@ -1496,18 +1498,19 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         // one language than the other (and the sidebar's bottom line move).
         lineHeight: '20px',
         cursor: 'pointer', userSelect: 'none',
-      }}
+      } as CSSProperties}
     >
       <span style={{ flex: 1, minWidth: 0 }}>{label}</span>
       {right}
       {collapsed && (
         <svg
           width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"
+          className="section-arrow"
           style={{ flexShrink: 0 }}
         >
           <path
             d="M3.4 2 6.6 5 3.4 8" fill="none"
-            stroke={hover ? colors.accent : colors.textDim}
+            stroke="currentColor"
             strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
           />
         </svg>

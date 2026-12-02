@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback, type CSSProperties } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
@@ -189,8 +189,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // when the draft is long (the content then scrolls). The flag lasts until
   // the next edit, when auto-growth takes over again.
   const [collapsedToDefault, setCollapsedToDefault] = useState(false)
-  // The grip highlights on hover.
-  const [gripHover, setGripHover] = useState(false)
   // Live drag state: the pointer position the drag started at and the box
   // height at that moment (the new height is derived from the pointer delta).
   const resizeRef = useRef<{ startY: number; startH: number; h: number } | null>(null)
@@ -869,23 +867,22 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       <div
         onPointerDown={startResize}
         onDoubleClick={resetBoxHeight}
-        onMouseEnter={() => setGripHover(true)}
-        onMouseLeave={() => setGripHover(false)}
         title={t('talk.input.resize.tooltip')}
+        className="grip-control"
         style={{
+          '--grip': colors.textDimmed,
+          '--grip-hover': colors.textDim,
           position: 'absolute', top: -6, left: 0, right: 0, height: 13, zIndex: 2,
           cursor: 'ns-resize', touchAction: 'none', userSelect: 'none',
-        }}
+        } as CSSProperties}
       >
-        <span style={{
+        <span className="grip" style={{
           // The grip pill: 5 thick, 30 long, centered on the panel's 1px top
           // border — the sidebar's grip, turned to lie along it. The band starts
           // 6px above the border, so offset 3 lands the pill on y -3..2,
           // straddling the border's center (-0.5) exactly.
           position: 'absolute', top: 3, left: '50%', transform: 'translateX(-50%)',
           width: 30, height: 5, borderRadius: 3,
-          background: gripHover ? colors.textDim : colors.textDimmed,
-          transition: 'background 0.15s',
         }} />
       </div>
 

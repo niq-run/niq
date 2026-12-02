@@ -596,6 +596,16 @@ export default function App() {
   // relevantEvents still drops out-of-conversation rows locally.
   const talkScope = useMemo(() => [...talkWorkers].sort(), [talkWorkers])
 
+  // The history query for the talk timeline. Shared by the load-more pager and
+  // the turn-usage backfill so both walk the same slice of the store.
+  const talkLoadOpts = useMemo(() => ({
+    workers: talkScope,
+    types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
+    exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
+    excludePrefix: ['worker.'],
+    keep: TALK_KEEP,
+  }), [talkScope, responseOnly])
+
   // The talk stream scopes server-side over talkScope when a worker is picked;
   // with none picked it leaves the worker filter off entirely (see talkScope)
   // and the client-side scope in TalkView does the narrowing.
@@ -1286,9 +1296,7 @@ export default function App() {
       const anchor = captureScrollAnchor(listRef.current, '[data-evt-id]')
       const isTalk = view === 'talk'
       const opts = isTalk
-        ? { workers: talkScope, types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-            exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-            excludePrefix: ['worker.'], keep: TALK_KEEP }
+        ? talkLoadOpts
         : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
       const older = (await loadEventsBefore(events[0].id, HISTORY_PAGE, opts)) as EventPayload[]
       if (streamKeyRef.current !== myKey) return
@@ -1313,7 +1321,15 @@ export default function App() {
     } catch {} finally {
       loadingMoreRef.current = false
     }
-  }, [events, view, filterWorkers, filterRoles, traceFilter, talkScope])
+  }, [events, view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+
+  // Side-channel paging for the talk view's turn-usage backfill. The page is
+  // returned to the caller and never merged into `events`, so the rendered
+  // timeline, its pagination state and the scroll anchor stay untouched.
+  const fetchTalkOlder = useCallback(async (beforeId: string) => {
+    const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
+    return page.filter((e) => e.type !== 'event.delivered')
+  }, [talkLoadOpts])
 
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
@@ -1630,6 +1646,7 @@ export default function App() {
               onOpenApprovals={() => selectView('approvals')}
               scrollToBottomSignal={sendPulse}
               onFollowChange={setActiveFollowing}
+              fetchOlder={fetchTalkOlder}
             />
 
             <TalkInput
