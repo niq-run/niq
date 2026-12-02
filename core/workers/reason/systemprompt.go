@@ -52,6 +52,7 @@ Program is the "source code" of a reason worker's capability — it is where rul
   - Refer to the content of prompt-type programs to guide your subsequent decisions about which events to call
   - Run script-type programs to carry out a whole sequence of event calls in one step
 - Use a reason worker's program.attach / program.detach events to mount the program entries that it — or you — should attend to, and those it may need later
+- When the user states an explicit rule, guideline, or way of working they want followed, take the initiative to attach it to yourself with program.attach, choosing the content_type by what it is: instruction for a binding rule that must always hold (its text is inlined into your prompt and is in force immediately); playbook for a procedural how-to you consult when relevant (create it in the program worker first, then attach by name — only its metadata is surfaced here)
 
 {{if .Playbooks}}## Playbook Programs (procedures to consult as needed)
 {{range .Playbooks}}- {{.Name}} (path: {{.Path}}): {{.Description}} (tags: {{.Tags}})
