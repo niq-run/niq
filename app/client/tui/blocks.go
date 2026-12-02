@@ -39,24 +39,17 @@ func bandInner(width int) int {
 	return inner
 }
 
-// blockBody lays one block out as terminal lines, unbanded. A non-chat row is a
-// single prefixed line, and a tool card is returned verbatim. A conversation block
-// either stays inline on the prefix line (the human's short message) or opens with
-// its header/prefix and starts the body below — plain text, or rendered markdown
-// for a worker's answer.
+// blockBody lays one block out as terminal lines, unbanded. A prebuilt body (a
+// tool card, or a chat message with its own header + markdown) is returned verbatim;
+// a non-chat row is a single prefixed line; a conversation block opens with its
+// header/prefix and starts the body below (plain text or rendered markdown).
 func blockBody(r rendered, width int) []string {
+	if r.body != nil {
+		return r.body
+	}
 	if !r.chat {
-		if r.body != nil {
-			return r.body
-		}
 		text := fitOneLine(r.text, width-displayWidth(r.plainPrefix)-1)
 		return []string{r.prefix + r.textStyle(text)}
-	}
-	if r.inline {
-		// The band insets the card by one column on each side, so the text wraps to
-		// that inner width: wrapping at the full width and then clipping to the inner
-		// one silently cut the tail of every long line.
-		return inlineLines(r, bandInner(width))
 	}
 	// An unbanded block is indented so its text shares a left edge with the text
 	// inside the banded cards. The header is already built to that width.
@@ -110,52 +103,6 @@ func blockBody(r rendered, width int) []string {
 		}
 	}
 	return addFooter(lines)
-}
-
-// inlineLines keeps a message on its prefix line and wraps continuation lines
-// flush left. It is the human's own short input: `you › hello`.
-func inlineLines(r rendered, width int) []string {
-	firstBudget := width - displayWidth(r.plainPrefix)
-	if firstBudget < 8 {
-		firstBudget = 8
-	}
-	restBudget := width
-	if restBudget < 8 {
-		restBudget = 8
-	}
-	var lines []string
-	first := true
-	for _, para := range strings.Split(r.text, "\n") {
-		rs := []rune(para)
-		if len(rs) == 0 {
-			if first {
-				lines = append(lines, r.prefix)
-				first = false
-			} else {
-				lines = append(lines, "")
-			}
-			continue
-		}
-		for len(rs) > 0 {
-			budget := restBudget
-			if first {
-				budget = firstBudget
-			}
-			cut := breakAt(rs, budget)
-			line := strings.TrimRight(string(rs[:cut]), " ")
-			if first {
-				lines = append(lines, r.prefix+r.textStyle(line))
-				first = false
-			} else {
-				lines = append(lines, r.textStyle(line))
-			}
-			rs = trimLeadingSpaces(rs[cut:])
-		}
-	}
-	if len(lines) == 0 {
-		lines = []string{r.prefix}
-	}
-	return lines
 }
 
 // breakAt returns how many runes of rs fit in width cells. It breaks per

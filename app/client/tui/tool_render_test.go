@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/niq-run/niq/app/standalone/contract"
 )
@@ -115,6 +116,78 @@ func TestRequestToolCardStaysGeneric(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.body[0], "$ request") || !strings.Contains(r.body[0], "→ coding") {
 		t.Fatalf("request head = %q", r.body[0])
+	}
+}
+
+// TestRequestParamsCollapse pins that long request parameters collapse to four
+// rows with a click-to-expand hint and expand independently.
+func TestRequestParamsCollapse(t *testing.T) {
+	req := contract.Event{Type: "request", TargetWorkerID: "coding",
+		Payload: map[string]any{"event": "do", "arguments": map[string]any{
+			"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6}}}
+
+	coll := requestBlock(req, nil, 60, false, false)
+	if !hasKind(coll.toggles, "p") {
+		t.Fatalf("no params toggle: %v", coll.toggles)
+	}
+	got := strings.Join(coll.body, "\n")
+	if !strings.Contains(got, "click to expand") {
+		t.Fatalf("no expand hint:\n%s", got)
+	}
+	if strings.Contains(got, "\"f\"") {
+		t.Fatalf("collapsed params show a hidden key:\n%s", got)
+	}
+
+	exp := requestBlock(req, nil, 60, true, false)
+	got = strings.Join(exp.body, "\n")
+	if !strings.Contains(got, "\"f\"") || !strings.Contains(got, "click to collapse") {
+		t.Fatalf("expanded params wrong:\n%s", got)
+	}
+}
+
+// TestRequestOutputExpand pins that the request reply collapses to two rows and
+// expands independently.
+func TestRequestOutputExpand(t *testing.T) {
+	req := contract.Event{Type: "request", TargetWorkerID: "coding",
+		Payload: map[string]any{"event": "read"}}
+	done := contract.Event{Type: "request.completed",
+		Payload: map[string]any{"result": "r1\nr2\nr3\nr4"}}
+
+	coll := requestBlock(req, &done, 60, false, false)
+	if !hasKind(coll.toggles, "r") {
+		t.Fatalf("no reply toggle: %v", coll.toggles)
+	}
+	if got := strings.Join(coll.body, "\n"); strings.Contains(got, "r3") {
+		t.Fatalf("collapsed reply shows a hidden row:\n%s", got)
+	}
+	exp := requestBlock(req, &done, 60, false, true)
+	if got := strings.Join(exp.body, "\n"); !strings.Contains(got, "r4") {
+		t.Fatalf("expanded reply incomplete:\n%s", got)
+	}
+}
+
+// TestHeadersCarryTimestamp pins that message, request and input first lines all
+// carry the event's date/time.
+func TestHeadersCarryTimestamp(t *testing.T) {
+	ts := int64(1764600000)
+	want := time.Unix(ts, 0).Format("2006-01-02 15:04")
+
+	m := messageBlock(contract.Event{Type: "message", WorkerID: "niq", Timestamp: ts,
+		Payload: map[string]any{"target": "coding", "text": "x"}}, nil, 60)
+	if !strings.Contains(stripANSI(m.body[0]), want) {
+		t.Fatalf("message header missing time: %q", stripANSI(m.body[0]))
+	}
+
+	rq := requestBlock(contract.Event{Type: "request", TargetWorkerID: "coding", Timestamp: ts,
+		Payload: map[string]any{"event": "read"}}, nil, 60, false, false)
+	if !strings.Contains(stripANSI(rq.body[0]), want) {
+		t.Fatalf("request header missing time: %q", stripANSI(rq.body[0]))
+	}
+
+	in, _ := describe(contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq", Timestamp: ts,
+		Payload: map[string]any{"content": []any{"hi"}}}, 60)
+	if !strings.Contains(stripANSI(blockBody(in, 60)[0]), want) {
+		t.Fatalf("input header missing time: %q", stripANSI(blockBody(in, 60)[0]))
 	}
 }
 
@@ -360,18 +433,39 @@ func TestWorkerInputFromWorker(t *testing.T) {
 	if !ok {
 		t.Fatal("a worker message was dropped")
 	}
-	if strings.Contains(r.plainPrefix, "you") {
-		t.Fatalf("worker message labelled as the human: %q", r.plainPrefix)
+	header := stripANSI(blockBody(r, 40)[0])
+	if strings.Contains(header, "you") {
+		t.Fatalf("worker message labelled as the human: %q", header)
 	}
-	if !strings.HasPrefix(r.plainPrefix, "niq_dev") || !strings.Contains(r.plainPrefix, "→ niq") {
-		t.Fatalf("sender/target missing: %q", r.plainPrefix)
+	if !strings.HasPrefix(header, "niq_dev") || !strings.Contains(header, "→ niq") {
+		t.Fatalf("sender/target missing: %q", header)
 	}
 
 	// The human (interface worker) still reads as "you".
 	hv := contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq",
 		Payload: map[string]any{"content": []any{"hi there"}}}
 	hr, ok := describe(hv, 40)
-	if !ok || !strings.HasPrefix(hr.plainPrefix, "you") {
-		t.Fatalf("human input not labelled you: %q", hr.plainPrefix)
+	if !ok || !strings.HasPrefix(stripANSI(blockBody(hr, 40)[0]), "you") {
+		t.Fatalf("human input not labelled you: ok=%v", ok)
+	}
+}
+
+// TestInputRendersMarkdown pins that the human's input goes through the markdown
+// renderer like a worker's answer (a fenced block becomes a railed code line),
+// while keeping the speaker prefix on the first line.
+func TestInputRendersMarkdown(t *testing.T) {
+	ev := contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq",
+		Payload: map[string]any{"content": []any{"```\nhello world\n```"}}}
+	r, ok := describe(ev, 40)
+	if !ok {
+		t.Fatal("input dropped")
+	}
+	body := blockBody(r, 40)
+	plain := stripANSI(strings.Join(body, "\n"))
+	if !strings.Contains(plain, "│ hello world") {
+		t.Fatalf("input markdown code not rendered:\n%s", plain)
+	}
+	if !strings.HasPrefix(stripANSI(body[0]), "you") {
+		t.Fatalf("prefix lost on first line: %q", stripANSI(body[0]))
 	}
 }

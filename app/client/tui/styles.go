@@ -61,6 +61,7 @@ const (
 func blockSurface(band bandKind) string                    { return term.BlockSurface(band) }
 func bandLine(s string, width, padX int, bg string) string { return term.BandLine(s, width, padX, bg) }
 func toolCall(s string) string                             { return term.ToolCall(s) }
+func toolHead(s string) string                             { return term.ToolHead(s) }
 func toolOut(s string) string                              { return term.ToolOut(s) }
 func toolReply(s string) string                            { return term.ToolReply(s) }
 func toolFail(s string) string                             { return term.ToolFail(s) }

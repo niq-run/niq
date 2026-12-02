@@ -304,8 +304,13 @@ func TestDescribeConversation(t *testing.T) {
 	user := contract.Event{Type: "worker.input", WorkerID: "webui", Payload: map[string]any{
 		"content": []any{map[string]any{"type": "text", "text": "hello"}},
 	}}
-	if r, ok := describe(user, 80); !ok || r.text != "hello" || !strings.HasPrefix(r.plainPrefix, "you") || !r.chat {
+	r, ok := describe(user, 80)
+	if !ok || !r.chat {
 		t.Fatalf("user = %+v ok=%v", r, ok)
+	}
+	if lines := blockBody(r, 80); len(lines) < 2 || !strings.HasPrefix(stripANSI(lines[0]), "you") ||
+		!strings.Contains(stripANSI(strings.Join(lines, "\n")), "hello") {
+		t.Fatalf("user lines = %q", lines)
 	}
 
 	reply := contract.Event{Type: "reason.response", WorkerID: "reason", Payload: map[string]any{
@@ -386,9 +391,10 @@ func TestReplyInset(t *testing.T) {
 	}
 }
 
-// TestToolCallCard pins the tool card's shape: the call line (name, target and
-// argument payload), a spacer, then at most two reply rows with the overflow
-// ellipsized. The reply event is folded into the card, not drawn twice.
+// TestToolCallCard pins the tool card's shape: the call on the first line (the
+// tool name and target), the parameters on their own lines, then the reply capped
+// at two rows with a click-to-expand hint. The reply event is folded into the card,
+// not drawn twice.
 func TestToolCallCard(t *testing.T) {
 	call := contract.Event{ID: "c1", Type: "read", WorkerID: "niq",
 		TargetWorkerID: "workspace", RequestID: "r1",
@@ -397,21 +403,21 @@ func TestToolCallCard(t *testing.T) {
 		RequestID: "r1", Payload: map[string]any{"result": "alpha\nbeta\ngamma\ndelta"}}
 
 	lines := renderEvents([]contract.Event{call, done}, "", 60)
-	if len(lines) != 4 {
-		t.Fatalf("card lines = %d, want 4: %q", len(lines), lines)
-	}
-	if !strings.Contains(lines[0], "read") || !strings.Contains(lines[0], "→ workspace") ||
-		!strings.Contains(lines[0], "README.md") {
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(lines[0], "read") || !strings.Contains(lines[0], "→ workspace") {
 		t.Fatalf("call line = %q", lines[0])
 	}
-	if lines[1] != "" {
-		t.Fatalf("no spacer between call and reply: %q", lines)
+	if strings.Contains(lines[0], "README.md") {
+		t.Fatalf("params leaked onto the header: %q", lines[0])
 	}
-	if lines[2] != "alpha" || !strings.HasPrefix(lines[3], "beta") || !strings.HasSuffix(lines[3], "…") {
-		t.Fatalf("reply rows = %q", lines[2:])
+	if !strings.Contains(joined, "README.md") {
+		t.Fatalf("params missing from the card:\n%s", joined)
 	}
-	if strings.Contains(strings.Join(lines, "\n"), "alpha\nalpha") {
-		t.Fatalf("reply drawn twice: %q", lines)
+	if !strings.Contains(joined, "alpha") || !strings.Contains(joined, "beta") {
+		t.Fatalf("reply rows missing:\n%s", joined)
+	}
+	if strings.Contains(joined, "gamma") || !strings.Contains(joined, "click to expand") {
+		t.Fatalf("reply not collapsed:\n%s", joined)
 	}
 }
 
@@ -634,33 +640,39 @@ func TestWorkerNameAndIndex(t *testing.T) {
 	}
 }
 
-// TestInlineUserMessage pins the human's side: it stays on the prefix line and
-// wraps flush left, never starting a fresh block like a worker's answer.
+// TestInlineUserMessage pins the human's side: a header line (the speaker), then
+// the message body below.
 func TestInlineUserMessage(t *testing.T) {
 	r, ok := describe(contract.Event{Type: "worker.input", Payload: map[string]any{
 		"content": []any{"hi there"},
 	}}, 40)
-	if !ok || !r.inline {
-		t.Fatalf("user render = %+v ok=%v", r, ok)
+	if !ok {
+		t.Fatal("user input dropped")
 	}
-	if lines := blockBody(r, 40); len(lines) != 1 || lines[0] != "you › hi there" {
+	lines := blockBody(r, 40)
+	if len(lines) < 2 || !strings.HasPrefix(stripANSI(lines[0]), "you") ||
+		!strings.Contains(stripANSI(strings.Join(lines, "\n")), "hi there") {
 		t.Fatalf("user lines = %q", lines)
 	}
 }
 
-// TestUserMessageShowsRecipients checks a directed input names its addressee
-// after the speaker, from the bus-recorded recipients.
+// TestUserMessageShowsRecipients checks a directed input names its addressee on
+// the header line, from the bus-recorded recipients, with the body below.
 func TestUserMessageShowsRecipients(t *testing.T) {
 	r, ok := describe(contract.Event{
 		Type:       "worker.input",
 		Recipients: []string{"niq"},
 		Payload:    map[string]any{"content": []any{"hello"}},
 	}, 80)
-	if !ok || !strings.HasPrefix(r.plainPrefix, "you → niq › ") {
-		t.Fatalf("prefix = %q", r.plainPrefix)
+	if !ok {
+		t.Fatal("directed input dropped")
 	}
-	if lines := blockBody(r, 80); len(lines) != 1 || !strings.HasPrefix(lines[0], "you → niq › hello") {
-		t.Fatalf("lines = %q", lines)
+	lines := blockBody(r, 80)
+	if len(lines) < 2 || !strings.HasPrefix(stripANSI(lines[0]), "you → niq") {
+		t.Fatalf("header = %q", lines)
+	}
+	if !strings.Contains(stripANSI(strings.Join(lines, "\n")), "hello") {
+		t.Fatalf("body missing: %q", lines)
 	}
 }
 
@@ -670,11 +682,12 @@ func TestStripSystemReminder(t *testing.T) {
 	r, _ := describe(contract.Event{Type: "worker.input", Payload: map[string]any{
 		"content": []any{"hello <system-reminder>secret note</system-reminder> world"},
 	}}, 80)
-	if strings.Contains(r.text, "system-reminder") || strings.Contains(r.text, "secret note") {
-		t.Fatalf("reminder leaked: %q", r.text)
+	plain := stripANSI(strings.Join(blockBody(r, 80), "\n"))
+	if strings.Contains(plain, "system-reminder") || strings.Contains(plain, "secret note") {
+		t.Fatalf("reminder leaked: %q", plain)
 	}
-	if !strings.Contains(r.text, "hello") || !strings.Contains(r.text, "world") {
-		t.Fatalf("message text lost: %q", r.text)
+	if !strings.Contains(plain, "hello") || !strings.Contains(plain, "world") {
+		t.Fatalf("message text lost: %q", plain)
 	}
 }
 
