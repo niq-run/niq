@@ -67,8 +67,6 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.CompletionRequest) {
 	w.mu.Lock()
 	w.isReasoning = true
-	w.activeTimeout = "" // each reasoning starts with no active timeout timer
-	w.activeTimeoutProvider = ""
 
 	// Park any pending tools from the previous reasoning before taking the
 	// snapshot, so the LLM sees the parked context. The cause is taken from
