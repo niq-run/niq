@@ -201,17 +201,25 @@ type responsesRequest struct {
 	Stop            []string            `json:"stop,omitempty"`
 	Stream          bool                `json:"stream,omitempty"`
 	Reasoning       *responsesReasoning `json:"reasoning,omitempty"`
+	Include         []string            `json:"include,omitempty"`
 }
 
 type responseInputItem struct {
-	Type      string                `json:"type,omitempty"`
-	Role      string                `json:"role,omitempty"`
-	Content   []responseContentPart `json:"content,omitempty"`
-	CallID    string                `json:"call_id,omitempty"`
-	Output    string                `json:"output,omitempty"`
-	ID        string                `json:"id,omitempty"`
-	Name      string                `json:"name,omitempty"`
-	Arguments string                `json:"arguments,omitempty"`
+	Type             string                      `json:"type,omitempty"`
+	Role             string                      `json:"role,omitempty"`
+	Content          []responseContentPart       `json:"content,omitempty"`
+	CallID           string                      `json:"call_id,omitempty"`
+	Output           string                      `json:"output,omitempty"`
+	ID               string                      `json:"id,omitempty"`
+	Name             string                      `json:"name,omitempty"`
+	Arguments        string                      `json:"arguments,omitempty"`
+	EncryptedContent string                      `json:"encrypted_content,omitempty"`
+	Summary          *[]responseReasoningSummary `json:"summary,omitempty"`
+}
+
+type responseReasoningSummary struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
 }
 
 type responseContentPart struct {
@@ -256,6 +264,21 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 
 	if ctx.ReasoningEffort != nil {
 		cr.Reasoning = &responsesReasoning{Effort: *ctx.ReasoningEffort}
+	}
+
+	// Responses API only returns encrypted reasoning when asked for it, and
+	// reasoning items must be sent back verbatim on later turns. Request the
+	// encrypted payload whenever reasoning is in play or already in history.
+	includeReasoning := ctx.ReasoningEffort != nil
+	for _, m := range ctx.Messages {
+		for _, b := range m.Content {
+			if b.Type == llm.ContentThinking && b.ReasoningID != "" {
+				includeReasoning = true
+			}
+		}
+	}
+	if includeReasoning {
+		cr.Include = []string{"reasoning.encrypted_content"}
 	}
 
 	if len(ctx.Tools) > 0 {
@@ -320,7 +343,25 @@ func buildInput(ctx *llm.Context) []responseInputItem {
 			var calls []responseInputItem
 			for _, b := range m.Content {
 				switch b.Type {
-				case llm.ContentText, llm.ContentThinking:
+				case llm.ContentThinking:
+					if b.ReasoningID != "" {
+						// Reasoning items are their own output item type and
+						// must be replayed with the same id and encrypted
+						// payload. Sending the text as output_text loses the
+						// reasoning context and can be rejected outright.
+						summary := make([]responseReasoningSummary, 0)
+						items = append(items, responseInputItem{
+							Type:             "reasoning",
+							ID:               b.ReasoningID,
+							EncryptedContent: b.ReasoningEncryptedContent,
+							Summary:          &summary,
+						})
+						continue
+					}
+					// Legacy snapshots have no reasoning metadata; keep the
+					// visible text rather than dropping the message.
+					parts = append(parts, responseContentPart{Type: "output_text", Text: b.Text})
+				case llm.ContentText:
 					parts = append(parts, responseContentPart{Type: "output_text", Text: b.Text})
 				case llm.ContentToolCall:
 					calls = append(calls, responseInputItem{
@@ -419,14 +460,15 @@ type responsesResponse struct {
 }
 
 type responseOutputItem struct {
-	Type      string                  `json:"type"`
-	ID        string                  `json:"id"`
-	CallID    string                  `json:"call_id"`
-	Name      string                  `json:"name"`
-	Arguments json.RawMessage         `json:"arguments"`
-	Role      string                  `json:"role"`
-	Content   []responseOutputContent `json:"content"`
-	Status    string                  `json:"status"`
+	Type             string                  `json:"type"`
+	ID               string                  `json:"id"`
+	CallID           string                  `json:"call_id"`
+	Name             string                  `json:"name"`
+	Arguments        json.RawMessage         `json:"arguments"`
+	Role             string                  `json:"role"`
+	Content          []responseOutputContent `json:"content"`
+	Status           string                  `json:"status"`
+	EncryptedContent string                  `json:"encrypted_content,omitempty"`
 }
 
 type responseOutputContent struct {
@@ -484,11 +526,20 @@ func (p *Provider) toCompletionResponse(rr *responsesResponse) *llm.CompletionRe
 				}
 			}
 		case "reasoning":
+			item := llm.ContentBlock{
+				Type:                      llm.ContentThinking,
+				ReasoningID:               out.ID,
+				ReasoningEncryptedContent: out.EncryptedContent,
+			}
 			for _, c := range out.Content {
 				if c.Text != "" {
-					msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentThinking, Text: c.Text})
+					if item.Text != "" {
+						item.Text += "\n"
+					}
+					item.Text += c.Text
 				}
 			}
+			msg.Content = append(msg.Content, item)
 		case "function_call":
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
@@ -579,13 +630,15 @@ type streamCall struct {
 }
 
 type streamState struct {
-	textStarted     bool
-	thinkingStarted bool
-	textBuf         strings.Builder
-	thinkingBuf     strings.Builder
-	calls           map[string]*streamCall
-	usage           *llm.Usage
-	stopReason      string
+	textStarted        bool
+	thinkingStarted    bool
+	textBuf            strings.Builder
+	thinkingBuf        strings.Builder
+	calls              map[string]*streamCall
+	usage              *llm.Usage
+	stopReason         string
+	reasoningID        string
+	reasoningEncrypted string
 }
 
 func (s *streamState) callFor(outputIndex int, itemID string) *streamCall {
@@ -631,8 +684,13 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			Usage:      state.usage,
 			StopReason: statusToStopReason(state.stopReason),
 		}
-		if state.thinkingBuf.Len() > 0 {
-			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentThinking, Text: state.thinkingBuf.String()})
+		if state.thinkingBuf.Len() > 0 || state.reasoningID != "" {
+			msg.Content = append(msg.Content, llm.ContentBlock{
+				Type:                      llm.ContentThinking,
+				Text:                      state.thinkingBuf.String(),
+				ReasoningID:               state.reasoningID,
+				ReasoningEncryptedContent: state.reasoningEncrypted,
+			})
 		}
 		if state.textBuf.Len() > 0 {
 			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentText, Text: state.textBuf.String()})
@@ -687,6 +745,9 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				state.thinkingStarted = false
 			}
 		case "response.output_item.added":
+			if evt.Item != nil && evt.Item.Type == "reasoning" && evt.Item.ID != "" {
+				state.reasoningID = evt.Item.ID
+			}
 			if evt.Item != nil && evt.Item.Type == "function_call" {
 				pc := state.callFor(evt.OutputIndex, evt.ItemID)
 				if pc.id == "" {
@@ -697,6 +758,15 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 					pc.nameDone = true
 					es.Push(llm.EventToolCallStart{ToolName: pc.name})
 				}
+			}
+		case "response.output_item.done":
+			// The completed reasoning item carries the encrypted payload that
+			// must be replayed verbatim on the next turn.
+			if evt.Item != nil && evt.Item.Type == "reasoning" {
+				if evt.Item.ID != "" {
+					state.reasoningID = evt.Item.ID
+				}
+				state.reasoningEncrypted = evt.Item.EncryptedContent
 			}
 		case "response.function_call_arguments.delta":
 			pc := state.callFor(evt.OutputIndex, evt.ItemID)

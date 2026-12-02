@@ -588,6 +588,7 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		thinkingStarted bool
 		textBuf         strings.Builder
 		thinkingBuf     strings.Builder
+		signatureBuf    strings.Builder
 		calls           = make(map[int]*inProgressCall)
 		usage           *llm.Usage
 		stopReason      string
@@ -616,7 +617,11 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			StopReason: normalizeStopReason(&stopReason),
 		}
 		if thinkingBuf.Len() > 0 {
-			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentThinking, Text: thinkingBuf.String()})
+			msg.Content = append(msg.Content, llm.ContentBlock{
+				Type:      llm.ContentThinking,
+				Text:      thinkingBuf.String(),
+				Signature: signatureBuf.String(),
+			})
 		}
 		if textBuf.Len() > 0 {
 			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentText, Text: textBuf.String()})
@@ -667,6 +672,10 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			case "thinking":
 				es.Push(llm.EventThinkingStart{Signature: b.Signature})
 				thinkingStarted = true
+				if b.Signature != "" {
+					signatureBuf.Reset()
+					signatureBuf.WriteString(b.Signature)
+				}
 			case "tool_use":
 				calls[evt.Index] = &inProgressCall{id: b.ID, name: b.Name}
 				es.Push(llm.EventToolCallStart{ToolName: b.Name})
@@ -691,6 +700,13 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				}
 				thinkingBuf.WriteString(d.Thinking)
 				es.Push(llm.EventThinkingDelta{Delta: d.Thinking})
+			case "signature_delta":
+				// Anthropic streams the thinking signature as a separate delta.
+				// It must be echoed back verbatim on the next turn; dropping it
+				// makes the follow-up request fail with a 400.
+				if d.Signature != "" {
+					signatureBuf.WriteString(d.Signature)
+				}
 			case "input_json_delta":
 				pc := calls[evt.Index]
 				if pc == nil {

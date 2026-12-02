@@ -146,6 +146,80 @@ data: {"type":"message_stop"}
 	}
 }
 
+func TestProviderStreamThinkingSignature(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"let me think"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-abc"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"done"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}
+
+event: message_stop
+data: {"type":"message_stop"}
+`))
+	}))
+	defer srv.Close()
+
+	p := New(Config{
+		APIKey:  "test-key",
+		BaseURL: srv.URL,
+		Model:   "claude-thinking",
+		Client:  srv.Client(),
+	})
+	es, err := p.CompleteStream(context.Background(), &llm.CompletionRequest{
+		Context: &llm.Context{
+			Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CompleteStream: %v", err)
+	}
+	msg, err := es.Result(context.Background())
+	if err != nil {
+		t.Fatalf("Result: %v", err)
+	}
+	if len(msg.Content) != 2 {
+		t.Fatalf("content blocks = %d: %+v", len(msg.Content), msg.Content)
+	}
+	if b := msg.Content[0]; b.Type != llm.ContentThinking || b.Text != "let me think" || b.Signature != "sig-abc" {
+		t.Fatalf("thinking block = %+v", b)
+	}
+
+	// The stored thinking block must be echoed back with its signature on the
+	// next turn, otherwise Anthropic rejects the request with a 400.
+	msgs := buildMessages(&llm.Context{Messages: []llm.Message{msg}})
+	if len(msgs) != 1 {
+		t.Fatalf("echo messages = %d", len(msgs))
+	}
+	parts, ok := msgs[0].Content.([]map[string]any)
+	if !ok || len(parts) == 0 {
+		t.Fatalf("echo content = %#v", msgs[0].Content)
+	}
+	if parts[0]["type"] != "thinking" || parts[0]["signature"] != "sig-abc" {
+		t.Fatalf("echo thinking = %#v", parts[0])
+	}
+}
+
 func stringPtr(s string) *string {
 	return &s
 }
