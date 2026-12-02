@@ -307,7 +307,9 @@ export interface ProjectInfo {
   id: string
   created_at?: string
   ports?: { bus?: number; webui?: number }
-  workers?: { type: string; id: string }[]
+  // The project's directory on the control plane (resolved by the gateway, so
+  // clients never have to know how projects are laid out on disk).
+  dir?: string
   running?: boolean
 }
 

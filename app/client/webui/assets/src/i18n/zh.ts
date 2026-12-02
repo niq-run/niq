@@ -111,8 +111,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.resize.tooltip': '拖动调整宽度，双击重置',
   'sidebar.close': '关闭',
   'sidebar.logo.tooltip': '点击切换项目名',
-  'sidebar.logo.pattern.tooltip': '别针图形 — 点击切换配色；右键翻转字标',
-  'sidebar.logo.pattern.tooltipProject': '别针图形 — 点击切换配色',
+  'sidebar.logo.pattern.tooltip': '别针图形 — 点击翻转字标',
 
   // ── 主题与语言切换 ──
   'theme.light': '浅色',
@@ -560,7 +559,7 @@ export const zh: Record<StringKey, string> = {
   'projects.noProvider': '未检测到可用的模型供应商（api_key 为空），请先完成配置。',
   'projects.goConfigure': '去配置模型供应商',
   'projects.createAnyway': '仍要创建',
-  'projects.workerCount': '{n} 个工作单元',
+  'projects.port': '端口 {port}',
   'projects.starting': '启动中…',
   'projects.stopping': '停止中…',
   'project.stoppedBanner': '项目未运行',

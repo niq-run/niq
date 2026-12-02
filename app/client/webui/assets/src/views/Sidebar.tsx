@@ -161,7 +161,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 }
 
 export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
-  const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
+  const { dark, toggle, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
@@ -688,12 +688,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // Desktop: a fixed left column. Mobile: an off-canvas drawer (fixed,
   // translated off-screen when closed) that overlays the main area.
   // The right divider turns accent-colored and glows while the logo is dragged
-  // against it, then fades when the logo leaves. When inverted, the divider
-  // (sidebar's right line) explicitly turns accent so the band, its bottom
-  // border and the right line read as one unified accent stroke.
+  // against it, then fades when the logo leaves.
   const accent = colors.accent
   const accentDim = colors.accentDim
-  const dividerColor = (inverted || hittingEdge) ? accent : colors.border
+  const dividerColor = hittingEdge ? accent : colors.border
   const dividerGlow = hittingEdge ? 'inset -2px 0 8px ' + accentDim : 'none'
   const glowTransition = 'border-color 0.2s ease, box-shadow 0.2s ease'
   // Pin-icon fade/shrink vs drag progress. Reaches half-scale AND fully
@@ -969,21 +967,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         title={project ? t('sidebar.logo.tooltip') : undefined}
         style={{
           flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`,
-          // When inverted the band fills accent and its bottom border turns
-          // accent, so band, bottom line and sidebar right divider read as one
-          // unified accent stroke.
-          borderBottom: '1px solid ' + (inverted ? colors.accent : colors.border),
+          borderBottom: '1px solid ' + colors.border,
           height: VIEW_HEADER_HEIGHT,
           display: 'flex', alignItems: 'center',
-          background: inverted ? colors.accent : 'transparent', transition: 'background 0.2s ease',
           ...contextMenuElementStyle,
         }}
       >
       {/* Logo band — left-click cross-fades between the wordmark and the
-          project name. Drag and the pin's right-click flip apply only while
-          the wordmark is shown. */}
+          project name. Drag and the pin's flip apply only while the wordmark is
+          shown. */}
       <div style={{ flex: 1, minWidth: 0 }} onClick={onLogoClick}>
-        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: inverted ? '#EEEEEE' : colors.accent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
+        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.accent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
           <span
             ref={logoRef}
             aria-hidden={showProjectName}
@@ -1020,6 +1014,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 lineHeight: '36px',
                 fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
                 fontSize: 26, fontWeight: 'bold',
+                // The wordmark is accent; the project name it swaps to is plain
+                // text, not part of the brand mark.
+                color: colors.text,
                 opacity: showProjectName ? 1 : 0,
                 transition: 'opacity 180ms ease',
                 pointerEvents: 'none',
@@ -1031,25 +1028,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           )}
         </h2>
       </div>
-      {/* Pin pattern logo — right-aligned in the logo band. By default it
-          picks the version whose background matches the current page theme
-          (light → pinw, dark → pin), so it blends into the backdrop. When the
-          band is inverted (click the pin) it switches to the single
-          light-background version, matching the unified blue band + light logo
-          look regardless of theme. It is absolutely positioned so it doesn't
-          take layout space from the draggable text logo, and fades+shrinks as
-          the logo is dragged toward it (invisible at the far right) so the two
-          never overlap. */}
+      {/* Pin pattern logo — right-aligned in the logo band. It picks the
+          version whose background matches the current page theme (light →
+          pinw, dark → pin), so it blends into the backdrop. Clicking it plays
+          the wordmark's flip animation; it is absolutely positioned so it
+          doesn't take layout space from the draggable text logo, and
+          fades+shrinks as the logo is dragged toward it (invisible at the far
+          right) so the two never overlap. */}
       <img
-        src={inverted ? pinwSvg : (dark ? pinSvg : pinwSvg)}
+        src={dark ? pinSvg : pinwSvg}
         alt=""
-        title={showProjectName ? t('sidebar.logo.pattern.tooltipProject') : t('sidebar.logo.pattern.tooltip')}
+        title={showProjectName ? undefined : t('sidebar.logo.pattern.tooltip')}
         draggable={false}
-        onClick={toggleInverted}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          if (!showProjectName) playFullCycle()
-        }}
+        onClick={() => { if (!showProjectName) playFullCycle() }}
+        onContextMenu={(e) => e.preventDefault()}
         style={{
           position: 'absolute', right: contentPadX, top: '50%',
           transform: `translateY(-50%) scale(${iconScale})`,

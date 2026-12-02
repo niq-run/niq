@@ -353,13 +353,20 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           >
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ color: colors.text, fontSize: fontSizes.md }}>{p.id}</div>
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDim }}>
+              {/* One line: run state, the project's port, then where it lives on
+                  the control plane. A long directory is ellipsized; its title
+                  carries the full path. */}
+              <div style={{ fontSize: fontSizes.xs, color: colors.textDim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 <span style={{ color: p.running ? colors.toolCompleted : colors.textDimmed }}>
                   {p.running ? t('projects.running') : t('projects.stopped')}
                 </span>
-                {' · '}{t('projects.workerCount', { n: p.workers?.length ?? 0 })}
-                {p.ports?.webui ? ` · webui :${p.ports.webui}` : ''}
-                {p.ports?.bus ? ` · bus :${p.ports.bus}` : ''}
+                {p.ports?.webui ? ` · ${t('projects.port', { port: p.ports.webui })}` : ''}
+                {p.dir && (
+                  <>
+                    {' · '}
+                    <span title={p.dir} style={{ color: colors.textDimmed }}>{p.dir}</span>
+                  </>
+                )}
               </div>
             </div>
             {busy?.id === p.id ? (

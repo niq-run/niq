@@ -111,8 +111,7 @@ export const en = {
   'sidebar.resize.tooltip': 'drag to resize, double-click to reset',
   'sidebar.close': 'close',
   'sidebar.logo.tooltip': 'click to toggle the project name',
-  'sidebar.logo.pattern.tooltip': 'pin pattern — click to swap colours; right-click flips the logo',
-  'sidebar.logo.pattern.tooltipProject': 'pin pattern — click to swap colours',
+  'sidebar.logo.pattern.tooltip': 'pin pattern — click to flip the logo',
 
   // ── Theme + language toggles ──
   'theme.light': 'light',
@@ -571,7 +570,7 @@ export const en = {
   'projects.noProvider': 'No usable model provider configured (api_key empty) — set one up first.',
   'projects.goConfigure': 'Configure providers',
   'projects.createAnyway': 'create anyway',
-  'projects.workerCount': '{n} workers',
+  'projects.port': 'port {port}',
   'projects.stopping': 'Stopping…',
   'projects.starting': 'Starting…',
   'projects.restarting': 'Restarting…',
