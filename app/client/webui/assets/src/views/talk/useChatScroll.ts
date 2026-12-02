@@ -12,10 +12,16 @@ import { useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react
 import type { EventPayload } from '../../types'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
 
-// MAX_TALK_BACKFILL caps how many history pages the talk view will page back
-// through when its timeline is empty (recent events all filtered out). Bounds
-// the backfill so a project with no real conversation can't spin.
-const MAX_TALK_BACKFILL = 30
+// MAX_TALK_BACKFILL caps the automatic short-timeline backfill: ten pages,
+// roughly 1000 events at the store's page size. Past it the reader gets an
+// explicit "load earlier" control, so a folded timeline (one row for a long
+// run) cannot pull the whole store in the background.
+const MAX_TALK_BACKFILL = 10
+
+// MIN_VISIBLE_BLOCKS is the short-timeline target: a folded run is one block
+// regardless of how many events it holds, so height is the wrong measure. Load
+// until the list has at least this many visible blocks (or the page cap hits).
+const MIN_VISIBLE_BLOCKS = 8
 
 // NEAR_TOP_PX caps the prefetch distance. It is scaled down to a third of the
 // viewport: a flat 480px is most of a phone's height, so the smallest flick
@@ -39,7 +45,7 @@ export const TALK_SCROLL_CLASS = 'talk-scroll'
 export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
-  onLoadMore?: () => void
+  onLoadMore?: () => void | Promise<void>
   scrollToBottomSignal?: number
   onFollowChange?: (following: boolean) => void
 }) {
@@ -143,34 +149,72 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
   // the live appends that race it). See scrollAnchor.ts for why the anchor is a
   // row rather than a scrollHeight snapshot.
   const prependAnchorRef = useRef<ScrollAnchor | null>(null)
-  const captureTopAnchor = () => {
-    if (atBottomRef.current) return
-    prependAnchorRef.current = captureScrollAnchor(scrollRef.current, '[data-evt-id]')
+  const loadingRef = useRef(false)
+  const fillCountRef = useRef(0)
+  const captureTopAnchor = (force = false) => {
+    // A manual page can start from a short (fitted) timeline where the follow
+    // switch says "at bottom" even though the reader clicked/wheeled at the
+    // top; that case still needs the anchor.
+    if (!force && atBottomRef.current) return
+    prependAnchorRef.current = captureScrollAnchor(scrollRef.current, '[data-block-key]')
   }
+
+  // User-initiated paging: a folded timeline can be one row tall, leaving no
+  // scrollbar to trigger the over-scroll path. The button/wheel calls this
+  // directly and bypasses the automatic short-timeline page cap.
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [manualLoad, setManualLoad] = useState(false)
+  const loadEarlier = useCallback(() => {
+    if (loadingRef.current || !loadMoreRef.current) return
+    loadingRef.current = true
+    setLoadingEarlier(true)
+    captureTopAnchor(true)
+    const done = () => {
+      loadingRef.current = false
+      setLoadingEarlier(false)
+    }
+    void Promise.resolve(loadMoreRef.current()).finally(done)
+  }, [])
 
   // One rule for paging history: pull the next page whenever the top of the
   // timeline is within nearTopPx() of the viewport. A timeline shorter than the
   // screen has scrollTop 0, so the same condition covers it — there is no
   // separate "fill the screen" pass. Re-evaluated on scroll and after every
   // commit; one in-flight latch stops re-entry while a page is on its way.
-  const loadingRef = useRef(false)
-  const fillCountRef = useRef(0)
   const maybeLoadMore = () => {
     const sc = scrollRef.current
     if (!sc || !loadMoreRef.current || loadingRef.current) return
-    const short = sc.scrollHeight <= sc.clientHeight + 1
-    if (!short) fillCountRef.current = 0
+    // Count the visible blocks, not raw events or pixels: a folded run is one
+    // block even when it contains thousands of events.
+    const short = sc.querySelectorAll('[data-block-key]').length < MIN_VISIBLE_BLOCKS
+    if (!short) {
+      fillCountRef.current = 0
+      setManualLoad(false)
+    }
     if (sc.scrollTop > nearTopPx(sc)) return
     // A timeline that never fills up (every recent event filtered out of the
     // conversation) is topped up a bounded number of pages, never forever.
     if (short) {
-      if (fillCountRef.current >= MAX_TALK_BACKFILL) return
+      // Automatic backfill is bounded. Once the cap is hit the view asks the
+      // reader to pull more explicitly; this is what keeps a folded timeline
+      // (which may stay one row tall for thousands of events) from hammering
+      // the store forever.
+      if (fillCountRef.current >= MAX_TALK_BACKFILL) {
+        setManualLoad(true)
+        return
+      }
       fillCountRef.current++
     }
     loadingRef.current = true
     captureTopAnchor()
-    loadMoreRef.current()
-    window.setTimeout(() => { loadingRef.current = false }, 400)
+    const result = loadMoreRef.current()
+    // Re-evaluate after the page's DOM has landed, not on a fixed timer: while
+    // the list is still below the block target, this chains the next page; once
+    // it is full (or the page cap is hit) the next call returns immediately.
+    void Promise.resolve(result).finally(() => {
+      loadingRef.current = false
+      requestAnimationFrame(() => requestAnimationFrame(() => maybeLoadMoreRef.current?.()))
+    })
   }
   const maybeLoadMoreRef = useRef(maybeLoadMore)
   maybeLoadMoreRef.current = maybeLoadMore
@@ -227,6 +271,6 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
     if (events.length > 0) maybeLoadMoreRef.current?.()
   })
 
-  return { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent }
+  return { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }
 

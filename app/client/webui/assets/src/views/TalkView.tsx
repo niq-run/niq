@@ -222,7 +222,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent } = useChatScroll({
+  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
   })
 
@@ -325,7 +325,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           ref={scrollRef}
           className={TALK_SCROLL_CLASS}
           onScroll={handleScroll}
-          onWheel={markManual}
+          onWheel={(e) => {
+            markManual()
+            // A folded timeline can be one row tall; there is no scrollbar to
+            // reach the prefetch zone, so an upward wheel at the top pages it.
+            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1) loadEarlier()
+          }}
           onPointerDown={markManual}
           onTouchStart={markManual}
           onClick={(e) => {
@@ -343,6 +348,24 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           }}
           style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
         >
+          {manualLoad && onLoadMore && (
+            // Automatic short-list backfill stopped at its cap. A folded
+            // timeline can still fit in one chip, so the explicit control is
+            // the only way to ask for another page; it sits at the very top.
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 8px' }}>
+              <span
+                onClick={loadingEarlier ? undefined : loadEarlier}
+                className="btn-hover"
+                style={{
+                  cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
+                  color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
+                  padding: '2px 10px', borderRadius: 3, border: '1px solid ' + colors.borderLight,
+                }}
+              >
+                {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}
+              </span>
+            </div>
+          )}
           <FontScaleProvider scale={fontScale}>
             <TalkRows
               relevantEvents={relevantEvents}

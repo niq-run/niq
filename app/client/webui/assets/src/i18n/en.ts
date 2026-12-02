@@ -145,6 +145,8 @@ export const en = {
 
   // ── Talk view ──
   'talk.empty': 'No messages yet. Watching {label}.',
+  'talk.loadEarlier': 'load earlier events',
+  'talk.loadEarlier.loading': 'loading…',
   'talk.attach.add': 'Add',
   'talk.attach.drop': 'Drop files to attach',
   'talk.attach': 'Attach files (images inline as base64, files upload and reference the path)',

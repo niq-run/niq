@@ -142,6 +142,8 @@ export const zh: Record<StringKey, string> = {
   'events.col.content.tooltip': '事件 payload 摘要',
 
   'talk.empty': '还没有消息。正在监听 {label}。',
+  'talk.loadEarlier': '加载更早的事件',
+  'talk.loadEarlier.loading': '正在加载…',
   'talk.attach.add': '附件',
   'talk.attach.drop': '松开以添加附件',
   'talk.attach': '添加附件（图片转 base64，文件上传后引用路径）',

@@ -1,0 +1,114 @@
+// The visible timeline: the unit the list lays out, the scroller anchors on,
+// and history loading counts. One block is either a single visible row or one
+// folded run — never a raw event list.
+//
+// A block key must survive both ends growing: live events extend the tail of a
+// run, and an older page extends its head. The key is therefore the id of the
+// visible event that opened the run (a response/input/approval...), not the
+// run's first process event. That keeps the block's DOM node, open state, and
+// scroll anchor stable while its member events change.
+import type { EventPayload } from '../../types'
+
+export interface BlockRowFact {
+  evt: EventPayload
+  alignRight: boolean
+}
+
+// Rows that stay visible and therefore close a folded run: the conversation's
+// content (human input, model response) plus the process signals a reader must
+// not lose inside a chip (approvals, aborts, timeouts).
+export const KEEP_VISIBLE = new Set([
+  'worker.input', 'reason.response', 'approval.request', 'worker.abort', 'timer.timeout',
+])
+
+export interface RowRun {
+  // Stable across prepends; assigned after the whole block list is built from
+  // the next visible row (see the key pass below).
+  key: string
+  rows: number[]
+  ids: string[]
+  workerId: string
+  alignRight: boolean
+  tools: number
+  thinking: number
+  other: number
+}
+
+export type TimelineBlock =
+  | { kind: 'row'; key: string; rowIndex: number }
+  | { kind: 'run'; key: string; run: RowRun }
+
+// Runs with the same next visible row and speaker can alternate (worker A,
+// worker B, worker A again) without a visible row between them. A per-base
+// occurrence keeps their keys unique while still surviving the common head/tail
+// growth of one run.
+function runKeyMaker() {
+  const seen = new Map<string, number>()
+  return (nextRowId: string, workerId: string, alignRight: boolean): string => {
+    const base = `${nextRowId}:${workerId}:${alignRight ? 'right' : 'left'}`
+    const n = (seen.get(base) ?? 0) + 1
+    seen.set(base, n)
+    return `run:${base}:${n}`
+  }
+}
+
+export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): TimelineBlock[] {
+  const blocks: TimelineBlock[] = []
+  let run: RowRun | null = null
+  const makeRunKey = runKeyMaker()
+
+  const flush = () => {
+    if (!run) return
+    blocks.push({ kind: 'run', key: run.key, run })
+    run = null
+  }
+
+  for (let i = 0; i < rowFacts.length; i++) {
+    const fact = rowFacts[i]
+    const fold = collapseEvents && !KEEP_VISIBLE.has(fact.evt.type)
+    if (!fold) {
+      flush()
+      blocks.push({ kind: 'row', key: 'row:' + fact.evt.id, rowIndex: i })
+      continue
+    }
+    // A folded run cannot straddle a speaker or side change: its chip shows one
+    // badge and one edge. The key is assigned later from the next visible row.
+    if (run && (run.alignRight !== fact.alignRight || run.workerId !== fact.evt.worker_id)) flush()
+    if (!run) {
+      run = {
+        key: '',
+        rows: [],
+        ids: [],
+        workerId: fact.evt.worker_id,
+        alignRight: fact.alignRight,
+        tools: 0,
+        thinking: 0,
+        other: 0,
+      }
+    }
+    run.rows.push(i)
+    run.ids.push(fact.evt.id)
+    if (fact.evt.type === 'reason.thinking') run.thinking++
+    else if (fact.evt.type === 'reason.interrupted' || fact.evt.type === 'request.cancel') run.other++
+    else run.tools++
+  }
+  flush()
+
+  // Assign keys after the whole list exists. A run is identified by the next
+  // visible row after it, not by its start boundary: older pages can keep
+  // joining at the run's head (or insert a content row before it) without
+  // changing that later response/input id. The key only changes when a visible
+  // row arrives at the run's tail, i.e. when the run has actually ended.
+  let nextRowId = 'end'
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]
+    if (block.kind === 'row') {
+      nextRowId = rowFacts[block.rowIndex].evt.id
+      continue
+    }
+    const run = block.run
+    run.key = makeRunKey(nextRowId, run.workerId, run.alignRight)
+    block.key = run.key
+  }
+  return blocks
+}
