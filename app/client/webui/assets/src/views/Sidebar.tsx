@@ -744,10 +744,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const headerSize = isMobile ? fontSizes.xl : fontSizes.md + 1
   const optLineNum = isMobile ? 40 : 20
   const optLine = optLineNum + 'px'
-  // Worker-selector row metrics: the vertical padding that gives the hover band
-  // its height, and the gap between rows. Shared by workerRowStyle and the
-  // list's height cap below so the two can't drift apart.
+  // Shared row metrics for the nav/panel rows: the vertical padding that gives
+  // the hover band its height, and the gap between rows.
   const workerRowPadY = isMobile ? 4 : 6
+  // The worker selector's own rows get a little more room than the nav rows.
+  const workerItemPadY = isMobile ? 4 : 10
   const workerRowGapY = 4
   // Horizontal content inset; mobile gets more breathing room on both sides.
   // The section dividers use a matching negative horizontal margin so they
@@ -919,8 +920,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       : hoverId === id ? colors.bgLight : 'transparent',
     // The last row keeps its full padding (hover band height) and cancels it
     // with a negative margin, for the same reason as navRow.
-    padding: `${workerRowPadY}px ${contentPadX}px`,
-    marginBottom: last ? -workerRowPadY : workerRowGapY,
+    padding: `${workerItemPadY}px ${contentPadX}px`,
+    marginBottom: last ? -workerItemPadY : workerRowGapY,
     transition: 'background 0.12s',
     cursor: 'pointer',
     display: 'flex',
