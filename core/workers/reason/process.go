@@ -37,6 +37,12 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 
 	log.Printf("[reason %s] event: %s (from=%s)", w.ID(), evt.Type, evt.WorkerId)
 
+	// Stamp before dispatch: "last active" means the worker was asked to do
+	// something, not that it produced an answer. touchActive decides which
+	// events count; baseworker carries the stamp to the assembly's activity
+	// index (see base.go).
+	w.touchActive(evt.Type)
+
 	switch {
 	case evt.Type == event.TypeWorkerAbort:
 		w.handleAbort(evt)

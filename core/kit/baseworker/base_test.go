@@ -2,6 +2,7 @@ package baseworker
 
 import (
 	"testing"
+	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
 )
@@ -59,5 +60,56 @@ func TestReplyCompletedShapes(t *testing.T) {
 			}
 			c.check(t, evt.Payload)
 		})
+	}
+}
+
+// TestTouchActiveStampsAndNotifies verifies the shared activity contract: a
+// stamp moves forward, the sink sees the same moment, and an older stamp is
+// ignored.
+func TestTouchActiveStampsAndNotifies(t *testing.T) {
+	var got []time.Time
+	w := NewBaseWorker("w1", nil)
+	w.SetOnActive(func(at time.Time) { got = append(got, at) })
+
+	if !w.LastActive().IsZero() {
+		t.Fatalf("a fresh worker reports activity %v", w.LastActive())
+	}
+
+	newest := time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC)
+	w.TouchActiveAt(newest)
+	if !w.LastActive().Equal(newest) {
+		t.Fatalf("LastActive = %v, want %v", w.LastActive(), newest)
+	}
+
+	w.TouchActiveAt(newest.Add(-time.Hour))
+	if !w.LastActive().Equal(newest) {
+		t.Fatalf("stamp moved backwards to %v", w.LastActive())
+	}
+	if len(got) != 1 {
+		t.Fatalf("sink calls = %d, want 1 (the older stamp must not be reported)", len(got))
+	}
+	if !got[0].Equal(newest) {
+		t.Fatalf("sink saw %v, want %v", got[0], newest)
+	}
+}
+
+// TestTouchActiveWithoutSinkStaysInMemory verifies a worker with no persistence
+// hook still answers LastActive — the sink is optional, the stamp is not.
+func TestTouchActiveWithoutSinkStaysInMemory(t *testing.T) {
+	w := NewBaseWorker("w1", nil)
+	w.TouchActive()
+	if w.LastActive().IsZero() {
+		t.Fatal("TouchActive did not stamp the worker")
+	}
+}
+
+// TestTouchActiveOnZeroValue verifies a BaseWorker built as a struct literal
+// (the embedding/test shape) lazily gets its state instead of panicking.
+func TestTouchActiveOnZeroValue(t *testing.T) {
+	var w BaseWorker
+	w.SetOnActive(func(time.Time) {})
+	w.TouchActiveAt(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	if w.LastActive().IsZero() {
+		t.Fatal("zero-value BaseWorker did not record activity")
 	}
 }

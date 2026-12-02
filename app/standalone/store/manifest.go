@@ -1,9 +1,9 @@
 // Package store implements the standalone form's durable storage: worker
 // manifests (workers.json / workers.archived.json), runtime state
-// (workers/<id>/state.json), project metadata (project.json), provider config,
-// and the one-time conversion of legacy files (migrate/). Two sub-packages own
-// files of their own: identities.json (identity/) and the SQLite event store
-// (event/).
+// (workers/<id>/state.json) with its activity index (workers/<id>/activity.json),
+// project metadata (project.json), provider config, and the one-time conversion
+// of legacy files (migrate/). Two sub-packages own files of their own:
+// identities.json (identity/) and the SQLite event store (event/).
 //
 // Layout knowledge is confined to root.go, the only file here that turns a
 // project id into a directory; every other read and write takes a path. This is

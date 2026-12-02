@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -88,6 +89,18 @@ type Config struct {
 	// baseworker's: coalesced, and delivered off the event loop so the
 	// callback is free to Snapshot() (see baseworker's durable.go).
 	OnDurableChange func()
+
+	// OnActive, when set, is called with the moment the worker received an event
+	// that asked something of it. It is the cheap persistence path: the embedding
+	// layer records just that stamp (see store.Activity), so a worker list can
+	// order by "last active" without rewriting a transcript-sized snapshot on
+	// every event.
+	//
+	// The mechanism is baseworker's (SetOnActive / TouchActive); this config
+	// field only forwards the sink, because a reason worker's builder constructs
+	// it in one step. Activity deliberately does NOT raise the durable-change
+	// signal: that would make every received event rewrite the transcript.
+	OnActive func(time.Time)
 
 	BudgetSoft float64
 	BudgetHard float64
@@ -222,6 +235,9 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		timerWorkerID:    cfg.TimerWorkerID,
 		programWorkerID:  cfg.ProgramWorkerID,
 	}
+	// Activity is the base's machinery (baseworker): the mechanism only decides
+	// which events count as "use" (see touchActive).
+	w.SetOnActive(cfg.OnActive)
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleSetLLMProvider).
 	w.SetOnDurableChange(cfg.OnDurableChange)
@@ -469,6 +485,22 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	state.Whoami = w.whoami
 	state.Focus = w.focus
 	return json.Marshal(state)
+}
+
+// touchActive records that an event reached the worker. The stamp itself is
+// baseworker's (all workers have it); this only decides what counts as use.
+//
+// Presence is excluded deliberately. "Last active" answers "when did this
+// worker last do something", not "when did the bus last mention it" — a peer
+// coming online must not jump an idle worker to the top of the list.
+//
+// Called under w.mu (from process); the sink must be a short write.
+func (w *BaseReasonWorker) touchActive(t event.EventType) {
+	switch t {
+	case event.TypeWorkerReady, event.TypeWorkerGone, event.TypeWorkerHealth:
+		return
+	}
+	w.TouchActive()
 }
 
 // Restore rehydrates the worker from a Snapshot blob, restoring the transcript,

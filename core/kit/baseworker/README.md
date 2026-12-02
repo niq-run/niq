@@ -3,10 +3,10 @@
 `baseworker` is the `core/kit/` part that every built-in Go worker embeds to get
 the repetitive plumbing for free: an id, its announcement (`Presence`), the
 tool-request reply helpers, argument readers, the extension registry, the
-catalog/readme conventions, and the durable-change signal. The contracts it
-partially implements (`Worker` / `ManagedWorker`) stay in `core/worker`; workers
-like `coding`, `directory`, `host`, `mcp`, `program` hold it and add their own
-event loop on top.
+catalog/readme conventions, the durable-change signal, and the last-active
+stamp. The contracts it partially implements (`Worker` / `ManagedWorker`) stay in
+`core/worker`; workers like `coding`, `directory`, `host`, `mcp`, `program` hold
+it and add their own event loop on top.
 
 ## The shape: identity, presence, replies, extensions
 
@@ -43,7 +43,6 @@ params. `ObjectSchema`, `ArraySchema` and `StringSchema` keep declared
 request/response shapes consistent — they document, they do not validate.
 
 ## Durable changes and declaration edits
-
 Persisting means `Snapshot()`, which takes the worker's own lock — the lock a
 handler already holds when it changes state. So `NotifyDurableChange` is a
 signal, not an action: non-blocking, coalescing bursts, with
@@ -52,6 +51,18 @@ on a goroutine free to take the lock. `PatchConfig` forwards a merge patch to
 the assembly-injected `SetConfigPatcher` (or returns `ErrConfigUnavailable`): the
 worker asks the control plane to persist, it does not write its own declaration.
 
+## Activity
+
+`TouchActive` records that the worker was just used, `TouchActiveAt` records a
+specific moment (never moving the stamp backwards), and `LastActive` reads it
+back. It lives here rather than in each worker because it is about an event
+*reaching* a worker, not about what the worker does with it — what counts as use
+stays the worker's policy (reason, for instance, ignores `worker.ready` / `gone` /
+`health`). Persistence belongs to the owner: `SetOnActive(fn)` installs the sink
+(the standalone assembly writes a small activity index), and nil keeps the stamp
+in memory. Activity never raises the durable-change signal — that would rewrite a
+transcript-sized snapshot for every received event.
+
 ## Boundaries and place in the ladder
 
 `baseworker` owns no event loop. `Start` is an intentional no-op: the concrete
@@ -59,8 +70,8 @@ worker starts its own loop and calls `AnnounceReady` / `StartDurableLoop` itself
 It is generic bus machinery — it knows nothing about LLMs or what a worker
 persists, and holds no identity of its own. Subscriptions are the identity's
 `SubscribeAllow`, a control-plane attribute, not registered here. Structs stay
-copyable by value: registry, notes, presence and durability state sit behind
-pointers so copies share one state.
+copyable by value: registry, notes, presence, durability and activity state sit
+behind pointers so copies share one state.
 
 ## Minimal usage
 

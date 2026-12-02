@@ -69,6 +69,11 @@ export interface WorkerInfo {
   description?: string
   // Declared construction params (project.json `params`), shown in the Info tab.
   params?: Record<string, unknown>
+  // last_active_at is when the worker last received an event (RFC3339 UTC).
+  // The server already returns the list ordered by it — most recent first —
+  // so the UI keeps this order rather than sorting again. Absent for a worker
+  // that has never been addressed.
+  last_active_at?: string
 }
 
 // WEBUI_WORKER_ID is the id of the human's own worker: the interface worker the

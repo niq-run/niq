@@ -2,6 +2,7 @@ package workers
 
 import (
 	"log"
+	"time"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -17,6 +18,13 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return coreworker.SpawnSpec{}, err
 	}
 	connect := specConnect(ctx, in.id, "reason", cfg, in.pubAllow, in.subAllow)
+	// Activity stamp: a small index write per event, so the WebUI can order its
+	// worker list by "last active" without a full checkpoint each time. Without
+	// the index the stamp stays in memory (and in snapshots).
+	var onActive func(time.Time)
+	if ctx.RecordActivity != nil {
+		onActive = func(at time.Time) { ctx.RecordActivity(in.id, at) }
+	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return reason.NewWorker(reason.Config{
 			ID:               in.id,
@@ -48,6 +56,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 					log.Printf("[project] checkpoint %s: %v", in.id, err)
 				}
 			},
+			OnActive: onActive,
 		})
 	}
 	cfg.Type = "reason"

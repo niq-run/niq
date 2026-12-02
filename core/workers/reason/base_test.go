@@ -1,6 +1,7 @@
 package reason
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync"
@@ -343,4 +344,55 @@ func startBaseWorker(t *testing.T, prov llm.LLMProvider) (*BaseReasonWorker, *te
 	}
 	t.Cleanup(func() { w.Stop(); cancel() })
 	return w, ch, cancel
+}
+
+// TestTouchActiveIgnoresPresence verifies the policy a reason worker adds on top
+// of baseworker's stamp: presence broadcasts are not use.
+func TestTouchActiveIgnoresPresence(t *testing.T) {
+	var stamped int
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Provider: &staticProvider{},
+		Bus:      newTestChannel(),
+		OnActive: func(at time.Time) { stamped++ },
+	})
+
+	w.touchActive(event.TypeWorkerReady)
+	w.touchActive(event.TypeWorkerGone)
+	w.touchActive(event.TypeWorkerHealth)
+	if stamped != 0 {
+		t.Fatalf("presence events reached the sink %d time(s)", stamped)
+	}
+	if !w.LastActive().IsZero() {
+		t.Fatalf("presence events stamped the worker: %v", w.LastActive())
+	}
+}
+
+// TestTouchActiveStampsThroughBaseWorker verifies an event stamps once, the sink
+// sees the same moment the worker reports, and the stamp no longer rides in the
+// reason snapshot (activity is not reasoning state).
+func TestTouchActiveStampsThroughBaseWorker(t *testing.T) {
+	var stamped []time.Time
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Provider: &staticProvider{},
+		Bus:      newTestChannel(),
+		OnActive: func(at time.Time) { stamped = append(stamped, at) },
+	})
+
+	w.touchActive(event.TypeWorkerInput)
+	if len(stamped) != 1 {
+		t.Fatalf("worker.input stamps = %d, want 1", len(stamped))
+	}
+	if stamped[0].IsZero() || !stamped[0].Equal(w.LastActive()) {
+		t.Fatalf("sink stamp %v != worker stamp %v", stamped[0], w.LastActive())
+	}
+
+	blob, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if bytes.Contains(blob, []byte("last_active_at")) {
+		t.Fatalf("snapshot still carries the activity stamp: %s", blob)
+	}
 }

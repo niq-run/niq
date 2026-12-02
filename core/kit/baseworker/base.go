@@ -88,6 +88,11 @@ type BaseWorker struct {
 	// pointer for the same reason as extensions: copies share one channel.
 	durability *durability
 
+	// activity is the last-use stamp (see activity.go): the worker list's
+	// ordering key, written by any worker that considers an event "use". Behind
+	// a pointer for the same reason as extensions: copies share one stamp.
+	activity *activityState
+
 	// patchConfig applies a partial edit to this worker's own DECLARATION
 	// (construction params and/or display metadata). Injected by the assembly
 	// at construction, which is what
@@ -108,6 +113,7 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 		extensions: &extensionRegistry{regs: make(map[string]registeredExtension)},
 		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
 		durability: &durability{ch: make(chan struct{}, 1)},
+		activity:   &activityState{},
 	}
 }
 

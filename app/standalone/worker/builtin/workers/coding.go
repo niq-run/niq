@@ -2,6 +2,7 @@ package workers
 
 import (
 	"log"
+	"time"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -22,6 +23,11 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 	cwd, _ := p["cwd"].(string)
 
 	connect := specConnect(ctx, in.id, "coding", cfg, in.pubAllow, in.subAllow)
+	// Same cheap activity path as the generic reason worker (see reason.go).
+	var onActive func(time.Time)
+	if ctx.RecordActivity != nil {
+		onActive = func(at time.Time) { ctx.RecordActivity(in.id, at) }
+	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return coding.NewWorker(coding.Config{
 			ID:                in.id,
@@ -56,6 +62,7 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 					log.Printf("[project] checkpoint %s: %v", in.id, err)
 				}
 			},
+			OnActive: onActive,
 		})
 	}
 	cfg.Type = "coding"

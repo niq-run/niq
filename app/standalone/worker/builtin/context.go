@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"time"
+
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/vault"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -43,4 +45,9 @@ type BuildContext struct {
 	// references for a builder. Injected so a dedicated provider can replace the
 	// default without changing worker code; nil means the env/file default.
 	Secrets vault.Provider
+	// RecordActivity persists a worker's "last active" stamp — a small index
+	// write, not a state snapshot. Any worker type may call it when it considers
+	// itself used; nil means the stamp stays in memory until some other snapshot
+	// persists it.
+	RecordActivity func(id string, at time.Time)
 }

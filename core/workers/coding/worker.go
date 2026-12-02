@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -41,6 +42,9 @@ type Config struct {
 	ReasoningEffort *string
 
 	OnDurableChange func()
+	// OnActive is the cheap last-active persistence hook (see
+	// reason.Config.OnActive). Forwarded unchanged.
+	OnActive func(time.Time)
 
 	Transcript transcript.Transcript
 
@@ -110,6 +114,7 @@ func NewWorker(cfg Config) *Worker {
 		Transcript:       cfg.Transcript,
 		ReasoningEffort:  cfg.ReasoningEffort,
 		OnDurableChange:  cfg.OnDurableChange,
+		OnActive:         cfg.OnActive,
 		BudgetSoft:       cfg.BudgetSoft,
 		BudgetHard:       cfg.BudgetHard,
 		TailTokens:       cfg.TailTokens,

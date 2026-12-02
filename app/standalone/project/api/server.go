@@ -123,6 +123,9 @@ type Server struct {
 	// control-plane write (identity is not lifecycle, and it does not belong in
 	// the bus event world), so the WebUI calls it instead of the host worker.
 	busControl corebus.Control
+	// activity reads when each worker last received an event, so the list can
+	// put recently used workers first. Optional (see SetActivity).
+	activity WorkerActivity
 
 	ctxMu   sync.RWMutex
 	context ContextInfo
@@ -312,6 +315,12 @@ func (s *Server) SetContext(ctx ContextInfo) {
 // directory is projectDir/uploads.
 func (s *Server) SetProjectDir(dir string) {
 	s.projectDir = dir
+}
+
+// SetActivity installs the activity reader behind GET /api/workers ordering.
+// Without it the list keeps its previous stable ID order.
+func (s *Server) SetActivity(a WorkerActivity) {
+	s.activity = a
 }
 
 // SetUploadDir overrides the upload directory (project.json upload_dir).
@@ -940,6 +949,20 @@ type WorkerView struct {
 	// Remote marks a third-party worker that connects on its own; it has no
 	// local process lifecycle (no start/stop).
 	Remote bool `json:"remote,omitempty"`
+	// LastActiveAt is when the worker last received an event, RFC3339 UTC —
+	// the ordering key of the list. Empty when the worker keeps no activity
+	// record (a worker that has never been addressed, or a placement whose
+	// state this process does not own).
+	LastActiveAt string `json:"last_active_at,omitempty"`
+}
+
+// WorkerActivity is the read side of the activity stamp a worker records when it
+// receives an event (see store.Activity). Any worker type can report one through
+// the assembly's RecordActivity hook; a placement whose runtime state this
+// process does not own simply has no stamp. It is optional: nil means the list
+// cannot order by activity and keeps its stable ID order.
+type WorkerActivity interface {
+	LastActive(id string) (time.Time, bool, error)
 }
 
 // handleWorkers returns every registered worker identity merged with its
@@ -1014,7 +1037,37 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	// The registry's List is already ID-sorted; sort the merged view too, so
 	// transient workers land at a deterministic position instead of trailing in
 	// an ever-changing insertion order.
-	sort.Slice(views, func(i, j int) bool { return views[i].ID < views[j].ID })
+	//
+	// With an activity reader installed, "last active" is the primary key, most
+	// recent first: the list answers "who was I working with" at a glance. A
+	// worker that has never received an event has no stamp and sinks below the
+	// stamped ones; ties (and the unstamped group) stay in ID order.
+	active := make(map[string]time.Time, len(views))
+	if s.activity != nil {
+		for i := range views {
+			at, ok, err := s.activity.LastActive(views[i].ID)
+			if err != nil {
+				log.Printf("[webui] worker %s: read activity: %v", views[i].ID, err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+			active[views[i].ID] = at
+			views[i].LastActiveAt = at.UTC().Format(time.RFC3339)
+		}
+	}
+	sort.Slice(views, func(i, j int) bool {
+		a, aOK := active[views[i].ID]
+		b, bOK := active[views[j].ID]
+		switch {
+		case aOK != bOK:
+			return aOK
+		case aOK && !a.Equal(b):
+			return a.After(b)
+		}
+		return views[i].ID < views[j].ID
+	})
 
 	json.NewEncoder(w).Encode(views)
 }
