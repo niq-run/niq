@@ -85,6 +85,51 @@ func parseUsage(payload map[string]any) (usageInfo, bool) {
 	return out, true
 }
 
+// parseRoundTiming reads payload.meta.duration_ms / ttft_ms — the per-round
+// observability numbers the reason worker attaches alongside usage. ok is false
+// when the response carries no duration (an older event).
+func parseRoundTiming(payload map[string]any) (durationMS, ttftMS int, ok bool) {
+	meta, _ := payload["meta"].(map[string]any)
+	if meta == nil {
+		return 0, 0, false
+	}
+	d := numInt(meta["duration_ms"])
+	if d <= 0 {
+		return 0, 0, false
+	}
+	return d, numInt(meta["ttft_ms"]), true
+}
+
+// formatDurationMS renders a request's wall clock compactly: milliseconds under
+// a second, one decimal up to a minute, then an m/h roll-up — the same shape the
+// WebUI draws on a response.
+func formatDurationMS(ms int) string {
+	if ms <= 0 {
+		return ""
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	s := float64(ms) / 1000
+	if s < 60 {
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", s), ".0") + "s"
+	}
+	whole := int(s + 0.5)
+	m := whole / 60
+	sec := whole % 60
+	if m < 60 {
+		if sec > 0 {
+			return fmt.Sprintf("%dm %ds", m, sec)
+		}
+		return fmt.Sprintf("%dm", m)
+	}
+	h := m / 60
+	if m%60 > 0 {
+		return fmt.Sprintf("%dh %dm", h, m%60)
+	}
+	return fmt.Sprintf("%dh", h)
+}
+
 // numInt normalizes a JSON number to an int. Events decoded from the SSE stream
 // carry float64; events built in-process may carry int — the same payload parses
 // either way.

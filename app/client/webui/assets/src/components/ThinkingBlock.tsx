@@ -3,7 +3,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import { getContentText, formatTime } from './talk-utils'
+import { getContentText, formatTime, getRoundMeta, formatDuration } from './talk-utils'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
 
@@ -17,6 +17,10 @@ export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingB
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState(!defaultExpanded)
   const text = getContentText(evt)
+  // The round's thinking span (time to the last thinking delta), carried on the
+  // event's meta. Absent for rounds that never streamed thinking.
+  const round = getRoundMeta(evt)
+  const durationText = round && round.durationMs > 0 ? formatDuration(round.durationMs) : ''
 
   const tPad = '6px 12px'
   const tFontSize = fontSizes.base
@@ -48,6 +52,12 @@ export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingB
         </span>
         <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
         <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('thinking.chars', { n: text.length })}</span>
+        {durationText && (
+          <>
+            <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>{t('response.duration', { duration: durationText })}</span>
+          </>
+        )}
         <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
       </div>
       {!collapsed && text && (

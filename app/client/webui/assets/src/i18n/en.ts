@@ -187,6 +187,7 @@ export const en = {
   'talk.wrap.tooltip': 'toggle soft-wrapping of the code body',
   'talk.processGroup': '{n} process events',
   'talk.processGroup.tools': '{n} tool calls',
+  'talk.processGroup.replies': '{n} interim replies',
   'talk.processGroup.thinking': '{n} thinking',
   'talk.processGroup.other': '{n} other',
   'talk.processGroup.expand': 'expand',
@@ -211,7 +212,8 @@ export const en = {
   'turn.tooltip': 'so far for this event: input {input} (cached {cached}) · output {output} · {elapsed} elapsed — spent is uncached input plus output',
   'turn.title': 'This event so far',
   'turn.total': 'total across {n} calls',
-  'turn.totalsLine': 'input {input} · cached {cached} ({pct}%) · output {output} · {elapsed} elapsed',
+  'turn.totalsLine': 'input {input} · cached {cached} ({pct}%) · output {output}',
+  'turn.elapsed': 'elapsed',
   'turn.col.n': '#',
   'turn.col.time': 'time',
   'turn.col.in': 'in',
@@ -267,6 +269,8 @@ export const en = {
   'response.fullscreen': 'full screen',
   'response.fullscreen.tooltip': 'read this response full screen',
   'response.fullscreen.exit': 'exit full screen (Esc)',
+  'response.duration.tooltip': 'this request took {duration}; time to first token {ttft}',
+  'response.duration': '{duration} elapsed',
 
   // ── Payload gate ──
   'payload.copy.tooltip': 'copy the raw payload to the clipboard',

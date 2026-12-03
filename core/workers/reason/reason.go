@@ -31,13 +31,17 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 	w.cancelReason = cancel
 	w.mu.Unlock()
 
+	// Wall-clock timing of the LLM request, measured from just before the call
+	// is issued to the moment the final message lands. It rides on the round's
+	// reason.response meta so consumers can render latency and TTFT.
+	start := time.Now()
 	stream, err := w.openStream(reasonCtx, req, traceID)
 	if err != nil {
 		w.handleStreamStartError(ctx, reasonCtx, traceID, err)
 		return
 	}
 
-	outcome := w.consumeStream(reasonCtx, stream, traceID)
+	outcome := w.consumeStream(reasonCtx, stream, traceID, start)
 
 	// Phase 3: State update (lock).
 	w.mu.Lock()
@@ -57,7 +61,11 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 		w.broadcastErrorAndEnd(ctx, traceID, err)
 		return
 	}
-	w.finishReasoning(ctx, traceID, finalMsg)
+	w.finishReasoning(ctx, traceID, finalMsg, roundTiming{
+		duration: time.Since(start),
+		ttft:     outcome.ttft,
+		thinking: outcome.thinking,
+	})
 }
 
 // prepareReasoning snapshots the reasoning state under lock and builds the
@@ -265,20 +273,48 @@ type streamOutcome struct {
 	streamErr       error
 	partialThinking string
 	partialText     string
+	// ttft is time-to-first-token: the delay from the request start to the
+	// first thinking/text delta. Zero when no token was ever received.
+	ttft time.Duration
+	// thinking is the delay from the request start to the LAST thinking delta:
+	// the span the model spent producing its thinking. Zero when no thinking
+	// delta was streamed (a non-thinking round, or a provider that sent thinking
+	// only in the final message).
+	thinking time.Duration
+}
+
+// roundTiming captures the wall-clock measurements of one LLM round. It is
+// purely an observability annotation carried on reason.response's meta — niq
+// itself has no notion of a "turn" or a round budget; consumers (the app layer)
+// are free to read these numbers however they like.
+type roundTiming struct {
+	duration time.Duration // the whole request, from issue to final message
+	ttft     time.Duration // time to the first token (0 = never streamed a token)
+	thinking time.Duration // time to the last thinking delta (0 = no thinking streamed)
 }
 
 // consumeStream reads deltas off the stream, batching them into periodic
 // delta events, until the stream ends or the reasoning is interrupted. On
 // interruption it drains the stream and preserves any partial content
 // into the transcript so the next reasoning can continue from it.
-func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.EventStream, traceID string) streamOutcome {
+func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.EventStream, traceID string, start time.Time) streamOutcome {
 	var (
 		thinkingBuf     strings.Builder
 		textBuf         strings.Builder
 		streamErr       error
 		partialThinking string
 		partialText     string
+		ttft            time.Duration
+		thinkingSpan    time.Duration
 	)
+	// recordTTFT stamps the first-token delay once, on whichever delta arrives
+	// first. Wall-clock is measured from the request start passed in by the
+	// caller, so connection/queueing latency is included.
+	recordTTFT := func() {
+		if ttft == 0 {
+			ttft = time.Since(start)
+		}
+	}
 
 	// Deltas are huddled into periodic batch events, so the webui streams live
 	// text in coarse chunks rather than per-token. 3s keeps the back-and-forth
@@ -347,9 +383,12 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 			switch e := evt.(type) {
 			case llm.EventThinkingDelta:
 				// Thinking delta: accumulate for batch flush.
+				recordTTFT()
+				thinkingSpan = time.Since(start)
 				thinkingBuf.WriteString(e.Delta)
 			case llm.EventTextDelta:
 				// Text delta: accumulate for batch flush.
+				recordTTFT()
 				textBuf.WriteString(e.Delta)
 			case llm.EventError:
 				// Stream error: flush what we have, surface in Phase 3.
@@ -365,6 +404,8 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 		streamErr:       streamErr,
 		partialThinking: partialThinking,
 		partialText:     partialText,
+		ttft:            ttft,
+		thinking:        thinkingSpan,
 	}
 }
 
@@ -441,7 +482,7 @@ func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string
 // message, publishes thinking blocks, and either dispatches tool calls or
 // broadcasts the text response. Expects w.mu to be held; unlocks it and calls
 // tryReason before returning.
-func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, finalMsg llm.Message) {
+func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, finalMsg llm.Message, timing roundTiming) {
 	log.Printf("[reason %s] LLM response: stop_reason=%s, content_blocks=%d",
 		w.ID(), finalMsg.StopReason, len(finalMsg.Content))
 
@@ -504,7 +545,7 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	w.handleContextBudget(ctx, finalMsg)
 	if len(thinkingBlocks) > 0 {
 		log.Printf("[reason %s] publishing %d thinking block(s)", w.ID(), len(thinkingBlocks))
-		w.broadcastThinking(thinkingBlocks, traceID)
+		w.broadcastThinking(thinkingBlocks, traceID, timing)
 	} else {
 		log.Printf("[reason %s] no thinking blocks in response (content_blocks=%d)", w.ID(), len(finalMsg.Content))
 	}
@@ -517,7 +558,7 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	// follow belong to later rounds, each of which starts its own reason.start).
 	if len(toolCalls) > 0 {
 		if hasTextBlock(finalMsg) {
-			w.broadcastResponse(finalMsg, traceID)
+			w.broadcastResponse(finalMsg, traceID, len(toolCalls), timing)
 		}
 		w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg)
 		w.handleToolCalls(ctx, toolCalls, traceID)
@@ -525,7 +566,7 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	}
 
 	// Text-only response: publish content, then signal reasoning end.
-	w.broadcastResponse(finalMsg, traceID)                                    // reason.response — text content
+	w.broadcastResponse(finalMsg, traceID, 0, timing)                         // reason.response — text content
 	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg) // reason.end — lifecycle signal + the round's usage
 
 	w.isReasoning = false
@@ -806,7 +847,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	w.tryReason(ctx)
 }
 
-func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string) {
+func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string, toolCalls int, timing roundTiming) {
 	var texts []any
 	for _, block := range msg.Content {
 		if block.Type == llm.ContentText {
@@ -817,14 +858,25 @@ func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string) {
 		"content":     texts,
 		"stop_reason": msg.StopReason,
 	}
-	// Carry the round's context usage alongside the response so the webui can
-	// surface it (e.g. next to the message's trailing avatar). Mirror of the
-	// transcript message's Usage (plus the resolved model context window, so the
-	// UI can render an occupancy percentage); omitted when the provider reported
-	// none.
-	if u := usageMeta(msg, w.contextWindow, w.roundBreakdown); u != nil {
-		payload["meta"] = map[string]any{"usage": u}
+	// meta is always present on a response so consumers can rely on its keys: it
+	// carries this round's observability numbers. niq attaches no turn semantics
+	// here — tool_calls == 0 is literally "this round dispatched no tool calls",
+	// which the app layer may read as a terminal round if it wants to.
+	//
+	// duration_ms is the request's wall clock (issue → final message) and
+	// ttft_ms its time-to-first-token; usage rides along when the provider
+	// reported token accounting.
+	meta := map[string]any{
+		"duration_ms": timing.duration.Milliseconds(),
+		"tool_calls":  toolCalls,
 	}
+	if timing.ttft > 0 {
+		meta["ttft_ms"] = timing.ttft.Milliseconds()
+	}
+	if u := usageMeta(msg, w.contextWindow, w.roundBreakdown); u != nil {
+		meta["usage"] = u
+	}
+	payload["meta"] = meta
 	evt := event.New(TypeReasonResponse, w.ID(), payload)
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
@@ -956,15 +1008,26 @@ func (w *BaseReasonWorker) broadcastReasonEnd(traceID string, stopReason StopRea
 	_ = w.Channel.Broadcast(context.Background(), evt)
 }
 
-func (w *BaseReasonWorker) broadcastThinking(blocks []llm.ContentBlock, traceID string) {
+func (w *BaseReasonWorker) broadcastThinking(blocks []llm.ContentBlock, traceID string, timing roundTiming) {
 	log.Printf("[reason %s] publishing thinking: %d blocks, total %d chars", w.ID(), len(blocks), len(blocks[0].Text))
 	var texts []any
 	for _, b := range blocks {
 		texts = append(texts, b.Text)
 	}
-	evt := event.New(TypeReasonThinking, w.ID(), map[string]any{
+	payload := map[string]any{
 		"content": texts,
-	})
+	}
+	// The thinking block's own wall clock: the span to the last thinking delta.
+	// A provider that delivered thinking only in the final message (not streamed)
+	// leaves it at 0; fall back to the whole round so the UI still shows a time.
+	d := timing.thinking
+	if d <= 0 {
+		d = timing.duration
+	}
+	if d > 0 {
+		payload["meta"] = map[string]any{"duration_ms": d.Milliseconds()}
+	}
+	evt := event.New(TypeReasonThinking, w.ID(), payload)
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
 }

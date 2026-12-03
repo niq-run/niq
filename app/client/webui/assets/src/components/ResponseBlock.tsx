@@ -4,7 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
-import { formatCompact, formatDateTime, formatElapsed, formatPercent, formatTime, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
+import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
@@ -17,8 +17,8 @@ interface ResponseBlockProps {
   // When set, the quoted box is clickable and jumps to the original event.
   quotedEvtId?: string
   onQuoteClick?: (evtId: string) => void
-  // The trigger's accumulated cost, when this reply is the one that shows it
-  // (the turn's last response). See computeTurnUsage.
+  // The trigger's accumulated cost, shown on the round that closed the turn
+  // (tool_calls == 0). See computeTurnUsage.
   turnUsage?: TurnUsage
   // The streaming tail is not a real event yet (its synthetic timestamp moves
   // with every delta), so it hides the clock until the response commits.
@@ -183,14 +183,18 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: {
   text: string
   // When the response landed; shown in the footer, at the end of the copy row.
   // Undefined while streaming, when there is no final time yet.
   timestamp?: number
+  // This round's wall clock / time-to-first-token, from reason.response meta.
+  // Zero/undefined while streaming or on older events (no meta).
+  durationMs?: number
+  ttftMs?: number
   dark: boolean
   colors: any
-  t: (k: any) => string
+  t: (k: any, vars?: Record<string, string | number>) => string
 }) {
   const [copied, setCopied] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -253,14 +257,29 @@ function ResponseCard({ text, timestamp, dark, colors, t }: {
             {t('response.fullscreen')}
           </span>
         </span>
-        {timestamp !== undefined && (
-          <span
-            title={formatDateTime(timestamp)}
-            style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap' }}
-          >
-            {formatTime(timestamp)}
+        {timestamp !== undefined || durationMs ? (
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
+            {durationMs ? (
+              <span
+                title={t('response.duration.tooltip', {
+                  duration: formatDuration(durationMs),
+                  ttft: ttftMs && ttftMs > 0 ? formatDuration(ttftMs) : '—',
+                })}
+                style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {t('response.duration', { duration: formatDuration(durationMs) })}
+              </span>
+            ) : null}
+            {timestamp !== undefined && (
+              <span
+                title={formatDateTime(timestamp)}
+                style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap' }}
+              >
+                {formatTime(timestamp)}
+              </span>
+            )}
           </span>
-        )}
+        ) : null}
       </div>
       {menu && (
         <CopyMenu
@@ -345,6 +364,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
+  const round = getRoundMeta(evt)
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
 
@@ -358,7 +378,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} dark={dark} colors={colors} t={t} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} />
       </div>
     )
   }
@@ -415,7 +435,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} dark={dark} colors={colors} t={t} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} />
     </div>
   )
 }

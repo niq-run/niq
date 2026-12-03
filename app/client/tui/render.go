@@ -180,9 +180,22 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		if u, ok := parseUsage(ev.Payload); ok {
 			r.footer = u.footer()
 		}
+		// The round's wall clock trails the occupancy label, as on the WebUI.
+		if dms, _, ok := parseRoundTiming(ev.Payload); ok {
+			if r.footer != "" {
+				r.footer += " · "
+			}
+			r.footer += formatDurationMS(dms)
+		}
 		return r, true
 	case "reason.thinking":
-		return thinkingBlock(text.ContentText(ev.Payload["content"], nil), width), true
+		r := thinkingBlock(text.ContentText(ev.Payload["content"], nil), width)
+		// The thinking block's own span (time to the last thinking delta) trails it
+		// dim, mirroring the response's wall-clock footer.
+		if dms, _, ok := parseRoundTiming(ev.Payload); ok {
+			r.body = append(r.body, dim(formatDurationMS(dms)))
+		}
+		return r, true
 	case "reason.interrupted":
 		return eventLine("interrupted", text.StringField(ev.Payload, "reason"), evWarn, width), true
 	case "worker.abort":

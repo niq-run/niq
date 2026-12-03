@@ -13,7 +13,7 @@ import ResponseBlock from '../../components/ResponseBlock'
 import SystemReminderBlock from '../../components/SystemReminderBlock'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, findReferencedInput, splitSystemReminder, inputContent,
+  formatTime, findReferencedInput, splitSystemReminder, inputContent, getRoundMeta,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -252,10 +252,23 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
 
 function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; allEvents: EventPayload[]; turnUsage?: TurnUsage }) {
   const ref = findReferencedInput(allEvents, evt)
+  // Only the terminal reply (tool_calls == 0) cites the trigger. A mid-turn
+  // reply — folded into the process run — is not the answer to the trigger, so
+  // it carries no quoted-input block; regardless of whether it is expanded.
+  // Responses without the marker (historical events) keep the previous quote.
+  const round = getRoundMeta(evt)
+  const quoteIt = !round || round.toolCalls === 0
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
-      <ResponseBlock evt={evt} quotedText={ref?.text} quotedWorker={ref?.workerId} quotedEvtId={ref?.evtId} onQuoteClick={ctx.scrollToEvent} turnUsage={turnUsage} />
+      <ResponseBlock
+        evt={evt}
+        quotedText={quoteIt ? ref?.text : undefined}
+        quotedWorker={quoteIt ? ref?.workerId : undefined}
+        quotedEvtId={quoteIt ? ref?.evtId : undefined}
+        onQuoteClick={ctx.scrollToEvent}
+        turnUsage={turnUsage}
+      />
     </div>
   )
 }

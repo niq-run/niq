@@ -353,9 +353,12 @@ func TestConsumeStreamSummarizesText(t *testing.T) {
 		es.Push(llm.EventTextEnd{})
 		es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop"})
 	}()
-	out := w.consumeStream(context.Background(), es, "trace1")
+	out := w.consumeStream(context.Background(), es, "trace1", time.Now())
 	if out.interrupted || out.streamErr != nil {
 		t.Fatalf("unexpected outcome: %+v", out)
+	}
+	if out.ttft <= 0 {
+		t.Fatalf("ttft = %v, want > 0 after text deltas", out.ttft)
 	}
 }
 
@@ -912,6 +915,15 @@ func TestRoundStampsModel(t *testing.T) {
 	usage, _ := meta["usage"].(map[string]any)
 	if usage["model"] != "m" {
 		t.Fatalf("reason.response meta.usage model = %v, want %q", usage["model"], "m")
+	}
+	// The response always carries the round's observability numbers: a
+	// text-only round dispatched no tool calls, so tool_calls is 0 (the app
+	// layer reads that as a terminal round), and duration_ms is present.
+	if _, ok := meta["duration_ms"]; !ok {
+		t.Fatalf("reason.response meta missing duration_ms: %v", meta)
+	}
+	if meta["tool_calls"] != 0 {
+		t.Fatalf("reason.response meta.tool_calls = %v, want 0 for a text-only round", meta["tool_calls"])
 	}
 
 	// reason.end carries the same accounting: the tool calls a round dispatches

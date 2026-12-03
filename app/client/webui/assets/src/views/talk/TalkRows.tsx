@@ -110,6 +110,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
   const { colors, t, centered, columnMax } = ctx
   const detail = [
     run.tools > 0 ? t('talk.processGroup.tools', { n: run.tools }) : '',
+    run.replies > 0 ? t('talk.processGroup.replies', { n: run.replies }) : '',
     run.thinking > 0 ? t('talk.processGroup.thinking', { n: run.thinking }) : '',
     run.other > 0 ? t('talk.processGroup.other', { n: run.other }) : '',
   ].filter(Boolean).join(' · ')
