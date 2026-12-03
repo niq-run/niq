@@ -339,7 +339,7 @@ without it the worker persists nothing.
   token. The SSE stream is the connection anchor: the bus requires it open
   before it accepts publishes, and keeps one live connection per worker.
 - **You must supply `id` and `timestamp`** — the bus does not fill them.
-  Use `createEvent` (UUIDv7 id + unix-seconds timestamp + `specversion`).
+  Use `createEvent` (UUIDv7 id + unix-millisecond timestamp + `specversion`).
 - **Do not set `worker_id` yourself** — the bus overwrites it on receipt
   (anti-spoofing, design D8). The client stamps it at publish time.
 - `send` requires at least one target; use `broadcast` for undirected delivery.

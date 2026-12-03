@@ -348,7 +348,7 @@ func headerWithTime(head string, width int, ts int64) string {
 	if ts <= 0 {
 		return clipStyled(head, width)
 	}
-	date := time.Unix(ts, 0).Format("2006-01-02 15:04")
+	date := time.UnixMilli(ts).Format("2006-01-02 15:04")
 	hw, dw := visibleWidth(head), displayWidth(date)
 	if hw+dw+1 > width {
 		return clipStyled(head, width)

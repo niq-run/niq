@@ -19,7 +19,7 @@ export function createEvent(
     status: "created" as EventStatus,
     payload,
     worker_id: "", // stamped by the client at publish time
-    timestamp: Math.floor(now / 1000), // unix seconds, mirrors Go
+    timestamp: now, // unix milliseconds, mirrors Go
     specversion: "niq/1.0",
   };
 }

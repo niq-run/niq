@@ -185,7 +185,7 @@ func (w *Worker) registerTools() {
 			"role": map[string]any{"type": "string", "enum": []string{"sent", "received"},
 				"description": "Which side of the worker's traffic matches: sent (it is the source) or received (target/recipient). Omit for both."},
 			"since": map[string]any{"type": "integer",
-				"description": "Unix timestamp in seconds; only events at or after this time."},
+				"description": "Unix timestamp in milliseconds (same unit as the ts fields in results); only events at or after this time. A seconds value is accepted too."},
 			"types": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Restrict to exact event types — one or more, e.g. [\"bash\", \"request.completed\"]. A single string (\"bash\") is accepted too. Filtering happens in the store, so it stays efficient."},
 			"trace_id": map[string]any{"type": "string",
@@ -361,9 +361,12 @@ func (w *Worker) handleList(tc baseworker.ToolCall) {
 // worker's history get the most recent activity.
 func (w *Worker) listOpts(args map[string]any) (event.QueryOpts, error) {
 	opts := event.QueryOpts{
-		Desc:    true,
-		Limit:   baseworker.ArgInt(args, "limit", w.maxListEvents),
-		Since:   int64(baseworker.ArgInt(args, "since", 0)),
+		Desc:  true,
+		Limit: baseworker.ArgInt(args, "limit", w.maxListEvents),
+		// Milliseconds, like every timestamp in the domain. The argument is a
+		// model's number, though, and a model reading `date +%s` hands over
+		// seconds: normalize lifts those instead of filtering the page empty.
+		Since:   event.NormalizeTimestamp(int64(baseworker.ArgInt(args, "since", 0))),
 		TraceID: baseworker.ArgString(args, "trace_id"),
 	}
 	if v, ok := args["desc"].(bool); ok {

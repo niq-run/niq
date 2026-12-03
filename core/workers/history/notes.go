@@ -41,7 +41,8 @@ All optional; narrow aggressively anyway — a small page is a good page.
   means all workers.
 - "role" — "sent" (the worker is the source) or "received" (target/recipient);
   omit for both.
-- "since" — unix seconds; only events at or after this time.
+- "since" — unix milliseconds (the unit the event ts fields use); only events at
+  or after this time. A seconds value works too.
 - "types" — exact event types, one or many: ["bash", "request.completed"], or
   the single string "bash".
 - "types" — array of exact event types; filtering happens in the store.

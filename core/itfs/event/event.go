@@ -278,8 +278,12 @@ type Event struct {
 	TraceID     string   `json:"trace_id,omitempty"`
 	SpecVersion string   `json:"specversion,omitempty"`
 	DataSchema  string   `json:"dataschema,omitempty"`
-	Timestamp   int64    `json:"timestamp"`
-	Recipients  []string `json:"recipients,omitempty"` // populated by engine during routing
+	// Timestamp is when the event was created, in Unix milliseconds. It used to
+	// be whole seconds, which is why [NormalizeTimestamp] exists: rows written
+	// before the switch still hold seconds, and a consumer that needs a duration
+	// (a tool call's span) cannot tell 90ms from 900ms out of one second.
+	Timestamp  int64    `json:"timestamp"`
+	Recipients []string `json:"recipients,omitempty"` // populated by engine during routing
 
 	// ExcludeWorkerID names a worker the sender does not want to receive this
 	// event even if it matches the broadcast subscription. The engine skips it
@@ -299,11 +303,29 @@ func New(typ EventType, workerId string, payload map[string]any) Event {
 		ID:          newID(),
 		Type:        typ,
 		WorkerId:    workerId,
-		Timestamp:   time.Now().Unix(),
+		Timestamp:   time.Now().UnixMilli(),
 		Payload:     payload,
 		SpecVersion: "niq/1.0",
 		Status:      StatusCreated,
 	}
+}
+
+// secondsCutoff separates the two timestamp eras: a value below it is Unix
+// seconds, at or above it Unix milliseconds. The two never collide, because the
+// switch happened in 2026 — seconds only pass 1e11 in the year 5138, and
+// milliseconds passed 1e11 in 1973. So magnitude alone dates a value, which is
+// what lets old rows and old callers keep working without a schema version.
+const secondsCutoff = 100_000_000_000
+
+// NormalizeTimestamp lifts a legacy Unix-seconds stamp to Unix milliseconds;
+// milliseconds pass through untouched. Call it wherever an old value enters —
+// a row read back from the store, a tool argument a model may have computed
+// with `date +%s` — and the rest of the code only ever handles milliseconds.
+func NormalizeTimestamp(ts int64) int64 {
+	if ts > 0 && ts < secondsCutoff {
+		return ts * 1000
+	}
+	return ts
 }
 
 // CanonicalizePayload rewrites an event's Payload to a uniform JSON-generic

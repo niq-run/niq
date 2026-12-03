@@ -365,6 +365,14 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 		evt.RequestId = rid.String
 		evt.SpecVersion = sv.String
 		evt.DataSchema = ds.String
+		// Rows written before the bus moved to milliseconds still hold seconds.
+		// Lifting them here — the one place rows come back off disk — keeps the
+		// mixing inside the store: everything above this line, and every caller,
+		// deals in milliseconds. Filtering and ordering stay on the raw column,
+		// which is still chronologically correct across the boundary (a second
+		// value is always smaller than a millisecond one, and the old rows are
+		// the older ones).
+		evt.Timestamp = event.NormalizeTimestamp(evt.Timestamp)
 		result = append(result, evt)
 	}
 	return result, rows.Err()

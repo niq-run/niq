@@ -178,7 +178,7 @@ func (a *approvals) Decide(ctx context.Context, requestID string, approved bool,
 	}
 	entry := a.pending[idx]
 	a.pending = append(a.pending[:idx], a.pending[idx+1:]...)
-	entry.Decision = &ApprovalDecision{Approved: approved, Note: note, Timestamp: time.Now().Unix()}
+	entry.Decision = &ApprovalDecision{Approved: approved, Note: note, Timestamp: time.Now().UnixMilli()}
 	a.decided = append([]*ApprovalEntry{entry}, a.decided...)
 	if len(a.decided) > maxDecidedApprovals {
 		a.decided = a.decided[:maxDecidedApprovals]

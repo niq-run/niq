@@ -244,7 +244,7 @@ func sectionRule(name string, width int, ts int64) string {
 	space := width - nameW - 1 // cells after "name " for the dots and the date
 	date := ""
 	if ts > 0 {
-		date = time.Unix(ts, 0).Format("2006-01-02 15:04")
+		date = time.UnixMilli(ts).Format("2006-01-02 15:04")
 	}
 	dateW := displayWidth(date)
 	if date == "" || dateW+2 > space {

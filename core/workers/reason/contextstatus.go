@@ -71,7 +71,7 @@ func (w *BaseReasonWorker) registerContextStatus() {
 			"budget_soft":       map[string]any{"type": "number", "description": "occupancy ratio that triggers a compress reminder"},
 			"budget_hard":       map[string]any{"type": "number", "description": "occupancy ratio that triggers an automatic compress"},
 			"rounds":            map[string]any{"type": "number", "description": "completed reasoning rounds (0 before the first)"},
-			"last_round_at":     map[string]any{"type": "number", "description": "unix seconds of the last completed round"},
+			"last_round_at":     map[string]any{"type": "number", "description": "unix milliseconds of the last completed round"},
 		}),
 		Description: "Read this worker's context state: the model window and occupancy, the last round's " +
 			"prompt/generated/cache tokens, the prompt's composition (system prompt, programs, tools, " +
@@ -102,7 +102,7 @@ func (w *BaseReasonWorker) recordContextUsage(msg llm.Message) {
 		CacheCreationTokens: copyIntPtr(u.CacheCreationTokens),
 		Breakdown:           w.roundBreakdown,
 		Rounds:              rounds,
-		At:                  time.Now().Unix(),
+		At:                  time.Now().UnixMilli(),
 	}
 }
 

@@ -8,7 +8,7 @@ describe("createEvent", () => {
     expect(evt.status).toBe("created");
     expect(evt.payload).toEqual({ tool: "x" });
     expect(evt.worker_id).toBe(""); // stamped by the client at publish time
-    expect(evt.timestamp).toBe(1_700_000_000); // unix seconds
+    expect(evt.timestamp).toBe(1_700_000_000_000); // unix milliseconds
     expect(evt.specversion).toBe("niq/1.0");
     expect(evt.id).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,

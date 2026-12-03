@@ -135,6 +135,57 @@ func TestListRequestIDFilter(t *testing.T) {
 	}
 }
 
+// TestListLiftsLegacySecondTimestamps pins the one-way bridge over the unit
+// change: rows written while the bus stamped whole seconds come back as
+// milliseconds, so a caller measuring a span (a tool call's duration) never has
+// to ask which era a row is from. Ordering is pinned too — old rows are the
+// older ones, and a seconds value is always below a millisecond one, so the
+// mixed column still sorts chronologically.
+func TestListLiftsLegacySecondTimestamps(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	// 1764600000s ≈ 2025-12-01T18:40Z: a row as the old bus persisted it.
+	const legacySeconds = int64(1764600000)
+	const legacyMillis = legacySeconds * 1000
+	if _, err := s.db.Exec(`INSERT INTO events (id, type, worker_id, payload, timestamp)
+		VALUES (?, ?, ?, ?, ?)`, "legacy", "bash", "niq", "{}", legacySeconds); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	fresh := event.New("bash", "niq", map[string]any{"cmd": "ls"})
+	if err := s.Append(context.Background(), fresh); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	got, err := s.List(context.Background(), "*", event.QueryOpts{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("List returned %d events, want 2", len(got))
+	}
+	if got[0].ID != "legacy" {
+		t.Fatalf("ascending order put %q first, want the older legacy row", got[0].ID)
+	}
+	if got[0].Timestamp != legacyMillis {
+		t.Fatalf("legacy ts = %d, want %d (seconds lifted to milliseconds)", got[0].Timestamp, legacyMillis)
+	}
+	if got[1].Timestamp != fresh.Timestamp {
+		t.Fatalf("fresh ts = %d, want %d unchanged", got[1].Timestamp, fresh.Timestamp)
+	}
+
+	one, ok, err := s.Get(context.Background(), "legacy")
+	if err != nil || !ok {
+		t.Fatalf("Get: %v ok=%v", err, ok)
+	}
+	if one.Timestamp != legacyMillis {
+		t.Fatalf("Get ts = %d, want %d", one.Timestamp, legacyMillis)
+	}
+}
+
 // TestMigrateAddsRequestIDColumn verifies a database created with the old
 // schema (no request_id) is upgraded in place by New's migrate step, and that
 // newly appended events persist request_id.
