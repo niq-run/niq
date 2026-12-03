@@ -4,9 +4,10 @@ import (
 	"log"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/impl/workers/coding"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/workers/coding"
+	"github.com/niq-run/niq/core/workers/workspace"
 )
 
 // ── coding reason worker ──
@@ -40,11 +41,16 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			PatchConfig:       in.patchConfig,
 			WorkspaceWorkerID: workspaceID,
 			WorkspaceCwd:      cwd,
-			Collaborators:     in.collaborators,
-			TimerWorkerID:     "timer",
-			ProgramWorkerID:   "program",
-			MaxPayloadBytes:   20 * 1024,
-			SeedMessages:      in.seedBrief,
+			// The guide and schema are read here, at assembly time, so the coding
+			// worker does not import the workspace package: a substitute workspace
+			// worker only has to serve the same bus contract.
+			WorkspaceGuide:  workspace.ReadmeText,
+			WorkspaceSchema: workspace.SchemaDump(),
+			Collaborators:   in.collaborators,
+			TimerWorkerID:   "timer",
+			ProgramWorkerID: "program",
+			MaxPayloadBytes: 20 * 1024,
+			SeedMessages:    in.seedBrief,
 			OnDurableChange: func() {
 				if err := ctx.Manager.Checkpoint(in.id); err != nil {
 					log.Printf("[project] checkpoint %s: %v", in.id, err)

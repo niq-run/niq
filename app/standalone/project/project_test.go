@@ -12,7 +12,7 @@ import (
 	projtemplate "github.com/niq-run/niq/app/standalone/template"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projworkers "github.com/niq-run/niq/app/standalone/worker/builtin/workers"
-	"github.com/niq-run/niq/core/impl/workers/program/pgbackend"
+	"github.com/niq-run/niq/core/workers/program/pgbackend"
 )
 
 // loadWorkers / loadArchived are the project-scoped shortcuts the tests read.

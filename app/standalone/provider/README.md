@@ -9,7 +9,7 @@ when an LLM is required but none is configured (`EnsureLLMConfigured`).
 It is a pure value layer. `store/provider.go` owns the file (`LoadProvider`,
 `SaveProvider`, `EnsureProviderExample`) and passes in a parsed `*Config` or a
 `Loader`. Nothing here opens a file or owns an instance: a `Build`ed client
-belongs to its caller, and `core/impl/provider/*` supplies the HTTP dialects.
+belongs to its caller, and `core/kit/provider/*` supplies the HTTP dialects.
 
 ## Configuration shape
 

@@ -18,7 +18,7 @@ builtin/workers             one file per type: contract + builder + registration
         ▼
 builtin                     Registry, BuildContext, contract machinery, identity
         │
-        ├── core/impl/workers/*   the worker implementations themselves
+        ├── core/workers/*   the worker implementations themselves
         └── worker/process        for the types that need an OS child
 ```
 

@@ -4,7 +4,9 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
-import { getContentText, oneLine, splitSystemReminder } from './talk-utils'
+import { formatCompact, formatElapsed, formatPercent, getContentText, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
+import TurnUsagePopover from './TurnUsagePopover'
+import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
 
@@ -15,6 +17,69 @@ interface ResponseBlockProps {
   // When set, the quoted box is clickable and jumps to the original event.
   quotedEvtId?: string
   onQuoteClick?: (evtId: string) => void
+  // The trigger's accumulated cost, when this reply is the one that shows it
+  // (the turn's last response). See computeTurnUsage.
+  turnUsage?: TurnUsage
+}
+
+// TurnChip is the turn's total, drawn on the quoted input (the message that set
+// it off) or just above the card when there is no quote. It opens the per-round
+// list; the totals alone are what stays visible.
+function TurnChip({ turnUsage, colors, t }: {
+  turnUsage: TurnUsage
+  colors: any
+  t: (k: any, vars?: Record<string, string | number>) => string
+}) {
+  const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
+  const canOpen = turnUsage.items.length > 0
+  const open = () => {
+    const r = ref.current?.getBoundingClientRect()
+    if (!r || !canOpen) return
+    setAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+  }
+  const pct = turnUsage.input > 0 ? (turnUsage.cached / turnUsage.input) * 100 : 0
+  return (
+    <>
+      <span
+        ref={ref}
+        // Marks the opener so the popover's outside-click handler does not treat
+        // a tap on it as "dismiss".
+        data-turn-usage=""
+        role={canOpen ? 'button' : undefined}
+        className={canOpen ? 'btn-hover' : undefined}
+        onClick={canOpen ? (e) => {
+          // The quote box navigates on click (jump to the source message); the
+          // chip is a control of its own.
+          e.stopPropagation()
+          if (anchor) setAnchor(null)
+          else open()
+        } : undefined}
+        title={t('turn.tooltip', {
+          input: formatCompact(turnUsage.input),
+          cached: formatCompact(turnUsage.cached),
+          output: formatCompact(turnUsage.output),
+          elapsed: formatElapsed(turnUsage.elapsed),
+        })}
+        style={{
+          flexShrink: 0, marginLeft: 'auto', paddingLeft: 8,
+          fontSize: fontSizes.xs, color: colors.textDimmed,
+          whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
+          fontVariantNumeric: 'tabular-nums',
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 3,
+        }}
+      >
+        {t('turn.summary', {
+          spent: formatCompact(turnUsage.spent),
+          pct: formatPercent(pct),
+          elapsed: formatElapsed(turnUsage.elapsed),
+        })}
+      </span>
+      {anchor && (
+        <TurnUsagePopover turnUsage={turnUsage} anchor={anchor} onClose={() => setAnchor(null)} />
+      )}
+    </>
+  )
 }
 
 // copyText writes to the clipboard, falling back to a hidden textarea when the
@@ -62,12 +127,15 @@ function ResponseCard({ text, dark, colors, t }: {
     <div
       onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}
       style={{
-        background: colors.bgLight,
+        // Same message surface as the input bubbles and the composer.
+        background: colors.inputBg,
         border: '1px solid ' + colors.border,
         padding: '12px 16px',
         fontSize: Math.round(fontSizes.md * fontScale),
         lineHeight: 1.6,
-        color: colors.text,
+        // Body text one step below full brightness (see InputRow): the reply is
+        // the largest block of text, and full contrast glared on the bubble tone.
+        color: colors.replyText,
       }}
     >
       <div className="md-content">
@@ -146,7 +214,7 @@ function CopyMenu({ x, y, copied, onCopy, onClose, t, colors }: {
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick, turnUsage }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -156,6 +224,13 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   if (!quotedText) {
     return (
       <div style={{ marginBottom: 12 }}>
+        {/* No quote (a timer- or peer-triggered turn): the totals still belong
+            to this reply, so they ride just above the card instead. */}
+        {turnUsage && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
+            <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
+          </div>
+        )}
         <ResponseCard text={text} dark={dark} colors={colors} t={t} />
       </div>
     )
@@ -170,7 +245,8 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 			onClick={quotedEvtId && onQuoteClick ? () => onQuoteClick(quotedEvtId!) : undefined}
 			title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
 			style={{
-			  background: colors.bgLight,
+			  // The quoted input is a message too: one surface throughout.
+			  background: colors.inputBg,
 			  border: '1px solid ' + colors.border,
 			  padding: '8px 14px',
 			  fontSize: fontSizes.sm,
@@ -189,12 +265,14 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 				  @{quotedWorker}
 				</span>
 			  )}
-			  {/* The ellipsis must live on the text span itself: text-overflow
-			      does not reach into a flex child, so putting it on the box
+			  {/* The ellipsis must live on the text span itself: text-overflow does
+			      not reach into a flex child, so putting it on the box
 			      only clipped the quote mid-glyph with no "…". */}
 			  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
 			    {quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText ?? '', 200)}
 			  </span>
+			  {/* What this message ended up costing, per round accounting. */}
+			  {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}
 			</div>
 		  </div>
 

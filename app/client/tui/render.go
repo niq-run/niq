@@ -112,7 +112,7 @@ func noisyEvent(ev contract.Event) bool {
 		return true
 	}
 	// Round-watchdog bookkeeping carries this request-id prefix (see
-	// core/impl/reason capability.go watchdogCallIDPrefix). Its arm is transient,
+	// core/workers/reason capability.go watchdogCallIDPrefix). Its arm is transient,
 	// but the timer's reply is not (the engine only keeps the reply out of durable
 	// history), so filter by the prefix too rather than leaning on Transient alone.
 	if strings.HasPrefix(ev.RequestID, "niq_wd_") {
@@ -127,6 +127,12 @@ func noisyEvent(ev contract.Event) bool {
 	return false
 }
 
+// interfaceWorkerID is the human's voice on the bus: the app-hosted interface
+// worker (WebUI / CLI). A worker.input from it is the human; a worker.input from
+// any other sender is a worker messaging another worker (the message tool
+// delivers as worker.input too).
+const interfaceWorkerID = "webui"
+
 // describe turns one event into a block. Its second result is false for the
 // events noisyEvent drops, so the caller can skip them entirely.
 func describe(ev contract.Event, width int) (rendered, bool) {
@@ -135,17 +141,25 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 	}
 	switch ev.Type {
 	case "worker.input":
-		// The human's own message, sent through this or any other interface. It
-		// stays on the prefix line (a short message reads better inline), is
-		// underlined, and is the one block set off by a blank line above it. When
-		// the bus recorded whom it was addressed to, that is shown after the
-		// speaker — `you → niq › …` — so every message says where it went.
-		plainPrefix := "you › "
-		prefix := greenBold("you") + dim(" › ")
-		if to := inputRecipients(ev); len(to) > 0 {
+		// The human's own message, or a worker messaging another worker. The human's
+		// voice is the interface worker; any other sender is a worker (the message
+		// tool delivers as worker.input too), so show its name instead of "you". A
+		// short message stays inline on the prefix line; the target follows the
+		// speaker as "from → to › …".
+		to := inputRecipients(ev)
+		human := ev.WorkerID == "" || ev.WorkerID == interfaceWorkerID
+		plainSpeaker := "you"
+		speaker := greenBold("you")
+		if !human {
+			plainSpeaker = workerLabel(ev.WorkerID)
+			speaker = brandBold(plainSpeaker)
+		}
+		plainPrefix := plainSpeaker + " › "
+		prefix := speaker + dim(" › ")
+		if len(to) > 0 {
 			joined := strings.Join(to, ", ")
-			plainPrefix = "you → " + joined + " › "
-			prefix = greenBold("you") + dim(" → ") + brandBold(joined) + dim(" › ")
+			plainPrefix = plainSpeaker + " → " + joined + " › "
+			prefix = speaker + dim(" → ") + brandBold(joined) + dim(" › ")
 		}
 		return rendered{
 			plainPrefix: plainPrefix,

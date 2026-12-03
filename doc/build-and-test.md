@@ -90,7 +90,7 @@ Useful forms:
 ```sh
 go test ./app/standalone/gateway -count=1 -v          # one package, no cache
 go test ./app/standalone/project -run TestRunProject  # one test
-go test ./core/impl/eventbus/ -count=1                # the bus engine
+go test ./core/runtime/eventbus/ -count=1                # the bus engine
 go test -race ./app/standalone/...                    # concurrency-sensitive packages
 ```
 
@@ -104,9 +104,10 @@ Where the tests live, roughly by area:
 | entry and instances | `app/standalone/cli`, `launcher`, `project`, `project/api`, `gateway` |
 | worker control plane | `app/standalone/worker`, `worker/builtin` (+ `worker/builtin/workers`), `worker/process` |
 | storage and config | `app/standalone/store`, `store/migrate`, `template` |
-| mechanisms | `core/impl/eventbus` (+ `transport/httptrans`), `workerctl`, `busctl`, `iface`, `embedws` |
-| workers | `core/impl/reason`, `core/impl/workers/*` |
-| providers | `core/impl/provider/{openai,openairesponses,anthropic}` |
+| mechanisms and parts | `core/runtime/eventbus` (+ `transport/httptrans`), `workerctl`, `busctl`, `transport/*`; `core/kit/{baseworker,iface,wsbackend}` |
+| layering | `core/archtest` (checks the `go list` edges, no production code) |
+| workers | `core/workers/reason`, `core/workers/*` |
+| providers | `core/kit/provider/{openai,openairesponses,anthropic}` |
 
 ### End-to-end suites
 

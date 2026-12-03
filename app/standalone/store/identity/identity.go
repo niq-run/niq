@@ -1,6 +1,6 @@
 // Package identity is the standalone form's durable bus identity file:
 // identities.json, one per project. It implements corebus.Store for the bus
-// control plane (core/impl/busctl) and is the one place that knows the file
+// control plane (core/runtime/busctl) and is the one place that knows the file
 // format — the runtime store and the one-time migration share it.
 package identity
 

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/workers/directory"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/workers/directory"
 	"github.com/niq-run/niq/e2e/harness"
 )
 

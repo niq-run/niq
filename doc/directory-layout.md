@@ -1,6 +1,6 @@
 # niq directory layout
 
-> Status: as-built (2026-11-21). English · [简体中文](directory-layout.zh-CN.md).
+> Status: as-built (2026-11-30). English · [简体中文](directory-layout.zh-CN.md).
 >
 > This document describes only **where code belongs**. The runtime layout of
 > `~/.niq` is described in `install-and-cli.md` §6; the layering principles and
@@ -10,10 +10,10 @@
 
 ## 0. One sentence
 
-`core/` holds **contracts** and **mechanisms that do not depend on a deployment
-form**; `app/` holds the **forms** (each with its own shell) and the **product
-entry**. Dependencies may only point from `app` to `core`, and forms are peers of
-one another.
+`core/` holds **contracts** and **implementations that do not depend on a
+deployment form** (three layers: parts / mechanisms / products); `app/` holds the
+**forms** (each with its own shell) and the **product entry**. Dependencies may
+only point from `app` to `core`, and forms are peers of one another.
 
 ## 1. Source tree
 
@@ -26,16 +26,25 @@ niq/
 │   │   ├── event/                #   events, match patterns, the reply convention, the event-store contract
 │   │   ├── program/              #   the program read/write contract
 │   │   └── llm/                  #   the model-call contract
-│   └── impl/                     # mechanisms: implementations of the contracts + the worker type library
-│       ├── workerctl/           #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
-│       ├── busctl/               #   bus identity control plane (Store injected; the adapter lives in the form)
-│       ├── eventbus/             #   engine, registry (runtime identity projection), HTTP transport
-│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason / timer / workspace
-│       ├── iface/                #   the interface-worker base class
-│       ├── baseworker/           #   shared implementation for tools and presence
-│       ├── reason/               #   the reasoning engine (transcript, provider adapters)
-│       ├── provider/             #   LLM provider implementations
-│       └── embedws/              #   the filesystem backend for workspaces
+│   ├── kit/                      # parts: put inside a worker someone else wrote; never a bus identity, never starts itself
+│   │   ├── baseworker/           #   shared tools / presence / extension plumbing
+│   │   ├── iface/                #   the interface-worker template (id / type / backend injected by the caller)
+│   │   ├── wsbackend/            #   the filesystem and bash backend (was embedws; renamed to its package name)
+│   │   └── provider/             #   LLM provider implementations (anthropic / openai / openairesponses)
+│   ├── runtime/                  # mechanisms: they do no work themselves, but let workers exist, connect and recover
+│   │   ├── eventbus/             #   engine + registry; api/ and registryapi/ are its HTTP faces
+│   │   ├── transport/            #   httptrans (remote SSE) and inprocess (same-process channels)
+│   │   ├── workerctl/            #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
+│   │   └── busctl/               #   bus identity control plane (Store injected; the adapter lives in the form)
+│   ├── workers/                  # products: each one is a worker that does work
+│   │   ├── reason/               #   the reasoning engine + the generic reason worker (transcript/, requesttracker/)
+│   │   ├── coding/               #   a reason-family variant (reuses the engine and the default toolkit)
+│   │   ├── workspace/            #   files / commands / images
+│   │   ├── program/              #   script programs (quickjsexec/, pgbackend/)
+│   │   ├── directory/            #   the roster observer (listens to the bus only)
+│   │   ├── history/ host/ mcp/ niq/ timer/
+│   │   └── …
+│   └── archtest/                 # tests only: the layering rules of core (no production code)
 │
 ├── app/
 │   ├── standalone/               # deployment form: single-machine niq
@@ -100,14 +109,20 @@ belongs to the layout:
 Intermediate files stay out of the source tree: the two architecture slices of a
 universal build go to `dist/.build` and are deleted as soon as lipo has run.
 
-## 2. Four kinds of things, four homes
+## 2. Three core layers + two homes
 
 | Kind | Test | Home |
 |---|---|---|
 | **Contract** | interfaces/value types only; implemented by several parties | `core/itfs/*` |
-| **Mechanism** | an implementation that does not depend on the deployment form; reads no project files | `core/impl/*` (`workerctl`, `busctl`, `eventbus`, the worker type library) |
+| **Part** | goes inside a worker someone else wrote; never a bus identity, never starts itself | `core/kit/*` |
+| **Mechanism** | does no work itself, but lets workers exist, connect and recover | `core/runtime/*` |
+| **Product** | is itself a worker that does work | `core/workers/*` |
 | **Deployment form** | knows placement, the project file layout, the process model, the storage adapter | `app/<form>/` (`standalone`, `cluster`) |
 | **Product entry** | assembles one form (`publish`) | top level of `app/` |
+
+Inside `core` this is one monotonic axis: `itfs` ← `kit` ← `runtime` ← `workers`.
+Same-layer or downward imports only; upward is forbidden, and `TestCoreLayering`
+in `core/archtest` enforces it.
 
 `app/standalone/store/root.go` is the form's path knowledge (`NIQ_HOME`, `~/.niq`,
 project directories, the auth and provider paths, address rendering). Other
@@ -137,7 +152,7 @@ The declaration a distribution makes is a value, not an environment: `publish/cm
 builds `cli.Spec{Version, BuildTime, UI}` and hands it to `cli.Main`, which is the
 only place the UI mount table enters the form.
 
-## 3. Why `busctl` and `workerctl` are both in core
+## 3. Why `busctl` and `workerctl` are both in `core/runtime`
 
 Both are **form-agnostic**:
 
@@ -160,7 +175,16 @@ app/publish ──▶ app/standalone ──▶ core
      │                │
      └──▶ app/client ──▶ app/standalone/contract
 app/cluster ──▶ core
+
+core/workers ──▶ core/runtime ──▶ core/kit ──▶ core/itfs
 ```
+
+The core layering is a test, not a convention: `TestCoreLayering` in `core/archtest`
+reads the `go list` edges and forbids upward ones (`kit → runtime`,
+`runtime → workers`). A worker → worker import goes through the bus by default;
+when a direct dependency is genuinely needed it must be declared with a reason in
+`core/archtest/layering_test.go` — today only the reason family (`coding → reason`)
+is declared.
 
 - `app/standalone/*` and `app/cluster/*` **never import each other**;
 - `app/client/*` imports `app/standalone/contract` and nothing else from the form;
@@ -180,6 +204,7 @@ go list -f '{{join .Imports " "}}' ./app/standalone/contract | grep 'niq-run/niq
 go list -f '{{join .Imports " "}}' ./app/standalone/helper | grep 'niq-run/niq'    # must be empty
 go list -deps ./app/standalone/... | grep 'app/cluster'               # must be empty
 go list -deps ./app/cluster/...    | grep 'app/standalone'            # must be empty
+go test ./core/archtest/                                                    # the core layering rules
 ```
 
 ## 5. Where new things go
@@ -189,8 +214,8 @@ go list -deps ./app/cluster/...    | grep 'app/standalone'            # must be 
 | Add a worker type | `app/standalone/worker/builtin/workers`: one file holding its spawn contract, its constructor and its registration |
 | Add a placement | constant in `core/itfs/worker` + routing in `app/standalone/worker/backend.go` |
 | Add a host/port primitive that several packages need | `app/standalone/helper` (stdlib only; no domain knowledge) |
-| Add a bus identity rule | contract in `core/itfs/bus` + `core/impl/busctl` |
-| Add instance lifecycle capability | `core/impl/workerctl` |
+| Add a bus identity rule | contract in `core/itfs/bus` + `core/runtime/busctl` |
+| Add instance lifecycle capability | `core/runtime/workerctl` |
 | Add a deployment form | `app/<form>/`, implementing `worker.Backend` with its own storage and placement |
 | Add form-local storage | that form's `store/` subpackage (e.g. `store/identity`) |
 | Add a new outward-facing interface | implement `iface.Backend` and have the form assemble an interface worker (no manifest needed) |

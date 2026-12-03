@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
@@ -66,6 +66,11 @@ interface SidebarProps {
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
   onRefreshWorkers?: () => void
+  // Reports the composer height whose top border would land on the swapped
+  // project-nav divider. The sidebar's own geometry is fixed (the band no
+  // longer stretches to the composer); TalkInput uses this as its default
+  // size so the two panes break on one line.
+  onDefaultHeightChange?: (height: number | undefined) => void
 }
 
 // Sidebar resize: the draggable width range, persisted in localStorage.
@@ -91,7 +96,69 @@ function loadCollapsedSections(): Set<string> {
   }
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers }: SidebarProps) {
+// Section order: the worker selector can sit ABOVE the project's view/resource
+// navigation instead of below it (the divider between them swaps them). A UI
+// preference in localStorage, like the width and the collapsed sections.
+const SECTION_ORDER_KEY = 'niq-sidebar-section-order'
+function loadWorkersFirst(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SECTION_ORDER_KEY) === 'workers-first'
+  } catch {
+    return false
+  }
+}
+
+// The divider between the project nav and the worker selector, carrying the
+// swap grip in its middle.
+//
+// Its hover state is LOCAL on purpose: swapping puts the divider at the other
+// end of the two blocks, which re-mounts it. A hover flag held by the parent
+// would survive that re-mount and leave the grip lit with the pointer elsewhere
+// (no mouseleave fires for an element that moved away).
+function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
+  const [hover, setHover] = useState(false)
+  return (
+    <div
+      role="button"
+      data-swap-divider
+      onClick={() => { setHover(false); onSwap() }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      title={label}
+      style={{
+        position: 'relative', height: 17, margin: '8px ' + x + 'px', flexShrink: 0,
+        display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
+      }}
+    >
+      <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
+      {/* Always visible: the divider is a control, not a reveal. Hover only
+          brightens it, the way the width grip on the right edge does. */}
+      <span
+        aria-hidden
+        style={{
+          position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 26, height: 16, borderRadius: 3,
+          background: hover ? colors.bgLighter : colors.bgLight,
+          border: '1px solid ' + (hover ? colors.textDim : colors.border),
+          transition: 'background 0.15s, border-color 0.15s', pointerEvents: 'none',
+        }}
+      >
+        <svg width="14" height="9" viewBox="0 0 14 9" aria-hidden>
+          {/* Two arrows side by side with a small gap: up on the left, down on
+              the right. Heads stay narrow relative to their height — a wide,
+              flat triangle stops reading as an arrow at this size. */}
+          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" fill={hover ? colors.textMuted : colors.textDim} />
+          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" fill={hover ? colors.textMuted : colors.textDim} />
+        </svg>
+      </span>
+    </div>
+  )
+}
+
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, toggle, colors, inverted, toggleInverted } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -286,18 +353,35 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   }
   // One section title, shared by every collapsible block so the affordance
   // cannot drift between sections. marginTop keeps the previous spacing (the
-  // header after a divider sits flush, so it passes 0).
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode) => (
+  // header after a divider sits flush, so it passes 0); marginBottom is the gap
+  // to the rows under the title, which the block that opens the sidebar widens
+  // so it matches its own top inset.
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8) => (
     <SectionHeader
       label={label}
+      sectionId={id}
       collapsed={!sectionOpen(id)}
       onToggle={() => toggleSection(id)}
       colors={colors}
       size={headerSize}
       marginTop={marginTop}
+      marginBottom={marginBottom}
       right={right}
     />
   )
+
+  // The project nav's two sections collapse as a pair: one button in the block's
+  // top-right corner (shown while the pointer is over the block) mirrors clicking
+  // both titles — collapse when anything is open, expand when both are shut.
+  // Each toggle flips only its own id, so calling it twice is safe.
+  const PROJECT_NAV_SECTIONS = ['projectViews', 'projectResources']
+  const projectNavAnyOpen = PROJECT_NAV_SECTIONS.some(id => sectionOpen(id))
+  const toggleAllProjectSections = () => {
+    setProjectHover(false)
+    for (const id of PROJECT_NAV_SECTIONS) {
+      if (sectionOpen(id) === projectNavAnyOpen) toggleSection(id)
+    }
+  }
   const hoverStyle = (id: string): CSSProperties => ({
     background: hoverId === id ? colors.bgLight : 'transparent',
     // Full-width row highlight that bleeds to the sidebar edges. The options
@@ -385,6 +469,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
   const [resizeHover, setResizeHover] = useState(false)
+  // Section order (worker selector above the project nav, or below it — the
+  // divider between them swaps them) and the hover state of its grip.
+  const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
+  const [projectHover, setProjectHover] = useState(false)
+  const toggleSectionOrder = () => setWorkersFirst(v => {
+    const next = !v
+    try {
+      globalThis.localStorage?.setItem(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
+    } catch { /* ignore persistence failure (private mode) */ }
+    return next
+  })
   const sidebarWidthRef = useRef(sidebarWidth)
   const handleResizeStart = (e: ReactMouseEvent) => {
     e.preventDefault()
@@ -649,10 +744,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const headerSize = isMobile ? fontSizes.xl : fontSizes.md + 1
   const optLineNum = isMobile ? 40 : 20
   const optLine = optLineNum + 'px'
-  // Worker-selector row metrics: the vertical padding that gives the hover band
-  // its height, and the gap between rows. Shared by workerRowStyle and the
-  // list's height cap below so the two can't drift apart.
+  // Shared row metrics for the nav/panel rows: the vertical padding that gives
+  // the hover band its height, and the gap between rows.
   const workerRowPadY = isMobile ? 4 : 6
+  // The worker selector's own rows get a little more room than the nav rows.
+  const workerItemPadY = isMobile ? 4 : 10
   const workerRowGapY = 4
   // Horizontal content inset; mobile gets more breathing room on both sides.
   // The section dividers use a matching negative horizontal margin so they
@@ -665,11 +761,136 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const contentPadX = isMobile ? 24 : 20
   const hrX = -contentPadX
 
-  // Hidden where the selector has no job: the management panels
-  // (projects/templates/providers), the approvals inbox, and the views whose
-  // main area is itself a worker list. Its separator is hidden too, so those
-  // surfaces don't leave a stray line.
-  const selectorShown = !panel && view !== 'workers' && view !== 'programs' && view !== 'mcp' && view !== 'approvals'
+  // The swap grip between the project nav and the worker selector (see
+  // SwapDivider for why its hover state lives inside the component).
+  const swapDivider = <SwapDivider onSwap={toggleSectionOrder} colors={colors} label={t('sidebar.swapOrder')} x={hrX} />
+
+  // The selector slot is a permanent part of the project sidebar: it only
+  // disappears on a management panel, where there is no project to pick from.
+  // Talk and events keep the real picker; the other views collapse it to a
+  // single "switch to talk" line so the slot (and its swap grip) stays put.
+  const selectorShown = !panel
+  const selectorIsPicker = view === 'talk' || view === 'events'
+  // The swap only means something when both blocks exist: without the worker
+  // selector there is no divider to flip, and the project nav stays first.
+  const swapped = workersFirst && selectorShown
+
+  // The footer band that closes the sidebar: the resource link and the theme /
+  // language / notification toggles. It keeps its natural height.
+  const footerStyle: CSSProperties = {
+    flexShrink: 0,
+    margin: `16px -${edgePadX}px 0`,
+    padding: `16px ${contentPadX}px 0`,
+    borderTop: '1px solid ' + colors.border,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+  }
+
+  // Line the project nav's block up with the composer when the block sits BELOW
+  // the worker selector (see the bottom band in the render below). The block's
+  // own content decides its height: when its two sections are collapsed the
+  // block is shorter than the composer's band, so it is stretched to exactly
+  // reach the composer's top border — the divider that closes the worker
+  // selector then coincides with the input box's top edge, one line across the
+  // window. Expanded, the content is taller than the target and the minimum has
+  // no effect.
+  //
+  // Geometry, bottom-up: the footer's border sits 16px (its margin) above the
+  // options area's bottom and `footerH` tall; the window keeps 16px below the
+  // sidebar (the root's padding). The divider's 1px line is the top edge of a
+  // 1px child centred in its 17px hit area, so it starts 8px (its margin) plus
+  // 8px below the band's top — its top edge then coincides with the composer's
+  // top border, which is also 1px. The window height cancels out, so the
+  // composer's measured height is all we need from outside.
+  const footerRef = useRef<HTMLDivElement>(null)
+  const bandRef = useRef<HTMLDivElement>(null)
+  // The sidebar is the fixed reference: measure its bottom band and footer and
+  // report the composer height that would put the composer's top border on the
+  // band's divider (the inverse of the old band-min-height formula). A
+  // ResizeObserver keeps this right when sections collapse or the language
+  // changes; the composer may then follow without ever moving this line.
+  const defaultHeightRef = useRef(onDefaultHeightChange)
+  defaultHeightRef.current = onDefaultHeightChange
+  useLayoutEffect(() => {
+    const band = bandRef.current
+    const footer = footerRef.current
+    if (!swapped || isMobile || !band || !footer) {
+      defaultHeightRef.current?.(undefined)
+      return
+    }
+    const divider = band.querySelector<HTMLElement>('[data-swap-divider]')
+    const views = band.querySelector<HTMLElement>('[data-section="projectViews"]')
+    const resources = band.querySelector<HTMLElement>('[data-section="projectResources"]')
+    if (!divider || !views || !resources) {
+      defaultHeightRef.current?.(undefined)
+      return
+    }
+    const outer = (el: HTMLElement, marginTop: boolean) => {
+      const cs = getComputedStyle(el)
+      return el.offsetHeight + (marginTop ? parseFloat(cs.marginTop) || 0 : 0)
+    }
+    const report = () => {
+      // The input aligns with the COLLAPSED project nav: expanding the two
+      // sections may push the sidebar's divider up, but the composer keeps
+      // the fixed height it has when both sections are closed. Ignore each
+      // header's open-state bottom margin; the divider keeps both margins.
+      const stats = getComputedStyle(divider)
+      const collapsedBand =
+        divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
+        outer(views, true) +
+        outer(resources, true)
+      defaultHeightRef.current?.(
+        Math.round(collapsedBand + footer.offsetHeight + 16),
+      )
+    }
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(divider)
+    ro.observe(views)
+    ro.observe(resources)
+    ro.observe(footer)
+    return () => ro.disconnect()
+  }, [swapped, lang, isMobile])
+
+  // The project nav (views + resources) as one block: it is rendered either
+  // above or below the worker selector, and it carries the collapse-all control
+  // in its top-right corner while the pointer is inside it.
+  const projectNav = (
+    <div
+      onMouseEnter={() => setProjectHover(true)}
+      onMouseLeave={() => setProjectHover(false)}
+      style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+    >
+      {sectionHeader(
+        'projectViews',
+        t('sidebar.projectViews'),
+        swapped ? 0 : 16,
+        projectHover ? (
+          <span
+            onClick={(e) => { e.stopPropagation(); toggleAllProjectSections() }}
+            title={projectNavAnyOpen ? t('sidebar.section.collapseAll') : t('sidebar.section.expandAll')}
+            className="btn-hover"
+            style={{
+              // A text button, not a glyph: it shares the header's line box, so
+              // the label sits on the same baseline as the section title and the
+              // collapsed caret beside it.
+              flexShrink: 0, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+              display: 'inline-flex', alignItems: 'center',
+              fontSize: fontSizes.sm, lineHeight: '20px',
+              padding: '0 4px', borderRadius: 3, color: colors.textDim,
+            }}
+          >
+            {projectNavAnyOpen ? t('sidebar.section.collapseShort') : t('sidebar.section.expandShort')}
+          </span>
+        ) : undefined,
+      )}
+      {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
+      {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+    </div>
+  )
+
   // Inter-row gap for the options list. Kept at 0 so the rows sit flush: with
   // the hover background bleeding full-width, neighbouring hovered rows read as
   // one continuous strip with no gap between their backgrounds. Vertical spacing
@@ -699,8 +920,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       : hoverId === id ? colors.bgLight : 'transparent',
     // The last row keeps its full padding (hover band height) and cancels it
     // with a negative margin, for the same reason as navRow.
-    padding: `${workerRowPadY}px ${contentPadX}px`,
-    marginBottom: last ? -workerRowPadY : workerRowGapY,
+    padding: `${workerItemPadY}px ${contentPadX}px`,
+    marginBottom: last ? -workerItemPadY : workerRowGapY,
     transition: 'background 0.12s',
     cursor: 'pointer',
     display: 'flex',
@@ -841,23 +1062,26 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       />
       </div>
 
-      {/* Scrollable options between the fixed header and footer. The negative
-          horizontal margin lets the section dividers span edge-to-edge (into
-          the sidebar's padding), while the padding keeps the text inset. The
-          flex column + gap reproduces the sidebar's original item spacing. */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`, display: 'flex', flexDirection: 'column', gap: optGap }}>
+      {/* Options between the fixed header and footer. NOT scrollable: the
+          sidebar is a fixed frame whose two regions divide the height (the worker
+          selector grows into whatever the project nav leaves, and only its list
+          scrolls internally). Overflow is hidden so a short window never adds a
+          scrollbar to the whole sidebar. The negative horizontal margin lets the
+          section dividers span edge-to-edge (into the sidebar's padding), while
+          the padding keeps the text inset. */}
+      <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`, display: 'flex', flexDirection: 'column', gap: optGap }}>
 
       {/* View selector — two groups: the agent views, then the project's own
           resources. Absent in control mode (no project is attached, so talk /
           events / workers are unavailable). */}
       {mode === 'project' && (<>
-      {sectionHeader('projectViews', t('sidebar.projectViews'))}
-      {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
-      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
-      {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
+      {/* Project nav first unless the order was swapped (see swapDivider). */}
+      {!swapped && projectNav}
 
-      {/* Worker selector list — see selectorShown for where it is left out.
-          Its separator goes with it, so those surfaces get no stray line. */}
+      {/* Worker selector slot — present in every project view. The header stays
+          the same everywhere; talk / events render the real worker list, while
+          the other views swap just that list for a plain text link back to the
+          conversation. Management panels still omit the whole slot. */}
       {selectorShown && (
         <div style={{
           // Fill the remaining sidebar height: the list is the flexible part,
@@ -867,8 +1091,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           display: 'flex',
           flexDirection: 'column',
         }}>
-          <hr style={{ border: 'none', borderTop: '1px solid ' + colors.border, margin: '16px ' + hrX + 'px' }} />
-          {sectionHeader('workerSelector', t('sidebar.workerSelector'), 0, (
+          {!swapped && swapDivider}
+          {sectionHeader('workerSelector', t('sidebar.workerSelector'), swapped ? 16 : 0, (
             <span
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
@@ -879,7 +1103,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   ? t('sidebar.workerSelector.mode.toMulti')
                   : t('sidebar.workerSelector.mode.toSingle')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
               >
                 {workerSelectMode === 'single'
                   ? t('sidebar.workerSelector.mode.multi')
@@ -891,13 +1115,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   ? t('sidebar.workerSelector.filter.active')
                   : t('sidebar.workerSelector.filter.tooltip')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? '#fff' : colors.textMuted, border: '1px solid ' + (filterOn ? colors.accent : colors.border), borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px', background: filterOn ? colors.accent : undefined }}
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? colors.accent : colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
               >
                 {t('sidebar.workerSelector.filter')}
               </span>
             </span>
-          ))}
-          {sectionOpen('workerSelector') && (<>
+          ),
+          // Opening the sidebar, the title's top inset doubles as the frame's
+          // top padding. Mirror it below the title: the list starts flush, so
+          // the default 8px reads as a lopsided header.
+          swapped ? 16 : 8)}
+          {sectionOpen('workerSelector') && (selectorIsPicker ? (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -978,8 +1206,33 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             </div>
           )}
           </div>
-          </>)}
+          </>) : (
+            // No worker list here — just a plain text button, styled like the
+            // footer's resource link: no hover background, only a tint to the
+            // accent. Clicking it does exactly what clicking the talk view does.
+            <div
+              className="back-to-talk-link"
+              style={{ '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
+              onClick={() => { setView('talk'); onNavigate() }}
+              title={t('sidebar.backToTalk')}
+            >
+              {t('sidebar.backToTalk')}
+            </div>
+          ))}
 
+        </div>
+      )}
+
+      {/* Swapped order: the project nav sits below the worker selector, and the
+          divider between them closes the worker block (flush, like it opens the
+          nav otherwise). The band is pinned to the bottom of the options area
+          at its natural height; its measured height is the reference the
+          composer's default size is derived from, so this line never follows a
+          manually resized input. */}
+      {swapped && (
+        <div ref={bandRef} style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
+          {swapDivider}
+          {projectNav}
         </div>
       )}
       </>)}
@@ -1008,11 +1261,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
       {/* Fixed footer: a bottom-left navigation link (resource management, or
           back to the project we came from) and theme + language + notification
-          toggles on the right — stays put when the options scroll. The link is
-          plain text that tints to the accent on hover; the toggles are separate
-          siblings, so they don't trigger it. A top border separates this pinned
-          area from the scrolling options above it. */}
-      <div style={{ flexShrink: 0, margin: '16px -' + edgePadX + 'px 0', padding: '16px ' + contentPadX + 'px 0', borderTop: '1px solid ' + colors.border, display: 'flex', alignItems: 'center', gap: 12 }}>
+          toggles on the right — pinned below the options. The link is plain text
+          that tints to the accent on hover; the toggles are separate siblings,
+          so they don't trigger it. Its top border is the line that splits the
+          sidebar's two regions (see footerStyle). */}
+      <div ref={footerRef} style={footerStyle}>
         {mode === 'project' && project ? (
           // The whole footer-left slot is the hit area. A plain text link — no
           // hover background, just a tint to the theme colour. The theme /
@@ -1023,7 +1276,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             onMouseEnter={() => setFooterHover(true)}
             onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.resourceManagement')}
-            style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', marginLeft: -8, padding: '2px 8px', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, cursor: 'pointer', userSelect: 'none', transition: 'color 0.12s' }}
+            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
           >
             {t('sidebar.resourceManagement')}
           </div>
@@ -1033,7 +1286,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             onMouseEnter={() => setFooterHover(true)}
             onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.backToProject', { name: fromProject })}
-            style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', marginLeft: -8, padding: '2px 8px', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
           >
             {t('sidebar.backToProject', { name: fromProject })}
           </div>
@@ -1050,9 +1303,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               : notifyOn ? t('sidebar.notify.off') : t('sidebar.notify.on')}
             style={{
               cursor: notifyPermission === 'denied' ? 'default' : 'pointer',
-              display: 'inline-flex', alignItems: 'center',
+              display: 'inline-flex', alignItems: 'center', height: 24,
               color: notifyPermission === 'denied' ? colors.textDimmed : notifyOn ? colors.accent : colors.textMuted,
-              fontSize: fontSizes.sm + 1, userSelect: 'none',
+              fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none',
             }}
           >
             {/* Drawn bell — the glyph is not reliably present in the mono
@@ -1072,7 +1325,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           onClick={toggle}
           onMouseEnter={() => setFooterControlHover('theme')}
           onMouseLeave={() => setFooterControlHover(null)}
-          style={{ cursor: 'pointer', color: footerControlHover === 'theme' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, userSelect: 'none', transition: 'color 0.12s' }}
+          style={{ cursor: 'pointer', color: footerControlHover === 'theme' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none', transition: 'color 0.12s', display: 'flex', alignItems: 'center', height: 24 }}
         >
           {dark ? t('theme.light') : t('theme.dark')}
         </div>
@@ -1081,7 +1334,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           onMouseEnter={() => setFooterControlHover('lang')}
           onMouseLeave={() => setFooterControlHover(null)}
           title={t('sidebar.lang.tooltip')}
-          style={{ cursor: 'pointer', color: footerControlHover === 'lang' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, userSelect: 'none', transition: 'color 0.12s' }}
+          style={{ cursor: 'pointer', color: footerControlHover === 'lang' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none', transition: 'color 0.12s', display: 'flex', alignItems: 'center', height: 24 }}
         >
           {lang === 'en' ? t('lang.zh') : t('lang.en')}
         </div>
@@ -1221,12 +1474,13 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode }) {
+function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
   const [hover, setHover] = useState(false)
   return (
     <strong
       role="button"
+      data-section={sectionId}
       aria-expanded={!collapsed}
       title={collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
       onClick={onToggle}
@@ -1237,6 +1491,10 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         marginTop,
         marginBottom: collapsed ? 0 : marginBottom,
         color: colors.textDim, fontSize: size, fontWeight: 400,
+        // A fixed line box: CJK and Latin faces set their own default leading,
+        // so an unpinned line height makes every section a few pixels taller in
+        // one language than the other (and the sidebar's bottom line move).
+        lineHeight: '20px',
         cursor: 'pointer', userSelect: 'none',
       }}
     >

@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	eventbusapi "github.com/niq-run/niq/core/impl/eventbus/api"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
-	"github.com/niq-run/niq/core/impl/iface"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // New only dereferences its dependencies inside route handlers, so a bare
@@ -699,7 +699,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		t.Fatalf("connect host: %v", err)
 	}
 	host := &fakeHost{BaseWorker: baseworker.NewBaseWorker("host", hostCh), reqs: make(chan map[string]any, 8)}
-	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "acl.update", "spawn"} {
+	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "spawn"} {
 		typ := typ
 		host.Register(baseworker.Extension{Event: typ}, func(evt event.Event) {
 			host.reqs <- evt.Payload

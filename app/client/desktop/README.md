@@ -122,10 +122,16 @@ app/client/desktop/
   Tauri's own APIs (`tauri::menu`, `tauri::tray`), thin wrappers over NSMenu and
   NSStatusItem; there is no hand-written AppKit module. The menu bar icon is a
   template image (`icons/tray.png`, drawn from `icons/tray.svg`): the mark alone
-  without its tile, so macOS tints it with the menu bar's own colour, and
-  `tray-icon` draws it at 18 pt. At 18 pt the 3D mark's dark faces disappear, so
-  the menu bar uses a flat one instead — three squares in the 品 arrangement,
-  which stays legible at that size. The app icon keeps the shaded cubes.
+  without its tile, so macOS tints it with the menu bar's own colour. `tray-icon`
+  0.27 sizes the image from the PNG's pixels (scale factor 1) and caps it at
+  22 pt — older versions pinned it to 18 pt — so the PNG keeps generous
+  transparent padding (95 px of artwork on a 144 px canvas) to hold the mark at
+  its original ~14.5 pt optical size. At that size the 3D mark's dark faces
+  disappear, so the menu bar uses a flat one instead — three squares in the 品
+  arrangement, which stays legible. The app icon keeps the shaded cubes.
+  The first menu ("niq") carries macOS's standard app entries through Tauri's
+  predefined items — Hide (⌘H), Hide Others (⌘⌥H), Show All and Services — so
+  those shortcuts behave like any other native app.
 - **Closing the window does not quit.** The close is intercepted
   (`WindowEvent::CloseRequested` → `prevent_close` + `hide`), so the shell keeps
   running with the window put away, and the WebUI keeps its state. Quitting is

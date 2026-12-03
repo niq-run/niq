@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 
 	projworker "github.com/niq-run/niq/app/standalone/worker"
-	"github.com/niq-run/niq/core/impl/workerctl"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // State persists in-process workers' runtime state under a root directory, one

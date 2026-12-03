@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/httptrans"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
 // ideWorker turns the IDE's declared fs/terminal into a session-scoped bus

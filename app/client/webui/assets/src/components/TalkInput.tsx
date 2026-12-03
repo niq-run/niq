@@ -3,8 +3,9 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
+import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile } from '../services/api'
-import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
+import { isTalkPartnerType, CENTERED_COLUMN_PX, type StagedAttachment, type WorkerInfo } from '../types'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -117,12 +118,19 @@ interface TalkInputProps {
   // Called when the input box gains focus — App trims the list so typing is
   // crisp even if it had grown large while following.
   onFocus?: () => void
+  // Centred talk layout: keep the composer's text and controls inside the
+  // same column as the messages above, like Zed's centred composer.
+  centered?: boolean
+  // The panel height that puts the composer's top border on the sidebar's
+  // divider, reported by the sidebar. Used as the default box height (and the
+  // height a double-click resets to); undefined when there is no such divider.
+  defaultPanelHeight?: number
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, centered = false, defaultPanelHeight }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<MarkdownComposerHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   // The @mention picker is the only picker the input opens: it addresses the
   // message to one or more workers. There is no "target"/broadcast mode — a
@@ -177,6 +185,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (!persist) return
     try { localStorage.setItem(BOX_HEIGHT_KEY, JSON.stringify(s)) } catch { /* ignore */ }
   }
+  // Double-click collapses the composer to the sidebar-aligned default even
+  // when the draft is long (the content then scrolls). The flag lasts until
+  // the next edit, when auto-growth takes over again.
+  const [collapsedToDefault, setCollapsedToDefault] = useState(false)
   // The grip highlights on hover.
   const [gripHover, setGripHover] = useState(false)
   // Live drag state: the pointer position the drag started at and the box
@@ -319,15 +331,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     stagedCountRef.current = Math.max(0, stagedCountRef.current - 1)
   }
 
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value
+  const handleChange = (val: string, cursorPos: number) => {
+    if (collapsedToDefault) setCollapsedToDefault(false)
     onInputChange(val)
 
     // Detect if we're typing an @mention. The token runs to the next space
     // rather than over the id charset: a mention may be a display name (Chinese,
     // punctuation), and only the pick's own name list can tell how much of it is
     // the name.
-    const cursorPos = e.target.selectionStart
     const beforeCursor = val.slice(0, cursorPos)
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
     if (atMatch) {
@@ -374,7 +385,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const insertMention = (id: string) => {
     const w = partners.find(p => p.id === id)
     const name = w ? mentionName(w) : id
-    const cursorPos = textareaRef.current?.selectionStart ?? input.length
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
     const beforeCursor = input.slice(0, cursorPos)
     const afterCursor = input.slice(cursorPos)
     const atMatch = beforeCursor.match(/^(.*)@[^\s@]*$/)
@@ -383,13 +394,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const sep = head && !/\s$/.test(head) ? ' ' : ''
     const prefix = head + sep + '@' + name + ' '
     onInputChange(prefix + afterCursor)
-    requestAnimationFrame(() => {
-      const ta = textareaRef.current
-      if (ta) {
-        ta.setSelectionRange(prefix.length, prefix.length)
-        ta.focus()
-      }
-    })
+    requestAnimationFrame(() => composerRef.current?.setCaret(prefix.length))
   }
 
   // removeMention takes one addressee back out (the picker row toggles). The
@@ -449,10 +454,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     else addTarget(id)
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  // Called by the composer before CodeMirror's own key handling. Returning
+  // true means the composer consumes the key (and prevents the editor's
+  // default), so Enter can send while Shift+Enter still reaches markdown's
+  // list-continuation command.
+  const handleKeyDown = (e: KeyboardEvent): boolean => {
     // IME composition: keys (esp. Enter to confirm pinyin) must not trigger
     // send or mention navigation while composing.
-    const composing = e.nativeEvent.isComposing || e.keyCode === 229
+    const composing = e.isComposing || e.keyCode === 229
 
     if (pickerOpen && !composing) {
       // Use the same pickable set the dropdown renders (archived/suspended
@@ -462,44 +471,41 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       if (list.length > 0) {
         const n = list.length
         if ((e.ctrlKey && e.key.toLowerCase() === 'n') || e.key === 'ArrowDown') {
-          e.preventDefault()
           setMentionIndex(i => (i + 1) % n)
-          return
+          return true
         }
         if ((e.ctrlKey && e.key.toLowerCase() === 'p') || e.key === 'ArrowUp') {
-          e.preventDefault()
           setMentionIndex(i => (i - 1 + n) % n)
-          return
+          return true
         }
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         if (list.length > 0) {
-          e.preventDefault()
           // Commit the highlighted row, clamped into the list: the options
           // narrow as the query grows, and a highlight left over from a longer
           // list must still land on a real row (that is why Enter used to look
           // like it did nothing).
           const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
           commitPicker(list[idx].id, false)
-          return
+          return true
         }
       }
       if (e.key === 'Escape') {
         setPickerOpen(false)
-        return
+        return true
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
-      e.preventDefault()
       // Nothing addressed means nothing to send: say so instead of swallowing
       // the keystroke. (An addressed but empty draft is just a no-op.)
       if (recipients.length === 0) {
         flashNoTarget()
-        return
+        return true
       }
-      if (!canSend) return
-      onSend()
+      if (canSend) onSend()
+      return true
     }
+    return false
   }
 
   // Close the picker on a click outside.
@@ -509,10 +515,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return () => window.removeEventListener('click', handler)
   }, [])
 
-  // Focus the textarea when a mention is triggered from outside
+  // Focus the composer when a mention is triggered from outside
   useEffect(() => {
     if (mentionKey > 0) {
-      textareaRef.current?.focus()
+      composerRef.current?.focus()
     }
   }, [mentionKey])
 
@@ -623,14 +629,44 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // is taken from the conversation above: a taller box means a shorter
   // message list. Heights are the textarea's own pixel height.
   //
-  // boxState.h is the height the user settled on (null = the textarea's
-  // natural 3-row size); the expanded flag is the temporary tall preset.
-  // The effective height follows from the two.
+  // The draft matches the sidebar items (16px desktop, 19px on a phone).
+  const editorFont = isMobile ? fontSizes.xl + 1 : fontSizes.lg
+  // Default box height. The sidebar reports the panel height whose top border
+  // lands on its divider; subtract the panel's non-editor chrome (action row
+  // 30 + bottom padding 12 + top border 1). Without a sidebar divider (mobile,
+  // or a non-swapped nav) fall back to the old 3-row box plus the resize band.
+  const COMPOSER_CHROME_H = 43
+  const editorDefaultH = defaultPanelHeight === undefined
+    ? 79 + (isMobile ? 30 : 26)
+    : Math.max(MIN_BOX_H, Math.round(defaultPanelHeight - COMPOSER_CHROME_H))
+  // The sidebar line is also the drag floor: the box may grow above the
+  // default but never be pulled below it.
+  const minEditorH = defaultPanelHeight === undefined
+    ? MIN_BOX_H
+    : Math.max(MIN_BOX_H, editorDefaultH)
+  // Content-driven growth stops at eight lines; the scroller takes over after
+  // that. Never below the default, and the window's own cap still wins.
+  const editorMaxH = Math.max(
+    editorDefaultH,
+    Math.min(
+      Math.round(editorFont * 1.5 * 8 + 24),
+      expandedBoxHeight(),
+      maxBoxHeight(),
+    ),
+  )
+
+  // boxState.h is the height the user settled on (null = auto-growth); the
+  // expanded flag is the temporary tall preset. collapsedToDefault pins the
+  // box to the default even when the draft is longer.
   // Clamped at render time too: a height saved on a big screen must not
   // overflow a smaller one.
-  const boxH = boxState.expanded
-    ? expandedBoxHeight()
-    : boxState.h === null ? null : Math.min(boxState.h, maxBoxHeight())
+  const boxH = collapsedToDefault
+    ? editorDefaultH
+    : boxState.expanded
+      ? Math.max(minEditorH, expandedBoxHeight())
+      : boxState.h === null
+        ? null
+        : Math.max(minEditorH, Math.min(boxState.h, maxBoxHeight()))
   // The expand button is pointless once the box is already at least as tall
   // as the preset — expanding would shrink it. It stays visible while the
   // preset is on, so the box can be collapsed back.
@@ -644,16 +680,22 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // Capture the pointer so the drag survives leaving the grip (or the
     // window) and cannot be stolen by a scroll gesture.
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
-    const ta = textareaRef.current
-    const startH = ta ? ta.offsetHeight : MIN_BOX_H
+    const startH = composerRef.current?.getHeight() || MIN_BOX_H
     resizeRef.current = { startY: e.clientY, startH, h: startH }
     document.body.style.cursor = 'ns-resize'
     document.body.style.userSelect = 'none'
+    // A plain click on the line must not count as a resize (or switch the box
+    // out of auto/collapsed mode); only actual movement commits a height.
+    let moved = false
     const onMove = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - e.clientY) < 3) return
+      moved = true
+      // The first real movement leaves the collapsed state.
+      setCollapsedToDefault(false)
       const st = resizeRef.current
       if (!st) return
       const next = st.startH - (ev.clientY - st.startY)
-      const h = Math.round(Math.min(maxBoxHeight(), Math.max(MIN_BOX_H, next)))
+      const h = Math.round(Math.min(maxBoxHeight(), Math.max(minEditorH, next)))
       // The dragged height is kept in the ref, not read back from state:
       // the last pointermove's setState may not have flushed yet when the
       // pointer is released.
@@ -671,7 +713,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       document.body.style.userSelect = ''
       // Persist the dragged height now that the drag is over.
       const st = resizeRef.current
-      if (st) saveBox({ h: st.h, expanded: false })
+      if (moved && st) saveBox({ h: st.h, expanded: false })
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -681,12 +723,15 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // The expand button toggles the tall preset; collapsing returns the box to
   // the height the user had settled on.
   const toggleExpand = () => {
+    setCollapsedToDefault(false)
     saveBox({ h: boxState.h, expanded: !boxState.expanded })
   }
 
-  // Double-clicking the grip restores the textarea's natural size — the way
-  // back to the default without hunting for a "reset" button.
+  // Double-clicking the line restores the sidebar-aligned default, even when
+  // the draft is long — the content scrolls until the next edit re-enables
+  // auto-growth.
   const resetBoxHeight = () => {
+    setCollapsedToDefault(true)
     saveBox({ h: null, expanded: false })
   }
 
@@ -816,49 +861,55 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </div>
       )}
 
-      {/* Resize strip: the panel's top border is the drag line, and the
-          grip straddles it exactly like the sidebar's grip straddles its
-          vertical line (same 5x30 pill). The panel is anchored to the
-          bottom, so dragging up makes the box taller. The button at the
-          right jumps straight to a tall box (and back); it is bottom-aligned
-          so a clear gap separates it from the border above. */}
-      <div style={{ position: 'relative', height: isMobile ? 30 : 26, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
-        <div
-          onPointerDown={startResize}
-          onDoubleClick={resetBoxHeight}
-          onMouseEnter={() => setGripHover(true)}
-          onMouseLeave={() => setGripHover(false)}
-          title={t('talk.input.resize.tooltip')}
-          style={{
-            // Hit area straddling the panel's top border (which sits 1px
-            // above this strip), wide enough to grab on a phone.
-            position: 'absolute', top: -3, left: '50%', transform: 'translateX(-50%)',
-            width: isMobile ? 56 : 44, height: 13,
-            cursor: 'ns-resize', touchAction: 'none', userSelect: 'none',
-          }}
-        >
-          <span style={{
-            // The grip pill: 5 thick, 30 long, centered on the panel's 1px
-            // top border — the sidebar's grip, turned to lie along it.
-            //
-            // Geometry: the strip starts right below the panel's 1px border,
-            // so the border occupies y -1..0 relative to the strip. The hit
-            // area starts 3px above the strip, so the pill at offset 0 lands
-            // on y -3..2 — straddling the border's center (-0.5) exactly.
-            position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)',
-            width: 30, height: 5, borderRadius: 3, zIndex: 1,
-            background: gripHover ? colors.textDim : colors.textDimmed,
-            transition: 'background 0.15s',
-          }} />
-        </div>
+      {/* Resize line: the whole top border is draggable, like the sidebar's
+          divider — a 12px band straddling the line, with the grip pill merely
+          centred on it. The band is absolute and takes no layout height, so the
+          draft's first line sits directly under the border. It is painted above
+          the editor; the expand button sits above it. */}
+      <div
+        onPointerDown={startResize}
+        onDoubleClick={resetBoxHeight}
+        onMouseEnter={() => setGripHover(true)}
+        onMouseLeave={() => setGripHover(false)}
+        title={t('talk.input.resize.tooltip')}
+        style={{
+          position: 'absolute', top: -6, left: 0, right: 0, height: 13, zIndex: 2,
+          cursor: 'ns-resize', touchAction: 'none', userSelect: 'none',
+        }}
+      >
+        <span style={{
+          // The grip pill: 5 thick, 30 long, centered on the panel's 1px top
+          // border — the sidebar's grip, turned to lie along it. The band starts
+          // 6px above the border, so offset 3 lands the pill on y -3..2,
+          // straddling the border's center (-0.5) exactly.
+          position: 'absolute', top: 3, left: '50%', transform: 'translateX(-50%)',
+          width: 30, height: 5, borderRadius: 3,
+          background: gripHover ? colors.textDim : colors.textDimmed,
+          transition: 'background 0.15s',
+        }} />
+      </div>
+
+      {/* In centred mode the composer's contents share the messages' column;
+          otherwise they keep the full width they have today. */}
+      <div style={centered ? { width: '100%', maxWidth: CENTERED_COLUMN_PX, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+      <div style={{ position: 'relative', height: 0 }}>
+        {/* Input-size toggle: at the panel's top-right, as before. The editor
+            reserves a matching right inset so the first line never runs under
+            it (see MarkdownComposer's rightInset). */}
         {showExpand && (
           <button
             onClick={toggleExpand}
             title={boxState.expanded ? t('talk.input.collapse.tooltip') : t('talk.input.expand.tooltip')}
             style={{
+              position: 'absolute', top: 6, right: 0, zIndex: 3,
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               width: isMobile ? 30 : 24, height: isMobile ? 22 : 18,
-              padding: 0, background: 'none',
+              padding: 0,
+              // Opaque: the button sits over the editor's scrollbar, so a
+              // transparent face lets the thumb show through the control. The
+              // halo masks the scrollbar around the rounded corners too.
+              background: colors.inputBg,
+              boxShadow: '0 0 0 3px ' + colors.inputBg,
               border: '1px solid ' + colors.border, borderRadius: 4,
               color: boxState.expanded ? colors.accent : colors.textDimmed,
               cursor: 'pointer', flexShrink: 0,
@@ -914,41 +965,32 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </div>
       )}
 
-      <textarea
-        ref={textareaRef}
+      <MarkdownComposer
+        ref={composerRef}
         value={input}
         onChange={handleChange}
         onFocus={onFocus}
         onKeyDown={handleKeyDown}
-        onPaste={async (e) => {
+        onPaste={(e) => {
           // Pasted images / files stage as attachments instead of leaking into
-          // the text as a path or binary junk. A pasted folder is expanded via
-          // its directory entry so its files upload too.
-          const files = await filesFromTransfer(e.clipboardData?.items, e.clipboardData?.files ?? null)
-          if (files.length) {
+          // the text as a path or binary junk. preventDefault must happen
+          // synchronously: an await before it lets the browser paste first.
+          // Plain text has no file item, so it is left to the native paste.
+          const dt = e.clipboardData
+          if (dt && Array.from(dt.items).some(item => item.kind === 'file')) {
             e.preventDefault()
-            addFiles(files)
+            // A pasted folder is expanded via its directory entry so its files
+            // upload too.
+            void filesFromTransfer(dt.items, dt.files).then(addFiles)
           }
         }}
-        className="talk-input"
         placeholder={t('talk.input.placeholder')}
-        rows={3}
-        style={{
-          width: '100%',
-          background: 'transparent',
-          color: colors.text,
-          border: 'none',
-          outline: 'none',
-          padding: '8px 0',
-          fontSize: 14,
-          resize: 'none',
-          lineHeight: 1.5,
-          boxSizing: 'border-box',
-          // A dragged/expanded box has an explicit height; without one the
-          // textarea keeps its natural 3-row size.
-          height: boxH === null ? undefined : boxH,
-          overflowY: 'auto',
-        }}
+        height={boxH}
+        fontSize={editorFont}
+        minHeight={editorDefaultH}
+        maxHeight={editorMaxH}
+        rightInset={isMobile ? 48 : 44}
+        colors={colors}
       />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 4 : 12, rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
         {targetChip}
@@ -1043,6 +1085,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.input.send')}
         </button>
+      </div>
       </div>
       {targetModalOpen && (
         // The sidebar's expanded picker, reused: same dialog, same search /

@@ -6,12 +6,11 @@ import (
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	reasonbase "github.com/niq-run/niq/core/impl/reason"
-	"github.com/niq-run/niq/core/impl/workers/reason"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/workers/reason"
 )
 
 // ── reason family: resolved inputs ──
@@ -26,7 +25,7 @@ type reasonFamilyIn struct {
 	subAllow         []event.EventPattern
 	programs         []programpkg.Program
 	events           []reason.EventConverter
-	providerSources  reasonbase.ProviderSources
+	providerSources  reason.ProviderSources
 	pname, pmodel    string
 	budgetSoft       float64
 	budgetHard       float64

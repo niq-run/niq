@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/eventbus"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
 // ── identity and credential provisioning ──

@@ -1,0 +1,26 @@
+package reason
+
+// Worker is the generic reason-family worker: it embeds the shared reasoning
+// mechanism BaseReasonWorker (the reasoning round, budget, tool dispatch,
+// system prompt, lifecycle) and is registered as a "reason" worker, layering
+// on the built-in subscriptions and converters.
+//
+// Start/Stop/Snapshot/Restore and the whole reasoning behavior are inherited
+// from BaseReasonWorker; this worker only assembles a Worker from Config.
+type Worker struct {
+	*BaseReasonWorker
+}
+
+// NewWorker creates a generic reason Worker from the given configuration.
+//
+// The generic worker is the shared mechanism plus the default extension
+// toolkit (send_message / request / context.compress). The context op is this
+// worker's own strategy — it responds to the context.compress convention event
+// by editing its transcript directly (see compactor.go), not by installing a
+// compactor object into the mechanism. The compaction directive override is
+// this worker's own config, not the mechanism's.
+func NewWorker(cfg Config) *Worker {
+	base := NewBaseReasonWorker(cfg)
+	registerDefaultExtensions(base, cfg.CompactDirective)
+	return &Worker{BaseReasonWorker: base}
+}

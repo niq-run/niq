@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/niq-run/niq/app/standalone/helper"
 )
@@ -150,6 +152,12 @@ func BasicAuthExempt(user, pass string, tokens *TokenStore, exempt func(*http.Re
 // presenting a Bearer credential is judged by the token store alone — a
 // programmatic caller holding a token has no reason to also carry the
 // basic-auth pair, and a bad token must not silently fall back to it.
+//
+// A valid session cookie (see session.go) also passes: it is what a browser
+// obtains from the login page when the platform cannot show the native Basic
+// dialog. Unauthenticated page navigations are answered with a redirect to
+// /login rather than a bare 401, so the user always has an interface to type
+// credentials into.
 func authGate(w http.ResponseWriter, r *http.Request, user, pass string, tokens *TokenStore) bool {
 	if isLoopbackRemote(r.RemoteAddr) {
 		return true
@@ -158,14 +166,27 @@ func authGate(w http.ResponseWriter, r *http.Request, user, pass string, tokens 
 		return true
 	}
 	if tok, ok := bearerToken(r); ok {
-		if _, valid := tokens.Verify(tok); valid {
-			return true
+		if tokens != nil {
+			if _, valid := tokens.Verify(tok); valid {
+				return true
+			}
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
+	if authEnabled(user, pass) &&
+		validSessionValue(user, pass, cookieValue(r, sessionCookieName), time.Now()) {
+		return true
+	}
 	gotUser, gotPass, ok := r.BasicAuth()
 	if !ok || !secureEqual(gotUser, user) || !secureEqual(gotPass, pass) {
+		// A browser navigation gets our own page instead of the native prompt: some
+		// embedded WebViews (WeChat) never show the Basic-auth dialog at all.
+		if authEnabled(user, pass) && browserNavigation(r) {
+			w.Header().Set("Location", "/login?next="+url.QueryEscape(r.URL.RequestURI()))
+			w.WriteHeader(http.StatusSeeOther)
+			return false
+		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="niq"`)
 		w.WriteHeader(http.StatusUnauthorized)
 		return false

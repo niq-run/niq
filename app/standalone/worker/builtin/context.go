@@ -3,11 +3,11 @@ package builtin
 import (
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/vault"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
-	"github.com/niq-run/niq/core/impl/workerctl"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
+	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // BuildContext is everything a builder needs from the assembly: the world it

@@ -4,9 +4,9 @@ import (
 	"log"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/impl/workers/reason"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/workers/reason"
 )
 
 // ── reason worker ──

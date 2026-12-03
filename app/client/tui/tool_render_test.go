@@ -349,3 +349,29 @@ func TestRunBothToggles(t *testing.T) {
 		t.Fatalf("expected both script and result hints, got %v", r.toggles)
 	}
 }
+
+// TestWorkerInputFromWorker pins that a worker.input whose sender is not the
+// interface worker (a worker-to-worker message) is labelled with the sender,
+// not "you".
+func TestWorkerInputFromWorker(t *testing.T) {
+	ev := contract.Event{Type: "worker.input", WorkerID: "niq_dev", TargetWorkerID: "niq",
+		Payload: map[string]any{"text": "four lines recorded"}}
+	r, ok := describe(ev, 40)
+	if !ok {
+		t.Fatal("a worker message was dropped")
+	}
+	if strings.Contains(r.plainPrefix, "you") {
+		t.Fatalf("worker message labelled as the human: %q", r.plainPrefix)
+	}
+	if !strings.HasPrefix(r.plainPrefix, "niq_dev") || !strings.Contains(r.plainPrefix, "→ niq") {
+		t.Fatalf("sender/target missing: %q", r.plainPrefix)
+	}
+
+	// The human (interface worker) still reads as "you".
+	hv := contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq",
+		Payload: map[string]any{"content": []any{"hi there"}}}
+	hr, ok := describe(hv, 40)
+	if !ok || !strings.HasPrefix(hr.plainPrefix, "you") {
+		t.Fatalf("human input not labelled you: %q", hr.plainPrefix)
+	}
+}

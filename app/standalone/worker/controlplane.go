@@ -17,10 +17,10 @@ import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/app/standalone/worker/builtin/workers"
 	"github.com/niq-run/niq/app/standalone/worker/process"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	"github.com/niq-run/niq/core/impl/workerctl"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // Config is everything the control plane needs from the deployment form. Every

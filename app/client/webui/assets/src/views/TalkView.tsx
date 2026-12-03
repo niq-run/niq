@@ -4,7 +4,7 @@ import ViewSettingsControl from '../components/ViewSettingsControl'
 import { useTheme, fontSizes, FontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -67,6 +67,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // side padding left barely two thirds of the screen for text, which wrapped
   // every few words. Desktop keeps the original 70%.
   const bubbleMax = isMobile ? '100%' : '70%'
+  // Centered layout: both sides share one centered column; the avatar's side is
+  // what tells them apart.
+  const centered = !!viewSettings.centered
+  // A centred column is a FIXED width, not a percentage: a percentage would keep
+  // shrinking as the window grows (a wide monitor would show the column narrower
+  // than a laptop's). `width: 100%` plus this cap lets it follow the window down
+  // once the window is narrower than the column.
+  const columnMax = centered ? CENTERED_COLUMN_PX + 'px' : bubbleMax
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
@@ -137,9 +145,21 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // doesn't start empty on first paint (the workers poll fills it instantly).
   const workerTypesLoaded = Object.keys(workerTypes).length > 0
 
+  // Panel housekeeping: readme / provider queries are asked by the interface
+  // worker to fill a detail panel, not to converse. Their request id is on the
+  // query itself and echoed by the reply, so one set drops both from the talk
+  // timeline. The events view keeps them for debugging.
+  const uiQueryIds = useMemo(() => new Set(
+    events
+      .filter(evt => evt.worker_id === humanId &&
+        (evt.transient === true || evt.type === 'worker.readme'))
+      .map(evt => evt.id)
+  ), [events, humanId])
+
   // Filter events by selected workers.
   const relevantEvents = useMemo(() => {
     return events.filter(evt => {
+      if (uiQueryIds.has(evt.request_id ?? '')) return false
       const metaCall = evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
       if (evt.type.startsWith('worker.') && evt.type !== 'worker.input' && evt.type !== 'worker.abort' && !metaCall) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
@@ -173,7 +193,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
         inReasonScope(evt.target_worker_id) ||
         (recipients || []).some(inReasonScope)
     })
-  }, [events, talkWorkers, deliveries, workerTypes, humanId])
+  }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -202,7 +222,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent } = useChatScroll({
+  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
   })
 
@@ -234,13 +254,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // decision/partial/allEvents) are deliberately NOT in ctx — they're resolved
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   }), [
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, bubbleMax,
-    tPad, tFontSize, fontScale, itemSep, humanId, displayName, isReason, isPartner, directionOf,
+    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
     scrollToEvent,
   ])
@@ -305,7 +325,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           ref={scrollRef}
           className={TALK_SCROLL_CLASS}
           onScroll={handleScroll}
-          onWheel={markManual}
+          onWheel={(e) => {
+            markManual()
+            // A folded timeline can be one row tall; there is no scrollbar to
+            // reach the prefetch zone, so an upward wheel at the top pages it.
+            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1) loadEarlier()
+          }}
           onPointerDown={markManual}
           onTouchStart={markManual}
           onClick={(e) => {
@@ -323,6 +348,24 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           }}
           style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
         >
+          {manualLoad && onLoadMore && (
+            // Automatic short-list backfill stopped at its cap. A folded
+            // timeline can still fit in one chip, so the explicit control is
+            // the only way to ask for another page; it sits at the very top.
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 8px' }}>
+              <span
+                onClick={loadingEarlier ? undefined : loadEarlier}
+                className="btn-hover"
+                style={{
+                  cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
+                  color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
+                  padding: '2px 10px', borderRadius: 3, border: '1px solid ' + colors.borderLight,
+                }}
+              >
+                {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}
+              </span>
+            </div>
+          )}
           <FontScaleProvider scale={fontScale}>
             <TalkRows
               relevantEvents={relevantEvents}

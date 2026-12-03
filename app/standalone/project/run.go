@@ -24,15 +24,15 @@ import (
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	eventbusapi "github.com/niq-run/niq/core/impl/eventbus/api"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/httptrans"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
-	"github.com/niq-run/niq/core/impl/iface"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
+	"github.com/niq-run/niq/core/runtime/transport/httptrans"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // ProjectRunOptions controls running a single project instance (its own bus and
