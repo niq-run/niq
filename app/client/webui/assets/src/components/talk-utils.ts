@@ -616,7 +616,7 @@ export interface TurnUsage {
 export interface TurnRound {
   // id of the reason.end event it came from (stable React key).
   id: string
-  // at is the end event's timestamp (unix seconds).
+  // at is the end event's timestamp (unix milliseconds).
   at: number
   input: number
   cached: number
@@ -677,7 +677,8 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
         const end = u.items[u.items.length - 1]?.at ?? 0
         out[u.lastResponse] = {
           rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
-          elapsed: Math.max(0, end - start), items: u.items,
+          // The stamps are milliseconds; the chip reads in seconds.
+          elapsed: Math.max(0, end - start) / 1000, items: u.items,
         }
       }
     }
@@ -761,9 +762,10 @@ function clock(d: Date): string {
   })
 }
 
-// Full timestamp for the event detail panel and for hover titles.
+// Full timestamp for the event detail panel and for hover titles. Timestamps
+// come off the bus in Unix milliseconds, so they go to Date as they are.
 export function formatDateTime(ts: number): string {
-  const d = new Date(ts * 1000)
+  const d = new Date(ts)
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clock(d)}`
 }
 
@@ -771,7 +773,7 @@ export function formatDateTime(ts: number): string {
 // anything older gains its date, and a previous year also the year — so a long
 // history is readable without opening each event.
 export function formatTime(ts: number): string {
-  const d = new Date(ts * 1000)
+  const d = new Date(ts)
   const now = new Date()
   const time = clock(d)
   if (d.toDateString() === now.toDateString()) return time
@@ -782,8 +784,8 @@ export function formatTime(ts: number): string {
 }
 
 // formatElapsed renders a turn's wall-clock seconds compactly: sub-second
-// rounds read "1s" rather than a distracting decimal, and longer ones roll up
-// to minutes / hours. Timestamps come from the bus in whole seconds.
+// rounds read "<1s" rather than a distracting decimal, and longer ones roll up
+// to minutes / hours. Callers convert the bus's millisecond spans first.
 export function formatElapsed(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 1) return '<1s'
   const whole = Math.round(seconds)

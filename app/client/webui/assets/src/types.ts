@@ -3,6 +3,8 @@ export interface EventPayload {
   type: string
   worker_id: string
   target_worker_id: string
+  // Unix milliseconds, the bus's unit (rows written before it moved off
+  // seconds are normalized on the way out of the store).
   timestamp: number
   trace_id: string
   request_id?: string

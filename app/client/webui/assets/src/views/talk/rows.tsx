@@ -2,7 +2,7 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
@@ -356,20 +356,11 @@ function formatToolDuration(seconds: number, t: RowCtx['t']): string {
   return t('duration.hourMin', { h, m: m % 60 })
 }
 
-// ToolElapsed is the time badge on a tool card. While the call is out it ticks
-// in milliseconds ("已用 320 毫秒"), rolling up to seconds and then minutes as
-// it grows; once the reply lands the span freezes and the interval is gone, so
-// a finished card costs nothing.
-//
-// Milliseconds need explaining. Bus timestamps are whole seconds, so the events
-// alone can say "less than a second" but never how much less — and this badge
-// exists precisely to stop saying "less than a second". So a card that appeared
-// as the call started (the normal case: the row mounts when the request is
-// published) measures with the browser's clock from the moment it mounted,
-// which is the real duration to the millisecond. A card joined mid-flight or
-// loaded from history has no such observation: it uses the event stamps, which
-// give whole seconds, and when both fall in the same second it shows no badge
-// at all rather than inventing a number.
+// ToolElapsed is the time badge on a tool card: the call's own span, ticking
+// while the reply is out and frozen once it lands. Both ends are event
+// timestamps in Unix milliseconds, so the span is exact whether the card was
+// watched live or loaded from history — and a sub-second call reads in
+// milliseconds instead of rounding away to "under a second".
 //
 // The tick lives in this child rather than the row: rows are memoized on their
 // event, so a per-row clock is what lets a running card count up without
@@ -385,16 +376,6 @@ function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
   // no duration must not leave a dangling "|" behind.
   sep?: ReactNode
 }) {
-  const mountedAt = useRef(Date.now())
-  // Was this card on screen from the call's start (to within a bus hop)? Only
-  // then does the browser's clock know the true span.
-  const fresh = useRef(Date.now() / 1000 - startedAt < 1.5)
-  // Was it ever on screen without an answer?
-  const watched = useRef(endedAt === undefined)
-  // What the browser measured when the answer appeared; null when it could not
-  // measure (the card was not there to watch).
-  const observedMs = useRef<number | null>(null)
-  const settled = useRef(false)
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -405,21 +386,11 @@ function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
     return () => window.clearInterval(id)
   }, [endedAt])
 
-  if (endedAt !== undefined && watched.current && !settled.current) {
-    settled.current = true
-    observedMs.current = fresh.current ? Date.now() - mountedAt.current : null
-  }
-
   const done = endedAt !== undefined
-  // A span the events cannot express and the browser never saw: nothing to say.
-  if (done && observedMs.current === null && endedAt! - startedAt < 1) return null
-
-  const spanMs = Math.max(0, done
-    ? (observedMs.current ?? (endedAt! - startedAt) * 1000)
-    : fresh.current ? now - mountedAt.current : now - startedAt * 1000)
+  const spanMs = Math.max(0, (endedAt ?? now) - startedAt)
   const secs = Math.floor(spanMs / 1000)
-  // Never "0 毫秒": a measured sub-second span is at least a millisecond, and a
-  // zero would read as "not measured".
+  // Never "0 毫秒": a sub-second span is at least a millisecond, and a zero
+  // would read as "not measured".
   const text = secs < 1
     ? t('duration.ms', { ms: Math.max(1, Math.round(spanMs)) })
     : formatToolDuration(secs, t)
