@@ -150,9 +150,9 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
               width: '100%', maxWidth: 860,
               fontSize: Math.round(fontSizes.md * fontScale),
               lineHeight: 1.75,
-              // Full brightness here (unlike the in-card body, which steps one
-              // tone down to sit softly on the bubble): there is no bubble.
-              color: colors.text,
+              // The same body tone as the card: entering full screen must not
+              // change how the text reads, only how much room it has.
+              color: colors.replyText,
             }}
           >
             <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
