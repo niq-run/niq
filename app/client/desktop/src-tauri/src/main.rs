@@ -353,6 +353,66 @@ fn open_external(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+// ── Window size persistence ──
+//
+// The shell reopens at the size the user left it. The file lives in the app's
+// config directory; a missing or unreadable file simply means "use the
+// default", so a damaged state can never keep the app from starting.
+
+fn window_state_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join("window.json"))
+}
+
+/// The size to open with: the last one saved, capped to the current display so
+/// a window sized on a large monitor does not open off a smaller one.
+fn load_window_size(app: &AppHandle) -> Option<(f64, f64)> {
+    let text = std::fs::read_to_string(window_state_path(app)?).ok()?;
+    let state: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mut width = state.get("width")?.as_f64()?;
+    let mut height = state.get("height")?.as_f64()?;
+    if !(width.is_finite() && height.is_finite()) || width < 200.0 || height < 150.0 {
+        return None;
+    }
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let max_width = monitor.size().width as f64 / scale * 0.95;
+        let max_height = monitor.size().height as f64 / scale * 0.95;
+        width = width.min(max_width);
+        height = height.min(max_height);
+    }
+    Some((width.max(900.0), height.max(600.0)))
+}
+
+/// Persist the window's current logical size. Called when the window is put
+/// away and on exit: those are the two moments the size is final.
+fn save_window_size(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // A maximized or fullscreen window's size says nothing about the size the
+    // reader chose; keep the last normal one.
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let width = size.width as f64 / scale;
+    let height = size.height as f64 / scale;
+    if width < 200.0 || height < 150.0 {
+        return;
+    }
+    let Some(path) = window_state_path(app) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let state = serde_json::json!({ "width": width, "height": height });
+    let _ = std::fs::write(path, state.to_string());
+}
+
 fn main() {
     let app = tauri::Builder::default()
         // Replaces `window.Notification` with a system-backed shim at document
@@ -370,14 +430,16 @@ fn main() {
                 refresh_menu(&watch_app);
             });
             // The window is built here, not in tauri.conf.json, so it can carry
-            // the notification-click script (see NOTIFICATION_CLICKS).
+            // the notification-click script (see NOTIFICATION_CLICKS) and reopen
+            // at the size it was left at.
+            let (width, height) = load_window_size(app.handle()).unwrap_or((1280.0, 820.0));
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("")
-            .inner_size(1280.0, 820.0)
+            .inner_size(width, height)
             .min_inner_size(900.0, 600.0)
             .center()
             .initialization_script(NOTIFICATION_CLICKS)
@@ -394,6 +456,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                save_window_size(window.app_handle());
                 let _ = window.hide();
             }
         })
@@ -401,6 +464,11 @@ fn main() {
         .expect("error while running niq");
 
     app.run(|_app, _event| {
+        // The last chance to record the window size: ⌘Q and the menu's quit
+        // both end here.
+        if matches!(_event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+            save_window_size(_app);
+        }
         // Clicking the Dock icon (or otherwise re-opening the app) with nothing
         // on screen brings the hidden window back. macOS only.
         #[cfg(target_os = "macos")]
