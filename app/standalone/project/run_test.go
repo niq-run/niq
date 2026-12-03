@@ -9,12 +9,12 @@ import (
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // idWorker is a ManagedWorker with no state of its own.

@@ -97,7 +97,7 @@ still be stopped (it is identified by its ports).
 | `project.json` (the stored shape) | `store/project.go` | maps it outward; never publishes it raw |
 | `/api/projects` (the wire shape) | `contract` (`View`) | gateway encodes what `launcher.ViewOf` built |
 | the child argv word (`__project-run`) | `launcher` | `cli` only asks `launcher.IsChild` |
-| Basic auth and `common/auth.json` | `gateway` | — |
+| Basic auth, the login page / session cookie, and `common/auth.json` | `gateway` | — |
 | human identity, approvals, uploads | `project/api` | the UIs post to it over HTTP |
 | provider JSON IO | `store/provider.go` | `provider` receives the parsed `*Config` |
 | manifest files (`workers.json`, `workers.archived.json`) | `store/manifest.go` | `worker` sees `ManifestStore` only |

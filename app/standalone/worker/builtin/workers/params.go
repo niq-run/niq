@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/niq-run/niq/core/impl/workers/reason"
 	"github.com/niq-run/niq/core/itfs/event"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
+	"github.com/niq-run/niq/core/workers/reason"
 )
 
 func parseMountsParam(p map[string]any) ([]string, error) {

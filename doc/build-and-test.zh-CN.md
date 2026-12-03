@@ -83,7 +83,7 @@ go test ./...            # 笔记本上约 6 秒
 ```sh
 go test ./app/standalone/gateway -count=1 -v          # 单个包，不吃缓存
 go test ./app/standalone/project -run TestRunProject  # 单个测试
-go test ./core/impl/eventbus/ -count=1                # 总线引擎
+go test ./core/runtime/eventbus/ -count=1                # 总线引擎
 go test -race ./app/standalone/...                    # 并发敏感的包
 ```
 
@@ -96,9 +96,10 @@ go test -race ./app/standalone/...                    # 并发敏感的包
 | 入口与实例 | `app/standalone/cli`、`launcher`、`project`、`project/api`、`gateway` |
 | worker 控制面 | `app/standalone/worker`、`worker/builtin`（含 `worker/builtin/workers`）、`worker/process` |
 | 存储与配置 | `app/standalone/store`、`store/migrate`、`template` |
-| 机制 | `core/impl/eventbus`（含 `transport/httptrans`）、`workerctl`、`busctl`、`iface`、`embedws` |
-| worker | `core/impl/reason`、`core/impl/workers/*` |
-| provider | `core/impl/provider/{openai,openairesponses,anthropic}` |
+| 机制与零件 | `core/runtime/eventbus`（含 `transport/httptrans`）、`workerctl`、`busctl`、`transport/*`；`core/kit/{baseworker,iface,wsbackend}` |
+| 分层 | `core/archtest`（校验 `go list` 的依赖边，无生产代码） |
+| worker | `core/workers/reason`、`core/workers/*` |
+| provider | `core/kit/provider/{openai,openairesponses,anthropic}` |
 
 ### 端到端测试套件
 

@@ -9,9 +9,9 @@ import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
 // size (talk header size + 2). `after` renders immediately right of the title
 // (a status pill), `right` holds the row's action pills at the far edge.
 export default function ViewHeader({ title, count, after, right }: { title: string; count?: number; after?: ReactNode; right?: ReactNode }) {
-  const { colors, inverted } = useTheme()
+  const { colors } = useTheme()
   return (
-    <div style={{ height: VIEW_HEADER_HEIGHT, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, padding: '0 24px', borderBottom: '1px solid ' + (inverted ? colors.accent : colors.border), fontSize: fontSizes.xl + 2, color: colors.text }}>
+    <div style={{ height: VIEW_HEADER_HEIGHT, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, padding: '0 24px', borderBottom: '1px solid ' + colors.border, fontSize: fontSizes.xl + 2, color: colors.text }}>
       <strong style={{ fontWeight: 600 }}>{title}</strong>
       {count !== undefined && <span style={{ color: colors.textMuted, fontSize: fontSizes.md }}>({count})</span>}
       {after}

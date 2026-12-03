@@ -4,10 +4,10 @@ import (
 	"context"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // aclFor resolves a worker's bus ACL: the declaration's explicit grant when it

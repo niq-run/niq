@@ -12,7 +12,7 @@ into memory; every mutation rewrites the whole file through a temp file and a
 rename, and reads are map lookups behind a read lock. What the package does
 not decide: who may register, when a grant changes, what a credential
 authorizes. That is the bus control plane's job (`bus.Control`, implemented by
-`core/impl/busctl`), which calls `Save` with the record it decided on.
+`core/runtime/busctl`), which calls `Save` with the record it decided on.
 
 ## File shape
 

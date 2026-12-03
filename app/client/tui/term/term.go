@@ -697,6 +697,24 @@ func ToolReply(s string) string {
 	return paint("38;5;145", s)
 }
 
+// ToolHead is the italic, bright opening line of the request card: a label distinct
+// from the bold parameter lines under it.
+func ToolHead(s string) string {
+	if !Ansi {
+		return s
+	}
+	if Truecolor {
+		if lightTheme {
+			return "\x1b[1;3;38;2;22;42;32m" + s + "\x1b[0m"
+		}
+		return "\x1b[1;3;38;2;236;246;240m" + s + "\x1b[0m"
+	}
+	if lightTheme {
+		return paint("1;3;30", s)
+	}
+	return paint("1;3;97", s)
+}
+
 // ToolFail is the reply tone for a failed or rejected call: readable red rather
 // than the terminal's default, which is too dark on the error surface.
 func ToolFail(s string) string {

@@ -22,7 +22,7 @@ func TestBusWriteRequiresTheWorker(t *testing.T) {
 
 // TestApprovalsRequireACapableWorker verifies the app reports a missing approval
 // capability instead of pretending the inbox is empty. The mechanism itself is
-// tested in core/impl/iface.
+// tested in core/kit/iface.
 func TestApprovalsRequireACapableWorker(t *testing.T) {
 	ch := &inputStubChannel{}
 	s := inputServer(ch) // this stub handler serves no approvals

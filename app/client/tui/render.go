@@ -22,15 +22,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/niq-run/niq/app/client/tui/render"
 	"github.com/niq-run/niq/app/client/tui/text"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
 
 // rendered is one block ready to print. plainPrefix is the unstyled prefix (its
-// width is what the first line wraps around); prefix is its styled twin.
+// width is what a single non-chat line wraps around); prefix is its styled twin.
 // chat marks a conversation block, which the view sets off with blank lines
-// around it. inline keeps a short message (the human's) on the prefix line;
-// markdown renders the body (a worker's answer) through the markup renderer.
+// around it; markdown renders the body through the markup renderer (a worker's
+// answer, or a message).
 type rendered struct {
 	plainPrefix string
 	prefix      string
@@ -43,10 +44,9 @@ type rendered struct {
 	text      string
 	textStyle func(string) string
 	chat      bool
-	inline    bool
 	markdown  bool
-	// body is a fully laid-out, styled block (a tool card). When set it is used
-	// verbatim instead of the prefix/text shape.
+	// body is a fully laid-out, styled block (a tool card, or a chat message that
+	// builds its own header + markdown body). When set it is used verbatim.
 	body []string
 	// footer is a dim trailing line under a chat body — a response's context-usage
 	// label. Rendered at the block's inset.
@@ -112,7 +112,7 @@ func noisyEvent(ev contract.Event) bool {
 		return true
 	}
 	// Round-watchdog bookkeeping carries this request-id prefix (see
-	// core/impl/reason capability.go watchdogCallIDPrefix). Its arm is transient,
+	// core/workers/reason capability.go watchdogCallIDPrefix). Its arm is transient,
 	// but the timer's reply is not (the engine only keeps the reply out of durable
 	// history), so filter by the prefix too rather than leaning on Transient alone.
 	if strings.HasPrefix(ev.RequestID, "niq_wd_") {
@@ -127,6 +127,12 @@ func noisyEvent(ev contract.Event) bool {
 	return false
 }
 
+// interfaceWorkerID is the human's voice on the bus: the app-hosted interface
+// worker (WebUI / CLI). A worker.input from it is the human; a worker.input from
+// any other sender is a worker messaging another worker (the message tool
+// delivers as worker.input too).
+const interfaceWorkerID = "webui"
+
 // describe turns one event into a block. Its second result is false for the
 // events noisyEvent drops, so the caller can skip them entirely.
 func describe(ev contract.Event, width int) (rendered, bool) {
@@ -135,27 +141,28 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 	}
 	switch ev.Type {
 	case "worker.input":
-		// The human's own message, sent through this or any other interface. It
-		// stays on the prefix line (a short message reads better inline), is
-		// underlined, and is the one block set off by a blank line above it. When
-		// the bus recorded whom it was addressed to, that is shown after the
-		// speaker — `you → niq › …` — so every message says where it went.
-		plainPrefix := "you › "
-		prefix := greenBold("you") + dim(" › ")
-		if to := inputRecipients(ev); len(to) > 0 {
-			joined := strings.Join(to, ", ")
-			plainPrefix = "you → " + joined + " › "
-			prefix = greenBold("you") + dim(" → ") + brandBold(joined) + dim(" › ")
+		// A message: the human's own (sender "you") or a worker's note to another
+		// worker. The first line is the A → B head plus the time, and the message body
+		// follows below, rendered as markdown like a worker's answer.
+		inner := width - 2
+		if inner < 8 {
+			inner = 8
 		}
-		return rendered{
-			plainPrefix: plainPrefix,
-			prefix:      prefix,
-			text:        text.StripSystemReminder(text.ContentText(ev.Payload["content"], ev.Payload["text"])),
-			textStyle:   plain,
-			chat:        true,
-			inline:      true,
-			band:        bandUser,
-		}, true
+		human := ev.WorkerID == "" || ev.WorkerID == interfaceWorkerID
+		speaker := greenBold("you")
+		if !human {
+			speaker = brandBold(workerLabel(ev.WorkerID))
+		}
+		head := speaker
+		if to := inputRecipients(ev); len(to) > 0 {
+			head += dim(" → ") + brandBold(strings.Join(to, ", "))
+		}
+		body := []string{headerWithTime(head, inner, ev.Timestamp)}
+		if txt := text.StripSystemReminder(text.ContentText(ev.Payload["content"], ev.Payload["text"])); strings.TrimSpace(txt) != "" {
+			body = append(body, "")
+			body = append(body, render.RenderMarkdown(txt, inner)...)
+		}
+		return rendered{body: body, chat: true, band: bandUser}, true
 	case "reason.response":
 		// The answer: a speaker rule opens the section at the left edge, a blank row
 		// sets the body off from it, and the body follows as rendered markdown, inset
@@ -330,6 +337,25 @@ func resultText(ev contract.Event) string {
 // toolResultLines caps how many reply rows a card shows, after the call line.
 const toolResultLines = 2
 
+// requestParamLines caps how many rows of a request's parameters show before a
+// click-to-expand hint.
+const requestParamLines = 4
+
+// headerWithTime is a card's first line: the speaker/target head at the left and
+// the event's date/time dim at the right, within width. With no timestamp it is
+// just the clipped head.
+func headerWithTime(head string, width int, ts int64) string {
+	if ts <= 0 {
+		return clipStyled(head, width)
+	}
+	date := time.Unix(ts, 0).Format("2006-01-02 15:04")
+	hw, dw := visibleWidth(head), displayWidth(date)
+	if hw+dw+1 > width {
+		return clipStyled(head, width)
+	}
+	return head + strings.Repeat(" ", width-hw-dw) + dim(date)
+}
+
 // toolBlock turns one call (with its terminal answer) into a card.
 func toolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	return toolBlockState(ev, ans, width, nil)
@@ -354,57 +380,152 @@ func expandKey(id, kind string) string { return id + "\x1f" + kind }
 // and any foreign domain tool) keeps the generic one-line tool card. Each sits on
 // its own surface so the three read differently at a glance.
 func toolBlockState(ev contract.Event, ans *contract.Event, width int, expanded map[string]bool) rendered {
+	id := eventKey(ev)
 	switch ev.Type {
 	case "message":
 		return messageBlock(ev, ans, width)
 	case "run":
-		id := eventKey(ev)
 		return runBlock(ev, ans, width, expanded[expandKey(id, "s")], expanded[expandKey(id, "r")])
+	case "request":
+		return requestBlock(ev, ans, width, expanded[expandKey(id, "p")], expanded[expandKey(id, "r")])
 	}
-	return genericToolBlock(ev, ans, width)
+	return genericToolBlock(ev, ans, width, expanded[expandKey(id, "p")], expanded[expandKey(id, "r")])
 }
 
-// genericToolBlock is one call as a card, in pi's shape: the call on the first
-// line — the tool name, the worker it addressed and the argument payload, truncated
-// with an ellipsis — then a blank spacer, then up to two rows of the reply in a
-// softer tone. A failed or rejected reply paints the card on the error surface.
-func genericToolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
-	inner := width - 2 // one column of surface inset each side
+// genericToolBlock is any capability call as a card: an italic "$ name → target"
+// header with the time, the input parameters (bold, bright) collapsing past four
+// rows, then the reply collapsing past two — both expandable independently. It
+// sits on the green tool surface, keeping it on a failure and turning only the
+// reply red. This is what a request-routed call ends up as: the request is
+// pre-expanded into the target capability's own event (e.g. "read"), so it arrives
+// here rather than as a literal "request".
+func genericToolBlock(ev contract.Event, ans *contract.Event, width int, paramsExpanded, resultExpanded bool) rendered {
+	head := "$ " + ev.Type
+	if to := toolTarget(ev); to != "" {
+		head += " → " + to
+	}
+	return toolCallCard(ev, ans, width, head, prettyParams(ev.Payload), paramsExpanded, resultExpanded)
+}
+
+// requestParams is the request card's input: the target event and its arguments,
+// the latter as brace-free pretty JSON. Falls back to the payload when the shape
+// is unexpected.
+func requestParams(ev contract.Event) string {
+	event := text.StringField(ev.Payload, "event")
+	args, hasArgs := ev.Payload["arguments"]
+	var b strings.Builder
+	if event != "" {
+		b.WriteString("event: " + event)
+	}
+	if hasArgs && args != nil {
+		if p := prettyParams(args); p != "" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(p)
+		}
+	}
+	if b.Len() == 0 {
+		return prettyParams(ev.Payload)
+	}
+	return b.String()
+}
+
+// requestBlock is the request tool as a card: "$ request → target" with the time,
+// then its parameters and reply, each collapsing behind a click-to-expand hint.
+func requestBlock(ev contract.Event, ans *contract.Event, width int, paramsExpanded, resultExpanded bool) rendered {
+	head := "$ request"
+	if to := toolTarget(ev); to != "" {
+		head += " → " + to
+	}
+	return toolCallCard(ev, ans, width, head, requestParams(ev), paramsExpanded, resultExpanded)
+}
+
+// prettyParams renders a value as pretty JSON with its outer braces/brackets
+// dropped, so a parameter list reads as entries rather than a wrapped object.
+func prettyParams(v any) string {
+	if v == nil {
+		return ""
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return ""
+	}
+	s := string(b)
+	if s == "null" {
+		return ""
+	}
+	if len(s) >= 2 && ((s[0] == '{' && s[len(s)-1] == '}') || (s[0] == '[' && s[len(s)-1] == ']')) {
+		inner := strings.Trim(s[1:len(s)-1], "\n")
+		if strings.TrimSpace(inner) == "" {
+			return ""
+		}
+		return dedentParams(inner)
+	}
+	return dedentParams(s)
+}
+
+// dedentParams strips one level (two spaces) of leading indentation from each
+// line, so a parameter list is flush left with the card while nested entries keep
+// their relative indent.
+func dedentParams(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, ln := range lines {
+		lines[i] = strings.TrimPrefix(ln, "  ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// collapseRows appends rows to body under a cap, adding a click-to-expand hint (or
+// a collapse hint when expanded) and recording the hint's row in toggles under kind.
+func collapseRows(body *[]string, rows []string, max int, kind string, expanded bool, style func(string) string, toggles map[int]string) map[int]string {
+	switch {
+	case len(rows) > max && !expanded:
+		for _, r := range rows[:max] {
+			*body = append(*body, style(r))
+		}
+		toggles = setToggle(toggles, len(*body), kind)
+		*body = append(*body, dim(fmt.Sprintf("... %d more lines · click to expand", len(rows)-max)))
+	case len(rows) > max && expanded:
+		for _, r := range rows {
+			*body = append(*body, style(r))
+		}
+		toggles = setToggle(toggles, len(*body), kind)
+		*body = append(*body, dim("... click to collapse"))
+	default:
+		for _, r := range rows {
+			*body = append(*body, style(r))
+		}
+	}
+	return toggles
+}
+
+// toolCallCard lays one capability/request card out: an italic header with the
+// time, the parameters (bold, bright) collapsing past requestParamLines, then the
+// reply collapsing past toolResultLines. Both hints toggle independently.
+func toolCallCard(ev contract.Event, ans *contract.Event, width int, head, params string, paramsExpanded, resultExpanded bool) rendered {
+	inner := width - 2
 	if inner < 8 {
 		inner = 8
 	}
-
-	head := toolCall("$ ") + toolCall(ev.Type)
-	plainHead := "$ " + ev.Type
-	if to := toolTarget(ev); to != "" {
-		head += toolOut(" → ") + toolCall(to)
-		plainHead += " → " + to
+	var toggles map[int]string
+	body := []string{headerWithTime(toolHead(head), inner, ev.Timestamp)}
+	if strings.TrimSpace(params) != "" {
+		body = append(body, "")
+		toggles = collapseRows(&body, wrapAll(params, inner), requestParamLines, "p", paramsExpanded, toolCall, toggles)
 	}
-	if args := text.JSONOneLine(ev.Payload); args != "" {
-		budget := inner - displayWidth(plainHead) - 2
-		if budget < 4 {
-			budget = 4
-		}
-		head += toolOut("  " + fitOneLine(args, budget))
-	}
-	body := []string{clipStyled(head, inner)}
-
-	failed := ans != nil && ans.Type != "request.completed"
-	if ans != nil {
-		if lines := wrapMax(resultText(*ans), inner, toolResultLines); len(lines) > 0 {
-			body = append(body, "") // spacer between the call and its reply
-			for _, ln := range lines {
-				if failed {
-					body = append(body, toolFail(ln))
-				} else {
-					body = append(body, toolReply(ln))
-				}
-			}
-		}
-	}
-
 	band := bandTool
-	return rendered{body: body, band: band}
+	if ans != nil {
+		style := toolReply
+		if ans.Type != "request.completed" {
+			style = toolFail
+		}
+		if all := wrapAll(resultText(*ans), inner); len(all) > 0 {
+			body = append(body, "")
+			toggles = collapseRows(&body, all, toolResultLines, "r", resultExpanded, style, toggles)
+		}
+	}
+	return rendered{body: body, band: band, toggles: toggles}
 }
 
 // messageBlock is the message tool as an addressed note: the first line is who
@@ -419,10 +540,11 @@ func messageBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	sender := workerLabel(ev.WorkerID)
 	to := messageTarget(ev)
 	head := brandBold(sender) + dim(" → ") + brandBold(orStr(to, "?"))
-	body := []string{clipStyled(head, inner)}
+	body := []string{headerWithTime(head, inner, ev.Timestamp)}
 
 	if txt := text.StringField(ev.Payload, "text"); strings.TrimSpace(txt) != "" {
-		body = append(body, wrapAll(txt, inner)...)
+		body = append(body, "")
+		body = append(body, render.RenderMarkdown(txt, inner)...)
 	}
 
 	band := bandUser

@@ -1,5 +1,5 @@
 // Package worker abstracts worker execution for worker-runtime. A later
-// adapter can build real workers from core/impl/workers/* without changing
+// adapter can build real workers from core/workers/* without changing
 // the runtime service.
 package worker
 

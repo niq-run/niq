@@ -26,7 +26,7 @@ export default function StreamingTail({ traces, responseOnly, ctx }: {
   ctx: RowCtx
 }) {
   if (responseOnly || traces.length === 0) return null
-  const { colors, bubbleMax, humanId, isReason, isPartner, onMention, onOpenDetail, displayName, thinkingExpanded } = ctx
+  const { colors, columnMax, humanId, isReason, isPartner, onMention, onOpenDetail, displayName, thinkingExpanded, centered } = ctx
   return (
     <>
       {traces.map(({ traceId, thinking, text, workerId, lastTs, thinkingDone, textDone }) => {
@@ -47,7 +47,7 @@ export default function StreamingTail({ traces, responseOnly, ctx }: {
           payload: { content: [content] },
         })
         return (
-          <div key={`stream-${traceId}`} style={{ maxWidth: bubbleMax, marginBottom: 12 }}>
+          <div key={`stream-${traceId}`} style={{ maxWidth: columnMax, marginBottom: 12, ...(centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
               <WorkerBadge id={workerId} show={true} humanId={humanId} isReason={isReason} isPartner={isPartner} onMention={onMention} onOpenDetail={onOpenDetail} displayName={displayName} />
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, fontStyle: 'italic' }}>● streaming</span>
@@ -62,7 +62,7 @@ export default function StreamingTail({ traces, responseOnly, ctx }: {
             )}
             {showText && (
               <GrowingHeight>
-                <ResponseBlock evt={synthetic('reason.response', text)} />
+                <ResponseBlock evt={synthetic('reason.response', text)} showTimestamp={false} />
               </GrowingHeight>
             )}
           </div>

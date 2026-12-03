@@ -31,6 +31,11 @@ import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalE
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
 const HISTORY_PAGE = 100
+// Older events are merged into the timeline in small frames rather than as one
+// 100-row commit. A single commit spends ~100ms mounting rows and parsing
+// markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
+// holds across the chunks, so the reader stays put while history fills in.
+const HISTORY_CHUNK = 10
 
 // Events the talk view keeps even though the worker.* family is hidden: the
 // conversation-bearing kinds plus the callable meta capabilities (worker.readme,
@@ -70,6 +75,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
+  centered: false,
 }
 function loadViewSettings(): ViewSettings {
   try {
@@ -359,6 +365,11 @@ export default function App() {
       return next
     })
   }
+  // The talk input's default panel height, reported by the sidebar from its
+  // fixed bottom band. The composer sizes itself to this line; the sidebar
+  // never stretches to the composer, so a memory of a manually resized box
+  // cannot drag the sidebar's divider with it.
+  const [composerDefaultHeight, setComposerDefaultHeight] = useState<number | undefined>(undefined)
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -573,6 +584,7 @@ export default function App() {
   // and the earlier client-side re-scope fetch is unnecessary.
   	const responseOnly = viewSettings.responseOnly
   const streamingMode = viewSettings.streamingMode
+  const collapseEvents = viewSettings.collapseEvents
 
   // The talk view's conversation scope: the workers the user picked in the
   // sidebar (worker_id OR target OR recipient — the same envelope semantics as
@@ -584,16 +596,30 @@ export default function App() {
   // relevantEvents still drops out-of-conversation rows locally.
   const talkScope = useMemo(() => [...talkWorkers].sort(), [talkWorkers])
 
+  // The history query for the talk timeline. Shared by the load-more pager and
+  // the turn-usage backfill so both walk the same slice of the store.
+  const talkLoadOpts = useMemo(() => ({
+    workers: talkScope,
+    types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
+    exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
+    excludePrefix: ['worker.'],
+    keep: TALK_KEEP,
+  }), [talkScope, responseOnly])
+
   // The talk stream scopes server-side over talkScope when a worker is picked;
   // with none picked it leaves the worker filter off entirely (see talkScope)
   // and the client-side scope in TalkView does the narrowing.
   // streamingMode is part of the key because it decides whether delta partials
   // are needed on the live stream — toggling it re-scopes the stream's blacklist.
+  // collapseEvents does not filter the stream, but it changes the visible block
+  // structure wholesale: re-keying rebuilds the timeline from the latest page
+  // and pins the bottom, instead of trying to preserve a position through a
+  // fold/unfold that can change the row count by orders of magnitude.
   const talkScopeKey = talkScope.join(',')
   const streamKey = view === 'events'
     ? 'events-' + [...filterWorkers].sort().join(',') + '-' + [...filterRoles].sort().join(',') + '-' + traceFilter
     : view === 'talk'
-      ? 'talk-' + talkScopeKey + (responseOnly ? '-ro' : '') + (streamingMode ? '-live' : '')
+      ? 'talk-' + talkScopeKey + (responseOnly ? '-ro' : '') + (streamingMode ? '-live' : '') + (collapseEvents ? '-fold' : '')
       : 'all'
   // Mirrors streamKey for async callbacks (the history fetch) to detect that
   // their stream was torn down while the request was in flight.
@@ -1266,26 +1292,44 @@ export default function App() {
     if (events.length === 0) return
     loadingMoreRef.current = true
     try {
+      const myKey = streamKeyRef.current
       const anchor = captureScrollAnchor(listRef.current, '[data-evt-id]')
       const isTalk = view === 'talk'
       const opts = isTalk
-        ? { workers: talkScope, types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-            exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-            excludePrefix: ['worker.'], keep: TALK_KEEP }
+        ? talkLoadOpts
         : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
       const older = (await loadEventsBefore(events[0].id, HISTORY_PAGE, opts)) as EventPayload[]
+      if (streamKeyRef.current !== myKey) return
       // Fewer than a full page means the store has nothing older that matches.
       if (older.length < HISTORY_PAGE) noMoreRef.current = true
       const filtered = older.filter((e) => e.type !== 'event.delivered')
       if (filtered.length === 0) return
-      const merged = mergeEvents(eventsRef.current, filtered)
-      eventsRef.current = merged
-      setEvents(merged)
+      // Hold the visible row across every chunk, not just the first commit.
       pendingAnchorRef.current = anchor
+      for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
+        if (streamKeyRef.current !== myKey) return
+        const chunk = filtered.slice(i, i + HISTORY_CHUNK)
+        const merged = mergeEvents(eventsRef.current, chunk)
+        eventsRef.current = merged
+        setEvents(merged)
+        if (i + HISTORY_CHUNK < filtered.length) {
+          // Let the browser paint this chunk (and settle the anchor) before the
+          // next commit; otherwise React recreates the same 100ms task.
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        }
+      }
     } catch {} finally {
       loadingMoreRef.current = false
     }
-  }, [events, view, filterWorkers, filterRoles, traceFilter, talkScope])
+  }, [events, view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+
+  // Side-channel paging for the talk view's turn-usage backfill. The page is
+  // returned to the caller and never merged into `events`, so the rendered
+  // timeline, its pagination state and the scroll anchor stay untouched.
+  const fetchTalkOlder = useCallback(async (beforeId: string) => {
+    const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
+    return page.filter((e) => e.type !== 'event.delivered')
+  }, [talkLoadOpts])
 
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
@@ -1465,6 +1509,7 @@ export default function App() {
         onOpenDetail={openWorkerDetail}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
+        onDefaultHeightChange={setComposerDefaultHeight}
       />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -1601,6 +1646,7 @@ export default function App() {
               onOpenApprovals={() => selectView('approvals')}
               scrollToBottomSignal={sendPulse}
               onFollowChange={setActiveFollowing}
+              fetchOlder={fetchTalkOlder}
             />
 
             <TalkInput
@@ -1619,6 +1665,8 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
+              centered={viewSettings.centered}
+              defaultPanelHeight={composerDefaultHeight}
             />
           </div>
         ) : view === 'approvals' ? (

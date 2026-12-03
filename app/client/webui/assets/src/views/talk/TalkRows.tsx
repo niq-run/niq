@@ -6,7 +6,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, type UsageParts,
+  getUsageParts, computeTurnUsage, type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
@@ -14,6 +14,7 @@ import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { AT_BOTTOM_PX, TALK_SCROLL_CLASS } from './useChatScroll'
 import { captureElementAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
+import { buildBlocks, type RowRun } from './timeline'
 import {
   InputRow, AbortRow, TimeoutRow,
   CancelRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
@@ -30,6 +31,9 @@ export interface TalkRowsProps {
   resultByRequestId: Record<string, EventPayload>
   decisionByRequestId: Record<string, EventPayload>
   toolPartials: Record<string, string>
+  // Turn totals recovered by paging above the window (useTurnBackfill). These
+  // override the local computation, which has no trigger for those turns.
+  turnUsageExtra?: Record<string, TurnUsage>
   ctx: RowCtx
 }
 
@@ -48,7 +52,14 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
   // The current user's own messages always sit on the right, whether they
   // were directed at a reason worker or broadcast (e.g. a lone "@").
   if (evt.worker_id === ctx.humanId) return true
-  const target = evt.target_worker_id
+  // Notifications (the timer's timeout, and a reminder — which is delivered as a
+  // plain worker.input) are sent without a target: the bus stamps
+  // target_worker_id only for request/reply pairs. Their payload names the
+  // caller, and the engine records the single recipient, so either identifies
+  // who was addressed. Without this the card fell to the left as if nobody had.
+  const target = evt.target_worker_id ||
+    (typeof evt.payload?.caller_id === 'string' ? evt.payload.caller_id : '') ||
+    (evt.recipients && evt.recipients.length === 1 ? evt.recipients[0] : '')
   if (!target || !ctx.isReason(target)) return false
   if (target === evt.worker_id) return false // self-directed: own tool call
   if (!ctx.isReason(evt.worker_id)) return true // (a) system -> reason
@@ -61,9 +72,9 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // has the same left-click (mention) and right-click (detail / focus)
 // affordances as the top badge.
 function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
-  const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, bubbleMax, isMobile } = ctx
+  const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: bubbleMax, margin: '2px 0 16px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
       {usage && <UsageLabel usage={usage} isMobile={isMobile} />}
       <WorkerBadge
         id={workerId}
@@ -81,32 +92,14 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
   )
 }
 
-// Rows that are conversation content rather than process detail. Everything
-// else — thinking, tool cards, interruptions, cancels — is what the collapse
-// mode folds away, so a turn reads as input → [12 process events] → response.
-const KEEP_VISIBLE = new Set(['worker.input', 'reason.response', 'approval.request', 'worker.abort', 'timer.timeout'])
-
-// A foldable run: consecutive process rows from ONE speaker on ONE side. Both
-// halves matter — a right-aligned program event wedged between two left-side
-// reason rows is its own block, not something the left chip can swallow, and a
-// run never straddles a speaker change because its chip shows a single badge.
-interface RowRun {
-  rows: number[]
-  ids: string[]
-  workerId: string
-  alignRight: boolean
-  tools: number
-  thinking: number
-  other: number
-}
-
 // ProcessGroup is the folded stand-in for a run: one chip naming what was
 // folded, expandable in place. Because a run is one speaker on one side, the
 // chip's badge and its edge are unambiguous; the run's trailing marker still
 // renders below the chip when folded, so the block keeps its speaker hint.
-function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
+function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
   run: RowRun
   open: boolean
+  blockKey: string
   // The run's opening speaker badge, shown only while folded: expanded, the
   // first row renders its own.
   badge: React.ReactNode
@@ -114,31 +107,40 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
   children: React.ReactNode
   ctx: RowCtx
 }) {
-  const { colors, t } = ctx
+  const { colors, t, centered, columnMax } = ctx
   const detail = [
     run.tools > 0 ? t('talk.processGroup.tools', { n: run.tools }) : '',
     run.thinking > 0 ? t('talk.processGroup.thinking', { n: run.thinking }) : '',
     run.other > 0 ? t('talk.processGroup.other', { n: run.other }) : '',
   ].filter(Boolean).join(' · ')
   return (
-    // Full-width wrapper, NOT capped at bubbleMax: the rows inside carry their
+    // Full-width wrapper, NOT capped at columnMax: the rows inside carry their
     // own maxWidth (a percentage), so capping the parent would shrink them to a
     // percentage of a percentage. Only the chip itself is capped.
     <div style={{ marginBottom: 12, width: '100%', minWidth: 0 }}>
-      {badge}
+      {/* The badge belongs to the same column as the chip. In centred mode the
+          wrapper above is full-width, so the badge needs its own centred cap —
+          otherwise it sits at the screen edge while the chip sits in the
+          middle. */}
+      <div style={centered ? { width: '100%', maxWidth: columnMax, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+        {badge}
+      </div>
       <div
         // A block, not background: the timeline's click-away rule leaves
         // anything inside [data-block] alone, so folding a run never wipes the
         // tool card the reader had open.
         data-block=""
+        data-anchor-key={blockKey}
         onClick={(e) => onToggle(e.currentTarget)}
         role="button"
         className="btn-hover"
         title={open ? t('talk.processGroup.collapse') : t('talk.processGroup.expand')}
         style={{
-          display: 'flex', alignItems: 'center', gap: 8, width: '100%', maxWidth: ctx.bubbleMax, boxSizing: 'border-box',
+          display: 'flex', alignItems: 'center', gap: 8, width: '100%', maxWidth: columnMax, boxSizing: 'border-box',
           // A right-side run's chip sits on the right, where its rows would be.
-          marginLeft: run.alignRight ? 'auto' : undefined,
+          // Centered shares one column, so the chip centres with it.
+          marginLeft: centered ? 'auto' : run.alignRight ? 'auto' : undefined,
+          marginRight: centered ? 'auto' : undefined,
           cursor: 'pointer', userSelect: 'none',
           background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 2,
           padding: '4px 10px', fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDim,
@@ -165,12 +167,12 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx }: {
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, ctx }: TalkRowsProps) {
-  // The rows the reader has unfolded. A set of event ids rather than one flag
-  // per "group head": a run grows, shrinks and can gain a row at its head when
-  // a late event lands, so its identity is the ids it contains — any of them
-  // being here keeps the run open. Purely local; reopening the view folds again.
-  const [openIds, setOpenIds] = useState<Set<string>>(new Set())
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, ctx }: TalkRowsProps) {
+  // The blocks the reader has unfolded, keyed by the stable visible-block id.
+  // A run keeps its key as events grow at either end, so the open state survives
+  // a prepend/append; a split produces new keys, which start folded. Purely
+  // local; reopening the view folds again.
+  const [openBlocks, setOpenBlocks] = useState<Set<string>>(new Set())
   // Folding/unfolding changes the timeline height by however tall the group is
   // (a big tool list is thousands of pixels), and the chip loses its badge above
   // it when it opens. Keep the chip the finger is on where it was: one row
@@ -188,6 +190,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
   const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // Per-trigger totals, keyed by the response that displays them (see
+  // computeTurnUsage). Computed once per render over the scoped list; a turn
+  // whose trigger is above the window comes from the backfill instead.
+  const turnUsage = { ...computeTurnUsage(relevantEvents), ...turnUsageExtra }
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
@@ -263,7 +269,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response':
-        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} allEvents={allEvents} />
+        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} allEvents={allEvents} turnUsage={turnUsage[evt.id]} />
       case 'approval.request': {
         const decision = decisionByRequestId[toolCallId(evt)]
         return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />
@@ -285,60 +291,30 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     return <TrailMarker key={rowFacts[i].evt.id + '-trail'} workerId={trail} usage={trailUsage[i]} ctx={ctx} />
   }
 
-  // The timeline is a list of blocks: a single row, or a foldable run. One pass
-  // decides the split AND the run's summary, so the render loop never re-counts
-  // — and the run's boundaries (`fold` below) are the whole grouping rule.
-  const blocks: ({ kind: 'row'; index: number } | { kind: 'run'; run: RowRun })[] = []
-  {
-    let run: RowRun | null = null
-    const flush = () => {
-      if (run) blocks.push({ kind: 'run', run })
-      run = null
-    }
-    for (let i = 0; i < rowFacts.length; i++) {
-      const f = rowFacts[i]
-      const fold = ctx.collapseEvents && !KEEP_VISIBLE.has(f.evt.type)
-      if (!fold) {
-        flush()
-        blocks.push({ kind: 'row', index: i })
-        continue
-      }
-      if (run && (run.alignRight !== f.alignRight || run.workerId !== f.evt.worker_id)) flush()
-      if (!run) {
-        run = {
-          rows: [], ids: [], workerId: f.evt.worker_id, alignRight: f.alignRight,
-          tools: 0, thinking: 0, other: 0,
-        }
-      }
-      run.rows.push(i)
-      run.ids.push(f.evt.id)
-      if (f.evt.type === 'reason.thinking') run.thinking++
-      else if (f.evt.type === 'reason.interrupted' || f.evt.type === 'request.cancel') run.other++
-      else run.tools++
-    }
-    flush()
-  }
+  // The visible timeline: rows and folded runs, with stable keys. This is the
+  // same unit the scroller counts and anchors on (see timeline.ts).
+  const blocks = buildBlocks(rowFacts, ctx.collapseEvents)
 
-  const runOpen = (run: RowRun) => run.ids.some(id => openIds.has(id))
-  // Opening/closing writes every id in the run, so the state survives a run
-  // that gains a row at its head (a late event) or at its tail (live output).
-  const toggleRun = (run: RowRun) => setOpenIds(prev => {
+  const runOpen = (run: RowRun) => openBlocks.has(run.key)
+  const toggleRun = (run: RowRun) => setOpenBlocks(prev => {
     const next = new Set(prev)
-    const open = run.ids.some(id => prev.has(id))
-    for (const id of run.ids) {
-      if (open) next.delete(id)
-      else next.add(id)
-    }
+    if (next.has(run.key)) next.delete(run.key)
+    else next.add(run.key)
     return next
   })
 
   const nodes: React.ReactNode[] = []
   for (const block of blocks) {
+    // One zero-height marker per visible block: the scroller counts these and
+    // anchors on them, so a folded run stays one layout unit even while its
+    // events grow at either end.
+    const marker = <div data-block-key={block.key} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
     if (block.kind === 'row') {
       nodes.push(
-        <Fragment key={rowFacts[block.index].evt.id}>
-          {renderRow(block.index)}
-          {trailFor(block.index)}
+        <Fragment key={block.key}>
+          {marker}
+          {renderRow(block.rowIndex)}
+          {trailFor(block.rowIndex)}
         </Fragment>,
       )
       continue
@@ -347,11 +323,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const head = run.rows[0]
     const open = runOpen(run)
     nodes.push(
-      <ProcessGroup
-        key={run.ids[0]}
+      <Fragment key={block.key}>
+        {marker}
+        <ProcessGroup
         run={run}
         open={open}
         ctx={ctx}
+        blockKey={block.key}
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null
@@ -364,13 +342,17 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       >
         {open && run.rows.map(j => (
           <Fragment key={rowFacts[j].evt.id}>
+            {/* Expanded rows are their own visible blocks for counting and
+                anchoring; folded, only the run's chip marker exists. */}
+            <div data-block-key={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
             {renderRow(j, j === head)}
             {trailFor(j)}
           </Fragment>
         ))}
-      </ProcessGroup>,
+        </ProcessGroup>
+        {!open && trailFor(run.rows[run.rows.length - 1])}
+      </Fragment>,
     )
-    if (!open) nodes.push(trailFor(run.rows[run.rows.length - 1]))
   }
   return <>{nodes}</>
 }

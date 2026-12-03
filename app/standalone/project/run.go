@@ -24,15 +24,15 @@ import (
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	eventbusapi "github.com/niq-run/niq/core/impl/eventbus/api"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/httptrans"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
-	"github.com/niq-run/niq/core/impl/iface"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
+	"github.com/niq-run/niq/core/runtime/transport/httptrans"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // ProjectRunOptions controls running a single project instance (its own bus and
@@ -345,6 +345,14 @@ func runAssembly(opts assemblyOptions) error {
 		ProviderLoad:  store.LoadProvider,
 		ProgramsRoot:  opts.ProgramsRoot,
 		Secrets:       secrets,
+		// A worker's "last active" stamp is a tiny index write, not a checkpoint:
+		// the WebUI list orders by it and polls, so it must stay cheap. A failed
+		// write is not fatal — it only leaves the worker's position stale.
+		RecordActivity: func(id string, at time.Time) {
+			if err := stateStore.Activity().Save(id, at); err != nil {
+				log.Printf("[project] record activity %s: %v", id, err)
+			}
+		},
 	}
 	cp.RegisterBuilders(buildCtx)
 
@@ -390,6 +398,10 @@ func runAssembly(opts assemblyOptions) error {
 		app.SetContext(opts.ContextInfo)
 		app.SetProjectDir(opts.ProjDir)
 		app.SetBusControl(busControl)
+		// Order the worker list by the stamp each worker persists when it
+		// receives an event. Activity is not runtime state, so it is its own
+		// store sharing the workers/ root.
+		app.SetActivity(stateStore.Activity())
 		if opts.UploadDir != "" {
 			app.SetUploadDir(opts.UploadDir)
 		}

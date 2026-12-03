@@ -42,6 +42,11 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
   const bypassProvCheck = useRef(false)
   const [error, setError] = useState('')
 
+  // Whether a row can navigate: it needs a running project with a WebUI and a
+  // handler to switch the SPA over to it.
+  const canOpenProject = (p: ProjectInfo) =>
+    Boolean(p.running && p.ports?.webui && onOpenProject)
+
   // Refresh the project list periodically so ports / running state stay fresh
   // (projects are launched/unlaunched from this or another WebUI).
   usePolling<ProjectInfo[]>(CONTROL + '/api/projects', 3000, setProjects, true)
@@ -324,9 +329,17 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           {t('projects.empty', { cmd: 'niq project create demo --template default' })}
         </div>
       ) : (
+        // A running project with a webui opens from anywhere on its row, not
+        // just the jump link. Buttons and links inside keep their own
+        // behaviour: the row click ignores events that started on one.
         projects.map((p) => (
           <div
             key={p.id}
+            className={canOpenProject(p) ? 'project-row project-row-open' : 'project-row'}
+            onClick={canOpenProject(p) ? (e) => {
+              if ((e.target as HTMLElement).closest('a,button')) return
+              onOpenProject?.(p.id)
+            } : undefined}
             style={{
               border: '1px solid ' + colors.border,
               borderRadius: 6,
@@ -335,17 +348,25 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
               display: 'flex',
               alignItems: 'center',
               gap: 12,
+              cursor: canOpenProject(p) ? 'pointer' : undefined,
             }}
           >
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ color: colors.text, fontSize: fontSizes.md }}>{p.id}</div>
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDim }}>
+              {/* One line: run state, the project's port, then where it lives on
+                  the control plane. A long directory is ellipsized; its title
+                  carries the full path. */}
+              <div style={{ fontSize: fontSizes.xs, color: colors.textDim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 <span style={{ color: p.running ? colors.toolCompleted : colors.textDimmed }}>
                   {p.running ? t('projects.running') : t('projects.stopped')}
                 </span>
-                {' · '}{t('projects.workerCount', { n: p.workers?.length ?? 0 })}
-                {p.ports?.webui ? ` · webui :${p.ports.webui}` : ''}
-                {p.ports?.bus ? ` · bus :${p.ports.bus}` : ''}
+                {p.ports?.webui ? ` · ${t('projects.port', { port: p.ports.webui })}` : ''}
+                {p.dir && (
+                  <>
+                    {' · '}
+                    <span title={p.dir} style={{ color: colors.textDimmed }}>{p.dir}</span>
+                  </>
+                )}
               </div>
             </div>
             {busy?.id === p.id ? (

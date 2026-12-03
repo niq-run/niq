@@ -51,17 +51,21 @@ html, body {
 .md-content pre {
   padding: 10px; border-radius: 4px; overflow-x: auto; margin: 8px 0;
 }
+/* The page's own canvas (#1f1f1f = palette.bg), not a shade between it and the
+   reply bubble's #2a2a2a: a code block should read as a cut-out back to the
+   conversation surface, clearly distinct from the reply it sits in. */
 [data-theme="dark"] .md-content pre {
-  background: #262626; color: #d9d9d9;
+  background: #1f1f1f; color: #d9d9d9;
 }
+/* Light mode uses the same cut-out as dark: the page canvas (#f2f2f2), which
+   is lighter than the #ebebeb reply bubble rather than a grey between them. */
 [data-theme="light"] .md-content pre {
-  background: #ededed; color: #333;
+  background: #f2f2f2; color: #333;
 }
-/* Thinking code blocks read the other way: slightly deeper than the page in
-   light mode (response stays slightly lighter), so the two are visually
-   distinct. */
+/* Thinking code blocks read the other way: slightly deeper than the response
+   block in light mode, so the two are visually distinct. */
 [data-theme="light"] .md-content.thinking-md pre {
-  background: #e0e0e0; color: #333;
+  background: #cfcfcf; color: #333;
 }
 .md-content pre code {
   background: none; color: inherit; padding: 0;
@@ -170,6 +174,46 @@ html, body {
 .block-card:hover { background: rgba(128,128,128,0.10); }
 
 /* ── Shared hover effects ── */
+/* The worker selector's plain-text link back to talk. Idle/hover colours come
+   from the theme palette as inline CSS variables; the hover itself is pure CSS
+   so a view switch under the pointer can't leave a stale highlight behind. */
+.back-to-talk-link {
+  color: var(--link-idle);
+  font-style: italic;
+  padding: 2px 0;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: color 0.12s;
+}
+.back-to-talk-link:hover { color: var(--link-hover); }
+/* A section's expand caret brightens via :hover, not a React flag: a flag can
+   outlive the pointer (the header re-renders when the section collapses, and
+   no mouseleave fires for a node that was replaced), leaving the caret stuck
+   on the accent colour. */
+.section-arrow { color: var(--section-arrow); transition: color 0.12s; }
+.section-header:hover .section-arrow { color: var(--section-arrow-hover); }
+
+/* Drag grips (sidebar edge, panel edge, composer's top rule) and the nav swap
+   grip brighten through :hover for the same reason, and it keeps the hit area
+   (the strip) and the painted pill in one rule. */
+.grip-control .grip { background: var(--grip); transition: background 0.15s; }
+.grip-control:hover .grip { background: var(--grip-hover); }
+.swap-grip {
+  background: var(--swap-bg);
+  border: 1px solid var(--swap-border);
+  transition: background 0.15s, border-color 0.15s;
+}
+.swap-divider:hover .swap-grip { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
+.swap-grip svg path { fill: var(--swap-glyph); transition: fill 0.15s; }
+.swap-divider:hover .swap-grip svg path { fill: var(--swap-glyph-hover); }
+
+/* Project list rows open on a plain click; the background makes the whole card
+   read as one target. Only rows that can navigate get it. */
+.project-row { transition: background 0.12s; }
+.project-row-open:hover { background: rgba(128,128,128,0.10); }
+.project-row-open:active { background: rgba(128,128,128,0.16); }
 .btn-hover:hover { background: rgba(128,128,128,0.12); }
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
@@ -192,10 +236,11 @@ html, body {
 [data-theme="dark"] .event-row.selected td { background: rgba(60,120,180,0.15); }
 [data-theme="light"] .event-row.selected td { background: rgba(60,120,180,0.1); }
 
-/* ── Input placeholders (talk input, worker search boxes): dimmer than the
-   palette's dimmest text, so they read as an affordance, not a message. ── */
-[data-theme="dark"] .talk-input::placeholder, [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
-[data-theme="light"] .talk-input::placeholder, [data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
+/* ── Input placeholders (worker search boxes): dimmer than the palette's
+   dimmest text, so they read as an affordance, not a message. The talk
+   composer sets its placeholder from the palette in MarkdownComposer. ── */
+[data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
+[data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */

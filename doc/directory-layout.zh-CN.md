@@ -1,13 +1,13 @@
 # niq 目录划分
 
-> 状态：as-built（2026-11-21）。简体中文 · [English](directory-layout.md)。
+> 状态：as-built（2026-11-30）。简体中文 · [English](directory-layout.md)。
 >
 > 这份文档只描述**代码目录的归属规则**；`~/.niq` 的运行时数据布局见 `install-and-cli.md` §6。
 > 分层原则与目标形态见设计文档仓库 `design/app/`（`architecture` 讲为什么，`application-architecture` 讲怎么落）；本文会在其落地后同步。
 
 ## 0. 一句话
 
-`core/` 放**契约**和**与部署形态无关的机制**；`app/` 放**部署形态**（含各自的 shell）和**产品入口**。依赖只能从 `app` 指向 `core`，形态之间平级。
+`core/` 放**契约**与**与部署形态无关的实现**（零件 / 机制 / 成品三层）；`app/` 放**部署形态**（含各自的 shell）和**产品入口**。依赖只能从 `app` 指向 `core`，形态之间平级。
 
 ## 1. 源码树
 
@@ -20,16 +20,25 @@ niq/
 │   │   ├── event/                #   事件、匹配模式、回复约定、事件存储契约
 │   │   ├── program/              #   program 的读写契约
 │   │   └── llm/                  #   模型调用契约
-│   └── impl/                     # 机制层：契约的实现 + worker 类型库
-│       ├── workerctl/           #   活实例机制：build/spawn/snapshot/suspend/resume/restart/destroy
-│       ├── busctl/               #   总线身份控制面（Store 注入，Store 适配在形态里）
-│       ├── eventbus/             #   engine、registry（运行时身份投影）、HTTP transport
-│       ├── workers/<type>/       #   coding / directory / history / host / mcp / niq / program / reason / timer / workspace
-│       ├── iface/                #   interface worker 基类
-│       ├── baseworker/           #   工具/presence 的公共实现
-│       ├── reason/               #   推理引擎（transcript、provider 适配）
-│       ├── provider/             #   LLM 供应商实现
-│       └── embedws/              #   workspace 的文件系统后端
+│   ├── kit/                      # 零件层：能塞进别人写的 worker 里；自己不成为总线身份，也不自己启动
+│   │   ├── baseworker/           #   工具 / presence / extension 的公共实现
+│   │   ├── iface/                #   interface worker 模板（id / type / backend 由调用方注入）
+│   │   ├── wsbackend/            #   文件系统与 bash 后端（原 embedws，按包名改名）
+│   │   └── provider/             #   LLM 供应商实现（anthropic / openai / openairesponses）
+│   ├── runtime/                  # 机制层：自己不干活，但让 worker 能存在、连通、恢复
+│   │   ├── eventbus/             #   engine + registry；api/ 与 registryapi/ 是它的 HTTP 面
+│   │   ├── transport/            #   httptrans（远程 SSE）与 inprocess（同进程通道）
+│   │   ├── workerctl/            #   活实例：build/spawn/snapshot/suspend/resume/restart/destroy
+│   │   └── busctl/               #   总线身份控制面（Store 注入，Store 适配在形态里）
+│   ├── workers/                  # 成品层：自己就是一个会干活的工人
+│   │   ├── reason/               #   推理引擎 + 通用 reason worker（transcript/、requesttracker/ 子包）
+│   │   ├── coding/               #   reason 族变体（复用引擎与默认工具集）
+│   │   ├── workspace/            #   文件 / 命令 / 读图
+│   │   ├── program/              #   脚本 program（quickjsexec/、pgbackend/）
+│   │   ├── directory/            #   名册观察者（只听总线）
+│   │   ├── history/ host/ mcp/ niq/ timer/
+│   │   └── …
+│   └── archtest/                 # 仅测试：core 的分层规则（无生产代码）
 │
 ├── app/
 │   ├── standalone/               # 部署形态：本地单机 niq
@@ -91,14 +100,18 @@ niq/
 
 中间文件不进源码树：通用构建的两个架构切片放在 `dist/.build`，lipo 后立刻删除。
 
-## 2. 四类东西，四种归属
+## 2. 核心三层 + 两类归属
 
 | 类别 | 判据 | 放哪 |
 |---|---|---|
 | **契约** | 只有接口/值类型；被多方实现 | `core/itfs/*` |
-| **机制** | 与部署形态无关的实现；不读项目文件 | `core/impl/*`（`workerctl`、`busctl`、`eventbus`、worker 类型库） |
+| **零件** | 能塞进别人写的 worker；自己不成为总线身份，也不自己启动 | `core/kit/*` |
+| **机制** | 自己不干活，但让 worker 能存在、连通、恢复 | `core/runtime/*` |
+| **成品** | 自己就是一个会干活的工人 | `core/workers/*` |
 | **部署形态** | 知道 placement、项目文件布局、进程模型、存储适配 | `app/<form>/`（`standalone`、`cluster`） |
 | **产品入口** | 负责把某个形态装起来（`publish`） | `app/` 顶层 |
+
+`core` 内部是一条单调的轴：`itfs` ← `kit` ← `runtime` ← `workers`。允许同层或向下依赖，反向禁止；`core/archtest` 的 `TestCoreLayering` 就是这条规则的执行者。
 
 `app/standalone/store/root.go` 是形态内的路径知识（`NIQ_HOME`、`~/.niq`、项目目录、auth 与 provider 路径、地址渲染）。别的包只调 `store.*`，不自己拼路径；`gateway` 的 auth 文件路径也由调用方传入。
 
@@ -110,7 +123,7 @@ niq/
 
 分发层要声明的不是一个环境，而是一个值：`publish/cmd` 构造 `cli.Spec{Version, BuildTime, UI}` 交给 `cli.Main`，UI 挂载表只从这里进形态。
 
-## 3. 为什么 `busctl` 和 `workerctl` 都在 core
+## 3. 为什么 `busctl` 和 `workerctl` 都在 `core/runtime`
 
 它们都是**与形态无关**的：
 
@@ -126,7 +139,11 @@ app/publish ──▶ app/standalone ──▶ core
      │                │
      └──▶ app/client ──▶ app/standalone/contract
 app/cluster ──▶ core
+
+core/workers ──▶ core/runtime ──▶ core/kit ──▶ core/itfs
 ```
+
+core 的分层不是约定，是测试：`core/archtest` 的 `TestCoreLayering` 读 `go list` 的依赖边，禁止反向边（`kit → runtime`、`runtime → workers`）。worker → worker 默认应走总线；确实需要直接依赖时，必须在 `core/archtest/layering_test.go` 里申报并写明理由，今天只申报了 reason 族（`coding → reason`）。
 
 - `app/standalone/*` 与 `app/cluster/*` **互不 import**；
 - `app/client/*` 只 import `app/standalone/contract`，不 import standalone 的其他任何包；
@@ -143,6 +160,7 @@ go list -f '{{join .Imports " "}}' ./app/standalone/contract | grep 'niq-run/niq
 go list -f '{{join .Imports " "}}' ./app/standalone/helper | grep 'niq-run/niq'    # 应为空
 go list -deps ./app/standalone/... | grep 'app/cluster'               # 应为空
 go list -deps ./app/cluster/...    | grep 'app/standalone'            # 应为空
+go test ./core/archtest/                                                     # 分层规则
 ```
 
 ## 5. 新增东西放哪里
@@ -152,8 +170,8 @@ go list -deps ./app/cluster/...    | grep 'app/standalone'            # 应为�
 | 新增 worker 类型 | `app/standalone/worker/builtin/workers`：一个文件放它的参数契约、构造器与注册 |
 | 新增 placement | `core/itfs/worker` 常量 + `app/standalone/worker/backend.go` 路由 |
 | 多个包共用的 host/port 原语 | `app/standalone/helper`（仅 stdlib；不含领域知识） |
-| 新增总线身份规则 | `core/itfs/bus` 契约 + `core/impl/busctl` |
-| 新增实例生命周期能力 | `core/impl/workerctl` |
+| 新增总线身份规则 | `core/itfs/bus` 契约 + `core/runtime/busctl` |
+| 新增实例生命周期能力 | `core/runtime/workerctl` |
 | 新增部署形态 | `app/<form>/`，实现 `worker.Backend` 与自己的一套存储/placement |
 | 新的形态内存储 | 该形态的 `store/` 子包（例如 `store/identity`） |
 | 新的上层界面 | 实现 `iface.Backend`，由形态装配一个 interface worker（不需要 manifest） |

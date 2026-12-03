@@ -9,9 +9,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/reason"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/workers/reason"
 )
 
 // EnsureLLMConfigured gates project startup on an LLM provider being configured

@@ -84,15 +84,19 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
     { key: 'thinkingExpanded', label: t('view.toggle.expandThinking') },
     { key: 'collapseEvents', label: t('view.toggle.collapseEvents') },
     { key: 'responseOnly', label: t('view.toggle.responseOnly') },
+    { key: 'centered', label: t('view.toggle.centered') },
   ]
 
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
+    // inline-flex, not a block: an inline-flex child in a block would sit on the
+    // header's (large) inherited line box and land a couple of pixels low; as a
+    // shrink-wrapped flex box it simply centres on the trigger's own line.
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
       <span
         onClick={() => setOpen(v => !v)}
         title={t('talk.viewSettings')}
         className="btn-hover"
-        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '2px 6px', borderRadius: 3, userSelect: 'none', whiteSpace: 'nowrap' }}
+        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 3, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
       >
         {t('talk.viewSettings')}
       </span>

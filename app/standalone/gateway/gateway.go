@@ -247,12 +247,20 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc(projectPrefix+"{id}/bus/", c.handleBusProxy)
 	mux.HandleFunc(projectPrefix+"{id}/", c.handleProjectProxy)
 
+	// The login page replaces the browser-native Basic-auth dialog, which some
+	// embedded WebViews (WeChat) never show. These paths are exempt from the
+	// gate itself so an unauthenticated user can reach the form.
+	mux.HandleFunc("GET /login", c.handleLoginPage)
+	mux.HandleFunc("POST /login", c.handleLoginSubmit)
+	mux.HandleFunc("GET /logout", c.handleLogout)
+
 	// Registered without a method so it cannot conflict with the all-methods
 	// /p/{id}/ proxy above ("GET /" vs "/p/{id}/" is ambiguous: the former has a
 	// narrower method but a wider path).
 	mux.HandleFunc("/", c.handleUI)
 
-	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, c.tokens, isBusRequest, mux))}
+	exempt := func(r *stdhttp.Request) bool { return isBusRequest(r) || isAuthPath(r) }
+	c.server = &stdhttp.Server{Handler: cors(BasicAuthExempt(c.authUser, c.authPass, c.tokens, exempt, mux))}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

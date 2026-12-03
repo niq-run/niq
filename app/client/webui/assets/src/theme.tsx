@@ -32,6 +32,9 @@ export interface Palette {
   borderLight: string
   text: string
   textMuted: string
+  // Conversation reply body: one step below muted text so the largest block on
+  // screen reads softly against the bubble surface.
+  replyText: string
   textDim: string
   textDimmed: string
   accent: string
@@ -106,6 +109,7 @@ const dark: Palette = {
   borderLight: '#434343',
   text: '#e0e0e0',
   textMuted: '#ccc',
+  replyText: 'rgb(191, 189, 182)',
   textDim: '#888',
   textDimmed: '#707070',
   accent: 'rgb(60,120,180)',
@@ -155,6 +159,7 @@ const light: Palette = {
   borderLight: '#cdcdcd',
   text: '#1a1a1a',
   textMuted: '#333',
+  replyText: '#333',
   textDim: '#666',
   textDimmed: '#909090',
   accent: 'rgb(60,120,180)',
@@ -217,12 +222,10 @@ export function useFontScale(): number {
 interface ThemeCtx {
   dark: boolean
   toggle: () => void
-  inverted: boolean
-  toggleInverted: () => void
   colors: Palette
 }
 
-const ThemeContext = createContext<ThemeCtx>({ dark: true, toggle: () => {}, inverted: false, toggleInverted: () => {}, colors: dark })
+const ThemeContext = createContext<ThemeCtx>({ dark: true, toggle: () => {}, colors: dark })
 
 function getInitialDark(): boolean {
   const stored = globalThis.localStorage?.getItem('niq-theme')
@@ -234,7 +237,6 @@ function getInitialDark(): boolean {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [isDark, setIsDark] = useState(getInitialDark)
-  const [inverted, setInverted] = useState(false)
 
   // Follow live OS theme switches, but only while the user has not made an
   // explicit choice — a stored 'niq-theme' is authoritative.
@@ -258,14 +260,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return next
   }), [])
 
-  // The inverted (colourful) mode: toggles the global inverted flag. Only the
-  // handful of structural border lines explicitly opt in (sidebar divider /
-  // partitions / band bottom / input divider); content, inputs and buttons are
-  // left untouched.
-  const toggleInverted = useCallback(() => setInverted(v => !v), [])
   const colors = isDark ? dark : light
   return (
-    <ThemeContext.Provider value={{ dark: isDark, toggle, inverted, toggleInverted, colors }}>
+    <ThemeContext.Provider value={{ dark: isDark, toggle, colors }}>
       {children}
     </ThemeContext.Provider>
   )

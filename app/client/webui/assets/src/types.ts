@@ -7,6 +7,9 @@ export interface EventPayload {
   trace_id: string
   request_id?: string
   recipients?: string[]
+  // Live-only UI queries (read-only asks such as provider.list). Delivered on
+  // the stream but never persisted; their replies carry the same request_id.
+  transient?: boolean
   payload: Record<string, any>
 }
 
@@ -66,6 +69,11 @@ export interface WorkerInfo {
   description?: string
   // Declared construction params (project.json `params`), shown in the Info tab.
   params?: Record<string, unknown>
+  // last_active_at is when the worker last received an event (RFC3339 UTC).
+  // The server already returns the list ordered by it — most recent first —
+  // so the UI keeps this order rather than sorting again. Absent for a worker
+  // that has never been addressed.
+  last_active_at?: string
 }
 
 // WEBUI_WORKER_ID is the id of the human's own worker: the interface worker the
@@ -112,6 +120,10 @@ export const RESPONSE_ONLY_TYPES = [
   'worker.abort',
   'timer.timeout',
   'reason.response',
+  // Included for its meta.usage (a round's accounting), not as a row: the view
+  // skips reason boundaries, so it renders nothing while the turn totals still
+  // cover every round — including tool-only ones, which publish no response.
+  'reason.end',
   'approval.request',
 ] as const
 
@@ -213,6 +225,10 @@ export interface ApprovalListResult {
 
 export type ViewMode = 'talk' | 'events' | 'approvals' | 'workers' | 'mcp' | 'programs'
 
+// The centred talk column's fixed maximum width. Shared by the message rows
+// and the composer so the input box lines up with the conversation above it.
+export const CENTERED_COLUMN_PX = 880
+
 // McpServerInfo is one remote MCP server as mcp.server.list reports it. An mcp
 // worker is an ordinary worker; a single one can front several servers.
 export interface McpServerInfo {
@@ -265,11 +281,15 @@ export interface ViewSettings {
   // message someone sent) and nothing else: tool cards, thinking, code and the
   // chrome keep their designed size.
   fontScale: number
+  // centered puts both sides in ONE centered column of the same width, so a
+  // message's side is told only by where its avatar sits — not by which edge the
+  // bubble hugs.
+  centered: boolean
 }
 
 // ViewSettingKey names the settings the popover renders as on/off switches.
 // fontScale is not one of them: it is a choice, edited by its own control.
-export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents'
+export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered'
 
 // ContextInfo is what /api/context returns: which mode the SPA is in and, in
 // project mode, which project it is attached to.
@@ -287,7 +307,9 @@ export interface ProjectInfo {
   id: string
   created_at?: string
   ports?: { bus?: number; webui?: number }
-  workers?: { type: string; id: string }[]
+  // The project's directory on the control plane (resolved by the gateway, so
+  // clients never have to know how projects are laid out on disk).
+  dir?: string
   running?: boolean
 }
 

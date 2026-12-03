@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niq-run/niq/core/impl/baseworker"
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
-	eventbusapi "github.com/niq-run/niq/core/impl/eventbus/api"
-	"github.com/niq-run/niq/core/impl/eventbus/transport/inprocess"
-	"github.com/niq-run/niq/core/impl/iface"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
+	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
+	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 )
 
 // New only dereferences its dependencies inside route handlers, so a bare
@@ -699,7 +699,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		t.Fatalf("connect host: %v", err)
 	}
 	host := &fakeHost{BaseWorker: baseworker.NewBaseWorker("host", hostCh), reqs: make(chan map[string]any, 8)}
-	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "acl.update", "spawn"} {
+	for _, typ := range []event.EventType{"resume", "suspend", "restart", "destroy", "update", "archive", "spawn"} {
 		typ := typ
 		host.Register(baseworker.Extension{Event: typ}, func(evt event.Event) {
 			host.reqs <- evt.Payload
@@ -1002,3 +1002,83 @@ func TestCreateDuplicateIsConflict(t *testing.T) {
 		t.Fatalf("status = %d, want 400 with the host offline", resp.StatusCode)
 	}
 }
+
+// ── activity ordering ──
+
+// stubActivity is the read side of worker activity: a fixed stamp per worker.
+type stubActivity map[string]time.Time
+
+func (a stubActivity) LastActive(id string) (time.Time, bool, error) {
+	at, ok := a[id]
+	return at, ok, nil
+}
+
+// TestHandleWorkersOrdersByLastActive verifies GET /api/workers puts the most
+// recently active worker first, exposes the stamp, sinks a never-active worker
+// to the end, and falls back to ID order for ties.
+func TestHandleWorkersOrdersByLastActive(t *testing.T) {
+	registry, err := eventbus.NewFileIdentityRegistry(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+
+	// Declared order is deliberately not the expected order. "echo" has no
+	// stamp at all: a worker that has never been addressed.
+	s := New(nil, engine, &stubCatalog{infos: []worker.WorkerInfo{
+		{ID: "alpha", Type: "reason", Placement: worker.PlacementInProcess, State: "running"},
+		{ID: "bravo", Type: "reason", Placement: worker.PlacementInProcess, State: "running"},
+		{ID: "zulu", Type: "reason", Placement: worker.PlacementInProcess, State: "running"},
+		{ID: "charlie", Type: "reason", Placement: worker.PlacementInProcess, State: "running"},
+		{ID: "echo", Type: "reason", Placement: worker.PlacementInProcess, State: "stopped"},
+	}}, registry, ":0", false)
+
+	base := time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC)
+	s.SetActivity(stubActivity{
+		"alpha":   base.Add(time.Minute), // newest
+		"bravo":   base,                  // older
+		"zulu":    base,                  // tie with bravo → ID order
+		"charlie": base.Add(-time.Hour),  // oldest stamped
+	})
+
+	addr, err := s.Bind()
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Start(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	resp, err := http.Get("http://" + addr + "/api/workers")
+	if err != nil {
+		t.Fatalf("GET workers: %v", err)
+	}
+	defer resp.Body.Close()
+	var views []WorkerView
+	if err := json.NewDecoder(resp.Body).Decode(&views); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	var got []string
+	for _, v := range views {
+		got = append(got, v.ID)
+	}
+	want := []string{"alpha", "bravo", "zulu", "charlie", "echo"}
+	if len(got) != len(want) {
+		t.Fatalf("worker order = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("worker order = %v, want %v", got, want)
+		}
+	}
+
+	if views[0].LastActiveAt != base.Add(time.Minute).Format(time.RFC3339) {
+		t.Fatalf("alpha last_active_at = %q, want %q", views[0].LastActiveAt, base.Add(time.Minute).Format(time.RFC3339))
+	}
+	if views[len(views)-1].LastActiveAt != "" {
+		t.Fatalf("never-active worker carries a stamp: %q", views[len(views)-1].LastActiveAt)
+	}
+}
+

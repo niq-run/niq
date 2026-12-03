@@ -582,6 +582,144 @@ export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<str
   return { left, right: right.join(' · '), meta: m }
 }
 
+// ── Usage since one event (the trigger → its LLM calls) ──
+
+// TurnUsage is the LLM cost that one trigger (a message, or a timer firing) has
+// accumulated so far: every call it set off, with the prompt cache applied.
+//
+// niq has no "turn" concept in the core — a trace is a causal chain, and a
+// timer/peer event carries the trace it was born under — so the boundary is the
+// conversation itself: counting opens at a trigger event and closes at the next
+// one. Totals are per worker; a fan-out send is read as one conversation per
+// worker, never summed across them.
+export interface TurnUsage {
+  rounds: number
+  // input is the summed prompt size of the rounds (cached tokens included).
+  input: number
+  // cached is the part of input served from the prompt cache.
+  cached: number
+  // output is the summed generated tokens.
+  output: number
+  // spent is what the rounds actually consumed: the uncached prompt plus the
+  // generated tokens. Cache reads are excluded (they are discounted, not free,
+  // so this is a token count, not money).
+  spent: number
+  // elapsed is the wall-clock seconds from the trigger that opened the turn to
+  // its last completed round. Derived in the frontend from event timestamps.
+  elapsed: number
+  // items is one entry per round, oldest first: the detail behind the totals.
+  items: TurnRound[]
+}
+
+// TurnRound is one completed reasoning call: the LLM request the trigger paid
+// for. Its numbers are exactly that call's own usage (not cumulative).
+export interface TurnRound {
+  // id of the reason.end event it came from (stable React key).
+  id: string
+  // at is the end event's timestamp (unix seconds).
+  at: number
+  input: number
+  cached: number
+  output: number
+  spent: number
+  cachePercent: number
+  model: string
+}
+
+// Trigger events that open a new turn: a message to the worker (a human's, or
+// an agent's), and a timer firing.
+const TURN_TRIGGERS = new Set(['worker.input', 'timer.timeout'])
+
+export const isTurnTrigger = (type: string) => TURN_TRIGGERS.has(type)
+
+// computeTurnUsage walks the conversation in order and returns the running totals
+// for each worker, keyed by the response event that should carry them: the last
+// response so far. Attaching them there — instead of to every response — keeps
+// the number from repeating when one trigger produced several replies.
+//
+// A turn whose trigger is not in the walked list is left out entirely. Loading a
+// history page can start in the middle of a turn, and a total that begins there
+// would present a partial subtotal as the turn's cost; the chip appears once the
+// trigger row itself is loaded.
+//
+// Only reason.end is counted: one per LLM call, with that call's usage. A call's
+// reason.response carries the same numbers, so counting both would double it;
+// counting only responses would miss every tool-only call.
+export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsage> {
+  const out: Record<string, TurnUsage> = {}
+  // Per worker accumulator for the turn being walked, plus the response that
+  // will display it (advanced to each newer response of the same worker).
+  let turn = new Map<string, TurnUsage & { lastResponse?: string; startedAt: number }>()
+  // The trigger that opened the current turn; 0 means the walk started in the
+  // middle of one (the trigger is older than the loaded window). Elapsed time is
+  // measured from it to the turn's last completed round.
+  let turnStart = 0
+
+  // acc returns (creating) the accumulator for a worker. It is created on a
+  // response too: a round publishes reason.response BEFORE its reason.end, so
+  // the response that a turn's first round must be remembered on arrives before
+  // any usage is counted.
+  const acc = (wid: string) => {
+    let u = turn.get(wid)
+    if (!u) {
+      u = { rounds: 0, input: 0, cached: 0, output: 0, spent: 0, elapsed: 0, items: [], startedAt: turnStart }
+      turn.set(wid, u)
+    }
+    return u
+  }
+
+  const flush = () => {
+    for (const u of turn.values()) {
+      // No trigger inside the window: this is a fragment of a turn, not the
+      // turn, so it carries no chip (see the function comment).
+      if (u.lastResponse && u.rounds > 0 && u.startedAt > 0) {
+        const start = u.startedAt
+        const end = u.items[u.items.length - 1]?.at ?? 0
+        out[u.lastResponse] = {
+          rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
+          elapsed: Math.max(0, end - start), items: u.items,
+        }
+      }
+    }
+    turn = new Map()
+  }
+
+  for (const evt of events) {
+    if (isTurnTrigger(evt.type)) {
+      flush()
+      turnStart = evt.timestamp
+      continue
+    }
+    const wid = evt.worker_id
+    if (evt.type === 'reason.response') {
+      acc(wid).lastResponse = evt.id
+      continue
+    }
+    if (evt.type !== 'reason.end') continue
+    const usage = getUsageMeta(evt)
+    if (!usage) continue
+    const u = acc(wid)
+    const spent = Math.max(0, usage.input - usage.cacheRead) + usage.output
+    u.rounds += 1
+    u.input += usage.input
+    u.cached += usage.cacheRead
+    u.output += usage.output
+    u.spent += spent
+    u.items.push({
+      id: evt.id,
+      at: evt.timestamp,
+      input: usage.input,
+      cached: usage.cacheRead,
+      output: usage.output,
+      spent,
+      cachePercent: usage.input > 0 ? (usage.cacheRead / usage.input) * 100 : 0,
+      model: usage.model,
+    })
+  }
+  flush()
+  return out
+}
+
 // ── Find referenced input event by trace_id ──
 
 /**
@@ -611,20 +749,48 @@ export function findReferencedInput(events: EventPayload[], responseEvt: EventPa
 
 // ── Time formatting ──
 
-// Full timestamp for the event detail panel. Rows show the time of day only
-// (density: the list is almost always today), but a single event you opened on
-// purpose needs its date — and the year, since a store outlives the calendar.
-export function formatDateTime(ts: number): string {
-  const d = new Date(ts * 1000)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${formatTime(ts)}`
-}
+const pad2 = (n: number) => String(n).padStart(2, "0")
 
-export function formatTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString([], {
+// The clock alone, in the reader's own time zone.
+function clock(d: Date): string {
+  return d.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
   })
+}
+
+// Full timestamp for the event detail panel and for hover titles.
+export function formatDateTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clock(d)}`
+}
+
+// Row timestamps: today reads as the clock alone (most of the list is today),
+// anything older gains its date, and a previous year also the year — so a long
+// history is readable without opening each event.
+export function formatTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  const now = new Date()
+  const time = clock(d)
+  if (d.toDateString() === now.toDateString()) return time
+  const monthDay = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return d.getFullYear() === now.getFullYear()
+    ? `${monthDay} ${time}`
+    : `${d.getFullYear()}-${monthDay} ${time}`
+}
+
+// formatElapsed renders a turn's wall-clock seconds compactly: sub-second
+// rounds read "1s" rather than a distracting decimal, and longer ones roll up
+// to minutes / hours. Timestamps come from the bus in whole seconds.
+export function formatElapsed(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 1) return '<1s'
+  const whole = Math.round(seconds)
+  if (whole < 60) return `${whole}s`
+  const m = Math.floor(whole / 60)
+  const s = whole % 60
+  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
 }

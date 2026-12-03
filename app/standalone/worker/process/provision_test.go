@@ -4,10 +4,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/niq-run/niq/core/impl/busctl"
-	"github.com/niq-run/niq/core/impl/eventbus"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/runtime/busctl"
+	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
 // TestBuildRemoteIdentityDefaults verifies the default ACLs: a dialect-in

@@ -7,31 +7,42 @@ import (
 	"path/filepath"
 
 	projworker "github.com/niq-run/niq/app/standalone/worker"
-	"github.com/niq-run/niq/core/impl/workerctl"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/runtime/workerctl"
 )
 
 // State persists in-process workers' runtime state under a root directory, one
 // subdirectory per worker:
 //
-//	<root>/<workerID>/state.json   — {"state": "...", "snapshot": {…}}
+//	<root>/<workerID>/state.json      — {"state": "...", "snapshot": {…}}
 //
 // The worker's definition (id/type/params) is not stored here: it lives in the
 // manifest store, which hands it back on recovery. The root is the project's
 // workers/ dir.
+//
+// The "last active" stamp a worker writes on every event shares that directory
+// but is not part of this type: see Activity (activity.go). State is what a
+// worker needs to resume; activity is a derived ordering key.
 type State struct {
 	root string
+	// activity is the sidecar index, rooted beside the state files so a worker's
+	// directory stays self-contained (deleting the state deletes its stamp too).
+	activity *Activity
 }
 
 var _ workerctl.WorkerStore = (*State)(nil)
 
 // NewState creates a state store rooted at root (created if missing).
 func NewState(root string) (*State, error) {
-	if err := os.MkdirAll(root, 0755); err != nil {
-		return nil, fmt.Errorf("store: create state root: %w", err)
+	activity, err := NewActivity(root)
+	if err != nil {
+		return nil, err
 	}
-	return &State{root: root}, nil
+	return &State{root: root, activity: activity}, nil
 }
+
+// Activity returns the activity index that shares this store's root.
+func (s *State) Activity() *Activity { return s.activity }
 
 func (s *State) dir(id string) string {
 	return filepath.Join(s.root, projworker.SanitizeID(id))
@@ -85,7 +96,9 @@ func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
 	return recs, nil
 }
 
-// Delete implements workerctl.WorkerStore.
+// Delete implements workerctl.WorkerStore. The worker's activity sidecar lives
+// in the same directory, so it goes too: a re-created worker under the same id
+// starts clean.
 func (s *State) Delete(id string) error {
 	return os.RemoveAll(s.dir(id))
 }

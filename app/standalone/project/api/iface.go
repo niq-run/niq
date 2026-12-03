@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/niq-run/niq/core/impl/iface"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/kit/iface"
 )
 
 // This file is the api package's iface.Backend: the half of *Server that faces

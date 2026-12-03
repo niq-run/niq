@@ -28,7 +28,13 @@ type ContentBlock struct {
 	// Text / thinking content
 	Text      string `json:"text,omitempty"`
 	Redacted  bool   `json:"redacted,omitempty"`  // thinking: whether the content was redacted
-	Signature string `json:"signature,omitempty"` // thinking: verification signature
+	Signature string `json:"signature,omitempty"` // thinking: verification signature (Anthropic)
+
+	// Responses API reasoning item metadata. Reasoning items must be echoed
+	// back verbatim (id + encrypted_content) on the next turn; keeping them on
+	// the block preserves the round trip across compaction and replay.
+	ReasoningID               string `json:"reasoning_id,omitempty"`
+	ReasoningEncryptedContent string `json:"reasoning_encrypted_content,omitempty"`
 
 	// Tool call fields
 	ToolCallID    string `json:"tool_call_id,omitempty"`
@@ -139,7 +145,9 @@ type Pricing struct {
 }
 
 // ToolDef describes a tool for the LLM API — just the schema, no worker
-// routing metadata. core/worker.Tool embeds this to add Target and Inline.
+// routing metadata. A worker declares its own tool type instead
+// (core/itfs/worker.Tool): the same schema plus a Provider field naming the
+// worker that serves it.
 type ToolDef struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`

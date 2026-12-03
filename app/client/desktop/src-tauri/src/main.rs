@@ -11,7 +11,7 @@ mod gateway;
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
@@ -21,6 +21,9 @@ use tauri_plugin_shell::ShellExt;
 /// initialization scripts are appended after the plugins', and only that order
 /// lets this one wrap `window.Notification` instead of being overwritten.
 const NOTIFICATION_CLICKS: &str = include_str!("notify.js");
+
+/// Shown in the About panel and opened by the GitHub menu item.
+const GITHUB_URL: &str = "https://github.com/niq-run/niq";
 
 /// Keeps the menu bar item alive: dropping a `TrayIcon` removes it.
 struct Tray(#[allow(dead_code)] tauri::tray::TrayIcon);
@@ -159,10 +162,76 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     let mut gateway_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = gateway_items;
     gateway_rows.push(&separator);
     gateway_rows.push(&stop);
+    // The product version is stamped into both tauri.conf.json and Cargo.toml
+    // by publish/desktop/release.sh before a build, so the manifest version is
+    // the release version, not the placeholder in the committed files.
+    let about = PredefinedMenuItem::about(
+        app,
+        Some("关于 niq"),
+        Some(AboutMetadata {
+            name: Some("niq".into()),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            // macOS only renders `credits`; Windows/Linux render `website`.
+            credits: Some(GITHUB_URL.into()),
+            website: Some(GITHUB_URL.into()),
+            ..Default::default()
+        }),
+    )?;
+    let github = MenuItem::with_id(app, "github", "GitHub", true, None::<&str>)?;
+    let about_sep = PredefinedMenuItem::separator(app)?;
+
+    // macOS's standard app-menu entries. Tauri's predefined items map to the
+    // native AppKit selectors, so ⌘H / ⌘⌥H and Services work as system-wide
+    // shortcuts instead of just looking like menu labels. Unsupported on the
+    // other platforms, so compiled in on macOS only.
+    #[cfg(target_os = "macos")]
+    let hide = PredefinedMenuItem::hide(app, None)?;
+    #[cfg(target_os = "macos")]
+    let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+    #[cfg(target_os = "macos")]
+    let show_all = PredefinedMenuItem::show_all(app, None)?;
+    #[cfg(target_os = "macos")]
+    let services = PredefinedMenuItem::services(app, None)?;
+    #[cfg(target_os = "macos")]
+    let sep_a = PredefinedMenuItem::separator(app)?;
+    #[cfg(target_os = "macos")]
+    let sep_b = PredefinedMenuItem::separator(app)?;
+
+    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&about, &github, &about_sep];
+    #[cfg(target_os = "macos")]
+    {
+        app_rows.push(&hide);
+        app_rows.push(&hide_others);
+        app_rows.push(&show_all);
+        app_rows.push(&sep_a);
+        app_rows.push(&services);
+        app_rows.push(&sep_b);
+    }
+    app_rows.push(&quit);
+
+    // WebView editing shortcuts only reach the focused view when the app menu
+    // carries the standard Edit actions: without these native selectors macOS
+    // never routes ⌘C/⌘V/⌘X/⌘A/⌘Z to the WKWebView, even though its own
+    // context menu can still paste.
+    let undo = PredefinedMenuItem::undo(app, Some("撤销"))?;
+    let redo = PredefinedMenuItem::redo(app, Some("重做"))?;
+    let cut = PredefinedMenuItem::cut(app, Some("剪切"))?;
+    let copy = PredefinedMenuItem::copy(app, Some("复制"))?;
+    let paste = PredefinedMenuItem::paste(app, Some("粘贴"))?;
+    let select_all = PredefinedMenuItem::select_all(app, Some("全选"))?;
+    let edit_sep_a = PredefinedMenuItem::separator(app)?;
+    let edit_sep_b = PredefinedMenuItem::separator(app)?;
+
+    let edit = Submenu::with_items(
+        app,
+        "编辑",
+        true,
+        &[&undo, &redo, &edit_sep_a, &cut, &copy, &paste, &edit_sep_b, &select_all],
+    )?;
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
     let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_rows)?;
-    let app_menu = Submenu::with_items(app, "niq", true, &[&quit])?;
-    Menu::with_items(app, &[&app_menu, &view, &gateway_menu])
+    let app_menu = Submenu::with_items(app, "niq", true, &app_rows)?;
+    Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
 }
 
 fn install_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -194,6 +263,12 @@ fn refresh_menu(app: &AppHandle) {
 
 /// The menu bar item: the mark alone, without its tile — a template image, so
 /// macOS tints it with the menu bar's own colour.
+///
+/// `tray-icon` 0.27 derives the image size from the PNG's pixel dimensions
+/// (scale factor 1) and caps it at 22 pt, where 0.25 pinned it to 18 pt. The
+/// transparent padding in `tray.png` is tuned to that cap: 95 px of artwork on
+/// a 144 px canvas keeps the mark at its old ~14.5 pt optical size. Do not
+/// "tighten" the padding without redoing the math.
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "tray-show", "显示窗口", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "tray-reload", "重新加载", true, None::<&str>)?;
@@ -221,6 +296,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         "show" | "tray-show" => show_main(app),
+        "github" => open_external(GITHUB_URL),
         "reload" | "tray-reload" => {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.eval("window.location.reload()");
