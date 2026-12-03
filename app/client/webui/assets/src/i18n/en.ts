@@ -170,7 +170,7 @@ export const en = {
   // turn's totals chip (see turn.*).
   'tool.time.running': '{d} so far',
   'tool.time.done': 'took {d}',
-  'duration.subsec': 'under 1s',
+  'duration.ms': '{ms}ms',
   'duration.sec': '{s}s',
   'duration.min': '{m}m',
   'duration.minSec': '{m}m {s}s',

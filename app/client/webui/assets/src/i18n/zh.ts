@@ -166,7 +166,7 @@ export const zh: Record<StringKey, string> = {
   // 工具卡上的耗时：未返回时每秒递增，返回后定格（见 tool.time.running/done）。
   'tool.time.running': '已用 {d}',
   'tool.time.done': '耗时 {d}',
-  'duration.subsec': '1 秒内',
+  'duration.ms': '{ms} 毫秒',
   'duration.sec': '{s} 秒',
   'duration.min': '{m} 分',
   'duration.minSec': '{m} 分 {s} 秒',

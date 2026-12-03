@@ -2,7 +2,7 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, useEffect, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
@@ -345,9 +345,9 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
 // formatToolDuration renders a call's span in the units a wait is actually felt
 // in: seconds, then minutes and seconds. Same shape in both languages; the
 // wording lives in the i18n strings so "1 分 23 秒" is not assembled in code.
+// Sub-second spans never reach it — see ToolElapsed.
 function formatToolDuration(seconds: number, t: RowCtx['t']): string {
   const whole = Math.max(0, Math.floor(seconds))
-  if (whole < 1) return t('duration.subsec')
   if (whole < 60) return t('duration.sec', { s: whole })
   const m = Math.floor(whole / 60)
   const s = whole % 60
@@ -357,34 +357,79 @@ function formatToolDuration(seconds: number, t: RowCtx['t']): string {
 }
 
 // ToolElapsed is the time badge on a tool card. While the call is out it ticks
-// once a second from the call's own timestamp ("已用 1 分 23 秒"); once the
-// reply lands the span is frozen and the interval is gone, so a finished card
-// costs nothing. Timestamps arrive from the bus in whole seconds.
+// in milliseconds ("已用 320 毫秒"), rolling up to seconds and then minutes as
+// it grows; once the reply lands the span freezes and the interval is gone, so
+// a finished card costs nothing.
+//
+// Milliseconds need explaining. Bus timestamps are whole seconds, so the events
+// alone can say "less than a second" but never how much less — and this badge
+// exists precisely to stop saying "less than a second". So a card that appeared
+// as the call started (the normal case: the row mounts when the request is
+// published) measures with the browser's clock from the moment it mounted,
+// which is the real duration to the millisecond. A card joined mid-flight or
+// loaded from history has no such observation: it uses the event stamps, which
+// give whole seconds, and when both fall in the same second it shows no badge
+// at all rather than inventing a number.
 //
 // The tick lives in this child rather than the row: rows are memoized on their
 // event, so a per-row clock is what lets a running card count up without
 // re-rendering the timeline around it.
-function ToolElapsed({ startedAt, endedAt, t, color, size }: {
+function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
   startedAt: number
   // undefined while the reply is still out.
   endedAt?: number
   t: RowCtx['t']
   color: string
   size: number
+  // The meta row's divider, printed only when the badge itself is: a card with
+  // no duration must not leave a dangling "|" behind.
+  sep?: ReactNode
 }) {
-  const [now, setNow] = useState(() => Date.now() / 1000)
+  const mountedAt = useRef(Date.now())
+  // Was this card on screen from the call's start (to within a bus hop)? Only
+  // then does the browser's clock know the true span.
+  const fresh = useRef(Date.now() / 1000 - startedAt < 1.5)
+  // Was it ever on screen without an answer?
+  const watched = useRef(endedAt === undefined)
+  // What the browser measured when the answer appeared; null when it could not
+  // measure (the card was not there to watch).
+  const observedMs = useRef<number | null>(null)
+  const settled = useRef(false)
+  const [now, setNow] = useState(() => Date.now())
+
   useEffect(() => {
     if (endedAt !== undefined) return
-    const id = window.setInterval(() => setNow(Date.now() / 1000), 1000)
+    // 100ms while it runs: the badge is showing milliseconds at this point, and
+    // a once-a-second tick would make them look frozen.
+    const id = window.setInterval(() => setNow(Date.now()), 100)
     return () => window.clearInterval(id)
   }, [endedAt])
-  const span = (endedAt ?? now) - startedAt
+
+  if (endedAt !== undefined && watched.current && !settled.current) {
+    settled.current = true
+    observedMs.current = fresh.current ? Date.now() - mountedAt.current : null
+  }
+
+  const done = endedAt !== undefined
+  // A span the events cannot express and the browser never saw: nothing to say.
+  if (done && observedMs.current === null && endedAt! - startedAt < 1) return null
+
+  const spanMs = Math.max(0, done
+    ? (observedMs.current ?? (endedAt! - startedAt) * 1000)
+    : fresh.current ? now - mountedAt.current : now - startedAt * 1000)
+  const secs = Math.floor(spanMs / 1000)
+  // Never "0 毫秒": a measured sub-second span is at least a millisecond, and a
+  // zero would read as "not measured".
+  const text = secs < 1
+    ? t('duration.ms', { ms: Math.max(1, Math.round(spanMs)) })
+    : formatToolDuration(secs, t)
   return (
-    <span style={{ color, fontSize: size, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-      {endedAt === undefined
-        ? t('tool.time.running', { d: formatToolDuration(span, t) })
-        : t('tool.time.done', { d: formatToolDuration(span, t) })}
-    </span>
+    <>
+      {sep}
+      <span style={{ color, fontSize: size, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+        {done ? t('tool.time.done', { d: text }) : t('tool.time.running', { d: text })}
+      </span>
+    </>
   )
 }
 
@@ -428,17 +473,21 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     : t('talk.call')
   const partialText = !resultEvt ? partial : ''
   const dir = ctx.directionOf(evt, alignRight)
+  const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
   // Time spent on the call. Only a calling card has a start to measure from (a
   // result rendered on its own does not), and a call the turn dropped never
   // answered, so it shows no number at all rather than one that keeps climbing.
-  const elapsed = !interrupted && !isToolResult(evt.type) ? (
-    <ToolElapsed
-      startedAt={evt.timestamp}
-      endedAt={resultEvt?.timestamp}
-      t={t} color={colors.textDimmed} size={fontSizes.xs}
-    />
-  ) : null
-  const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
+  // The separator rides with the badge: ToolElapsed decides whether it has a
+  // duration to print at all.
+  const elapsedBadge = (sep?: ReactNode) => (
+    !interrupted && !isToolResult(evt.type) ? (
+      <ToolElapsed
+        startedAt={evt.timestamp}
+        endedAt={resultEvt?.timestamp}
+        t={t} color={colors.textDimmed} size={fontSizes.xs} sep={sep}
+      />
+    ) : null
+  )
   return (
     <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -465,7 +514,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
                 <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
-                {elapsed}
+                {elapsedBadge()}
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
               </span>
             </div>
@@ -479,7 +528,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
               {/* The round that dispatched this call, right before the time. */}
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
-              {elapsed && (<>{segSep}{elapsed}</>)}
+              {elapsedBadge(segSep)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
             </div>
           )}
