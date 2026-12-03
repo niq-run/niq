@@ -166,6 +166,15 @@ export const en = {
   'talk.result': 'Request Result',
   'talk.failed': 'Request Failed',
   'talk.rejected': 'Request Rejected',
+  // How long a tool call is taking / took. The badge on the card, not the
+  // turn's totals chip (see turn.*).
+  'tool.time.running': '{d} so far',
+  'tool.time.done': 'took {d}',
+  'duration.subsec': 'under 1s',
+  'duration.sec': '{s}s',
+  'duration.min': '{m}m',
+  'duration.minSec': '{m}m {s}s',
+  'duration.hourMin': '{h}h {m}m',
   'talk.approval.title': 'Approval Request',
   'approval.reason.mount.add': 'The path is outside the currently mounted scope; approving adds it to the mount set and resumes the pending operation.',
   'approval.reason.generic': 'The operation exceeds the current authorization boundary and needs approval.',

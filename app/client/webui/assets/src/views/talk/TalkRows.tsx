@@ -252,6 +252,16 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     }
   }
 
+  // Where the timeline stopped talking about open work. A tool card that never
+  // got a reply is only "running" until the turn is cut: after an abort, a
+  // cancel or an interrupt below it, no reply is coming, so its elapsed badge
+  // must stop rather than count seconds forever in an old transcript.
+  let stoppedAt = -1
+  for (let i = 0; i < rowFacts.length; i++) {
+    const ty = rowFacts[i].evt.type
+    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
+  }
+
   const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
@@ -278,7 +288,9 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const callId = toolCallId(evt)
         const resultEvt = resultByRequestId[callId]
         const partial = toolPartials[callId] || ''
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} ctx={ctx} />
+        // See stoppedAt: a dropped call has no reply coming.
+        const interrupted = !resultEvt && stoppedAt > i
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} ctx={ctx} />
       }
     }
   }

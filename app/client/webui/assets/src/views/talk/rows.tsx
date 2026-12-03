@@ -2,7 +2,7 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, type CSSProperties } from 'react'
+import { memo, useEffect, useState, type CSSProperties } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
@@ -342,7 +342,53 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   )
 }
 
-function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; ctx: RowCtx }) {
+// formatToolDuration renders a call's span in the units a wait is actually felt
+// in: seconds, then minutes and seconds. Same shape in both languages; the
+// wording lives in the i18n strings so "1 分 23 秒" is not assembled in code.
+function formatToolDuration(seconds: number, t: RowCtx['t']): string {
+  const whole = Math.max(0, Math.floor(seconds))
+  if (whole < 1) return t('duration.subsec')
+  if (whole < 60) return t('duration.sec', { s: whole })
+  const m = Math.floor(whole / 60)
+  const s = whole % 60
+  if (m < 60) return s ? t('duration.minSec', { m, s }) : t('duration.min', { m })
+  const h = Math.floor(m / 60)
+  return t('duration.hourMin', { h, m: m % 60 })
+}
+
+// ToolElapsed is the time badge on a tool card. While the call is out it ticks
+// once a second from the call's own timestamp ("已用 1 分 23 秒"); once the
+// reply lands the span is frozen and the interval is gone, so a finished card
+// costs nothing. Timestamps arrive from the bus in whole seconds.
+//
+// The tick lives in this child rather than the row: rows are memoized on their
+// event, so a per-row clock is what lets a running card count up without
+// re-rendering the timeline around it.
+function ToolElapsed({ startedAt, endedAt, t, color, size }: {
+  startedAt: number
+  // undefined while the reply is still out.
+  endedAt?: number
+  t: RowCtx['t']
+  color: string
+  size: number
+}) {
+  const [now, setNow] = useState(() => Date.now() / 1000)
+  useEffect(() => {
+    if (endedAt !== undefined) return
+    const id = window.setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => window.clearInterval(id)
+  }, [endedAt])
+  const span = (endedAt ?? now) - startedAt
+  return (
+    <span style={{ color, fontSize: size, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+      {endedAt === undefined
+        ? t('tool.time.running', { d: formatToolDuration(span, t) })
+        : t('tool.time.done', { d: formatToolDuration(span, t) })}
+    </span>
+  )
+}
+
+function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
   const isExpanded = ctx.openToolId === evt.id
   const content = toolContent(evt, isExpanded)
@@ -382,6 +428,16 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
     : t('talk.call')
   const partialText = !resultEvt ? partial : ''
   const dir = ctx.directionOf(evt, alignRight)
+  // Time spent on the call. Only a calling card has a start to measure from (a
+  // result rendered on its own does not), and a call the turn dropped never
+  // answered, so it shows no number at all rather than one that keeps climbing.
+  const elapsed = !interrupted && !isToolResult(evt.type) ? (
+    <ToolElapsed
+      startedAt={evt.timestamp}
+      endedAt={resultEvt?.timestamp}
+      t={t} color={colors.textDimmed} size={fontSizes.xs}
+    />
+  ) : null
   const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
   return (
     <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
@@ -408,7 +464,10 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
                 <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
               </span>
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+                {elapsed}
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
+              </span>
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -420,6 +479,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
               {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
               {/* The round that dispatched this call, right before the time. */}
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
+              {elapsed && (<>{segSep}{elapsed}</>)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
             </div>
           )}
@@ -479,7 +539,8 @@ const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
 const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
-    p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage && p.ctx === n.ctx,
+    p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage &&
+    p.interrupted === n.interrupted && p.ctx === n.ctx,
 )
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on
