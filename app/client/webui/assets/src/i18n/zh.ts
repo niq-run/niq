@@ -249,6 +249,9 @@ export const zh: Record<StringKey, string> = {
   'response.copy': '复制',
   'response.copied': '已复制',
   'response.copy.tooltip': '复制这条回复到剪贴板',
+  'response.fullscreen': '全屏查看',
+  'response.fullscreen.tooltip': '全屏查看这条回复',
+  'response.fullscreen.exit': '退出全屏（Esc）',
 
   'payload.copy.tooltip': '复制原始载荷到剪贴板',
   'payload.copied': '已复制',

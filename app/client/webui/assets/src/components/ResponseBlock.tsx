@@ -102,6 +102,83 @@ async function copyText(text: string) {
   }
 }
 
+// FullscreenResponse is the reading view: the response alone, on an opaque
+// full-viewport canvas, in one centered column. Everything else — sidebar,
+// conversation, its own card chrome — is gone, so a long answer is read
+// without the reply bubble squeezing its line length.
+//
+// Dismissal is Escape or the corner button; the backdrop deliberately does not
+// close it, because a click that ends a text selection would otherwise throw
+// the reader out mid-sentence.
+function FullscreenResponse({ text, dark, colors, t, onClose }: {
+  text: string
+  dark: boolean
+  colors: any
+  t: (k: any) => string
+  onClose: () => void
+}) {
+  const fontScale = useFontScale()
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return createPortal(
+    <>
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fade-in"
+        style={{
+          position: 'fixed', inset: 0, zIndex: 600,
+          // The page canvas, not a dim scrim: this is a place to read, so the
+          // surface matches the app's own background in both themes.
+          background: colors.bg,
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          overscrollBehavior: 'contain',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 24px 96px' }}>
+          {/* Line length is what the bubble never gets right in fullscreen:
+              cap the measure and let the text breathe at reading size. */}
+          <div
+            className="md-content md-fullscreen"
+            style={{
+              width: '100%', maxWidth: 860,
+              fontSize: Math.round(fontSizes.md * fontScale),
+              lineHeight: 1.75,
+              // Full brightness here (unlike the in-card body, which steps one
+              // tone down to sit softly on the bubble): there is no bubble.
+              color: colors.text,
+            }}
+          >
+            <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+          </div>
+        </div>
+      </div>
+      <span
+        onClick={onClose}
+        className="btn-hover"
+        title={t('response.fullscreen.exit')}
+        style={{
+          position: 'fixed', top: 14, right: 18, zIndex: 601,
+          cursor: 'pointer', userSelect: 'none',
+          border: '1px solid ' + colors.border, borderRadius: 3,
+          padding: '1px 8px', lineHeight: '20px',
+          fontSize: fontSizes.sm, color: colors.textDim,
+          background: colors.bg,
+        }}
+      >
+        {'\u2715'}
+      </span>
+    </>,
+    document.body,
+  )
+}
+
 // ResponseCard is the response body: the rendered markdown plus a small copy
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
@@ -117,6 +194,9 @@ function ResponseCard({ text, timestamp, dark, colors, t }: {
 }) {
   const [copied, setCopied] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  // Fullscreen is card state, not view state: the reader belongs to this one
+  // reply, and closing it returns to the same scroll position behind it.
+  const [full, setFull] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
 
@@ -147,18 +227,31 @@ function ResponseCard({ text, timestamp, dark, colors, t }: {
       <div className="md-content">
         <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
       </div>
-      {/* Footer: copy on the left, when the reply landed on the right. */}
+      {/* Footer: copy + fullscreen on the left, when the reply landed on the right. */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
-        <span
-          onClick={copy}
-          className="btn-hover"
-          title={t('response.copy.tooltip')}
-          style={{
-            cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-            color: copied ? colors.toolCompleted : colors.textDimmed,
-          }}
-        >
-          {copied ? t('response.copied') : t('response.copy')}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+          <span
+            onClick={copy}
+            className="btn-hover"
+            title={t('response.copy.tooltip')}
+            style={{
+              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
+              color: copied ? colors.toolCompleted : colors.textDimmed,
+            }}
+          >
+            {copied ? t('response.copied') : t('response.copy')}
+          </span>
+          <span
+            onClick={() => setFull(true)}
+            className="btn-hover"
+            title={t('response.fullscreen.tooltip')}
+            style={{
+              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
+              color: colors.textDimmed, padding: '0 3px', borderRadius: 3,
+            }}
+          >
+            {t('response.fullscreen')}
+          </span>
         </span>
         {timestamp !== undefined && (
           <span
@@ -172,21 +265,29 @@ function ResponseCard({ text, timestamp, dark, colors, t }: {
       {menu && (
         <CopyMenu
           x={menu.x} y={menu.y} copied={copied}
-          onCopy={copy} onClose={() => setMenu(null)} t={t} colors={colors}
+          onCopy={copy} onFullscreen={() => setFull(true)}
+          onClose={() => setMenu(null)} t={t} colors={colors}
+        />
+      )}
+      {full && (
+        <FullscreenResponse
+          text={text} dark={dark} colors={colors} t={t}
+          onClose={() => setFull(false)}
         />
       )}
     </div>
   )
 }
 
-// CopyMenu is the right-click menu on a response card: one copy action. Rendered
-// through a portal so it escapes the message's stacking context; closes on
-// outside click / Escape, mirroring WorkerBadgeMenu.
-function CopyMenu({ x, y, copied, onCopy, onClose, t, colors }: {
+// CopyMenu is the right-click menu on a response card: read full screen, or
+// copy. Rendered through a portal so it escapes the message's stacking context;
+// closes on outside click / Escape, mirroring WorkerBadgeMenu.
+function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
   x: number
   y: number
   copied: boolean
   onCopy: () => void
+  onFullscreen: () => void
   onClose: () => void
   t: (k: any) => string
   colors: any
@@ -207,19 +308,31 @@ function CopyMenu({ x, y, copied, onCopy, onClose, t, colors }: {
 
   const w = typeof window !== 'undefined' ? window.innerWidth : x
   const h = typeof window !== 'undefined' ? window.innerHeight : y
+  const rowStyle = {
+    padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
+    color: colors.text, whiteSpace: 'nowrap', userSelect: 'none',
+    display: 'flex', alignItems: 'center', gap: 8,
+  } as const
   return createPortal(
     <div
       ref={ref}
       style={{
-        position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 60),
+        position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
         zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
         borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)', padding: '3px 0',
       }}
     >
       <div
         className="btn-hover"
+        onClick={() => { onFullscreen(); onClose() }}
+        style={rowStyle}
+      >
+        {t('response.fullscreen')}
+      </div>
+      <div
+        className="btn-hover"
         onClick={() => { onCopy(); onClose() }}
-        style={{ padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text, whiteSpace: 'nowrap', userSelect: 'none' }}
+        style={rowStyle}
       >
         {copied ? t('response.copied') : t('response.copy')}
       </div>

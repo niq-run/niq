@@ -255,6 +255,9 @@ export const en = {
   'response.copy': 'copy',
   'response.copied': 'copied',
   'response.copy.tooltip': 'copy this response to the clipboard',
+  'response.fullscreen': 'full screen',
+  'response.fullscreen.tooltip': 'read this response full screen',
+  'response.fullscreen.exit': 'exit full screen (Esc)',
 
   // ── Payload gate ──
   'payload.copy.tooltip': 'copy the raw payload to the clipboard',
