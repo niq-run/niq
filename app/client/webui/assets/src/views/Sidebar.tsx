@@ -918,10 +918,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     background: active && workerSelectMode === 'single'
       ? colors.bg
       : hoverId === id ? colors.bgLight : 'transparent',
+    // Rows sit flush: a gap between them would show as a dark seam between a
+    // hovered row and its selected neighbour, since their backgrounds are
+    // painted per row. The padding above/below is what spaces them.
     // The last row keeps its full padding (hover band height) and cancels it
     // with a negative margin, for the same reason as navRow.
     padding: `${workerItemPadY}px ${contentPadX}px`,
-    marginBottom: last ? -workerItemPadY : workerRowGapY,
+    marginBottom: last ? -workerItemPadY : 0,
     transition: 'background 0.12s',
     cursor: 'pointer',
     display: 'flex',
