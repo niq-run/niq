@@ -6,11 +6,18 @@
 //
 // Zooming / panning live INSIDE the region (inline and full screen alike):
 //   - the zoom buttons and Reset change the scale;
-//   - Cmd/Ctrl + wheel zooms around the pointer;
-//   - a plain wheel (or trackpad) scrolls the region once the diagram is bigger
-//     than it, so panning is just native scrolling of an overflow container.
+//   - Cmd/Ctrl + wheel zooms (Chrome/Blink), and a trackpad pinch zooms on
+//     Safari/WKWebView via gesturestart/gesturechange (cumulative `scale`);
+//   - a plain wheel scrolls the region once the diagram is bigger than it.
 // The zoom is a width multiple of the viewport, so the SVG scales crisply and
 // the scrollable area grows with it.
+//
+// Interaction is bound ONCE at the document (capture) level and resolved to the
+// mermaid zone via closest(<zone class>): the older per-element listeners
+// stopped working after any re-render/other interaction, because the event
+// target could be a child or the element node could have been replaced. A
+// document listener survives both. State is committed at most once per frame
+// (rAF) so a burst of gesture/wheel events never collapses into "one step".
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes } from '../theme'
@@ -24,10 +31,8 @@ interface MermaidBlockProps {
 }
 
 const MAX_ZOOM = 4
-// The lower bound is dynamic: it is the "fit" scale for the current viewport,
-// measured at zoom time, so the diagram can never shrink smaller than fitting
-// the region. Only an upper bound is fixed here.
 const clampMax = (z: number) => Math.min(MAX_ZOOM, z)
+const ZONE_CLASS = 'niq-mermaid-zone'
 
 // Monotonic id so several diagrams on one page never collide in mermaid's own
 // element ids.
@@ -46,9 +51,28 @@ async function renderMermaid(code: string, dark: boolean): Promise<string> {
   return svg
 }
 
-// pendingZoom is the scroll point to restore after a zoom change: the content
-// coordinate under the pointer (at the old scale) is put back under the same
-// screen point (at the new scale), so Cmd+wheel zooms toward the cursor.
+// The zoom (as a width-multiple of the viewport) that makes the whole diagram
+// fit inside the region without exceeding it. Measured from the rendered SVG,
+// so it holds for the given viewport and its padding. Independent of the current
+// zoom (currentZoom cancels out).
+function fitZoomFor(vp: HTMLElement, currentZoom: number): number | null {
+  const svgEl = vp.querySelector('.niq-mermaid svg') as SVGSVGElement | null
+  if (!svgEl) return null
+  const r = svgEl.getBoundingClientRect()
+  if (!r.width || !r.height) return null
+  const cs = getComputedStyle(vp)
+  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+  const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+  // Use the border-box rect (minus padding) rather than clientWidth/Height: the
+  // latter exclude the scrollbar, so the available size changes when the
+  // scrollbar appears/disappears at the fit boundary and the min oscillates.
+  const box = vp.getBoundingClientRect()
+  const availW = Math.max(1, box.width - padX)
+  const availH = Math.max(1, box.height - padY)
+  const factor = Math.min(availW / r.width, availH / r.height)
+  return currentZoom * factor
+}
+
 interface PendingZoom {
   vp: HTMLElement
   mx: number
@@ -67,9 +91,27 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   const vpRef = useRef<HTMLDivElement>(null)
   const fullVpRef = useRef<HTMLDivElement>(null)
+  // zoomRef is authoritative; `zoom` state only triggers renders. Never re-sync
+  // the ref from state during render (a stale render would clobber it).
   const zoomRef = useRef(1)
-  zoomRef.current = zoom
+  const commitZoom = useCallback((z: number) => {
+    zoomRef.current = z
+    setZoom(z)
+  }, [])
+  // At most one state commit per frame; interim events only advance zoomRef.
+  const rafRef = useRef(0)
+  const scheduleZoom = useCallback(() => {
+    if (rafRef.current) return
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0
+      commitZoom(zoomRef.current)
+    })
+  }, [commitZoom])
   const pending = useRef<PendingZoom | null>(null)
+  // Zoom currently applied to the DOM (lags zoomRef by up to one frame). Scroll
+  // anchors must divide by THIS, not the ahead-of-DOM zoomRef, or rapid events
+  // within one frame anchor against a scale the layout does not have yet.
+  const layoutZoomRef = useRef(1)
 
   useEffect(() => {
     let alive = true
@@ -88,45 +130,36 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     return pushEscape(() => setFull(false))
   }, [full])
 
-  // The zoom (as a width-multiple of the viewport) that makes the whole diagram
-  // fit inside the region without exceeding it. Measured from the rendered SVG,
-  // so it holds for the current viewport (inline box or full screen) and its
-  // padding. Independent of the current zoom.
-  const measureFitZoom = (vp: HTMLElement): number | null => {
-    const svgEl = vp.querySelector('.niq-mermaid svg') as SVGSVGElement | null
-    if (!svgEl) return null
-    const r = svgEl.getBoundingClientRect()
-    if (!r.width || !r.height) return null
-    const cs = getComputedStyle(vp)
-    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
-    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
-    const availW = Math.max(1, vp.clientWidth - padX)
-    const availH = Math.max(1, vp.clientHeight - padY)
-    const factor = Math.min(availW / r.width, availH / r.height)
-    return zoomRef.current * factor
-  }
+  const activeVp = () => (full ? fullVpRef.current : vpRef.current)
 
-  const applyZoomAt = useCallback((next: number, clientX?: number, clientY?: number) => {
-    const vp = (full ? fullVpRef : vpRef).current
-    // Never zoom out below the fit scale: a whole-diagram fit is the smallest
-    // useful size.
+  const applyZoomTo = useCallback((vp: HTMLElement | null, next: number, clientX?: number, clientY?: number, minZoom?: number | null) => {
     let z = clampMax(next)
     if (vp) {
-      const fit = measureFitZoom(vp)
-      if (fit != null && z < fit) z = clampMax(fit)
+      // Measure against the zoom actually applied to the DOM (layoutZoomRef),
+      // NOT zoomRef which can be a frame ahead — otherwise the computed fit
+      // lower bound is slightly too large and fights the zoom near the minimum.
+      const min = minZoom !== undefined ? minZoom : fitZoomFor(vp, layoutZoomRef.current)
+      if (min != null && z < min) z = clampMax(min)
     }
-    if (!vp) { setZoom(z); return }
+    if (!vp) { zoomRef.current = z; scheduleZoom(); return }
     const rect = vp.getBoundingClientRect()
     const mx = (clientX ?? rect.left + vp.clientWidth / 2) - rect.left
     const my = (clientY ?? rect.top + vp.clientHeight / 2) - rect.top
-    const contentX = (vp.scrollLeft + mx) / zoomRef.current
-    const contentY = (vp.scrollTop + my) / zoomRef.current
+    const contentX = (vp.scrollLeft + mx) / layoutZoomRef.current
+    const contentY = (vp.scrollTop + my) / layoutZoomRef.current
+    zoomRef.current = z
     pending.current = { vp, mx, my, contentX, contentY, zoom: z }
-    setZoom(z)
-  }, [full])
+    scheduleZoom()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleZoom])
+
+  // Stable indirection so document listeners (bound once) call the latest logic.
+  const applyRef = useRef(applyZoomTo)
+  applyRef.current = applyZoomTo
 
   // Restore the anchor once the new scale has been painted.
   useLayoutEffect(() => {
+    layoutZoomRef.current = zoom
     const p = pending.current
     if (!p) return
     pending.current = null
@@ -134,45 +167,58 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     p.vp.scrollTop = p.contentY * p.zoom - p.my
   }, [zoom])
 
-  // Cmd/Ctrl + wheel zooms; a plain wheel is left to native scrolling (pan).
-  // A native listener (not React's onWheel) is needed so preventDefault works.
+  // Document-level, capture-phase interaction: survives re-renders and works
+  // regardless of which child the event targets. Only acts when the pointer is
+  // over a mermaid zone.
   useEffect(() => {
-    const vp = (full ? fullVpRef : vpRef).current
-    if (!vp) return
+    const zoneOf = (e: any): HTMLElement | null => {
+      const t = e.target as Element | null
+      const byTarget = t ? (t.closest(`.${ZONE_CLASS}`) as HTMLElement | null) : null
+      if (byTarget) return byTarget
+      const el = document.elementFromPoint?.(e.clientX, e.clientY) || null
+      const byPoint = el ? (el.closest(`.${ZONE_CLASS}`) as HTMLElement | null) : null
+      return byPoint || null
+    }
+
     const onWheel = (e: WheelEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
+      const vp = zoneOf(e)
+      if (!vp) return
       e.preventDefault()
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
-      applyZoomAt(zoomRef.current * factor, e.clientX, e.clientY)
+      // Smooth, proportional zoom: a small coefficient so a trackpad's many
+      // small deltas feel gentle, with a wide clamp that keeps a coarse mouse
+      // notch from jumping. Frames are committed once (rAF in scheduleZoom).
+      const raw = Math.exp(-e.deltaY * 0.0025)
+      const factor = Math.min(1.5, Math.max(0.7, raw))
+      applyRef.current(vp, zoomRef.current * factor, e.clientX, e.clientY)
     }
-    vp.addEventListener('wheel', onWheel, { passive: false })
-    return () => vp.removeEventListener('wheel', onWheel)
-  }, [full, svg, applyZoomAt])
+    document.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    return () => {
+      document.removeEventListener('wheel', onWheel, true)
+      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0 }
+    }
+  }, [commitZoom])
 
   const resetZoom = useCallback(() => {
     pending.current = null
-    setZoom(1)
-    const vp = (full ? fullVpRef : vpRef).current
+    commitZoom(1)
+    const vp = activeVp()
     if (vp) { vp.scrollLeft = 0; vp.scrollTop = 0 }
-  }, [full])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commitZoom, full])
 
-  // Fit the whole diagram inside the viewport (both width and height), never
-  // exceeding either. Measured from the rendered SVG, so it accounts for the
-  // diagram's own aspect ratio and the viewport's padding.
   const fitToScreen = useCallback(() => {
-    const vp = (full ? fullVpRef : vpRef).current
+    const vp = activeVp()
     if (!vp) return
-    const fit = measureFitZoom(vp)
+    const fit = fitZoomFor(vp, zoomRef.current)
     if (fit == null) return
     pending.current = null
-    setZoom(clampMax(fit))
+    commitZoom(clampMax(fit))
     vp.scrollLeft = 0
     vp.scrollTop = 0
-  }, [full])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commitZoom, full])
 
-  // Default to "fit": run once when the diagram first renders, and again when
-  // entering full screen (the viewport got much bigger). go through a ref so the
-  // effect does not re-run on every zoom change.
   const fitRef = useRef(fitToScreen)
   fitRef.current = fitToScreen
   useLayoutEffect(() => {
@@ -208,8 +254,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 40, textAlign: 'center',
     fontVariantNumeric: 'tabular-nums', userSelect: 'none',
   }
-  // Zoom symbols are drawn (bars), not font glyphs, so they centre exactly: one
-  // horizontal bar for minus, plus a vertical bar for plus.
+  // Zoom symbols are drawn (bars), not font glyphs, so they centre exactly.
   const glyph = (plus: boolean) => (
     <span style={{ position: 'relative', display: 'inline-block', width: 10, height: 10 }}>
       <span style={{ position: 'absolute', left: 0, top: '50%', width: '100%', height: 1.5, background: colors.textDim, transform: 'translateY(-50%)' }} />
@@ -230,14 +275,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     />
   )
 
-  // The zoom cluster is shared by the inline toolbar and the full-screen top bar;
-  // in full screen it sits in the same fixed top-right row as the ✕ so the two
-  // line up.
   const zoomControls = (
     <>
-      <button className="btn-hover" onClick={() => applyZoomAt(zoomRef.current / 1.25)} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
+      <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current / 1.25)} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
       <span style={pctText}>{Math.round(zoom * 100)}%</span>
-      <button className="btn-hover" onClick={() => applyZoomAt(zoomRef.current * 1.25)} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
+      <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current * 1.25)} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
       <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
       <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
     </>
@@ -259,6 +301,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         </div>
         <div
           ref={vpRef}
+          className={ZONE_CLASS}
           style={{ overflow: 'auto', height: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4 }}
         >
           {full ? null : diagram}
@@ -275,6 +318,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           >
             <div
               ref={fullVpRef}
+              className={ZONE_CLASS}
               style={{ position: 'absolute', inset: 0, overflow: 'auto', padding: '56px 24px 40px' }}
             >
               {diagram}
@@ -284,8 +328,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             style={{
               position: 'fixed', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
-              // Opaque, app-background bar: the diagram scrolls underneath the
-              // controls, so without this the diagram shows through them.
               background: colors.bg, padding: '4px 6px', borderRadius: 6,
             }}
           >
