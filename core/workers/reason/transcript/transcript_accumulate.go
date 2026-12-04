@@ -379,6 +379,8 @@ func parkReason(cause string) string {
 		return "Tool call superseded by a follow-up round; reasoner proceeded without waiting"
 	case "superseded":
 		return "Tool call superseded by the next round; reasoner proceeded without waiting"
+	case "async":
+		return "Tool call parked: async execution chosen; reasoner proceeded without waiting"
 	default:
 		return "Tool call parked; reasoner proceeded"
 	}
@@ -434,6 +436,8 @@ func lateResultMessage(callID, name string, content []llm.ContentBlock, cause st
 		label = "Tool call interrupted by restart"
 	case "nodispatch", "superseded":
 		label = "Superseded tool call"
+	case "async":
+		label = "Async tool call"
 	}
 	msg := llm.Message{
 		Role: llm.RoleUser,

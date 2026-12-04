@@ -746,6 +746,25 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				})
 				continue
 			}
+			// Async (fire-and-forget): the model chose not to wait for this call.
+			// Dispatch the invocation, but park it at once instead of tracking it
+			// as Pending — so a late result is still matched and framed, and the
+			// call pairs in the transcript immediately with a parked tool_result
+			// whose reason is "async". It is deliberately NOT counted in
+			// dispatched: with nothing to wait on, an async-only round schedules a
+			// follow-up round and the model proceeds with other work.
+			if async, _ := reqArgs["async"].(bool); async {
+				w.requestTracker.Add(target, []llm.ContentBlock{{
+					Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
+				}})
+				w.requestTracker.Park(tc.ToolCallID, requesttracker.PreemptCauseAsync)
+				w.transcript.Apply(transcript.ToolParkedPatch{
+					CallID: tc.ToolCallID, Name: tc.ToolName, Cause: string(requesttracker.PreemptCauseAsync),
+				})
+				// An async timeout must not arm the round timer: we are not waiting.
+				w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
+				continue
+			}
 			// Track the request call under its own id so the target's reply pairs
 			// with the model's request placeholder; the id is ALSO the RequestId
 			// we send, so no second placeholder is needed.
