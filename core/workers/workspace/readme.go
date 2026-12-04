@@ -47,8 +47,8 @@ func (w *WorkspaceWorker) readmeText() string {
 	}
 
 	return fmt.Sprintf(
-		"%s\n\n## Current\n\n- mode: %s\n- mounts: %s\n- primary mount: %s\n- approver: %s\n- tools available: %s\n",
-		workspaceReadme, mode, mountList, primary, approver, toolList)
+		"%s\n\n## Current\n\n- mode: %s\n- mounts: %s\n- primary mount: %s\n- approver: %s\n- tools available: %s\n\n## Skills\n\n%s\n",
+		workspaceReadme, mode, mountList, primary, approver, toolList, w.skillSummary())
 }
 
 // workspaceReadme is the agent-facing usage guide returned by worker.readme.
@@ -71,6 +71,11 @@ File and search:
 - bash { command, cwd?, timeout? } — run a shell command; returns exit code,
   stdout and stderr. Output is capped at 20KB (head + tail); a timeout kills the
   process and preserves the partial output.
+
+Workspace skills:
+- skills { query? } — list the skills (directories containing SKILL.md) inside
+  the mounts, with name, description and path. This returns metadata only; read
+  the skill's path when a task matches its description.
 
 Boundary and mode:
 - mount.add { path } — mount an extra directory. A non-approver's request waits
@@ -100,6 +105,9 @@ Boundary and mode:
 
 ## Notes
 
+- Skills live in the mounts as directories with a SKILL.md entry. Call 'skills'
+  before a filesystem task to see whether a skill already covers it; do not
+  assume an installed skill will be found without looking.
 - A non-zero exit code from bash is a result, not a tool failure — read the exit
   code and stderr to decide what happened.
 - mount.add / mount.remove / mode.set / approver.set are durable: they survive a

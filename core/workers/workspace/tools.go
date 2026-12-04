@@ -120,16 +120,20 @@ func SchemaDump() []map[string]any {
 	sort.Strings(names)
 	out := make([]map[string]any, 0, len(names))
 	for _, name := range names {
-		sp := toolSpecs[name]
-		entry := map[string]any{"event": name, "desc": sp.desc}
-		if len(sp.params) > 0 {
-			entry["parameters"] = sp.params
+		spec := toolSpecs[name]
+		entry := map[string]any{"event": name, "desc": spec.desc}
+		if len(spec.params) > 0 {
+			entry["parameters"] = spec.params
 		}
-		if len(sp.resp) > 0 {
-			entry["response"] = sp.resp
+		if len(spec.resp) > 0 {
+			entry["response"] = spec.resp
 		}
 		out = append(out, entry)
 	}
+	// Skills is a discovery extension (skills.go), not a file tool, so it is not
+	// in toolSpecs; include it here so a coding worker seeding this contract also
+	// learns it exists.
+	out = append(out, skillSchemaEntry())
 	return out
 }
 
@@ -350,6 +354,7 @@ func (w *WorkspaceWorker) registerExtensions() {
 
 	w.registerMountExtensions()
 	w.registerModeExtension()
+	w.registerSkillsExtension()
 	w.registerApproverExtension()
 	w.registerApprovalDecisionExtension()
 	w.registerReadme()

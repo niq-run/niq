@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
@@ -13,6 +15,18 @@ import (
 	wsbackend "github.com/niq-run/niq/core/kit/wsbackend"
 	"github.com/niq-run/niq/core/workers/workspace"
 )
+
+// isUnder reports whether path is dir itself or lies beneath it, comparing
+// path components so /a/proj does not match /a/project2.
+func isUnder(path, dir string) bool {
+	path = filepath.Clean(path)
+	dir = filepath.Clean(dir)
+	if path == dir {
+		return true
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
 // ── workspace ──
 
@@ -54,12 +68,21 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 		},
 		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		// The default mount ({project}/workspace) is seeded from a template
-		// but never created on disk, so ensure each mount exists before the
-		// backend uses it as the bash cwd — otherwise commands fail with a
-		// confusing "fork/exec /bin/sh: no such file or directory" from the
-		// chdir step.
+		// The default mount ({project}/workspace) is seeded from a template but
+		// never created on disk, so project-owned mounts are created before the
+		// backend uses them as a bash cwd — otherwise commands fail with a
+		// confusing "fork/exec /bin/sh: no such file or directory" from the chdir
+		// step. External mounts (e.g. ~/.agents) are used when they exist but are
+		// never created just by being mounted: mounting grants scope, not
+		// existence, and a mount to a user's home must not seed it.
+		projectDir := ""
+		if ctx.ProgramsRoot != "" {
+			projectDir = filepath.Dir(ctx.ProgramsRoot)
+		}
 		for _, m := range mounts {
+			if projectDir != "" && !isUnder(m, projectDir) {
+				continue
+			}
 			if err := os.MkdirAll(m, 0o755); err != nil {
 				log.Printf("[project] workspace %s: create mount %q: %v", id, m, err)
 			}

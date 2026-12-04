@@ -1,6 +1,11 @@
-# workspace — File system and shell commands
+# workspace — the agent's environment: files, shell, and skills
 
-Workspace Worker provides file read, write, edit, shell command execution
+Workspace Worker provides file read, write, edit, shell command execution, and
+discovery of the skills installed in its mounts. It stands in for the "environment" a
+mainstream cloud agent is given: a reason worker discovers it through the directory
+worker, then discovers what it offers (including `skills`). Skill *use* goes back
+through the ordinary file tools — discovery returns metadata, the instructions are
+read with `read`.
 
 ## Architecture
 
@@ -75,6 +80,40 @@ Hello, world!
 Non-zero exit codes are not errors — they are returned in `BashResult` and
 formatted as text. The LLM receives the full context and decides how to handle
 it.
+
+## Skill discovery (`skills`)
+
+A skill is a directory whose entry is `SKILL.md` (the mainstream agent convention);
+niq's Program store reads the same file, so a skill dropped alongside programs stays a
+skill here. The `skills` capability walks the worker's **own mount set** and returns
+only metadata for each skill it finds:
+
+```json
+{ "skills": [ { "name": "review", "description": "…", "path": "/abs/dir/review", "mount": "/abs/dir" } ],
+  "total": 1 }
+```
+
+The list is flattened: one entry per skill, each carrying the directory to read. There
+is no first-class skill object and no global (home-wide) scan — a skill is workspace
+content, and this worker is the only participant that can see it. To make user-wide
+skills visible, mount their root (e.g. `~/.agents`) into a workspace; the default
+project template does so (mounted only when it exists — mounting never creates the
+directory). Loading a skill's instructions is the ordinary `read` tool
+on the returned `path`.
+
+The scanning contract belongs to the backend, not the worker: `kit/wsbackend`
+defines `SkillLister` — `Skills(ctx) ([]Skill, error)` — and `EmbeddedBackend`
+implements it by walking its own mounts. A substitute backend provides skill
+discovery without the worker changing. The worker side (`skills.go`) only projects
+the interface as the `skills` tool and applies the optional `query` filter.
+Discovery is agentic: nothing pre-scans or seeds the skill list at spawn. A reason or
+coding worker finds the workspace over the bus (directory → `worker.discover` →
+`skills`), so no worker is coupled to this worker's event contract at compile time.
+
+The scan is bounded so a large mount stays cheap (depth, total directories, entries);
+known-heavy subtrees (`node_modules`, `.git`, `vendor`, …) are skipped, and a skill's
+subtree is not descended into (a nested `SKILL.md` is not a second skill). An optional
+`query` filters over name, description and path.
 
 ## Tool routing
 
@@ -213,6 +252,7 @@ func (b *MyBackend) Write(ctx context.Context, path, content string) error { ...
 | `approver.go` | approver.set — runtime handover of the approval role |
 | `mode.go` | mode.set (readwrite/readonly) extension |
 | `tools.go` | tool handler assembly from backend interfaces |
+| `skills.go` | `skills` tool: projects the backend's `SkillLister` as a capability, applies the query filter, and summarizes skills in the readme |
 
 ## Design constraints
 

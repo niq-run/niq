@@ -126,6 +126,25 @@ func TestBuildNIQSpecReadsParams(t *testing.T) {
 	}
 }
 
+// TestIsUnder verifies the project-owned check that keeps buildWorkspaceSpec
+// from creating external mounts (e.g. ~/.agents).
+func TestIsUnder(t *testing.T) {
+	cases := []struct {
+		path, dir string
+		want      bool
+	}{
+		{"/a/proj/workspace", "/a/proj", true},
+		{"/a/proj", "/a/proj", true},
+		{"/a/project2", "/a/proj", false},
+		{"/home/u/.agents", "/home/u/.niq/projects/p", false},
+	}
+	for _, c := range cases {
+		if got := isUnder(c.path, c.dir); got != c.want {
+			t.Errorf("isUnder(%q, %q) = %v, want %v", c.path, c.dir, got, c.want)
+		}
+	}
+}
+
 // TestSpawnParamsCoverEveryBuilder is the invariant behind per-type validation:
 // a type that can be built must also declare what its spawn accepts, otherwise
 // a new builder would quietly ship without a check. It holds in both directions:
