@@ -163,6 +163,73 @@ func TestReplyInheritsDelegation(t *testing.T) {
 	}
 }
 
+// TestReplyDelegationFallsBackToStore verifies the read-through fallback: when
+// the in-memory delegation cache is cold (a restart, or another cluster node),
+// a reply still inherits its request's DelegatorID/ParentRequestID by reading the
+// persisted request row back from the store by request_id.
+func TestReplyDelegationFallsBackToStore(t *testing.T) {
+	registry, err := NewFileIdentityRegistry(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{
+		WorkerID:       "program",
+		PublishAllow:   []event.PublishPattern{event.NewPublishPattern("*")},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("*")},
+	}); err != nil {
+		t.Fatalf("register program: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{
+		WorkerID:     "reason",
+		PublishAllow: []event.PublishPattern{{Type: "bash", Target: "workspace"}},
+	}); err != nil {
+		t.Fatalf("register reason: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{
+		WorkerID:       "workspace",
+		PublishAllow:   []event.PublishPattern{{Type: "request.*", Target: "program"}},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("*")},
+	}); err != nil {
+		t.Fatalf("register workspace: %v", err)
+	}
+
+	store := NewMemoryEventStore()
+	engine := NewEngine(registry, store)
+	cw := &recvChannel{id: "workspace", worker: "workspace"}
+	cp := &recvChannel{id: "program", worker: "program"}
+	for _, c := range []*recvChannel{cw, cp} {
+		if err := engine.Connect(c.worker, c); err != nil {
+			t.Fatalf("connect %s: %v", c.worker, err)
+		}
+	}
+
+	// The delegated request is already persisted (as if routed in a prior process);
+	// the in-memory delegation cache is empty, so the reply must fall back to the
+	// store.
+	reqEvt := event.New("bash", "program", map[string]any{})
+	reqEvt.RequestId = "r1"
+	reqEvt.DelegatorID = "reason"
+	reqEvt.ParentRequestID = "run1"
+	reqEvt.TargetWorkerID = "workspace"
+	if err := store.Append(context.Background(), reqEvt); err != nil {
+		t.Fatalf("persist request: %v", err)
+	}
+
+	reply := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "ok"})
+	reply.RequestId = "r1"
+	engine.HandleRequest(context.Background(), corebus.Request{
+		Type:    corebus.RequestSend,
+		Events:  []event.Event{reply},
+		Targets: []string{"program"},
+	}, "workspace")
+	if len(cp.got) != 1 {
+		t.Fatalf("program got %d replies, want 1", len(cp.got))
+	}
+	if got := cp.got[0]; got.DelegatorID != "reason" || got.ParentRequestID != "run1" {
+		t.Fatalf("reply attribution = %q/%q, want reason/run1 (from store fallback)", got.DelegatorID, got.ParentRequestID)
+	}
+}
+
 // TestDelegationBroadcastShrinks verifies the delegation rule on broadcasts:
 // a delegator that may not broadcast the type blocks the delegated broadcast,
 // even when the sender alone could.

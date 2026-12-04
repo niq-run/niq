@@ -208,6 +208,13 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 			if delegator, parent, ok := e.delegationFor(evt.RequestId); ok {
 				evt.DelegatorID = delegator
 				evt.ParentRequestID = parent
+			} else if delegator, parent, ok := e.delegationForPersisted(ctx, evt.RequestId); ok {
+				// Cache miss (a restart, or a cluster node other than the one that
+				// routed the request): read the request back from the store, stamp the
+				// reply, and backfill the cache so later replies for this id are cheap.
+				evt.DelegatorID = delegator
+				evt.ParentRequestID = parent
+				e.noteDelegation(evt.RequestId, delegator, parent)
 			}
 		}
 		// Keep the audit snapshot before delivery: see auditCopy.
@@ -520,6 +527,37 @@ func (e *Engine) delegationFor(reqID string) (delegator, parent string, ok bool)
 		return "", "", false
 	}
 	return rec.delegator, rec.parent, true
+}
+
+// delegatedLookupTimeout bounds the read-through fallback's store query so a
+// slow or contended store cannot stall reply routing.
+const delegatedLookupTimeout = 2 * time.Second
+
+// delegationForPersisted is delegationFor's cache-miss fallback: it reads the
+// delegated request back from the event store by request_id (the request and its
+// reply share that id; the request row carries the DelegatorID). It covers the
+// gap the in-memory cache cannot — a process restart, or a cluster node other
+// than the one that routed the request. ok=false when the store is not
+// configured, the row is absent, or the lookup errors; the reply then simply
+// lacks the attribution (no ACL impact — replies are exempt from the delegator
+// ACL).
+func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent string, ok bool) {
+	if e.store == nil || reqID == "" {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, delegatedLookupTimeout)
+	defer cancel()
+	evs, err := e.store.List(ctx, "*", event.QueryOpts{RequestID: reqID, Limit: 10})
+	if err != nil {
+		log.Printf("[eventbus] delegation lookup for %s failed: %v", reqID, err)
+		return "", "", false
+	}
+	for _, ev := range evs {
+		if ev.DelegatorID != "" && !isReplyType(ev.Type) {
+			return ev.DelegatorID, ev.ParentRequestID, true
+		}
+	}
+	return "", "", false
 }
 
 // isReplyType reports whether an event is a request.* reply (completed/failed/
