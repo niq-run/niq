@@ -345,6 +345,15 @@ export default function App() {
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
   const [talkWorkers, setTalkWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  // Desktop: the sidebar can be hidden (the wordmark hides it; the header's
+  // left button restores it). Persisted like the other UI prefs.
+  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
+    try { return globalThis.localStorage?.getItem('niq-sidebar-hidden') === '1' } catch { return false }
+  })
+  const setSidebarHidden = (v: boolean) => {
+    setSidebarHiddenState(v)
+    try { globalThis.localStorage?.setItem('niq-sidebar-hidden', v ? '1' : '0') } catch { /* ignore */ }
+  }
   const [mentionTarget, setMentionTarget] = useState('')
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
@@ -1481,6 +1490,7 @@ export default function App() {
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
+      {isMobile || !sidebarHidden ? (
       <Sidebar
         view={view}
         setView={selectView}
@@ -1510,7 +1520,9 @@ export default function App() {
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}
+        onHideSidebar={() => setSidebarHidden(true)}
       />
+      ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
@@ -1641,6 +1653,8 @@ export default function App() {
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
               isMobile={isMobile}
+              sidebarHidden={sidebarHidden}
+              onShowSidebar={() => setSidebarHidden(false)}
               onDecide={handleDecide}
               pendingApprovals={pendingApprovalCount}
               onOpenApprovals={() => selectView('approvals')}

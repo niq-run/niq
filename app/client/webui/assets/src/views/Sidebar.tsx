@@ -48,6 +48,9 @@ interface SidebarProps {
   isMobile: boolean
   open: boolean
   onNavigate: () => void
+  // Desktop only: the user clicked the wordmark logo — hide the sidebar. (The
+  // logo's own flip animation is kept; the exact trigger point is under review.)
+  onHideSidebar?: () => void
   // Pending approval requests (HIW-tracked) — shown as a nav badge.
   pendingApprovals?: number
   // Browser notifications for approval requests: the browser's permission
@@ -164,7 +167,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, toggle, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -460,11 +463,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   )
 
   // ── Logo drag: the logo can be dragged sideways and springs back. Dragging
-  // it all the way right toggles a mirror flip that plays out while the logo
-  // slides back to its resting position.
+  // it all the way right springs back to its resting position.
   const [dragX, setDragX] = useState(0)
   const [dragging, setDragging] = useState(false)
-  const [flipped, setFlipped] = useState(false)
   const [hittingEdge, setHittingEdge] = useState(false)
   // 0 = at rest, 1 = dragged fully right. Drives the pin-icon's fade/shrink so
   // the text logo can reach the far right without overlapping it.
@@ -583,7 +584,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     setHittingEdge(false)
     if (armedRef.current) {
       armedRef.current = false
-      setFlipped(f => !f) // mirror flip animates together with the spring-back
     }
     setMoveDur(returnDurFor(Math.abs(lastDragX.current))) // quick, decelerating return
     setDragX(0) // spring back to the resting position
@@ -597,40 +597,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     e.currentTarget.releasePointerCapture?.(e.pointerId)
   }
 
-  // Single click plays the complete back-and-forth in ONE continuous motion:
-  // slow start, fastest at the rightmost apex, slow return — the Web Animations
-  // API applies ease-in on the way out (peaking at the apex) and ease-out on
-  // the way back, with a mirror flip through the apex. Manual drag stays on the
-  // CSS transition.
-  const playFullCycle = () => {
-    const el = logoRef.current
-    if (!el) return
-    const dist = el.offsetWidth > 0 ? el.offsetWidth : 60 // one logo width
-    const dur = parseInt(durFor(dist * 2)) // round trip at the baseline speed
-    const cur = flipped ? 180 : 0
-    const persp = 'perspective(200px) '
-    // Commit the end state first so the CSS transform matches the animation's
-    // final frame (fill: forwards holds it; a drag cancels it).
-    setFlipped(f => !f)
-    el.animate([
-      // Two ease profiles, keep one active (the other is commented out):
-      //  A — fast-slow-fast: strong ease-out out (fast start → slow into the
-      //      apex) + strong ease-in back (slow off the apex → fast home).
-      // { transform: persp + `translateX(0) rotateY(${cur}deg)`, easing: 'cubic-bezier(0, 0, 0.3, 1)' },
-      // { transform: persp + `translateX(${dist}px) rotateY(${cur + 90}deg)`, offset: 0.5, easing: 'cubic-bezier(0.7, 0, 1, 1)' },
-      //  B — slow-fast-slow: strong ease-in out (slow start → sharp at the
-      //      apex) + strong ease-out back (fast off the apex → slow to rest).
-      { transform: persp + `translateX(0) rotateY(${cur}deg)`, easing: 'cubic-bezier(0.7, 0, 1, 1)' },
-      { transform: persp + `translateX(${dist}px) rotateY(${cur + 90}deg)`, offset: 0.5, easing: 'cubic-bezier(0, 0, 0.3, 1)' },
-      { transform: persp + `translateX(0) rotateY(${cur + 180}deg)` },
-    ], { duration: dur, fill: 'forwards' })
-  }
-
   const onLogoClick = () => {
     if (dragMoved.current) {
       dragMoved.current = false // consume the click that ends a drag
       return
     }
+    // Clicking the wordmark hides the sidebar (desktop). This is the trigger for
+    // now; the flip/cross-fade animation above is kept.
+    onHideSidebar?.()
     if (!project) return
     setProjectLogo(v => !v)
   }
@@ -997,7 +971,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               display: 'inline-block',
               opacity: showProjectName ? 0 : 1,
               pointerEvents: showProjectName ? 'none' : undefined,
-              transform: `perspective(200px) translateX(${dragX}px) rotateY(${flipped ? 180 : 0}deg)`,
+              transform: `perspective(200px) translateX(${dragX}px)`,
               // Fade the wordmark out/in on the text swap; the transform spring
               // keeps its own timing (and is off while dragging).
               transition: dragging
@@ -1037,17 +1011,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       </div>
       {/* Pin pattern logo — right-aligned in the logo band. It picks the
           version whose background matches the current page theme (light →
-          pinw, dark → pin), so it blends into the backdrop. Clicking it plays
-          the wordmark's flip animation; it is absolutely positioned so it
-          doesn't take layout space from the draggable text logo, and
-          fades+shrinks as the logo is dragged toward it (invisible at the far
-          right) so the two never overlap. */}
+          pinw, dark → pin), so it blends into the backdrop. It is part of the
+          logo's click area (clicking it, like the wordmark, hides the sidebar);
+          it is absolutely positioned so it doesn't take layout space from the
+          draggable text logo, and fades+shrinks as the logo is dragged toward
+          it (invisible at the far right) so the two never overlap. */}
       <img
         src={dark ? pinSvg : pinwSvg}
         alt=""
         title={showProjectName ? undefined : t('sidebar.logo.pattern.tooltip')}
         draggable={false}
-        onClick={() => { if (!showProjectName) playFullCycle() }}
+        onClick={onLogoClick}
         onContextMenu={(e) => e.preventDefault()}
         style={{
           position: 'absolute', right: contentPadX, top: '50%',

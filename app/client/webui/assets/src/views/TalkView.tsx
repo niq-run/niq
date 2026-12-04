@@ -43,6 +43,10 @@ interface TalkViewProps {
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
+  // Desktop only: the sidebar is hidden, so the header shows a "show sidebar"
+  // button at its far left.
+  sidebarHidden?: boolean
+  onShowSidebar?: () => void
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
@@ -65,7 +69,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -196,6 +200,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       const recipients = deliveries[evt.id] || evt.recipients
       return inReasonScope(evt.worker_id) ||
         inReasonScope(evt.target_worker_id) ||
+        // A delegated event (e.g. program.run's sub-calls) belongs to the
+        // principal it was issued for, so it joins that worker's conversation
+        // even though the envelope's sender is the executor.
+        inReasonScope(evt.on_behalf_of) ||
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
@@ -361,10 +369,21 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: 24, height: 20, borderRadius: 3, padding: 0, border: '1px solid ' + colors.border,
   }
+  // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
+  // the header (drawn icon: a panel with a left rail).
+  const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
+    <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
+      <span style={{ position: 'relative', width: 14, height: 10, border: '1px solid ' + colors.textDimmed, borderRadius: 2 }}>
+        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, borderRight: '1px solid ' + colors.textDimmed }} />
+      </span>
+    </span>
+  ) : null
   const header = !isMobile ? (
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
+      leading={headerLeading}
+      contentWidth={centered ? columnMax : undefined}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={navBtn}>

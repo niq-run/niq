@@ -49,6 +49,10 @@ export interface RowRun {
   thinking: number
   replies: number
   other: number
+  // Span of the events inside the run, in event milliseconds (normalized).
+  // Elapsed shown on the folded chip is lastAt - firstAt (live while ongoing).
+  firstAt: number
+  lastAt: number
 }
 
 export type TimelineBlock =
@@ -69,7 +73,7 @@ function runKeyMaker() {
   }
 }
 
-export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): TimelineBlock[] {
+export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean, isNested?: (i: number) => boolean): TimelineBlock[] {
   const blocks: TimelineBlock[] = []
   let run: RowRun | null = null
   const makeRunKey = runKeyMaker()
@@ -82,6 +86,12 @@ export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): 
 
   for (let i = 0; i < rowFacts.length; i++) {
     const fact = rowFacts[i]
+    const ts = fact.evt.timestamp || 0
+    // Nested rows (a delegated program.run's sub-calls) are not laid out at the
+    // top level: they render inside their parent card (see TalkRows). Skipping
+    // them here keeps the timeline a flat sequence of top-level blocks while the
+    // avatar/streak pass already ignores them.
+    if (isNested && isNested(i)) continue
     const fold = collapseEvents && !keepsVisible(fact.evt)
     if (!fold) {
       flush()
@@ -102,10 +112,13 @@ export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): 
         thinking: 0,
         replies: 0,
         other: 0,
+        firstAt: ts,
+        lastAt: ts,
       }
     }
     run.rows.push(i)
     run.ids.push(fact.evt.id)
+    if (ts > run.lastAt) run.lastAt = ts
     if (fact.evt.type === 'reason.thinking') run.thinking++
     else if (fact.evt.type === 'reason.response') run.replies++
     else if (fact.evt.type === 'reason.interrupted' || fact.evt.type === 'request.cancel') run.other++
