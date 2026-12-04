@@ -135,6 +135,63 @@ func TestListRequestIDFilter(t *testing.T) {
 	}
 }
 
+// TestDelegatorIDRoundtripAndFilter verifies the delegation fields survive a
+// write/read cycle and that a worker-scoped query (the WebUI's talk/history
+// filter) reaches a delegated event through delegator_id — the link the program
+// worker sets to the reason worker it relays for.
+func TestDelegatorIDRoundtripAndFilter(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	// A script sub-call: sent by the program worker, delegated by the reason
+	// worker, parented to the program.run request c1.
+	child := event.New("bash", "program", map[string]any{"cmd": "ls"})
+	child.RequestId = "sub-1"
+	child.DelegatorID = "reason"
+	child.ParentRequestID = "c1"
+	child.TargetWorkerID = "workspace"
+	// A top-level event by a different worker, to prove the filter excludes it.
+	other := event.New("bash", "niq", map[string]any{})
+	if err := s.Append(context.Background(), child, other); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	// Field roundtrip via Get.
+	got, found, err := s.Get(context.Background(), child.ID)
+	if err != nil || !found {
+		t.Fatalf("Get: %v found=%v", err, found)
+	}
+	if got.DelegatorID != "reason" || got.ParentRequestID != "c1" {
+		t.Fatalf("delegation fields = %q/%q, want reason/c1", got.DelegatorID, got.ParentRequestID)
+	}
+
+	// The reason worker's talk query (sent + received by default) must reach it
+	// through delegator_id even though worker_id is program.
+	byReason, err := s.List(context.Background(), "*", event.QueryOpts{WorkerIDs: []string{"reason"}})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(byReason) != 1 || byReason[0].ID != child.ID {
+		t.Fatalf("reason-scoped query = %v, want only the delegated child", byReason)
+	}
+
+	// A received-only filter must NOT match delegator_id (the reason worker is
+	// the delegator/source, not the recipient).
+	received, err := s.List(context.Background(), "*", event.QueryOpts{
+		WorkerIDs:   []string{"reason"},
+		WorkerRoles: []string{event.RoleReceived},
+	})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(received) != 0 {
+		t.Fatalf("received-only query = %v, want none", received)
+	}
+}
+
 // TestListLiftsLegacySecondTimestamps pins the one-way bridge over the unit
 // change: rows written while the bus stamped whole seconds come back as
 // milliseconds, so a caller measuring a span (a tool call's duration) never has

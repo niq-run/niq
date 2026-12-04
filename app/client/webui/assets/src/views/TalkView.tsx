@@ -201,9 +201,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       return inReasonScope(evt.worker_id) ||
         inReasonScope(evt.target_worker_id) ||
         // A delegated event (e.g. program.run's sub-calls) belongs to the
-        // principal it was issued for, so it joins that worker's conversation
+        // delegator it was issued for, so it joins that worker's conversation
         // even though the envelope's sender is the executor.
-        inReasonScope(evt.on_behalf_of) ||
+        inReasonScope(evt.delegator_id) ||
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])

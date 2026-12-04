@@ -38,45 +38,94 @@ func newCallID() string {
 	return hex.EncodeToString(b)
 }
 
-// callTool implements the ToolCaller contract: it turns a script's call into a
-// bus `request` event to `target` and blocks until the request.completed /
-// failed / rejected reply (matched by a minted request id). Concurrent-safe —
-// each call gets its own pending slot, so a script may fire many calls in
-// parallel await their results independently.
+// delegation stamps a relayed event with who it is issued for and where it came
+// from. Its zero value is the common case: the worker acts for itself, with no
+// parent and no inherited trace (today's behavior).
+type delegation struct {
+	// delegator is the DelegatorID value: the worker that delegated this event
+	// (the program.run caller). "" = the sender acts for itself.
+	delegator string
+	// parentID is the ParentRequestID: the program.run request id that spawned
+	// this call ("" = a top-level event).
+	parentID string
+	// traceID is propagated onto the event so nested calls stay on the caller's
+	// trace ("" = no trace).
+	traceID string
+}
+
+// stampDelegation writes the delegation onto an event about to be sent. It is
+// the single place a relayed event acquires DelegatorID / ParentRequestID /
+// TraceID, so a script cannot forge them (it never reaches this layer; the
+// handler derives the delegator from the bus-authenticated caller).
+func stampDelegation(evt *event.Event, del delegation) {
+	evt.DelegatorID = del.delegator
+	evt.ParentRequestID = del.parentID
+	evt.TraceID = del.traceID
+}
+
+// callTool implements the ToolCaller contract for a run that acts for itself:
+// it turns a script's call into a bus `request` event to `target` and blocks
+// until the request.completed / failed / rejected reply (matched by a minted
+// request id). Concurrent-safe — each call gets its own pending slot, so a
+// script may fire many calls in parallel await their results independently.
 func (w *Worker) callTool(ctx context.Context, target string, eventType event.EventType, arguments map[string]any) (any, error) {
-	// Fail fast on a target no one can answer: the send would be routed nowhere,
-	// no reply could ever resolve this call, and the script (and the caller's
-	// round) would hang until the run timeout. A typo'd or not-yet-started
-	// worker is the common case, so it deserves an immediate, precise error.
-	if err := w.checkTarget(ctx, target); err != nil {
-		return "", err
-	}
-	return w.relay(ctx, target, eventType, arguments)
+	return w.callToolFor(delegation{})(ctx, target, eventType, arguments)
 }
 
-// sendMessage implements the SDK's message(): a fire-and-forget worker.input to
-// target, delivered in append mode so it lands beside whatever that worker is
-// already doing rather than interrupting it. No request id is set — nothing waits
-// for a reply. The target is still validated, so a typo fails the script instead
-// of vanishing into the bus.
+// callToolFor returns a ToolCaller that delegates to `del`: every call it relays
+// is stamped with the delegator it acts for and its parent edge, so the bus can
+// shrink its rights to the delegator's and the WebUI can nest it under the run.
+func (w *Worker) callToolFor(del delegation) program.ToolCaller {
+	return func(ctx context.Context, target string, eventType event.EventType, arguments map[string]any) (any, error) {
+		// Fail fast on a target no one can answer: the send would be routed
+		// nowhere, no reply could ever resolve this call, and the script (and the
+		// caller's round) would hang until the run timeout. A typo'd or
+		// not-yet-started worker is the common case, so it deserves an immediate,
+		// precise error.
+		if err := w.checkTarget(ctx, target); err != nil {
+			return "", err
+		}
+		return w.relayFor(ctx, target, eventType, arguments, del)
+	}
+}
+
+// sendMessage implements the SDK's message() for a run that acts for itself: a
+// fire-and-forget worker.input to target, delivered in append mode so it lands
+// beside whatever that worker is already doing rather than interrupting it. No
+// request id is set — nothing waits for a reply. The target is still validated,
+// so a typo fails the script instead of vanishing into the bus.
 func (w *Worker) sendMessage(ctx context.Context, target, text string) error {
-	if err := w.checkTarget(ctx, target); err != nil {
-		return err
-	}
-	evt := event.New(event.TypeWorkerInput, w.ID(), map[string]any{
-		"text":       text,
-		"input_mode": "append",
-	})
-	if err := w.Channel.Send(ctx, evt, target); err != nil {
-		return fmt.Errorf("message %s: %w", target, err)
-	}
-	return nil
+	return w.sendMessageFor(delegation{})(ctx, target, text)
 }
 
-// relay performs one request/reply round trip, WITHOUT validating the target.
-// callTool is relay plus the target check; the directory probe uses relay
-// directly so it cannot recurse into itself.
+// sendMessageFor is sendMessage stamped with the delegation, for a run acting
+// for a caller.
+func (w *Worker) sendMessageFor(del delegation) program.MessageSender {
+	return func(ctx context.Context, target, text string) error {
+		if err := w.checkTarget(ctx, target); err != nil {
+			return err
+		}
+		evt := event.New(event.TypeWorkerInput, w.ID(), map[string]any{
+			"text":       text,
+			"input_mode": "append",
+		})
+		stampDelegation(&evt, del)
+		if err := w.Channel.Send(ctx, evt, target); err != nil {
+			return fmt.Errorf("message %s: %w", target, err)
+		}
+		return nil
+	}
+}
+
+// relay performs one request/reply round trip, WITHOUT validating the target,
+// for a run that acts for itself. callTool is relay plus the target check; the
+// directory probe uses relay directly so it cannot recurse into itself.
 func (w *Worker) relay(ctx context.Context, target string, eventType event.EventType, arguments map[string]any) (any, error) {
+	return w.relayFor(ctx, target, eventType, arguments, delegation{})
+}
+
+// relayFor is relay stamped with the delegation.
+func (w *Worker) relayFor(ctx context.Context, target string, eventType event.EventType, arguments map[string]any, del delegation) (any, error) {
 	callID := newCallID()
 	ch := make(chan callResult, 1)
 
@@ -94,6 +143,7 @@ func (w *Worker) relay(ctx context.Context, target string, eventType event.Event
 
 	evt := event.New(eventType, w.ID(), arguments)
 	evt.RequestId = callID
+	stampDelegation(&evt, del)
 	if err := w.Channel.Send(ctx, evt, target); err != nil {
 		return "", fmt.Errorf("call %s/%s: %w", target, eventType, err)
 	}
@@ -201,7 +251,13 @@ func (w *Worker) handleRun(ctx context.Context, tc baseworker.ToolCall) {
 			src = loaded
 		}
 
-		sess, err := w.backend.Start(runCtx, src, args, w.callTool, w.sendMessage)
+		// The run acts for the caller that invoked program.run: its sub-calls carry
+		// DelegatorID=caller, ParentRequestID=this call, and the caller's trace, so
+		// the bus can shrink their rights to the delegator's and the WebUI can nest
+		// them under this run. tc.CallerID is the bus-authenticated sender — the
+		// script cannot influence it.
+		del := delegation{delegator: tc.CallerID, parentID: tc.CallID, traceID: tc.TraceID}
+		sess, err := w.backend.Start(runCtx, src, args, w.callToolFor(del), w.sendMessageFor(del))
 		if errors.Is(err, program.ErrNoExecutor) {
 			// A store-only environment: the worker manages content but cannot run
 			// a script. Say that, rather than surfacing a start failure.

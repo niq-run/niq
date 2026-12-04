@@ -274,10 +274,25 @@ type Event struct {
 	// the response echoes it back (JSON-RPC id semantics). Empty means the
 	// event is a notification — no response is expected. Distinct from ID
 	// (this event's own identity) and TraceID (the reasoning trace).
-	RequestId   string   `json:"request_id,omitempty"`
-	TraceID     string   `json:"trace_id,omitempty"`
-	SpecVersion string   `json:"specversion,omitempty"`
-	DataSchema  string   `json:"dataschema,omitempty"`
+	RequestId string `json:"request_id,omitempty"`
+	TraceID   string `json:"trace_id,omitempty"`
+	// DelegatorID names the worker that delegated this event when the sender is
+	// acting for another — e.g. the program worker relaying a script's tool call
+	// for the reason worker that called program.run. Empty (the default) means
+	// the sender acts for itself. The bus evaluates such an event's effective
+	// publish rights as the INTERSECTION of the sender's and the delegator's
+	// grants — a delegation can only shrink, never widen. The value must be
+	// derived from the bus-authenticated caller, never from untrusted input; a
+	// sender naming a broader delegator gains nothing, an intersection can never
+	// exceed its own grant.
+	DelegatorID string `json:"delegator_id,omitempty"`
+	// ParentRequestID is the request id of the call that spawned this delegated
+	// event (the program.run request id). It is the parent edge of an invocation
+	// tree, so consumers (audit, the WebUI) can collect a run's sub-calls under
+	// the run itself. Empty means a top-level event.
+	ParentRequestID string `json:"parent_request_id,omitempty"`
+	SpecVersion     string `json:"specversion,omitempty"`
+	DataSchema      string `json:"dataschema,omitempty"`
 	// Timestamp is when the event was created, in Unix milliseconds. It used to
 	// be whole seconds, which is why [NormalizeTimestamp] exists: rows written
 	// before the switch still hold seconds, and a consumer that needs a duration

@@ -61,7 +61,9 @@ func (s *Store) migrate() error {
 		trace_id        TEXT,
 		request_id      TEXT,
 		specversion     TEXT,
-		dataschema      TEXT
+		dataschema      TEXT,
+		delegator_id    TEXT DEFAULT '',
+		parent_request_id TEXT DEFAULT ''
 	);
 	CREATE INDEX IF NOT EXISTS idx_events_worker_time ON events(worker_id, timestamp DESC);
 	CREATE INDEX IF NOT EXISTS idx_events_target_time ON events(target_worker_id, timestamp DESC);
@@ -90,15 +92,17 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(query); err != nil {
 		return err
 	}
-	// Older databases predate the request_id column: add it so request →
-	// response pairing survives restart (the webui correlates a tool call with
-	// its request.* result by request_id).
+	// Older databases predate later columns: add them so request → response
+	// pairing (request_id), delegation attribution (delegator_id) and the
+	// invocation parent edge (parent_request_id) survive restart. The webui relies
+	// on the first for tool-call pairing and on the last two to nest a run's
+	// delegated sub-calls and keep its balance/ACL attribution.
 	rows, err := s.db.Query(`PRAGMA table_info(events)`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	hasRequestID := false
+	have := map[string]bool{}
 	for rows.Next() {
 		var cid, notnull, pk int
 		var name, ctype string
@@ -106,15 +110,25 @@ func (s *Store) migrate() error {
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			return err
 		}
-		if name == "request_id" {
-			hasRequestID = true
-		}
+		have[name] = true
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if !hasRequestID {
-		if _, err = s.db.Exec(`ALTER TABLE events ADD COLUMN request_id TEXT`); err != nil {
+	// Close the cursor before the ALTERs: writing schema while a PRAGMA read is
+	// still open on the same connection can trip "table is locked".
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"request_id", "request_id TEXT"},
+		{"delegator_id", "delegator_id TEXT DEFAULT ''"},
+		{"parent_request_id", "parent_request_id TEXT DEFAULT ''"},
+	} {
+		if have[col.name] {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE events ADD COLUMN ` + col.ddl); err != nil {
 			return err
 		}
 	}
@@ -127,7 +141,12 @@ func (s *Store) migrate() error {
 	// the UI showed as a reply that "arrived late" long after the worker had
 	// already answered. Created after the column exists: an old store gains it
 	// by the ALTER above, and indexing it before that fails.
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_request_id ON events(request_id)`)
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_request_id ON events(request_id)`); err != nil {
+		return err
+	}
+	// delegator_id is a later column (the ALTER may just have added it), so
+	// index it only after it exists — same ordering rule as request_id above.
+	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_delegator ON events(delegator_id, timestamp DESC)`)
 	return err
 }
 
@@ -146,10 +165,10 @@ func (s *Store) Append(ctx context.Context, events ...event.Event) error {
 		payload, _ := json.Marshal(evt.Payload)
 		recipients, _ := json.Marshal(evt.Recipients)
 		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO events
-			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema, delegator_id, parent_request_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			evt.ID, evt.Type, evt.WorkerId, string(payload),
-			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema,
+			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema, evt.DelegatorID, evt.ParentRequestID,
 		)
 		if err != nil {
 			return fmt.Errorf("sqlite: append event %s: %w", evt.ID, err)
@@ -193,7 +212,8 @@ func insertRecipients(ctx context.Context, tx *sql.Tx, evt event.Event) error {
 // with AfterID/BeforeID paging on that same pair.
 func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts) ([]event.Event, error) {
 	query := `SELECT id, type, worker_id, payload, timestamp, target_worker_id,
-			recipients, trace_id, request_id, specversion, dataschema
+			recipients, trace_id, request_id, specversion, dataschema,
+			delegator_id, parent_request_id
 			FROM events WHERE 1=1`
 	var args []any
 
@@ -209,12 +229,13 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 			switch {
 			case sent && received:
 				branches = append(branches, `SELECT rowid FROM events WHERE worker_id = ?
+					UNION SELECT rowid FROM events WHERE delegator_id = ?
 					UNION SELECT rowid FROM events WHERE target_worker_id = ?
 					UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?`)
-				args = append(args, wid, wid, wid)
+				args = append(args, wid, wid, wid, wid)
 			case sent:
-				branches = append(branches, "SELECT rowid FROM events WHERE worker_id = ?")
-				args = append(args, wid)
+				branches = append(branches, "SELECT rowid FROM events WHERE worker_id = ? OR delegator_id = ?")
+				args = append(args, wid, wid)
 			default: // received only
 				branches = append(branches, `SELECT rowid FROM events WHERE target_worker_id = ?
 					UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?`)
@@ -224,10 +245,10 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 		query += " AND rowid IN (" + strings.Join(branches, " UNION ") + ")"
 	} else if workerID != "*" && workerID != "" {
 		query += ` AND rowid IN (
-			SELECT rowid FROM events WHERE worker_id = ?
+			SELECT rowid FROM events WHERE worker_id = ? OR delegator_id = ?
 			UNION SELECT rowid FROM events WHERE target_worker_id = ?
 			UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?)`
-		args = append(args, workerID, workerID, workerID)
+		args = append(args, workerID, workerID, workerID, workerID)
 	}
 	if opts.TraceID != "" {
 		query += " AND trace_id = ?"
@@ -322,7 +343,8 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 // List). Returns (event, false) when the id is unknown.
 func (s *Store) Get(ctx context.Context, id string) (event.Event, bool, error) {
 	rows, err := s.query(ctx, `SELECT id, type, worker_id, payload, timestamp, target_worker_id,
-			recipients, trace_id, request_id, specversion, dataschema
+			recipients, trace_id, request_id, specversion, dataschema,
+			delegator_id, parent_request_id
 			FROM events WHERE id = ?`, id)
 	if err != nil {
 		return event.Event{}, false, err
@@ -349,10 +371,13 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 			evt                  event.Event
 			payloadRaw           string
 			recipientsRaw        string
+			delRaw               string
+			prRaw                string
 			traceID, rid, sv, ds sql.NullString
 		)
 		if err := rows.Scan(&evt.ID, &evt.Type, &evt.WorkerId, &payloadRaw,
-			&evt.Timestamp, &evt.TargetWorkerID, &recipientsRaw, &traceID, &rid, &sv, &ds); err != nil {
+			&evt.Timestamp, &evt.TargetWorkerID, &recipientsRaw, &traceID, &rid, &sv, &ds,
+			&delRaw, &prRaw); err != nil {
 			return nil, fmt.Errorf("sqlite: scan: %w", err)
 		}
 		if payloadRaw != "" {
@@ -365,6 +390,8 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 		evt.RequestId = rid.String
 		evt.SpecVersion = sv.String
 		evt.DataSchema = ds.String
+		evt.DelegatorID = delRaw
+		evt.ParentRequestID = prRaw
 		// Rows written before the bus moved to milliseconds still hold seconds.
 		// Lifting them here — the one place rows come back off disk — keeps the
 		// mixing inside the store: everything above this line, and every caller,

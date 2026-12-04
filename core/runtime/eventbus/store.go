@@ -157,7 +157,7 @@ func workerMatchesAny(e event.Event, ids, roles []string) bool {
 	sent := len(roles) == 0 || slices.Contains(roles, event.RoleSent)
 	received := len(roles) == 0 || slices.Contains(roles, event.RoleReceived)
 	for _, id := range ids {
-		if sent && e.WorkerId == id {
+		if sent && (e.WorkerId == id || e.DelegatorID == id) {
 			return true
 		}
 		if received && (e.TargetWorkerID == id || workerInRecipients(e, id)) {

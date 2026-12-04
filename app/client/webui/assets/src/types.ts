@@ -8,6 +8,15 @@ export interface EventPayload {
   timestamp: number
   trace_id: string
   request_id?: string
+  // delegator_id names the worker that delegated this event when one worker
+  // acts for another (e.g. the program worker relaying a script's tool call for
+  // the reason worker that ran program.run). Absent = the sender acted for
+  // itself.
+  delegator_id?: string
+  // parent_request_id is the request id of the call that spawned this event
+  // (the program.run request id), forming the parent edge of an invocation
+  // tree. Absent = a top-level event.
+  parent_request_id?: string
   recipients?: string[]
   // Live-only UI queries (read-only asks such as provider.list). Delivered on
   // the stream but never persisted; their replies carry the same request_id.

@@ -45,6 +45,14 @@ LLM/peer ── program.run{name|source, args} ──▶ program worker
     script.result(payload) ──▶ executor.Result() ──▶ program.run request.completed
 ```
 
+Each relayed call is stamped with the caller that delegated it: `DelegatorID`
+(the `program.run` caller, `ToolCall.CallerID`) and `ParentRequestID` (the
+`program.run` request id), plus the caller's `TraceID`. The bus evaluates a
+delegated event's publish rights as the **intersection** of the program worker's
+and the delegator's grants (see `doc/design/bus/auth.md` §3.3.1), so the
+executor's broad `*` grant cannot let a script exceed its caller's ACL;
+`ParentRequestID` lets the WebUI nest those sub-calls under the run card.
+
 `program.run` takes **exactly one** of two modes:
 
 - `path` — run a stored script program (its entry content is the source); reuse.

@@ -199,8 +199,8 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 
 		delivered := 0
 		for _, target := range req.Targets {
-			if !e.publishSendAllowed(from, evt.Type, target) {
-				log.Printf("[eventbus] send: %s denied publish %s to %s", from, evt.Type, target)
+			if !e.publishSendAllowedDelegated(from, evt, target) {
+				log.Printf("[eventbus] send: %s denied publish %s to %s (delegator %q)", from, evt.Type, target, evt.DelegatorID)
 				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestRejected,
 					fmt.Sprintf("publish denied: %s may not send %s to %s", from, evt.Type, target))
 				continue
@@ -288,8 +288,8 @@ func (e *Engine) handleBroadcast(ctx context.Context, req corebus.Request, from 
 			continue
 		}
 		evt.WorkerId = from
-		if !e.publishBroadcastAllowed(from, evt.Type) {
-			log.Printf("[eventbus] broadcast: %s denied publish %s", from, evt.Type)
+		if !e.publishBroadcastAllowedDelegated(from, evt) {
+			log.Printf("[eventbus] broadcast: %s denied publish %s (delegator %q)", from, evt.Type, evt.DelegatorID)
 			continue
 		}
 		// Preserve the trace_id the sender stamped on the event when the request
@@ -527,6 +527,36 @@ func (e *Engine) publishBroadcastAllowed(from string, typ event.EventType) bool 
 		}
 	}
 	return false
+}
+
+// publishSendAllowedDelegated applies the delegation rule to a directed send.
+// The sender must be allowed to send the event on its own; when the event names
+// a delegator (DelegatorID) other than the sender, the delegator must be allowed
+// to send it too. Because a send passes only when BOTH grants allow it, a
+// delegation is the INTERSECTION of the two — it can only shrink a worker's
+// reach, never widen it. An empty / self delegator is today's behavior and is
+// exempt (a worker acts for itself with its own grant).
+func (e *Engine) publishSendAllowedDelegated(from string, evt event.Event, target string) bool {
+	if !e.publishSendAllowed(from, evt.Type, target) {
+		return false
+	}
+	if evt.DelegatorID == "" || evt.DelegatorID == from {
+		return true
+	}
+	return e.publishSendAllowed(evt.DelegatorID, evt.Type, target)
+}
+
+// publishBroadcastAllowedDelegated is the delegation rule for a broadcast: the
+// sender and (when present) the delegator must both be allowed to broadcast the
+// type — again an intersection, never a widening.
+func (e *Engine) publishBroadcastAllowedDelegated(from string, evt event.Event) bool {
+	if !e.publishBroadcastAllowed(from, evt.Type) {
+		return false
+	}
+	if evt.DelegatorID == "" || evt.DelegatorID == from {
+		return true
+	}
+	return e.publishBroadcastAllowed(evt.DelegatorID, evt.Type)
 }
 
 // patternMatchesAny reports whether a routed event matches any of a worker's

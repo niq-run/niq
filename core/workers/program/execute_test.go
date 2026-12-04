@@ -316,6 +316,47 @@ func TestHandleRunRelaysAndReplies(t *testing.T) {
 	}, "program.run reply")
 }
 
+// TestHandleRunStampsDelegation verifies a script's relayed call carries the
+// caller that delegated it (DelegatorID), the program.run request id it came
+// from (ParentRequestID), and the caller's trace — the data the bus uses to
+// shrink its rights to the delegator and the WebUI uses to nest it under the run.
+func TestHandleRunStampsDelegation(t *testing.T) {
+	root := t.TempDir()
+	writeProgram(t, root, "hello", "hello", "demo", "// script source placeholder")
+
+	ch := &stubChannel{}
+	sess := &replaySession{result: "DONE"}
+	gotSrc := make(chan string, 1)
+	w := New(Config{ID: "program", Bus: ch, Backend: program.Compose(pgbackend.New(root), &replayExecutor{session: sess, gotSrc: gotSrc})})
+	serveDirectory(t, w, ch, "ws")
+
+	go w.handleRun(context.Background(), baseworker.ToolCall{
+		CallerID: "caller", CallID: "c1", Name: "run",
+		Args: map[string]any{"name": "hello"}, TraceID: "t",
+	})
+
+	var rel event.Event
+	waitUntil(t, 2*time.Second, func() bool {
+		for _, e := range ch.snapshot() {
+			if string(e.Type) == "bash" && e.RequestId != "" {
+				rel = e
+				return true
+			}
+		}
+		return false
+	}, "bash request sent")
+
+	if rel.DelegatorID != "caller" {
+		t.Fatalf("DelegatorID = %q, want caller", rel.DelegatorID)
+	}
+	if rel.ParentRequestID != "c1" {
+		t.Fatalf("ParentRequestID = %q, want c1", rel.ParentRequestID)
+	}
+	if rel.TraceID != "t" {
+		t.Fatalf("TraceID = %q, want t", rel.TraceID)
+	}
+}
+
 // scriptedSession emits a script's log lines and then a result, so the reply
 // path can be asserted end to end.
 type scriptedSession struct {
