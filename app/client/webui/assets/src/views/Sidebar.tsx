@@ -102,9 +102,13 @@ function loadCollapsedSections(): Set<string> {
 const SECTION_ORDER_KEY = 'niq-sidebar-section-order'
 function loadWorkersFirst(): boolean {
   try {
-    return globalThis.localStorage?.getItem(SECTION_ORDER_KEY) === 'workers-first'
+    const v = globalThis.localStorage?.getItem(SECTION_ORDER_KEY)
+    // No stored choice yet → default to the worker selector on top. An
+    // explicit past choice ("projects-first") is still honored.
+    if (v == null) return true
+    return v === 'workers-first'
   } catch {
-    return false
+    return true
   }
 }
 

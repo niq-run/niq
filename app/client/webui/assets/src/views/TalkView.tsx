@@ -305,15 +305,35 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
     if (rows.length === 0) return
     const scRect = sc.getBoundingClientRect()
-    const items = rows.map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
+    const items = rows
+      .map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
+      .sort((a, b) => a.top - b.top)
     const cur = sc.scrollTop
-    // active = the input whose top is at/above the viewport top.
-    let active = -1
-    items.forEach((it, i) => { if (it.top <= cur + 4) active = i })
-    const idx = dir < 0
-      ? Math.max(0, active - 1)
-      : (active < 0 ? 0 : Math.min(items.length - 1, active + 1))
-    const target = items[idx]?.top
+    const EPS = 4
+    const AT_TOP = 12
+    let target: number | null = null
+    if (dir < 0) {
+      // Messages whose top is at/above the viewport top (a prefix of the sorted
+      // list). The nearest one above is the last of these.
+      const above = items.filter(it => it.top <= cur + EPS)
+      if (above.length === 0) {
+        // Viewport sits above every input: go to the first.
+        target = items[0].top
+      } else {
+        const li = above.length - 1
+        // If we are sitting ON that message (top ~= viewport top), step to the
+        // one before it; if it is merely the nearest one ABOVE (we are scrolled
+        // below it, possibly past the last input), jump straight to it.
+        const onIt = cur - items[li].top <= AT_TOP
+        const idx = onIt ? Math.max(0, li - 1) : li
+        target = items[idx].top
+      }
+    } else {
+      // The next input strictly below the viewport top.
+      const ni = items.findIndex(it => it.top > cur + EPS)
+      if (ni === -1) return
+      target = items[ni].top
+    }
     if (target == null) return
     sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
   }, [scrollRef])
@@ -321,26 +341,37 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
   // page, so this in-view header is skipped to avoid a double header.
-  const navArrow = (up: boolean): CSSProperties => ({
-    width: 0, height: 0,
-    borderLeft: '4px solid transparent', borderRight: '4px solid transparent',
-    ...(up ? { borderBottom: '5px solid ' + colors.textMuted } : { borderTop: '5px solid ' + colors.textMuted }),
-  })
+  // Hollow chevrons (two thin angled bars), not filled triangles: lighter and
+  // flatter, so the two nav buttons recede next to the view-settings control.
+  const chevron = (up: boolean) => {
+    // Two 7px bars rotated 42deg around their OUTER ends: the inner ends meet at
+    // the centre (a real ∧ / ∨), not two disconnected slashes.
+    const bar: CSSProperties = {
+      position: 'absolute', width: 7, height: 1, background: colors.textDimmed, borderRadius: 1,
+    }
+    const top = up ? 4.5 : 1
+    return (
+      <span style={{ position: 'relative', display: 'inline-block', width: 10, height: 7 }}>
+        <span style={{ ...bar, left: 0, top, transformOrigin: 'left center', transform: `rotate(${up ? -42 : 42}deg)` }} />
+        <span style={{ ...bar, right: 0, top, transformOrigin: 'right center', transform: `rotate(${up ? 42 : -42}deg)` }} />
+      </span>
+    )
+  }
   const navBtn: CSSProperties = {
-    cursor: 'pointer', padding: '0 6px', borderRadius: 3, userSelect: 'none',
-    lineHeight: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    width: 24, height: 20, borderRadius: 3, padding: 0, border: '1px solid ' + colors.border,
   }
   const header = !isMobile ? (
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
       right={
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={navBtn}>
-            <span style={navArrow(true)} />
+            {chevron(true)}
           </span>
           <span className="btn-hover" onClick={() => jumpToInput(1)} title={t('talk.nav.next')} style={navBtn}>
-            <span style={navArrow(false)} />
+            {chevron(false)}
           </span>
           <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
         </div>
