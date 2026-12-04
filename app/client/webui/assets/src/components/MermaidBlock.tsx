@@ -37,7 +37,9 @@ async function renderMermaid(code: string, dark: boolean): Promise<string> {
   const mermaid = (await import('mermaid')).default
   mermaid.initialize({
     startOnLoad: false,
-    theme: dark ? 'dark' : 'default',
+    // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
+    // "default" theme whose purple nodes clash with the app's light palette.
+    theme: dark ? 'dark' : 'neutral',
     fontFamily: 'inherit',
   })
   const { svg } = await mermaid.render(`niq-mermaid-${++mermaidSeq}`, code)
@@ -282,6 +284,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             style={{
               position: 'fixed', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
+              // Opaque, app-background bar: the diagram scrolls underneath the
+              // controls, so without this the diagram shows through them.
+              background: colors.bg, padding: '4px 6px', borderRadius: 6,
             }}
           >
             {zoomControls}
