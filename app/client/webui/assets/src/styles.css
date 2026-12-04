@@ -325,3 +325,9 @@ input[type='checkbox']:disabled {
   --cb-border: #b0b0b0;
   --cb-accent: rgb(60, 120, 180);
 }
+
+/* Mermaid diagrams: the SVG fills its wrapper's width, and the wrapper's width
+   is the zoom multiple — so scaling a diagram also grows its scroll area. The
+   !important rules override the inline max-width/width/height mermaid puts on
+   its own <svg>, which otherwise caps enlargement. */
+.niq-mermaid svg { width: 100% !important; height: auto !important; max-width: none !important; display: block; margin: 0 auto; }

@@ -264,6 +264,13 @@ export const zh: Record<StringKey, string> = {
   'response.fullscreen.exit': '退出全屏（Esc）',
   'response.duration.tooltip': '本轮 LLM 请求耗时 {duration}；首字延迟 {ttft}',
   'response.duration': '用时 {duration}',
+  'mermaid.error': '图表渲染失败',
+  'mermaid.fullscreen': '全屏',
+  'mermaid.exitFullscreen': '退出全屏',
+  'mermaid.reset': '复位',
+  'mermaid.fit': '适应',
+  'mermaid.zoomIn': '放大',
+  'mermaid.zoomOut': '缩小',
 
   'payload.copy.tooltip': '复制原始载荷到剪贴板',
   'payload.copied': '已复制',

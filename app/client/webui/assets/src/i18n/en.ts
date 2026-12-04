@@ -271,6 +271,13 @@ export const en = {
   'response.fullscreen.exit': 'exit full screen (Esc)',
   'response.duration.tooltip': 'this request took {duration}; time to first token {ttft}',
   'response.duration': '{duration} elapsed',
+  'mermaid.error': 'failed to render diagram',
+  'mermaid.fullscreen': 'full screen',
+  'mermaid.exitFullscreen': 'exit full screen',
+  'mermaid.reset': 'reset',
+  'mermaid.fit': 'fit',
+  'mermaid.zoomIn': 'zoom in',
+  'mermaid.zoomOut': 'zoom out',
 
   // ── Payload gate ──
   'payload.copy.tooltip': 'copy the raw payload to the clipboard',

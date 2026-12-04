@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes, useFontScale } from '../theme'
 import { useI18n } from '../i18n'
+import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import type { UsageAnchor } from './ContextUsagePanel'
@@ -65,7 +66,7 @@ function TurnChip({ turnUsage, colors, t }: {
           elapsed: formatElapsed(turnUsage.elapsed),
         })}
         style={{
-          flexShrink: 0, marginLeft: 'auto', paddingLeft: 8,
+          flexShrink: 0, marginLeft: 'auto', padding: '1px 4px',
           fontSize: fontSizes.xs, color: colors.textDimmed,
           whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
           fontVariantNumeric: 'tabular-nums',
@@ -119,11 +120,12 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
 }) {
   const fontScale = useFontScale()
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // Push the Escape handler ONCE on mount (through a ref), so a later re-render
+  // (onClose is an inline arrow) cannot re-order it above a diagram's own full
+  // screen opened on top of this one.
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => pushEscape(() => closeRef.current()), [])
 
   return createPortal(
     <>

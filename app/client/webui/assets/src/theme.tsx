@@ -86,8 +86,11 @@ export interface Palette {
   detailValue: string
   detailBorder: string
   // Context-usage breakdown: one hue per prompt part, so the stacked bar and
-  // the legend below it read as the same object. Hues are the event-type
-  // family, spread for adjacent-segment contrast and tuned per theme.
+  // the legend below it read as the same object. Deliberately DESATURATED to the
+  // same register as the event-type / worker-type tags above rather than a bright
+  // chart palette: the breakdown is a quiet read-out, not a dashboard. Hues stay
+  // spread for adjacent-segment contrast (adjacent segments never share a hue),
+  // and are tuned per theme for legibility on each background.
   usage: {
     system: string
     program: string
@@ -139,13 +142,13 @@ const dark: Palette = {
   detailValue: '#ccc',
   detailBorder: '#434343',
   usage: {
-    system: '#6ea8fe',
-    program: '#a78bfa',
-    tools: '#f2b45c',
-    messages: '#52c49a',
-    toolCalls: '#e8789f',
-    thinking: '#7d8ea8',
-    output: '#c0c0c0',
+    system: '#8ba0bd',    // soft blue-grey  (kept quiet against the big slices)
+    program: '#ab9ecb',   // muted lilac
+    tools: '#c0a26d',     // muted tan
+    messages: '#7ea88e',  // sage green
+    toolCalls: '#6f8fb8', // steel blue      (the largest slice: calm, never red)
+    thinking: '#9c78cc',  // violet          (distinct from program lilac)
+    output: '#9d9d9d',     // neutral grey
   },
 }
 
@@ -189,13 +192,13 @@ const light: Palette = {
   detailValue: '#444',
   detailBorder: '#c3c3c3',
   usage: {
-    system: '#2f6fd0',
-    program: '#6b4fd0',
-    tools: '#a86a10',
-    messages: '#1f7a55',
-    toolCalls: '#b03a68',
-    thinking: '#5a6b80',
-    output: '#6f6f6f',
+    system: '#4a6f9c',    // soft steel blue
+    program: '#6a5b9b',   // muted purple
+    tools: '#856a30',     // muted bronze
+    messages: '#3a7052',  // muted green
+    toolCalls: '#2f5f8f', // navy blue       (calm, never red)
+    thinking: '#5c3f96',  // violet          (distinct from program purple)
+    output: '#666666',    // neutral grey
   },
 }
 
