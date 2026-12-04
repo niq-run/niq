@@ -62,24 +62,24 @@ func transcriptText(w *Worker) string {
 }
 
 // TestToolSurfaceMatchesReason pins the alignment: coding exposes exactly the
-// reason worker's default whitelist (message / request / run). There is no PTC
-// tool-mode branch any more.
+// reason worker's default whitelist (message / request). The program worker's
+// run is reached through request, not as a listed tool.
 func TestToolSurfaceMatchesReason(t *testing.T) {
 	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
 	names := toolNames(w)
 
-	for _, want := range []string{"message", "request", "run"} {
+	for _, want := range []string{"message", "request"} {
 		if !names[want] {
 			t.Errorf("coding tool list missing %q (got %v)", want, names)
 		}
 	}
-	for _, unwanted := range []string{"context_compress", "program_query", "program_attach", "program_detach", "directory__search", "workspace__bash"} {
+	for _, unwanted := range []string{"run", "context_compress", "program_query", "program_attach", "program_detach", "directory__search", "workspace__bash"} {
 		if names[unwanted] {
 			t.Errorf("coding tool list must not include %q (got %v)", unwanted, names)
 		}
 	}
-	if len(names) != 3 {
-		t.Errorf("coding should expose exactly message/request/run, got %v", names)
+	if len(names) != 2 {
+		t.Errorf("coding should expose exactly message/request, got %v", names)
 	}
 }
 

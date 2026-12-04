@@ -351,12 +351,14 @@ type ToolScope struct {
 	Own []event.EventType
 }
 
-// DefaultToolScope is the reason family's default whitelist: the three built-in
+// DefaultToolScope is the reason family's default whitelist: the built-in
 // sends and nothing else.
 //
 //   - message — leave a note (no reply awaited)
 //   - request — send any event and await its reply
-//   - run     — send events from inside a script (the program worker's run)
+//   - run     — send events from inside a script (the program worker's run);
+//     the default composition does not register it, so it stays reachable only
+//     through request unless a composition opts in by registering it
 var DefaultToolScope = ToolScope{
 	Own: []event.EventType{TypeMessage, TypeRequest, TypeRunProgram},
 }

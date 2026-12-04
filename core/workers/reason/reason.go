@@ -969,16 +969,17 @@ const (
 
 	TypeMessage event.EventType = "message"
 	TypeRequest event.EventType = "request"
-	// TypeRunProgram is the third built-in send: it executes a script program.
-	// Like request it is a convention, not a discovered capability —
-	// handleToolCalls fills in the target (the program worker) and the event
-	// (programRunTool), so the model passes the script's own arguments and
-	// nothing else.
+	// TypeRunProgram is the program worker's own run event, seen from the caller's
+	// side. The default reason composition does NOT register it as a tool — the
+	// model reaches it through request (target = the program worker, event = run).
+	// handleToolCalls still supports it as an opt-in convenience (isRunProgramCap):
+	// a composition that registers it fills in the target and event, so the model
+	// passes the script's own arguments and nothing else.
 	//
-	// Its wire name is deliberately the program worker's own "run": the tool IS
-	// that event, pre-addressed. The two are told apart by the owner — this
-	// worker's own capability named run is the tool, program's run is a peer
-	// tool (program__run) — never by the name.
+	// Its wire name is deliberately the program worker's own "run": the opt-in
+	// tool IS that event, pre-addressed. The two are told apart by the owner — a
+	// caller-side capability named run is the tool, program's run is a peer tool
+	// (program__run) — never by the name.
 	TypeRunProgram event.EventType = "run"
 )
 

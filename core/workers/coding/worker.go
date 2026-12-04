@@ -3,7 +3,7 @@
 // core/workers/reason, its own composition), tuned for coding work.
 //
 // The tool surface and every mechanism are the reason worker's: message /
-// request / run, the same dispatch, budget, prompt and lifecycle. Coding adds
+// request, the same dispatch, budget, prompt and lifecycle. Coding adds
 // only policy:
 //
 //   - compaction keeps a coding working set (the files already edited) in the
