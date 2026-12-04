@@ -88,7 +88,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
     ? [evt.target_worker_id]
     : (evt.recipients ?? [])
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{

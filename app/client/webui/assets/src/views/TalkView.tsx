@@ -295,14 +295,56 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     </span>
   ) : null
 
+  // Jump the conversation to the nearest previous/next RIGHT-SIDE input
+  // message (the human's own messages align right). Right-aligned inputs are
+  // marked in the DOM (data-align="right"), so this walks the rendered rows by
+  // their content offset rather than re-deriving alignment from events.
+  const jumpToInput = useCallback((dir: -1 | 1) => {
+    const sc = scrollRef.current
+    if (!sc) return
+    const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
+    if (rows.length === 0) return
+    const scRect = sc.getBoundingClientRect()
+    const items = rows.map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
+    const cur = sc.scrollTop
+    // active = the input whose top is at/above the viewport top.
+    let active = -1
+    items.forEach((it, i) => { if (it.top <= cur + 4) active = i })
+    const idx = dir < 0
+      ? Math.max(0, active - 1)
+      : (active < 0 ? 0 : Math.min(items.length - 1, active + 1))
+    const target = items[idx]?.top
+    if (target == null) return
+    sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+  }, [scrollRef])
+
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
   // page, so this in-view header is skipped to avoid a double header.
+  const navArrow = (up: boolean): CSSProperties => ({
+    width: 0, height: 0,
+    borderLeft: '4px solid transparent', borderRight: '4px solid transparent',
+    ...(up ? { borderBottom: '5px solid ' + colors.textMuted } : { borderTop: '5px solid ' + colors.textMuted }),
+  })
+  const navBtn: CSSProperties = {
+    cursor: 'pointer', padding: '0 6px', borderRadius: 3, userSelect: 'none',
+    lineHeight: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  }
   const header = !isMobile ? (
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
-      right={<ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />}
+      right={
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={navBtn}>
+            <span style={navArrow(true)} />
+          </span>
+          <span className="btn-hover" onClick={() => jumpToInput(1)} title={t('talk.nav.next')} style={navBtn}>
+            <span style={navArrow(false)} />
+          </span>
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
+        </div>
+      }
     />
   ) : null
 
