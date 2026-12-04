@@ -304,7 +304,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
   }
 
-  const renderRowBody = (i: number, suppressBadge: boolean): React.ReactNode => {
+  const renderRowBody = (i: number, suppressBadge: boolean, nested: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
     switch (evt.type) {
@@ -332,7 +332,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const partial = toolPartials[callId] || ''
         // See stoppedAt: a dropped call has no reply coming.
         const interrupted = !resultEvt && stoppedAt > i
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} ctx={ctx} />
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} nested={nested} ctx={ctx} />
       }
     }
   }
@@ -343,21 +343,24 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // whole group when collapsed), not gated on the parent card's own accordion —
   // otherwise opening a child card (which switches the single openToolId) would
   // collapse the parent and unmount the child that was just clicked.
-  const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
-    const baseRow = renderRowBody(i, suppressBadge)
+  // renderRow is the visible row plus, when the row is a program.run-style call
+  // that delegated sub-calls, those sub-calls directly below it (no indent).
+  // Each sub-call card carries a dashed border (ToolRow's `nested` prop) so a
+  // delegated call reads differently from a top-level one. Children render
+  // whenever the parent row is rendered (the folded run chip hides the whole
+  // group when collapsed), not gated on the parent card's own accordion — else
+  // opening a child card (which switches the single openToolId) would collapse
+  // the parent and unmount the child just clicked.
+  const renderRow = (i: number, suppressBadge = false, nested = false): React.ReactNode => {
+    const baseRow = renderRowBody(i, suppressBadge, nested)
     const kids = childrenOfParent.get(i)
     if (!kids) return baseRow
     return (
       <>
         {baseRow}
-        <div style={{ marginTop: -4, marginBottom: 12, paddingLeft: 12, borderLeft: '2px solid ' + ctx.colors.border }}>
-          <div style={{ fontSize: fontSizes.xs, color: ctx.colors.textDimmed, padding: '2px 0 2px 4px' }}>
-            {ctx.t('talk.subCalls', { n: kids.length })}
-          </div>
-          {kids.map(ci => (
-            <Fragment key={rowFacts[ci].evt.id}>{renderRow(ci, true)}</Fragment>
-          ))}
-        </div>
+        {kids.map(ci => (
+          <Fragment key={rowFacts[ci].evt.id}>{renderRow(ci, true, true)}</Fragment>
+        ))}
       </>
     )
   }

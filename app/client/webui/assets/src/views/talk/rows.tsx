@@ -417,7 +417,7 @@ function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
   )
 }
 
-function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; ctx: RowCtx }) {
+function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, nested, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; nested?: boolean; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
   const isExpanded = ctx.openToolId === evt.id
   const content = toolContent(evt, isExpanded)
@@ -482,7 +482,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
           ...cardBox(ctx, alignRight),
           textAlign: 'left',
           boxSizing: 'border-box',
-          border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
+          border: '1px ' + (nested ? 'dashed' : 'solid') + ' ' + (isExpanded ? colors.accent : colors.border),
           padding: ctx.tPad,
           fontSize: ctx.tFontSize,
           lineHeight: 1.5,
@@ -573,7 +573,7 @@ const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
     p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage &&
-    p.interrupted === n.interrupted && p.ctx === n.ctx,
+    p.interrupted === n.interrupted && p.nested === n.nested && p.ctx === n.ctx,
 )
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on

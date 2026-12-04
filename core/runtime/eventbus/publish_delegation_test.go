@@ -93,6 +93,76 @@ func TestDelegationShrinksToDelegator(t *testing.T) {
 	}
 }
 
+// TestReplyInheritsDelegation verifies a reply inherits the delegation of the
+// request it answers (so the WebUI's worker-scoped filter reaches the answer to
+// a delegated sub-call), AND that the reply is ACL-exempt from that attribution
+// — the delegator's narrowed grant must not block the answer the caller awaits.
+func TestReplyInheritsDelegation(t *testing.T) {
+	registry, err := NewFileIdentityRegistry(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{
+		WorkerID:       "program",
+		PublishAllow:   []event.PublishPattern{event.NewPublishPattern("*")},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("*")},
+	}); err != nil {
+		t.Fatalf("register program: %v", err)
+	}
+	// reason may send "bash" to workspace, but NOT request.completed to program —
+	// so the exemption is what lets the reply through.
+	if err := registry.Register(corebus.Identity{
+		WorkerID:     "reason",
+		PublishAllow: []event.PublishPattern{{Type: "bash", Target: "workspace"}},
+	}); err != nil {
+		t.Fatalf("register reason: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{
+		WorkerID:       "workspace",
+		PublishAllow:   []event.PublishPattern{{Type: "request.*", Target: "program"}},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("*")},
+	}); err != nil {
+		t.Fatalf("register workspace: %v", err)
+	}
+
+	engine := NewEngine(registry, nil)
+	cw := &recvChannel{id: "workspace", worker: "workspace"}
+	cp := &recvChannel{id: "program", worker: "program"}
+	for _, c := range []*recvChannel{cw, cp} {
+		if err := engine.Connect(c.worker, c); err != nil {
+			t.Fatalf("connect %s: %v", c.worker, err)
+		}
+	}
+
+	// program relays a script call as reason's delegate.
+	req := event.New("bash", "program", nil)
+	req.RequestId = "r1"
+	req.DelegatorID = "reason"
+	engine.HandleRequest(context.Background(), corebus.Request{
+		Type:    corebus.RequestSend,
+		Events:  []event.Event{req},
+		Targets: []string{"workspace"},
+	}, "program")
+	if len(cw.got) != 1 {
+		t.Fatalf("workspace got %d, want 1 (delegated request delivered)", len(cw.got))
+	}
+
+	// workspace answers.
+	reply := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "ok"})
+	reply.RequestId = "r1"
+	engine.HandleRequest(context.Background(), corebus.Request{
+		Type:    corebus.RequestSend,
+		Events:  []event.Event{reply},
+		Targets: []string{"program"},
+	}, "workspace")
+	if len(cp.got) != 1 {
+		t.Fatalf("program got %d replies, want 1 (reply ACL-exempt from reason's narrow grant)", len(cp.got))
+	}
+	if got := cp.got[0].DelegatorID; got != "reason" {
+		t.Fatalf("reply DelegatorID = %q, want reason (inherited from the request)", got)
+	}
+}
+
 // TestDelegationBroadcastShrinks verifies the delegation rule on broadcasts:
 // a delegator that may not broadcast the type blocks the delegated broadcast,
 // even when the sender alone could.
