@@ -859,32 +859,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </div>
       )}
 
-      {/* Resize line: the whole top border is draggable, like the sidebar's
-          divider — a 12px band straddling the line, with the grip pill merely
-          centred on it. The band is absolute and takes no layout height, so the
-          draft's first line sits directly under the border. It is painted above
-          the editor; the expand button sits above it. */}
+      {/* Invisible resize hot zone along the panel's top border: drag to resize
+          or double-click to reset — the grip glyph is gone, the interaction
+          stays. */}
       <div
         onPointerDown={startResize}
         onDoubleClick={resetBoxHeight}
         title={t('talk.input.resize.tooltip')}
-        className="grip-control"
         style={{
-          '--grip': colors.textDimmed,
-          '--grip-hover': colors.textDim,
           position: 'absolute', top: -6, left: 0, right: 0, height: 13, zIndex: 2,
           cursor: 'ns-resize', touchAction: 'none', userSelect: 'none',
-        } as CSSProperties}
-      >
-        <span className="grip" style={{
-          // The grip pill: 5 thick, 30 long, centered on the panel's 1px top
-          // border — the sidebar's grip, turned to lie along it. The band starts
-          // 6px above the border, so offset 3 lands the pill on y -3..2,
-          // straddling the border's center (-0.5) exactly.
-          position: 'absolute', top: 3, left: '50%', transform: 'translateX(-50%)',
-          width: 30, height: 5, borderRadius: 3,
-        }} />
-      </div>
+        }}
+      />
 
       {/* In centred mode the composer's contents share the messages' column;
           otherwise they keep the full width they have today. */}

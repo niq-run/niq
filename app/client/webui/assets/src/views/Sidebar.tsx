@@ -453,7 +453,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       onClick={() => { setView(v); onNavigate() }}
       onMouseEnter={() => setHoverId('view:' + v)}
       onMouseLeave={() => setHoverId(null)}
-      style={{ ...hoverStyle('view:' + v), ...(last ? { marginBottom: -workerRowPadY } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(view === v), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
+      style={{ ...hoverStyle('view:' + v), ...(last ? { marginBottom: 0 } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(view === v), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
@@ -475,7 +475,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // persists across reloads; double-clicking the handle resets it. Mobile
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
-  const [resizeHover, setResizeHover] = useState(false)
+  const [collapseHover, setCollapseHover] = useState(false)
   // Section order (worker selector above the project nav, or below it — the
   // divider between them swaps them) and the hover state of its grip.
   const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
@@ -920,25 +920,40 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         />
       )}
       <div style={rootStyle}>
-      {/* Desktop only: drag handle on the right edge to resize the sidebar.
-          A 12px strip whose grip sits centered on the divider (the root's
-          borderRight). The divider line itself is drawn by the root, so it
-          stays a single 1px line that matches the other dividers. */}
+      {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
+          is invisible). At its vertical centre sits the collapse control: a
+          solid rect with a left arrow, centred on the divider line, which hides
+          the sidebar (its colour mirrors the old grip's hover). */}
       {!isMobile && (
-        <div
-          onMouseDown={handleResizeStart}
-          onDoubleClick={handleResizeReset}
-          onMouseEnter={() => setResizeHover(true)}
-          onMouseLeave={() => setResizeHover(false)}
-          title={t('sidebar.resize.tooltip')}
-          style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
-        >
-          {/* Grip centered on the divider (drawn by the root's borderRight),
-              painted above it. right:-3 lands its center on the 1px border
-              edge (the handle's containing block is the root's padding box,
-              one pixel inside the border). */}
-          <div style={{ position: 'absolute', top: '50%', right: -3, width: 5, height: 30, marginTop: -15, borderRadius: 3, background: resizeHover ? colors.textDim : colors.textDimmed, zIndex: 1, transition: 'background 0.15s' }} />
-        </div>
+        <>
+          <div
+            onMouseDown={handleResizeStart}
+            onDoubleClick={handleResizeReset}
+            title={t('sidebar.resize.tooltip')}
+            style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
+          />
+          {onHideSidebar && (
+            <div
+              onClick={onHideSidebar}
+              onMouseDown={(e) => e.stopPropagation()}
+              onMouseEnter={() => setCollapseHover(true)}
+              onMouseLeave={() => setCollapseHover(false)}
+              title={t('sidebar.hide')}
+              style={{
+                position: 'absolute', top: '50%', right: -8.5, transform: 'translateY(-50%)',
+                // Swap grip's 26x16 turned vertical: 16 wide, 26 tall.
+                width: 16, height: 26, borderRadius: 3,
+                background: collapseHover ? colors.bgLighter : colors.bgLight,
+                border: '1px solid ' + (collapseHover ? colors.textDim : colors.border),
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                zIndex: 7, cursor: 'pointer', userSelect: 'none',
+                transition: 'background 0.15s, border-color 0.15s',
+              }}
+            >
+              <span style={{ width: 0, height: 0, borderTop: '4px solid transparent', borderBottom: '4px solid transparent', borderRight: '5px solid ' + (collapseHover ? colors.textMuted : colors.textDim) }} />
+            </div>
+          )}
+        </>
       )}
       {/* Fixed header (close + logo + project) — never scrolls.
           Bleeds to the sidebar's edges (negating the root padding) so its
@@ -1224,7 +1239,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               onClick={() => { onSelectPanel(p); onNavigate() }}
               onMouseEnter={() => setHoverId(p)}
               onMouseLeave={() => setHoverId(null)}
-              style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: -workerRowPadY } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
+              style={{ ...hoverStyle(p), ...(i === all.length - 1 ? { marginBottom: 0 } : { marginBottom: workerRowGapY }), cursor: 'pointer', color: navColor(activePanel === p), fontSize: optSize, lineHeight: optLine, display: 'flex', alignItems: 'center' }}
             >
               <span style={{ flex: 1 }}>{PANEL_LABELS[p]}{activePanel === p ? ' \u25C9' : ''}</span>
             </div>

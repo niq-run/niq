@@ -351,30 +351,28 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // page, so this in-view header is skipped to avoid a double header.
   // Hollow chevrons (two thin angled bars), not filled triangles: lighter and
   // flatter, so the two nav buttons recede next to the view-settings control.
-  const chevron = (up: boolean) => {
-    // Two 7px bars rotated 42deg around their OUTER ends: the inner ends meet at
-    // the centre (a real ∧ / ∨), not two disconnected slashes.
-    const bar: CSSProperties = {
-      position: 'absolute', width: 7, height: 1, background: colors.textDimmed, borderRadius: 1,
-    }
-    const top = up ? 4.5 : 1
-    return (
-      <span style={{ position: 'relative', display: 'inline-block', width: 10, height: 7 }}>
-        <span style={{ ...bar, left: 0, top, transformOrigin: 'left center', transform: `rotate(${up ? -42 : 42}deg)` }} />
-        <span style={{ ...bar, right: 0, top, transformOrigin: 'right center', transform: `rotate(${up ? 42 : -42}deg)` }} />
-      </span>
-    )
-  }
+  // Borderless chrome for the show-sidebar control (its icon is the whole
+  // affordance).
   const navBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    width: 24, height: 20, borderRadius: 3, padding: 0, border: '1px solid ' + colors.border,
+    padding: '4px 10px', borderRadius: 3,
   }
+  // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
+  // view-settings control on the right (~20px line box) so they line up.
+  const arrowBtn: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    height: 20, padding: '0 8px', borderRadius: 3, background: colors.bgLight,
+  }
+  // Solid triangles for prev/next input jumps.
+  const arrow = (up: boolean) => (
+    <span style={{ width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', ...(up ? { borderBottom: '6px solid ' + colors.textDimmed } : { borderTop: '6px solid ' + colors.textDimmed }) }} />
+  )
   // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
   // the header (drawn icon: a panel with a left rail).
   const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
     <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
-      <span style={{ position: 'relative', width: 14, height: 10, border: '1px solid ' + colors.textDimmed, borderRadius: 2 }}>
-        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, borderRight: '1px solid ' + colors.textDimmed }} />
+      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
+        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
       </span>
     </span>
   ) : null
@@ -386,11 +384,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       contentWidth={centered ? columnMax : undefined}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={navBtn}>
-            {chevron(true)}
+          <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={arrowBtn}>
+            {arrow(true)}
           </span>
-          <span className="btn-hover" onClick={() => jumpToInput(1)} title={t('talk.nav.next')} style={navBtn}>
-            {chevron(false)}
+          <span className="btn-hover" onClick={() => jumpToInput(1)} title={t('talk.nav.next')} style={arrowBtn}>
+            {arrow(false)}
           </span>
           <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
         </div>

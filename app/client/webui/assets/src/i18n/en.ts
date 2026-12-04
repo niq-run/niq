@@ -113,8 +113,9 @@ export const en = {
   'sidebar.lang.tooltip': 'switch language',
   'sidebar.resize.tooltip': 'drag to resize, double-click to reset',
   'sidebar.close': 'close',
-  'sidebar.logo.tooltip': 'click to toggle the project name',
-  'sidebar.logo.pattern.tooltip': 'pin pattern — click to flip the logo',
+  'sidebar.logo.tooltip': 'click to hide the sidebar',
+  'sidebar.logo.pattern.tooltip': 'click to hide the sidebar',
+  'sidebar.hide': 'click to hide the sidebar',
 
   // ── Theme + language toggles ──
   'theme.light': 'light',
