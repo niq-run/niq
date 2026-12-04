@@ -2,7 +2,7 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
@@ -304,7 +304,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
   }
 
-  const renderRowBody = (i: number, suppressBadge: boolean, nested: boolean): React.ReactNode => {
+  const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
     switch (evt.type) {
@@ -332,36 +332,33 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const partial = toolPartials[callId] || ''
         // See stoppedAt: a dropped call has no reply coming.
         const interrupted = !resultEvt && stoppedAt > i
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} nested={nested} ctx={ctx} />
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
       }
     }
   }
 
   // renderRow is the visible row plus, when the row is a program.run-style call
-  // that delegated sub-calls, those sub-calls nested under it. The children
-  // render whenever the parent row is rendered (the folded run chip hides the
-  // whole group when collapsed), not gated on the parent card's own accordion —
-  // otherwise opening a child card (which switches the single openToolId) would
-  // collapse the parent and unmount the child that was just clicked.
-  // renderRow is the visible row plus, when the row is a program.run-style call
-  // that delegated sub-calls, those sub-calls directly below it (no indent).
-  // Each sub-call card carries a dashed border (ToolRow's `nested` prop) so a
-  // delegated call reads differently from a top-level one. Children render
+  // that delegated sub-calls, one box holding the run block and its sub-calls:
+  // a solid outer frame, rows stacked with no gap, each internal edge drawn as a
+  // lighter divider (the shared/overlapping border collapses to one line). The
+  // last segment has no bottom divider — the frame closes it. Children render
   // whenever the parent row is rendered (the folded run chip hides the whole
   // group when collapsed), not gated on the parent card's own accordion — else
   // opening a child card (which switches the single openToolId) would collapse
   // the parent and unmount the child just clicked.
-  const renderRow = (i: number, suppressBadge = false, nested = false): React.ReactNode => {
-    const baseRow = renderRowBody(i, suppressBadge, nested)
+  const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
     const kids = childrenOfParent.get(i)
-    if (!kids) return baseRow
+    if (!kids) return renderRowBody(i, suppressBadge, false, false)
+    const wrap: CSSProperties = ctx.centered
+      ? { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto' }
+      : { width: '100%', maxWidth: ctx.columnMax }
     return (
-      <>
-        {baseRow}
-        {kids.map(ci => (
-          <Fragment key={rowFacts[ci].evt.id}>{renderRow(ci, true, true)}</Fragment>
+      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + ctx.colors.border, borderRadius: 3, overflow: 'hidden' }}>
+        {renderRowBody(i, suppressBadge, true, true)}
+        {kids.map((ci, k) => (
+          <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>
         ))}
-      </>
+      </div>
     )
   }
 
