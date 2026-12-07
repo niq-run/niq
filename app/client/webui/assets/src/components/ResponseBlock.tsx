@@ -11,6 +11,27 @@ import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
 
+// useMetaKey tracks the macOS Command key while it is held, so a reply card can
+// show a click affordance (a hover tint + pointer cursor) only while the modifier
+// is down. It resets on window blur, so Cmd+Tab away does not leave a stuck tint.
+function useMetaKey() {
+  const [down, setDown] = useState(false)
+  useEffect(() => {
+    const kd = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(true) }
+    const ku = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(false) }
+    const blur = () => setDown(false)
+    window.addEventListener('keydown', kd)
+    window.addEventListener('keyup', ku)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', kd)
+      window.removeEventListener('keyup', ku)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
+  return down
+}
+
 interface ResponseBlockProps {
   evt: EventPayload
   quotedText?: string | null
@@ -205,6 +226,10 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
   const [full, setFull] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
+  // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
+  // the reading view (the same fullscreen the footer link opens).
+  const cmdDown = useMetaKey()
+  const [hovering, setHovering] = useState(false)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
@@ -215,12 +240,24 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
     timer.current = window.setTimeout(() => setCopied(false), 1500)
   }
 
+  // While Cmd is held the card is a click target: a translucent tint over the
+  // surface is the hover affordance. The tint is a background-image gradient, so
+  // the text layered above it is untouched.
+  const tint = cmdDown && hovering
+    ? (dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)')
+    : undefined
+
   return (
     <div
       onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onClick={(e) => { if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) } }}
       style={{
         // Same message surface as the input bubbles and the composer.
         background: colors.inputBg,
+        backgroundImage: tint ? `linear-gradient(${tint}, ${tint})` : undefined,
+        cursor: cmdDown ? 'pointer' : 'auto',
         border: '1px solid ' + colors.border,
         padding: '12px 16px',
         fontSize: Math.round(fontSizes.md * fontScale),
