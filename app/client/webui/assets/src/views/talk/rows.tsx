@@ -334,7 +334,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
             it survives the fold; only the payload JSON is expandable. */}
         <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.text }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
-          <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 2, padding: '6px 8px', marginTop: 8 }}>
+          <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />
           </div>
         )}
@@ -473,9 +473,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     ) : null
   )
   // A grouped member (a run block or one of its sub-calls) stacks inside the
-  // shared frame: no outer margin, no own border/radius — just a bottom divider
-  // (lighter than the frame) so adjacent rows read as one connected box, the
-  // shared edge being the divider.
+  // shared frame: no outer margin, no own border/radius — just a dashed bottom
+  // divider (lighter than the frame) so adjacent rows read as one connected box,
+  // the shared edge being the divider.
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
     : { marginBottom: 12, ...rowBox(ctx, alignRight) }
@@ -484,7 +484,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
         textAlign: 'left', boxSizing: 'border-box', width: '100%',
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
         background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
-        borderBottom: divider ? '1px solid ' + colors.borderLight : 'none',
+	        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
         ...cardBox(ctx, alignRight),

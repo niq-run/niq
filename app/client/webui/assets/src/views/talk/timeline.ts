@@ -73,7 +73,7 @@ function runKeyMaker() {
   }
 }
 
-export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean, isNested?: (i: number) => boolean): TimelineBlock[] {
+export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => boolean): TimelineBlock[] {
   const blocks: TimelineBlock[] = []
   let run: RowRun | null = null
   const makeRunKey = runKeyMaker()
@@ -92,7 +92,10 @@ export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean, i
     // them here keeps the timeline a flat sequence of top-level blocks while the
     // avatar/streak pass already ignores them.
     if (isNested && isNested(i)) continue
-    const fold = collapseEvents && !keepsVisible(fact.evt)
+    // Process rows always fold into a run, so the summary chip is present
+    // whether the run is expanded or folded; the setting only picks its default
+    // open state (see TalkRows).
+    const fold = !keepsVisible(fact.evt)
     if (!fold) {
       flush()
       blocks.push({ kind: 'row', key: 'row:' + fact.evt.id, rowIndex: i })

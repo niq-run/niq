@@ -102,7 +102,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.templates': '模板',
   'view.toggle.expandThinking': '展开思考',
   'view.toggle.streamingMode': '流式模式',
-  'view.toggle.collapseEvents': '折叠过程事件',
+  'view.toggle.collapseEvents': '默认折叠过程事件',
   'view.toggle.responseOnly': '仅回复',
   'view.toggle.centered': '消息居中',
   'view.fontSize': '字体大小',

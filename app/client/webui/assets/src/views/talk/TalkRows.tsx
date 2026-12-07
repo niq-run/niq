@@ -144,7 +144,12 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
           marginLeft: centered ? 'auto' : run.alignRight ? 'auto' : undefined,
           marginRight: centered ? 'auto' : undefined,
           cursor: 'pointer', userSelect: 'none',
-          background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 2,
+          // Sticky: while an expanded run is scrolled through, the chip pins to
+          // the top of the scroller and rides along until the run's last row
+          // slides off the top, then it scrolls away with the group. zIndex lifts
+          // it above the rows passing underneath; its opaque surface hides them.
+          position: 'sticky', top: -1, zIndex: 3, // -1 merges its top line with the header's bottom rule
+          background: colors.bgLight, border: '1px solid ' + colors.border,
           padding: '4px 10px', fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDim,
         }}
       >
@@ -173,11 +178,11 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
 }
 
 export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, ctx }: TalkRowsProps) {
-  // The blocks the reader has unfolded, keyed by the stable visible-block id.
-  // A run keeps its key as events grow at either end, so the open state survives
-  // a prepend/append; a split produces new keys, which start folded. Purely
-  // local; reopening the view folds again.
-  const [openBlocks, setOpenBlocks] = useState<Set<string>>(new Set())
+  // Each run's explicit open/closed choice, keyed by the stable visible-block id
+  // (absent = the default). The summary chip is always shown; this only tracks
+  // whether the reader flipped a run from its default. A run keeps its key as
+  // events grow at either end, so the choice survives a prepend/append.
+  const [openState, setOpenState] = useState<Record<string, boolean>>({})
   // Folding/unfolding changes the timeline height by however tall the group is
   // (a big tool list is thousands of pixels), and the chip loses its badge above
   // it when it opens. Keep the chip the finger is on where it was: one row
@@ -353,7 +358,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       ? { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto' }
       : { width: '100%', maxWidth: ctx.columnMax }
     return (
-      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + ctx.colors.border, borderRadius: 3, overflow: 'hidden' }}>
+      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + ctx.colors.border, overflow: 'hidden' }}>
         {renderRowBody(i, suppressBadge, true, true)}
         {kids.map((ci, k) => (
           <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>
@@ -372,7 +377,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
 
   // The visible timeline: rows and folded runs, with stable keys. This is the
   // same unit the scroller counts and anchors on (see timeline.ts).
-  const blocks = buildBlocks(rowFacts, ctx.collapseEvents, i => nestedChild.has(i))
+  const blocks = buildBlocks(rowFacts, i => nestedChild.has(i))
 
   // A folded run at the very TAIL is still growing (the turn has not produced its
   // terminal response yet): its chip elapsed counts up live. reason.start/end are
@@ -387,13 +392,12 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     return () => window.clearInterval(id)
   }, [tailRunKey])
 
-  const runOpen = (run: RowRun) => openBlocks.has(run.key)
-  const toggleRun = (run: RowRun) => setOpenBlocks(prev => {
-    const next = new Set(prev)
-    if (next.has(run.key)) next.delete(run.key)
-    else next.add(run.key)
-    return next
-  })
+  // A run starts folded when the style setting asks for collapsed-by-default
+  // (collapseEvents), and open otherwise; the summary chip exists either way and
+  // the reader can flip each run.
+  const defaultOpen = !ctx.collapseEvents
+  const runOpen = (run: RowRun) => openState[run.key] ?? defaultOpen
+  const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
   for (const block of blocks) {

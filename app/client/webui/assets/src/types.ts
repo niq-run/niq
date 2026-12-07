@@ -283,9 +283,9 @@ export interface ViewSettings {
   thinkingExpanded: boolean
   streamingMode: boolean
   responseOnly: boolean
-  // Folds runs of process events (thinking, tool cards, interruptions) that
-  // sit between responses into one collapsed row, so a turn reads as
-  // input → [12 process events] → response.
+  // The default open state of a turn's process run (thinking, tool cards,
+  // interruptions). On: a run starts folded; off: it starts expanded. Process
+  // rows always group behind a summary chip; this only picks its starting state.
   collapseEvents: boolean
   // Reading text size of the conversation, as a multiplier over the theme's
   // body size (1 = as designed). It applies to message bodies (a reply, and a

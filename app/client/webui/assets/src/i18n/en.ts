@@ -102,7 +102,7 @@ export const en = {
   'sidebar.templates': 'Templates',
   'view.toggle.expandThinking': 'Expand Thinking',
   'view.toggle.streamingMode': 'Streaming Mode',
-  'view.toggle.collapseEvents': 'Collapse Process Events',
+  'view.toggle.collapseEvents': 'Collapse Process by Default',
   'view.toggle.responseOnly': 'Response Only',
   'view.toggle.centered': 'Centered Layout',
   'view.fontSize': 'Text Size',
