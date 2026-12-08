@@ -1236,6 +1236,18 @@ export default function App() {
     setFilterWorkers(new Set([id]))
   }, [])
 
+  // Clear the whole worker selection (→ "all"). Mirrors the inline single-click-
+  // again gesture and backs the expanded picker's header "clear selection".
+  const clearTalkWorkers = useCallback(() => {
+    const next = new Set<string>()
+    setTalkWorkers(next)
+    writeTalkWorkersToUrl(next)
+    setMentionTarget('')
+  }, [])
+  const clearFilterWorkers = useCallback(() => {
+    setFilterWorkers(new Set())
+  }, [])
+
   // Jump from a worker list / worker ID link into that worker's event stream.
   const handleSelectWorker = useCallback((id: string) => {
     setFilterWorkers(new Set([id]))
@@ -1490,6 +1502,8 @@ export default function App() {
         onToggleWorker={toggleWorker}
         onSelectOnlyWorker={selectOnlyWorker}
         onSelectOnlyFilterWorker={selectOnlyFilterWorker}
+        onClearTalkWorkers={clearTalkWorkers}
+        onClearFilterWorkers={clearFilterWorkers}
         mode={mode}
         project={projectName}
         onOpenResources={openResources}

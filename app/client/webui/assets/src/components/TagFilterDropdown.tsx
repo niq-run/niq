@@ -22,14 +22,18 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
 
-  // Close on a click outside the dropdown.
+  // Close on a click anywhere outside the dropdown. Capture phase: the
+  // containing dialog stops propagation on its own bubble-phase click (so
+  // clicks inside it never reach the backdrop), so a bubble listener here would
+  // never see a click beside the dropdown — it could only be closed by clicking
+  // its own trigger again.
   useEffect(() => {
     if (!open) return
     const handler = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
     }
-    window.addEventListener('click', handler)
-    return () => window.removeEventListener('click', handler)
+    window.addEventListener('click', handler, true)
+    return () => window.removeEventListener('click', handler, true)
   }, [open])
 
   const active = selected.length > 0

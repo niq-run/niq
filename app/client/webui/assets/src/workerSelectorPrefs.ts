@@ -14,12 +14,16 @@ export interface WorkerFilter {
   tags: string[]
   /** Bus connection filter; '' means all. */
   online: WorkerOnlineFilter
+  /** Group the picker rows by tag (default on). A display option, not a filter:
+   *  it never hides a worker, so it is excluded from workerFilterActive. */
+  groupByTag?: boolean
 }
 
 export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   query: '',
   tags: [],
   online: 'online',
+  groupByTag: true,
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
@@ -44,6 +48,7 @@ export function loadWorkerFilter(): WorkerFilter {
         ? parsed.tags.filter((tag): tag is string => typeof tag === 'string')
         : [],
       online: isOnlineFilter(parsed.online) ? parsed.online : DEFAULT_WORKER_FILTER.online,
+      groupByTag: typeof parsed.groupByTag === 'boolean' ? parsed.groupByTag : true,
     }
   } catch {
     return emptyFilter()

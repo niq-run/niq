@@ -17,6 +17,9 @@ interface WorkerPickerModalProps {
   selected: Set<string>
   onToggle: (id: string) => void
   onClose: () => void
+  // Clear the whole selection (→ "all"). Omit it (the talk input's recipient
+  // picker) and no clear control is shown.
+  onClear?: () => void
   isMobile: boolean
   // Optional right-click "mention" action: prefixes the talk input with an
   // @mention for the worker (let App's handleMention do it).
@@ -24,12 +27,7 @@ interface WorkerPickerModalProps {
   // Optional right-click view entries (details / readme), matching the sidebar
   // row menu and the talk badge menu.
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
-  // When set, the selection is shown as a chip strip under the filters instead
-  // of a "selected" group at the top of the list: picked workers stay in their
-  // own groups, and a chip click removes one. The talk input's recipient
-  // picker uses this (its collapsed chip already reads the set that way), the
-  // sidebar's picker keeps the grouped list.
-  selectionStrip?: boolean
+
   // Optional controlled filter rules. The sidebar passes its persistent filter
   // here: this dialog becomes the rule configurator and the inline list applies
   // the same rules. Omit both for the old self-contained behaviour (the talk
@@ -52,7 +50,7 @@ interface Row { kind: 'group' | 'worker'; key: string; group: string; w?: Worker
 // the sidebar's inline checklist gets crowded — and the talk input's recipient
 // chip reuses it for the same job, so the two pickers behave alike, except that
 // the recipient picker mirrors its chips in a strip (see selectionStrip).
-export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, isMobile, onMention, onOpenDetail, selectionStrip = false, filter, onFilterChange, selectMode = 'multi', onSelectModeChange }: WorkerPickerModalProps) {
+export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, onClear, isMobile, onMention, onOpenDetail, filter, onFilterChange, selectMode = 'multi', onSelectModeChange }: WorkerPickerModalProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   // Filter state. The sidebar supplies a persistent controlled filter (its
@@ -75,6 +73,12 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
       : setLocalTags(next)
   const setOnlineFilter = (next: '' | 'online' | 'offline') =>
     controlled ? controlled.onChange({ ...controlled.filter, online: next }) : setLocalOnline(next)
+  // Group-by-tag is a display option (persisted with the sidebar's filter bag);
+  // other callers (the talk input's recipient picker) keep a local default.
+  const [localGroupByTag, setLocalGroupByTag] = useState(true)
+  const groupByTag = controlled ? controlled.filter.groupByTag !== false : localGroupByTag
+  const setGroupByTag = (next: boolean) =>
+    controlled ? controlled.onChange({ ...controlled.filter, groupByTag: next }) : setLocalGroupByTag(next)
   // Hovered row key — the rows have no other hover feedback (they are a plain
   // click-to-toggle list), so track it to paint a row background like the
   // sidebar's view rows do.
@@ -144,18 +148,24 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
 
   // Build the grouped list: pinned, then per-tag groups of the active
   // (non-slept) workers, then the slept workers in a final group (so hiding a
-  // worker is reversible by right-clicking it there to wake it). With the chip
-  // strip on, selected workers stay where they belong — the strip above the
-  // list already tells the selection at a glance. Without it, a selected
-  // worker moves to its own top group and is excluded from the others so the
-  // same worker is never listed twice.
+  // worker is reversible by right-clicking it there to wake it). Selected
+  // workers stay where they belong — the tag strip above the list shows the
+  // picked set, so there is no separate "selected" group of rows.
   const rows = useMemo((): Row[] => {
     const out: Row[] = []
     const isPinned = (w: WorkerInfo) => pinnedIds.includes(w.id)
     const isSlept = (w: WorkerInfo) => sleptIds.includes(w.id)
-    const isSelected = (w: WorkerInfo) => selected.has(w.id)
-    // A row is suppressed only when the selection lives in its own group.
-    const free = (w: WorkerInfo) => selectionStrip || !isSelected(w)
+    // Flat mode: one run, no tag headers. Slept workers still sink to the bottom
+    // so hibernated ones stay out of the way; otherwise sorted by display name.
+    if (!groupByTag) {
+      const flat = filtered.slice().sort((a, b) => {
+        const sa = isSlept(a) ? 1 : 0, sb = isSlept(b) ? 1 : 0
+        if (sa !== sb) return sa - sb
+        return (a.label || a.id).localeCompare(b.label || b.id)
+      })
+      for (const w of flat) out.push({ kind: 'worker', key: w.id, group: '', w })
+      return out
+    }
     let lastGroup: string | null = null
     const emit = (g: string) => {
       if (g !== lastGroup) {
@@ -178,19 +188,8 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
         }
       }
     }
-    // Selected group: always first, driven by the worker order of `filtered`
-    // (which preserves the selectable set's order). Empty when nothing is
-    // picked, in which case it's simply skipped.
-    const selectedList = selectionStrip ? [] : filtered.filter(isSelected)
-    if (selectedList.length) {
-      out.push({ kind: 'group', key: '__grp_selected', group: t('picker.group.selected') })
-      lastGroup = t('picker.group.selected')
-      for (const w of selectedList) {
-        out.push({ kind: 'worker', key: w.id, group: t('picker.group.selected'), w })
-      }
-    }
     if (pinnedIds.length) {
-      const pinned = filtered.filter(w => isPinned(w) && free(w)).slice()
+      const pinned = filtered.filter(isPinned).slice()
         .sort((a, b) => pinnedIds.indexOf(a.id) - pinnedIds.indexOf(b.id))
       if (pinned.length) {
         out.push({ kind: 'group', key: '__grp_pinned', group: t('pinned.header') })
@@ -200,8 +199,8 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
         }
       }
     }
-    addTagged(filtered.filter(w => !isPinned(w) && !isSlept(w) && free(w)))
-    const slept = filtered.filter(w => isSlept(w) && free(w)).slice()
+    addTagged(filtered.filter(w => !isPinned(w) && !isSlept(w)))
+    const slept = filtered.filter(isSlept).slice()
       .sort((a, b) => sleptIds.indexOf(a.id) - sleptIds.indexOf(b.id))
     if (slept.length) {
       emit(t('pinned.sleep.header'))
@@ -210,19 +209,18 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
       }
     }
     return out
-  }, [filtered, t, pinnedIds, sleptIds, selected, prefTick, selectionStrip])
+  }, [filtered, t, pinnedIds, sleptIds, prefTick, groupByTag])
 
   const checkedCount = workers.filter(w => selected.has(w.id)).length
 
-  // Chip strip entries: every selected id in the caller's order, named with its
-  // display name and falling back to the raw id for a worker this picker does
-  // not list (a typed @mention can name one that isn't pickable here).
-  const stripEntries = selectionStrip
-    ? [...selected].map(id => {
-        const w = workers.find(x => x.id === id)
-        return { id, label: w ? (w.label || w.id) : id }
-      })
-    : []
+  // Tag strip entries: the picked set shown as chips above the list, in the
+  // caller's order, named with the display name (falling back to the raw id for
+  // a worker this picker does not list — a typed @mention can name one that
+  // isn't pickable here).
+  const stripEntries = [...selected].map(id => {
+    const w = workers.find(x => x.id === id)
+    return { id, label: w ? (w.label || w.id) : id }
+  })
 
   // Same box as the tag-filter trigger on the row below: the dialog's own
   // background plus a border. Left unset, a native input would paint the UA's
@@ -271,6 +269,16 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>
               {checkedCount}/{workers.length}
             </span>
+            {onClear && checkedCount > 0 && (
+              <span
+                onClick={onClear}
+                title={t('picker.clearSelection')}
+                className="btn-hover"
+                style={{ cursor: 'pointer', userSelect: 'none', color: colors.accent, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap' }}
+              >
+                {t('picker.clearSelection')}
+              </span>
+            )}
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
               {onSelectModeChange && (
                 <span
@@ -295,27 +303,56 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               </span>
             </span>
           </div>
-          <input
-            ref={inputRef}
-            autoFocus={!isMobile}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder={t('workerPicker.search')}
-            className="niq-input"
-            style={input}
-          />
-          {/* Multi-select tag filter (shared dropdown component) on its own
-              full-width row, sized to match the search input above so the two
-              read as peers. Always shown — the dropdown reveals a "no tags"
-              state when there is nothing to filter by. A worker is kept when
-              it carries any of the selected tags. */}
-          <div style={{ marginTop: 8 }}>
-            <TagFilterDropdown
-              tags={availableTags}
-              selected={selectedTags}
-              onToggle={toggleTag}
-              onClear={() => setSelectedTags([])}
+          {/* Search, tag filter, and the group-by-tag toggle share one row. The
+              search fills the middle; the tag dropdown sits before the toggle
+              and shrinks to leave room. The toggle reads as a peer chip — an
+              accent border + chip fill when on, muted when off. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              ref={inputRef}
+              autoFocus={!isMobile}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder={t('workerPicker.search')}
+              className="niq-input"
+              style={{ ...input, flex: '1 1 0', width: 'auto', minWidth: 0 }}
             />
+            <div style={{ flex: '1 1 0', minWidth: 100, maxWidth: '46%' }}>
+              <TagFilterDropdown
+                tags={availableTags}
+                selected={selectedTags}
+                onToggle={toggleTag}
+                onClear={() => setSelectedTags([])}
+              />
+            </div>
+            <span
+              onClick={() => setGroupByTag(!groupByTag)}
+              className="btn-hover"
+              title={t('workerPicker.groupByTag')}
+              style={{
+                flexShrink: 0,
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                height: 30, boxSizing: 'border-box', padding: '0 8px',
+                cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                fontSize: fontSizes.sm,
+                borderRadius: 4,
+                border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
+                background: groupByTag ? colors.bgChip : undefined,
+                color: groupByTag ? colors.accent : colors.textDim,
+              }}
+            >
+              <span
+                style={{
+                  width: 12, height: 12, flexShrink: 0, display: 'inline-flex',
+                  alignItems: 'center', justifyContent: 'center', borderRadius: 3,
+                  border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
+                  background: groupByTag ? colors.accent : 'transparent', color: '#fff', fontSize: 9, lineHeight: 1,
+                }}
+              >
+                {groupByTag ? '✓' : ''}
+              </span>
+              {t('workerPicker.groupByTag')}
+            </span>
           </div>
           {/* Third row: online-status filter, full width, each option 1/3. */}
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
@@ -410,67 +447,59 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 style={{
                   cursor: 'pointer',
                   display: 'flex',
-                  // Top-aligned, not centred: a row with a description is two
-                  // lines tall, and centring parked the checkbox between them
-                  // instead of on the name's line.
-                  alignItems: 'flex-start',
-                  gap: 8,
-                  padding: '7px 14px',
+                  // Centre the one line: the description now rides inline after
+                  // the name, so each row is a single tall entry, not two lines.
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '14px 14px',
                   // The dialog sits on bgLight, so the hover band steps one
                   // shade further out (bgLighter) to stay visible under it; a
                   // selected row keeps its chip colour.
-                  background: isActive
-                    ? (selectMode === 'single' ? colors.bg : colors.bgChip)
-                    : hoverKey === row.key ? colors.bgLighter : undefined,
-                  // Single mode has no checkbox, so the selected row needs a
-                  // stronger mark than the hover band: an accent edge.
-                  boxShadow: isActive && selectMode === 'single' ? 'inset 3px 0 0 ' + colors.accent : undefined,
+                  background: isActive ? colors.bgChip : hoverKey === row.key ? colors.bgLighter : undefined,
                   opacity: isSlept ? 0.5 : 1,
                   transition: 'background 0.12s',
                 }}
               >
-                {selectMode !== 'single' && (
-                  <span
-                    style={{
-                      width: 13,
-                      height: 13,
-                      flexShrink: 0,
-                      // Optically centred on the name's line (14px type).
-                      marginTop: 2,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: 3,
-                      border: '1px solid ' + (isActive ? colors.accent : colors.border),
-                      background: isActive ? colors.accent : 'transparent',
-                      color: '#fff',
-                      fontSize: 10,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {isActive ? '✓' : ''}
+                {/* One selection style for both modes: the checkbox + chip
+                    background is used whether single or multi, so a selected
+                    row reads the same either way (no mode-specific accent bar). */}
+                <span
+                  style={{
+                    width: 13,
+                    height: 13,
+                    flexShrink: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 3,
+                    border: '1px solid ' + (isActive ? colors.accent : colors.border),
+                    background: isActive ? colors.accent : 'transparent',
+                    color: '#fff',
+                    fontSize: 10,
+                    lineHeight: 1,
+                  }}
+                >
+                  {isActive ? '✓' : ''}
+                </span>
+                <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, flex: 1, minWidth: 0 }}>
+                  {/* One line: the name, the id (when they differ — the name is
+                      how you recognise a worker, the id is what the bus/logs
+                      use), then the description inline after it. */}
+                  <span title={w.id} style={{ color: isActive ? colors.accent : colors.text, fontSize: fontSizes.base, fontWeight: isActive ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '55%' }}>
+                    {w.label || w.id}
                   </span>
-                )}
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
-                  {/* Line 1: the display name, with the id beside it when they
-                      differ — the name is how you recognise a worker, the id is
-                      what the bus, the logs and the declaration use. */}
-                  <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-                    <span title={w.id} style={{ color: isActive ? colors.accent : colors.text, fontSize: fontSizes.base, fontWeight: isActive ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto', minWidth: 0 }}>
-                      {w.label || w.id}
+                  {w.label && (
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '30%' }}>
+                      {w.id}
                     </span>
-                    {w.label && (
-                      <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto', minWidth: 0 }}>
-                        {w.id}
-                      </span>
-                    )}
-                  </span>
-                  {/* Line 2: one-line description. */}
+                  )}
                   {w.description && (
-                    <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.4 }}>{w.description}</span>
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto', minWidth: 0 }}>
+                      {w.description}
+                    </span>
                   )}
                 </span>
-                <span style={{ flexShrink: 0, marginTop: 1, color: w.online === false ? colors.textDimmed : colors.toolCompleted, fontSize: fontSizes.sm }}>
+                <span style={{ flexShrink: 0, color: w.online === false ? colors.textDimmed : colors.toolCompleted, fontSize: fontSizes.sm }}>
                   {w.online === false ? t('worker.offline') : t('worker.online')}
                 </span>
               </ContextMenuSurface>

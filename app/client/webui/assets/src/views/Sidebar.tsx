@@ -31,6 +31,10 @@ interface SidebarProps {
   // simple: the sidebar chooses which one to call.
   onSelectOnlyWorker: (id: string) => void
   onSelectOnlyFilterWorker: (id: string) => void
+  // Clear the whole selection (→ "all"). Backs the expanded picker's header
+  // "clear selection" control; single-click-again does the same inline.
+  onClearTalkWorkers?: () => void
+  onClearFilterWorkers?: () => void
   mode: 'control' | 'project'
   project?: string
   // Footer's project block: jump to the root route's resource-management
@@ -167,7 +171,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, toggle, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -611,11 +615,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
   const pickWorker = (id: string, navigate: boolean) => {
     const single = workerSelectMode === 'single'
+    const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
     if (view === 'talk') {
-      if (single) onSelectOnlyWorker(id)
+      // Single mode: pick another → replace; click the one already selected
+      // again → clear it, which empties the set and shows "all". A multi toggle
+      // is already add/remove.
+      if (single) (active ? onToggleWorker(id) : onSelectOnlyWorker(id))
       else onToggleWorker(id)
     } else {
-      if (single) onSelectOnlyFilterWorker(id)
+      if (single) (active ? onToggleFilterWorker(id) : onSelectOnlyFilterWorker(id))
       else onToggleFilterWorker(id)
     }
     if (navigate) onNavigate()
@@ -1343,6 +1351,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           workers={selectorWorkers}
           selected={selectorSelected}
           onToggle={(id) => pickWorker(id, false)}
+          onClear={view === 'talk' ? onClearTalkWorkers : onClearFilterWorkers}
           filter={workerFilter}
           onFilterChange={setWorkerFilter}
           selectMode={workerSelectMode}
