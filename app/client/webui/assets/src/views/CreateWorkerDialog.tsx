@@ -4,9 +4,11 @@ import { useI18n } from '../i18n'
 import { createWorker, busURL } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/PermissionPanel'
+import Modal from '../components/Modal'
 import { formStyles, buttonStyles } from '../components/Form'
 import type { PublishRow, SubscribeRow } from '../components/AllowEditors'
 import { defaultAllow, samePublish, sameSubscribe, type AllowDefaults, type WorkerCreateMode } from '../allowDefaults'
+import { isValidWorkerId } from '../ids'
 
 interface CreateWorkerDialogProps {
   open: boolean
@@ -149,7 +151,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // template's workers). Returns null after recording a validation note.
   const buildBody = (): Record<string, unknown> | null => {
     if (!effType) { setNote(t('workers.create.errType')); return null }
-    if (!/^[A-Za-z0-9._-]+$/.test(id)) { setNote(t('workers.create.errId')); return null }
+    if (!isValidWorkerId(id.trim())) { setNote(t('workers.create.errId')); return null }
     if (isExternal && !command.trim()) { setNote(t('workers.create.errCommand')); return null }
 
     // All construction parameters live in ONE params bag. The form's typed
@@ -347,44 +349,47 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   }
 
   return (
-    <>
-      {/* Backdrop: tapping it closes the dialog. */}
-      <div
-        onClick={onClose}
-        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90 }}
-      />
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 'min(460px, calc(100vw - 32px))',
-          maxHeight: '80vh',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: colors.bgLight,
-          border: '1px solid ' + colors.border,
-          borderRadius: 6,
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 91,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 10px' }}>
-          <span style={{ color: colors.text, fontSize: fontSizes.md }}>{onBuild ? t('templates.addWorker.title') : t('workers.create.title')}</span>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            style={{ cursor: 'pointer', marginLeft: 'auto', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
-          >
-            {'\u2715'}
-          </span>
-        </div>
-
-        {/* Scrollable body, between the pinned header and action row. */}
-        <div style={{ overflowY: 'auto', flex: 1, minHeight: 0, padding: '0 16px 14px' }}>
+    <Modal
+      onClose={onClose}
+      title={onBuild ? t('templates.addWorker.title') : t('workers.create.title')}
+      width={460}
+      footer={(
+        <>
+          {/* Pinned action row. */}
+          <div style={{ flexShrink: 0 }}>
+            {result ? (
+              /* Remote worker created: just a close to dismiss the config card. */
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <span
+                  onClick={onClose}
+                  className="btn-hover"
+                  style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '4px 14px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                >
+                  {t('wd.done')}
+                </span>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <span
+                  onClick={submit}
+                  className="btn-hover"
+                  style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
+                >
+                  {busy ? t('workers.create.saving') : onBuild ? t('templates.addWorker.submit') : isRemote ? t('workers.create.submitRemote') : t('workers.create.submit')}
+                </span>
+                <span
+                  onClick={onClose}
+                  className="btn-hover"
+                  style={btn.ghost}
+                >
+                  {t('wd.cancel')}
+                </span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    >
         {/* Mode + form: once a remote worker is created, only its copyable
             connect configuration remains — the used-up form is hidden. */}
         {!result && (<>
@@ -709,41 +714,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             </div>
           </div>
         )}
-        </div>
-
-        {/* Pinned action row. */}
-        <div style={{ flexShrink: 0, padding: '10px 16px', borderTop: '1px solid ' + colors.border }}>
-	{result ? (
-	  /* Remote worker created: just a close to dismiss the config card. */
-	  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-	    <span
-	      onClick={onClose}
-	      className="btn-hover"
-	      style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '4px 14px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-	    >
-	      {t('wd.done')}
-	    </span>
-	  </div>
-	) : (
-	  <div style={{ display: 'flex', gap: 8 }}>
-	    <span
-	      onClick={submit}
-	      className="btn-hover"
-	      style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
-	    >
-	      {busy ? t('workers.create.saving') : onBuild ? t('templates.addWorker.submit') : isRemote ? t('workers.create.submitRemote') : t('workers.create.submit')}
-	    </span>
-	    <span
-	      onClick={onClose}
-	      className="btn-hover"
-	      style={btn.ghost}
-	    >
-	      {t('wd.cancel')}
-	    </span>
-	  </div>
-	)}
-        </div>
-      </div>
-    </>
+    </Modal>
   )
 }
+

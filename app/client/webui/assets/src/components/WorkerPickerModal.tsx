@@ -6,6 +6,7 @@ import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDeta
 import TagFilterDropdown from './TagFilterDropdown'
 import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from './ContextMenuSurface'
+import Modal from './Modal'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../pinnedWorkers'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 
@@ -237,35 +238,13 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     outline: 'none',
   }
 
-  // Rendered through a portal to document.body: the sidebar drawer applies a
-  // CSS transform on mobile, which would otherwise re-anchor position:fixed
-  // children to the drawer instead of the viewport.
   return createPortal(
     <>
-      {/* Backdrop */}
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 200 }} />
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 'min(560px, calc(100vw - 32px))',
-          maxHeight: '82vh',
-          display: 'flex',
-          flexDirection: 'column',
-          background: colors.bgLight,
-          border: '1px solid ' + colors.border,
-          borderRadius: 8,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
-          zIndex: 201,
-        }}
-      >
-        {/* Header: title + count + mode toggle + close */}
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid ' + colors.border }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-            <span style={{ color: colors.text, fontSize: fontSizes.md, fontWeight: 600 }}>{title}</span>
+      <Modal
+        onClose={onClose}
+        title={title}
+        headerExtra={(
+          <>
             <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>
               {checkedCount}/{workers.length}
             </span>
@@ -279,30 +258,24 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 {t('picker.clearSelection')}
               </span>
             )}
-            <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-              {onSelectModeChange && (
-                <span
-                  onClick={() => onSelectModeChange(selectMode === 'single' ? 'multi' : 'single')}
-                  title={selectMode === 'single'
-                    ? t('sidebar.workerSelector.mode.toMulti')
-                    : t('sidebar.workerSelector.mode.toSingle')}
-                  className="btn-hover"
-                  style={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
-                >
-                  {selectMode === 'single'
-                    ? t('sidebar.workerSelector.mode.multi')
-                    : t('sidebar.workerSelector.mode.single')}
-                </span>
-              )}
+            {onSelectModeChange && (
               <span
-                onClick={onClose}
+                onClick={() => onSelectModeChange(selectMode === 'single' ? 'multi' : 'single')}
+                title={selectMode === 'single'
+                  ? t('sidebar.workerSelector.mode.toMulti')
+                  : t('sidebar.workerSelector.mode.toSingle')}
                 className="btn-hover"
-                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
+                style={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
               >
-                {'\u2715'}
+                {selectMode === 'single'
+                  ? t('sidebar.workerSelector.mode.multi')
+                  : t('sidebar.workerSelector.mode.single')}
               </span>
-            </span>
-          </div>
+            )}
+          </>
+        )}
+        subHeader={(
+          <>
           {/* Search, tag filter, and the group-by-tag toggle share one row. The
               search fills the middle; the tag dropdown sits before the toggle
               and shrinks to leave room. The toggle reads as a peer chip — an
@@ -401,10 +374,25 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               ))}
             </div>
           )}
-        </div>
-
-        {/* Body: grouped scrollable list */}
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '6px 0 8px' }}>
+          </>
+        )}
+        width={560}
+        maxHeight="82vh"
+        zIndex={200}
+        headerBorder
+        bodyStyle={{ padding: '6px 0 8px' }}
+        footer={(
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <span
+              onClick={onClose}
+              className="btn-hover"
+              style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '4px 16px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+            >
+              {t('wd.close')}
+            </span>
+          </div>
+        )}
+      >
           {rows.length === 0 && (
             <div style={{ padding: '24px 16px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
               {t('workerPicker.empty')}
@@ -505,19 +493,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               </ContextMenuSurface>
             )
           })}
-        </div>
-
-        {/* Footer: close */}
-        <div style={{ padding: '10px 16px', borderTop: '1px solid ' + colors.border, display: 'flex', justifyContent: 'flex-end' }}>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '4px 16px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-          >
-            {t('wd.close')}
-          </span>
-        </div>
-      </div>
+      </Modal>
       {menu && (
         <WorkerRowMenu
           x={menu.x}

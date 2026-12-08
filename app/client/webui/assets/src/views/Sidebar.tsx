@@ -3,6 +3,7 @@ import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
+import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
 import PinMark from '../components/PinMark'
@@ -11,6 +12,7 @@ import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
 import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import CreateUnitDialog from './CreateUnitDialog'
 import pinSvg from '../assets/pin.svg'
 import pinwSvg from '../assets/pinw.svg'
 
@@ -338,8 +340,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // Right-side footer controls use the same hover treatment, tracked per
   // control so hovering one does not tint the other.
   const [footerControlHover, setFooterControlHover] = useState<'theme' | 'lang' | null>(null)
-  // Expanded picker modal for the worker selector (open on the expand button).
+  // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
+  // The merged "view" popover: selection mode + filter rules in one place.
+  const [viewMenuAnchor, setViewMenuAnchor] = useState<DOMRect | null>(null)
+  // The sidebar's "+" creator (type / workspace / name, advanced folded away).
+  const [showCreateUnit, setShowCreateUnit] = useState(false)
   // Worker-selector filter rules and select mode. Both persist in localStorage;
   // the expanded picker edits the same filter object the inline list renders.
   const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
@@ -635,6 +641,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // workers when filtering events, archived ones always hidden.
   const selectorWorkers = workers.filter(w => (view !== 'talk' || isTalkPartnerType(w.type)) && !archived.has(w.id))
   const selectorSelected = view === 'talk' ? talkWorkers : filterWorkers
+  // The tag vocabulary offered by the view menu: tags that exist in the
+  // currently selectable set, so a filter can never point at nothing.
+  const selectorTags = Array.from(new Set(selectorWorkers.flatMap(w => w.tags || []))).sort()
 
   // The inline list applies the same persistent filter rules as the expanded
   // picker: tag match (OR), then bus connection, then free text. The default
@@ -864,7 +873,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               flexShrink: 0, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
               display: 'inline-flex', alignItems: 'center',
               fontSize: fontSizes.sm, lineHeight: '20px',
-              padding: '0 4px', borderRadius: 3, color: colors.textDim,
+              // Same larger hover band as the view control. The negative
+              // margins cancel the extra padding so the header does not shift
+              // when this hover-only button appears.
+              padding: '2px 8px', margin: '-2px -4px',
+              borderRadius: 4, color: colors.textDim,
             }}
           >
             {projectNavAnyOpen ? t('sidebar.section.collapseShort') : t('sidebar.section.expandShort')}
@@ -1095,27 +1108,43 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
             >
+              {/* A drawn plus, not a text glyph: the glyph's baseline never
+                  centres in the line box. No idle frame either — same as the
+                  view control; hover paints the shared band. */}
               <span
-                onClick={() => setWorkerSelectMode(m => m === 'single' ? 'multi' : 'single')}
-                title={workerSelectMode === 'single'
-                  ? t('sidebar.workerSelector.mode.toMulti')
-                  : t('sidebar.workerSelector.mode.toSingle')}
+                onClick={() => setShowCreateUnit(true)}
+                title={t('sidebar.workerSelector.create')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
+                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative', display: 'inline-block', width: 24, height: 24, borderRadius: 4 }}
               >
-                {workerSelectMode === 'single'
-                  ? t('sidebar.workerSelector.mode.multi')
-                  : t('sidebar.workerSelector.mode.single')}
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
               </span>
+              {/* Rightmost, and flush to the content edge so its right side
+                  lines up with the pin mark at the right of the rows below. */}
               <span
-                onClick={() => setShowWorkerPicker(true)}
+                data-worker-view-trigger
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  setViewMenuAnchor(prev => prev ? null : rect)
+                }}
                 title={filterOn
                   ? t('sidebar.workerSelector.filter.active')
-                  : t('sidebar.workerSelector.filter.tooltip')}
+                  : t('sidebar.workerSelector.view.tooltip')}
                 className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: filterOn ? colors.accent : colors.textDim, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '20px', padding: '0 4px' }}
+                style={{
+                  flexShrink: 0, cursor: 'pointer', userSelect: 'none',
+                  display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+                  color: filterOn ? colors.accent : colors.textDim,
+                  borderRadius: 4, fontSize: fontSizes.sm, lineHeight: '20px',
+                  // Symmetric padding paints a full hover band; the negative
+                  // right margin lets that band spill past the content edge while
+                  // keeping the idle label right-aligned with the row pins.
+                  padding: '2px 8px',
+                  margin: '-2px -8px -2px 0',
+                }}
               >
-                {t('sidebar.workerSelector.filter')}
+                {t('sidebar.workerSelector.view')}
               </span>
             </span>
           ),
@@ -1157,7 +1186,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   )}
                   {nameNode(w, isActive)}
                   {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
-                    <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
+                    <InfoIcon colors={colors} label={t('badge.menu.detail')} onClick={() => onOpenDetail(w.id)} />
                   )}
                   {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
                 </ContextMenuSurface>
@@ -1181,7 +1210,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
                     {nameNode(w, isActive)}
                     {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
-                      <ReadmeIcon colors={colors} label={t('badge.menu.readme')} onClick={() => onOpenDetail(w.id, 'readme')} />
+                      <InfoIcon colors={colors} label={t('badge.menu.detail')} onClick={() => onOpenDetail(w.id)} />
                     )}
                   </span>
                   {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
@@ -1339,9 +1368,39 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       </div>
       </div>
 
-      {/* Expanded worker picker: searchable, tag-grouped modal opened by the
-          selector's expand button. It toggles the same selection as the inline
-          checklist. */}
+      {/* Merged view popover: selection mode + the filter rules the inline list
+          applies live. It also keeps the door to the full picker. */}
+      {viewMenuAnchor && (
+        <WorkerViewMenu
+          anchor={viewMenuAnchor}
+          filter={workerFilter}
+          onFilterChange={setWorkerFilter}
+          mode={workerSelectMode}
+          onModeChange={setWorkerSelectMode}
+          tags={selectorTags}
+          onOpenPicker={() => {
+            setViewMenuAnchor(null)
+            setShowWorkerPicker(true)
+          }}
+          onClose={() => setViewMenuAnchor(null)}
+        />
+      )}
+
+      {/* Sidebar "+": the narrow creator for reason / coding units. */}
+      <CreateUnitDialog
+        open={showCreateUnit}
+        onClose={() => setShowCreateUnit(false)}
+        onCreated={() => {
+          setShowCreateUnit(false)
+          onRefreshWorkers?.()
+        }}
+        workers={workers}
+        archived={archived}
+      />
+
+      {/* Expanded worker picker: searchable, tag-grouped modal opened from the
+          view menu. It toggles the same selection as the inline checklist and
+          still surfaces hibernated workers. */}
       {showWorkerPicker && (
         <WorkerPickerModal
           title={t('sidebar.workerSelector')}
@@ -1400,7 +1459,7 @@ function LogoWordmark() {
 // A small "i" affordance for the worker selector: hovering a row reveals it,
 // and clicking opens that worker's readme directly (the same destination as the
 // row menu's Readme entry).
-function ReadmeIcon({ colors, label, onClick }: { colors: Palette; label: string; onClick: () => void }) {
+function InfoIcon({ colors, label, onClick }: { colors: Palette; label: string; onClick: () => void }) {
   return (
     <span
       role="button"

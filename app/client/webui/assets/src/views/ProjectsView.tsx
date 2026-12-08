@@ -3,6 +3,8 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
+import Modal from '../components/Modal'
+import { formStyles } from '../components/Form'
 import { CONTROL, fetchProjects, fetchTemplates, createProject, linkProject, fetchDirs, startProject, stopProject, restartProject, fetchProviders, providersUsable, projectPath } from '../services/api'
 import type { DirEntry } from '../services/api'
 import type { ProjectInfo } from '../types'
@@ -229,21 +231,16 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           onChange={(e) => setNewName(e.target.value)}
           placeholder={t('projects.newId.placeholder')}
           style={{
+            ...formStyles(colors).inputOnCard,
             flex: 1,
             minWidth: 180,
-            padding: '6px 10px',
-            fontSize: fontSizes.md,
-            background: colors.bgLight,
-            border: '1px solid ' + colors.border,
-            color: colors.text,
-            outline: 'none',
           }}
         />
         {templates.length > 0 && (
           <select
             value={newTemplate}
             onChange={(e) => setNewTemplate(e.target.value)}
-            style={{ padding: '6px 8px', fontSize: fontSizes.md, background: colors.bgLight, color: colors.text, border: '1px solid ' + colors.border }}
+            style={{ ...formStyles(colors).inputOnCard, width: 'auto' }}
           >
             {templates.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
@@ -289,14 +286,9 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           onKeyDown={(e) => { if (e.key === 'Enter') link() }}
           placeholder={t('projects.link.placeholder')}
           style={{
+            ...formStyles(colors).inputOnCard,
             flex: 1,
             minWidth: 180,
-            padding: '6px 10px',
-            fontSize: fontSizes.md,
-            background: colors.bgLight,
-            border: '1px solid ' + colors.border,
-            color: colors.text,
-            outline: 'none',
           }}
         />
         <span
@@ -446,38 +438,41 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           because the listing happens on the server (browsers can't expose a real
           absolute path). */}
       {showingPicker && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 }}>
-          <div style={{ width: 560, maxWidth: '92vw', background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 8, boxShadow: '0 8px 30px rgba(0,0,0,0.3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border }}>
-              <strong style={{ color: colors.text, fontSize: fontSizes.md }}>{t('projects.link.pickerTitle')}</strong>
-              <span onClick={() => setShowingPicker(false)} className="btn-hover" style={{ cursor: 'pointer', marginLeft: 'auto', color: colors.textDim, fontSize: fontSizes.md, border: '1px solid ' + colors.border, borderRadius: 4, padding: '0 8px', lineHeight: '20px', userSelect: 'none' }}>✕</span>
-            </div>
-            {pickerError && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, padding: '10px 16px' }}>{pickerError}</div>}
-            <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span onClick={() => loadDirs(parentOf(pickerPath))} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.up')}</span>
-              <span style={{ color: colors.textDim, fontSize: fontSizes.sm, fontFamily: 'monospace', wordBreak: 'break-all', minWidth: 0 }}>{pickerPath || t('projects.link.root')}</span>
-            </div>
-            <div style={{ maxHeight: 320, overflowY: 'auto', padding: '4px 8px' }}>
-              {pickerLoading && <div style={{ color: colors.textDim, fontSize: fontSizes.sm, padding: 12 }}>{t('projects.link.loading')}</div>}
-              {!pickerLoading && !pickerError && (pickerDirs || []).length === 0 && (
-                <div style={{ color: colors.textDim, fontSize: fontSizes.sm, padding: 12 }}>{t('projects.link.noDirs')}</div>
-              )}
-              {(pickerDirs || []).map((d) => (
-                <div key={d.path} className="btn-hover" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 4, cursor: 'pointer' }} onClick={() => loadDirs(d.path)}>
-                  <span style={{ color: colors.textDim }}>📁</span>
-                  <span style={{ color: colors.text, fontSize: fontSizes.md }}>{d.name}</span>
-                  <span onClick={(e) => { e.stopPropagation(); pickDir(d.path) }} className="btn-hover" style={{ marginLeft: 'auto', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '2px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.select')}</span>
-                </div>
-              ))}
-            </div>
-            <div style={{ padding: '12px 16px', borderTop: '1px solid ' + colors.border, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <Modal
+          onClose={() => setShowingPicker(false)}
+          title={t('projects.link.pickerTitle')}
+          width={560}
+          headerBorder
+          zIndex={500}
+          padded={false}
+          footer={(
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {pickerPath && (
                 <span onClick={() => pickDir(pickerPath)} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '5px 12px', userSelect: 'none' }}>{t('projects.link.selectHere')}</span>
               )}
               <span onClick={() => setShowingPicker(false)} className="btn-hover" style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '5px 12px', userSelect: 'none', marginLeft: 'auto' }}>{t('projects.link.cancel')}</span>
             </div>
+          )}
+        >
+          {pickerError && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, padding: '10px 16px' }}>{pickerError}</div>}
+          <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span onClick={() => loadDirs(parentOf(pickerPath))} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.up')}</span>
+            <span style={{ color: colors.textDim, fontSize: fontSizes.sm, fontFamily: 'monospace', wordBreak: 'break-all', minWidth: 0 }}>{pickerPath || t('projects.link.root')}</span>
           </div>
-        </div>
+          <div style={{ maxHeight: 320, overflowY: 'auto', padding: '4px 8px' }}>
+            {pickerLoading && <div style={{ color: colors.textDim, fontSize: fontSizes.sm, padding: 12 }}>{t('projects.link.loading')}</div>}
+            {!pickerLoading && !pickerError && (pickerDirs || []).length === 0 && (
+              <div style={{ color: colors.textDim, fontSize: fontSizes.sm, padding: 12 }}>{t('projects.link.noDirs')}</div>
+            )}
+            {(pickerDirs || []).map((d) => (
+              <div key={d.path} className="btn-hover" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 4, cursor: 'pointer' }} onClick={() => loadDirs(d.path)}>
+                <span style={{ color: colors.textDim }}>📁</span>
+                <span style={{ color: colors.text, fontSize: fontSizes.md }}>{d.name}</span>
+                <span onClick={(e) => { e.stopPropagation(); pickDir(d.path) }} className="btn-hover" style={{ marginLeft: 'auto', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '2px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.select')}</span>
+              </div>
+            ))}
+          </div>
+        </Modal>
       )}
       </div>
 

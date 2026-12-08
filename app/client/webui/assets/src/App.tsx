@@ -5,6 +5,7 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
+import Modal from './components/Modal'
 import ProjectsView from './views/ProjectsView'
 import TemplatesView from './views/TemplatesView'
 import ProvidersView from './views/ProvidersView'
@@ -1858,33 +1859,31 @@ export default function App() {
         const w = detailOverlayId ? workers.find(x => x.id === detailOverlayId) : undefined
         if (!w) return null
         return (
-          <div
-            onClick={() => setDetailOverlayId(null)}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          <Modal
+            onClose={() => setDetailOverlayId(null)}
+            width={780}
+            height="min(86vh, 660px)"
+            zIndex={300}
+            bare
           >
-            <div
-              onClick={e => e.stopPropagation()}
-              style={{ width: 'min(780px, 100%)', height: 'min(86vh, 660px)', display: 'flex', flexDirection: 'column', background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.25)', overflow: 'hidden' }}
-            >
-              <WorkerDetail
-                // Keyed by the requested tab: asking for another tab while the
-                // panel is already open must remount, since the tab is local
-                // state initialized on mount.
-                key={w.id + ':' + (detailOverlayTab ?? 'info')}
-                initialTab={detailOverlayTab ?? undefined}
-                worker={w}
-                allWorkers={workers}
-                watch={workerWatch[w.id] ?? []}
-                onClose={() => setDetailOverlayId(null)}
-                archived={archived}
-                onToggleArchived={toggleArchived}
-                onDeleted={(id) => { setDetailOverlayId(null); refreshWorkers() }}
-                onRefresh={refreshWorkers}
-                onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port}
-              />
-            </div>
-          </div>
+            <WorkerDetail
+              // Keyed by the requested tab: asking for another tab while the
+              // panel is already open must remount, since the tab is local
+              // state initialized on mount.
+              key={w.id + ':' + (detailOverlayTab ?? 'info')}
+              initialTab={detailOverlayTab ?? undefined}
+              worker={w}
+              allWorkers={workers}
+              watch={workerWatch[w.id] ?? []}
+              onClose={() => setDetailOverlayId(null)}
+              archived={archived}
+              onToggleArchived={toggleArchived}
+              onDeleted={(id) => { setDetailOverlayId(null); refreshWorkers() }}
+              onRefresh={refreshWorkers}
+              onOpenEvents={openWorkerEvents}
+              busPort={context.bus_port}
+            />
+          </Modal>
         )
       })()}
     </div>

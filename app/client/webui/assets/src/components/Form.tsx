@@ -1,13 +1,25 @@
 // Shared form primitives: the input / label / field / hint shapes every dialog
-// and detail panel uses, plus the two outline button variants.
+// and detail panel uses, the two outline button variants, and the components
+// built on the same shapes.
 //
 // They used to be declared inline in each caller — nine byte-identical input
 // blocks across six files, with the label margin drifting between 3 and 4 and
 // the buttons between radius 2, 3 and 4. One factory keeps them in step; a
 // component that genuinely needs a different shape (the picker's search box,
 // the approvals row input) still declares its own.
-import type { CSSProperties } from 'react'
-import { fontSizes, type Palette } from '../theme'
+//
+// Call sites that predate the components keep using the factory's style keys;
+// new fields should prefer <Field> + <TextInput>/<TextArea>/<SelectInput> so
+// the label/control/hint arrangement is declared once as well.
+import {
+  forwardRef,
+  type CSSProperties,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react'
+import { fontSizes, useTheme, type Palette } from '../theme'
 
 export interface FormStyles {
   // Standard field surface: the page/dialog background.
@@ -29,10 +41,11 @@ export function formStyles(colors: Palette): FormStyles {
     boxSizing: 'border-box',
     background: colors.bg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
-    padding: '5px 8px',
+    borderRadius: 6,
+    padding: '8px 12px',
     color: colors.text,
-    fontSize: fontSizes.sm,
+    fontSize: fontSizes.md,
+    lineHeight: 1.6,
     outline: 'none',
   }
   return {
@@ -41,17 +54,122 @@ export function formStyles(colors: Palette): FormStyles {
     inlineInput: { ...base, width: undefined, flex: 1, minWidth: 0, background: colors.bgLight },
     textarea: {
       ...base,
-      padding: '6px 8px',
-      fontSize: fontSizes.xs,
+      padding: '8px 12px',
+      borderRadius: 6,
+      fontSize: fontSizes.sm,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-      lineHeight: 1.5,
+      lineHeight: 1.6,
       resize: 'vertical',
     },
-    label: { display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4 },
-    field: { marginBottom: 10 },
-    hint: { fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 },
+    // Field titles are a step brighter and larger than metadata labels: they
+    // name the control the eye should land on, not annotate it.
+    label: {
+      display: 'block',
+      fontSize: fontSizes.md,
+      fontWeight: 600,
+      color: colors.textMuted,
+      marginBottom: 6,
+      letterSpacing: '0.2px',
+    },
+    field: { marginBottom: 16 },
+    hint: { fontSize: fontSizes.sm, color: colors.textDim, marginTop: 6, lineHeight: 1.6 },
   }
 }
+
+// ── Components ──
+// The trio below all read the same factory, so a field, a textarea and a native
+// select in one dialog share a height, radius, padding and font. `variant`
+// picks the page surface or the raised-card surface.
+
+export interface FieldProps {
+  label?: ReactNode
+  hint?: ReactNode
+  children: ReactNode
+  htmlFor?: string
+  style?: CSSProperties
+}
+
+// Field is label + control + optional hint in one block. It owns the vertical
+// rhythm (label gap, field gap, hint gap), which is what used to drift between
+// callers that inlined the three divs separately.
+export function Field({ label, hint, children, htmlFor, style }: FieldProps) {
+  const { colors } = useTheme()
+  const fs = formStyles(colors)
+  return (
+    <div style={{ ...fs.field, ...style }}>
+      {label !== undefined && label !== '' && (
+        htmlFor
+          ? <label htmlFor={htmlFor} style={fs.label}>{label}</label>
+          : <div style={fs.label}>{label}</div>
+      )}
+      {children}
+      {hint !== undefined && hint !== '' && <div style={fs.hint}>{hint}</div>}
+    </div>
+  )
+}
+
+type FieldVariant = 'page' | 'card'
+
+function controlStyle(fs: FormStyles, variant: FieldVariant): CSSProperties {
+  return variant === 'card' ? fs.inputOnCard : fs.input
+}
+
+export interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
+  variant?: FieldVariant
+}
+
+export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
+  { style, className, variant = 'page', ...rest }, ref,
+) {
+  const { colors } = useTheme()
+  return (
+    <input
+      ref={ref}
+      {...rest}
+      className={className ? `niq-input ${className}` : 'niq-input'}
+      style={{ ...controlStyle(formStyles(colors), variant), ...style }}
+    />
+  )
+})
+
+export interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  variant?: FieldVariant
+}
+
+export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
+  { style, className, variant = 'page', ...rest }, ref,
+) {
+  const { colors } = useTheme()
+  const fs = formStyles(colors)
+  return (
+    <textarea
+      ref={ref}
+      {...rest}
+      className={className ? `niq-input ${className}` : 'niq-input'}
+      style={{ ...(variant === 'card' ? { ...fs.textarea, background: colors.bgLight } : fs.textarea), ...style }}
+    />
+  )
+})
+
+export interface SelectInputProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  variant?: FieldVariant
+}
+
+export const SelectInput = forwardRef<HTMLSelectElement, SelectInputProps>(function SelectInput(
+  { style, className, variant = 'page', children, ...rest }, ref,
+) {
+  const { colors } = useTheme()
+  return (
+    <select
+      ref={ref}
+      {...rest}
+      className={className}
+      style={{ ...controlStyle(formStyles(colors), variant), ...style }}
+    >
+      {children}
+    </select>
+  )
+})
 
 // The two outline buttons every dialog footer ends with: the accent "commit"
 // action and the neutral "cancel/close" one.
@@ -60,19 +178,19 @@ export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: C
     accent: {
       cursor: 'pointer',
       border: '1px solid ' + colors.accent,
-      borderRadius: 4,
-      padding: '4px 14px',
+      borderRadius: 6,
+      padding: '6px 16px',
       color: colors.accent,
-      fontSize: fontSizes.sm,
+      fontSize: fontSizes.md,
       userSelect: 'none',
     },
     ghost: {
       cursor: 'pointer',
       border: '1px solid ' + colors.border,
-      borderRadius: 2,
-      padding: '4px 14px',
+      borderRadius: 6,
+      padding: '6px 16px',
       color: colors.textDim,
-      fontSize: fontSizes.sm,
+      fontSize: fontSizes.md,
       userSelect: 'none',
     },
   }

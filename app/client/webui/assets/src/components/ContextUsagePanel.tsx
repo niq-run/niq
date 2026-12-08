@@ -5,6 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes, useTheme } from '../theme'
+import { MODAL_RADIUS } from './Modal'
 import { useI18n } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
 import type { UsageMeta } from './talk-utils'
@@ -113,7 +114,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose }: ContextUsag
         <div
           style={{
             ...surface, position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            borderRadius: '12px 12px 0 0', maxHeight: '72vh', overflowY: 'auto',
+            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, maxHeight: '72vh', overflowY: 'auto',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >

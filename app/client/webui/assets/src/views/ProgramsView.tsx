@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
 import ResizablePanel from '../components/ResizablePanel'
+import { formStyles } from '../components/Form'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { getApiBase, fetchPrograms, fetchProgramDetail, fetchProgramContent, updateProgram, deleteProgram } from '../services/api'
 import type { ProgramContent, ProgramDetail, ProgramInfo } from '../types'
@@ -442,10 +443,7 @@ function EditFields({ draft, setDraft, colors, t }: {
 }
 
 function inputStyle(colors: any): React.CSSProperties {
-  return {
-    padding: '5px 8px', fontSize: fontSizes.sm, background: colors.bgLight, color: colors.text,
-    border: '1px solid ' + colors.border, borderRadius: 4, outline: 'none',
-  }
+  return formStyles(colors).inputOnCard
 }
 
 // DetailRow is the label/value row in the details grid (matches the worker

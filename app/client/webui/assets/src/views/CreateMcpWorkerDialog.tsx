@@ -4,6 +4,8 @@ import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import { isValidMcpURL, parseHeaders, splitList } from '../components/mcp-utils'
 import { formStyles, buttonStyles } from '../components/Form'
+import Modal from '../components/Modal'
+import { isValidWorkerId } from '../ids'
 
 interface CreateMcpWorkerDialogProps {
   open: boolean
@@ -80,7 +82,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     setNote('')
 
     const workerID = id.trim()
-    if (!/^[A-Za-z0-9._-]+$/.test(workerID)) {
+    if (!isValidWorkerId(workerID)) {
       setNote(t('workers.create.errId'))
       return
     }
@@ -138,50 +140,30 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   }
 
   return (
-    <>
-      {/* Backdrop: tapping it closes the dialog. */}
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90 }} />
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 'min(560px, calc(100vw - 32px))',
-          maxHeight: '86vh',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: colors.bgLight,
-          border: '1px solid ' + colors.border,
-          borderRadius: 6,
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 91,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 10px' }}>
-          <span style={{ color: colors.text, fontSize: fontSizes.md }}>{t('mcp.create.title')}</span>
+    <Modal
+      onClose={onClose}
+      title={t('mcp.create.title')}
+      width={560}
+      maxHeight="86vh"
+      footer={(
+        <div style={{ display: 'flex', gap: 8 }}>
+          <span
+            onClick={submit}
+            className="btn-hover"
+            style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
+          >
+            {busy ? t('mcp.create.saving') : t('mcp.create.submit')}
+          </span>
           <span
             onClick={onClose}
             className="btn-hover"
-            style={{
-              cursor: 'pointer',
-              marginLeft: 'auto',
-              border: '1px solid ' + colors.border,
-              borderRadius: 2,
-              padding: '0 8px',
-              color: colors.textDim,
-              fontSize: fontSizes.sm,
-              lineHeight: '20px',
-              userSelect: 'none',
-            }}
+            style={btn.ghost}
           >
-            {'\u2715'}
+            {t('mcp.server.cancel')}
           </span>
         </div>
-
-        <div style={{ overflowY: 'auto', flex: 1, minHeight: 0, padding: '0 16px 14px' }}>
+      )}
+    >
           <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
             {t('mcp.create.intro')}
           </div>
@@ -325,25 +307,6 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
 
           <div style={{ ...hint, marginTop: 10 }}>{t('mcp.localNote')}</div>
           {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
-        </div>
-
-        <div style={{ flexShrink: 0, padding: '10px 16px', borderTop: '1px solid ' + colors.border, display: 'flex', gap: 8 }}>
-          <span
-            onClick={submit}
-            className="btn-hover"
-            style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
-          >
-            {busy ? t('mcp.create.saving') : t('mcp.create.submit')}
-          </span>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            style={btn.ghost}
-          >
-            {t('mcp.server.cancel')}
-          </span>
-        </div>
-      </div>
-    </>
+    </Modal>
   )
 }

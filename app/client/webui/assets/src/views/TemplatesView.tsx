@@ -6,6 +6,7 @@ import JsonEditor from '../components/JsonEditor'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
 import { isReasonFamilyType } from '../types'
 import ViewHeader from '../components/ViewHeader'
+import { formStyles } from '../components/Form'
 import ResizablePanel from '../components/ResizablePanel'
 import { CONTROL, fetchTemplates, fetchTemplate, createTemplateBody, updateTemplate, deleteTemplate, fetchProjects } from '../services/api'
 import CreateTemplateDialog from './CreateTemplateDialog'
@@ -182,7 +183,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
             value={draftId}
             onChange={(e) => { setDraftId(e.target.value); setSaved(false) }}
             placeholder={t('templates.newId.placeholder')}
-            style={{ flex: 1, minWidth: 0, padding: '5px 8px', fontSize: fontSizes.md, background: colors.bgLight, color: colors.text, border: '1px solid ' + colors.border, borderRadius: 4, outline: 'none' }}
+            style={{ ...formStyles(colors).inputOnCard, flex: 1, minWidth: 0 }}
           />
         ) : (
           <span style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: fontSizes.md, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{draftId}</span>
@@ -459,16 +460,8 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
   )
 }
 
-// cardInput is the drawer card's form-control style (the webui convention).
+// cardInput is the drawer card's form-control style (the shared form factory).
 function cardInput(colors: any) {
-  return {
-    padding: '5px 8px',
-    fontSize: fontSizes.sm,
-    background: colors.bgLight,
-    color: colors.text,
-    border: '1px solid ' + colors.border,
-    borderRadius: 4,
-    outline: 'none',
-  }
+  return formStyles(colors).inputOnCard
 }
 

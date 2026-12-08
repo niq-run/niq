@@ -6,6 +6,7 @@ import { fetchWorkers } from '../services/api'
 import type { WorkerInfo } from '../types'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from './AllowEditors'
 import { buttonStyles } from './Form'
+import Modal from './Modal'
 
 interface PermissionPanelProps {
   publish: PublishRow[]
@@ -41,13 +42,7 @@ export default function PermissionPanel({
 
   // The editors open over the create dialog, which is itself a transformed
   // fixed panel: a fixed child would be clipped by it, so the dialog renders
-  // through a portal to the body.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  // through a portal to the body. Escape-to-close comes from Modal.
 
   // Fetch the worker list lazily: only once the dialog is opened AND the caller
   // did not provide one. A cancelled flag keeps a slow reply from landing after
@@ -87,54 +82,26 @@ export default function PermissionPanel({
       </div>
 
       {open && createPortal(
-        <>
-          <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 95 }} />
-          <div
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            style={{
-              position: 'fixed',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              width: 'min(720px, calc(100vw - 32px))',
-              maxHeight: '80vh',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              background: colors.bg,
-              border: '1px solid ' + colors.border,
-              borderRadius: 6,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
-              zIndex: 96,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px 10px', borderBottom: '1px solid ' + colors.border }}>
-              <span style={{ color: colors.text, fontSize: fontSizes.md }}>{t('workers.create.allow')}</span>
-              <span
-                onClick={() => setOpen(false)}
-                className="btn-hover"
-                style={{ cursor: 'pointer', marginLeft: 'auto', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
-              >
-                {'\u2715'}
-              </span>
-            </div>
-
-            <div style={{ overflowY: 'auto', flex: 1, minHeight: 0, padding: '0 16px 14px' }}>
-              <div style={sectionLabel}>{t('wd.publishAllow')}</div>
-              <PublishAllowRows rows={publish} onChange={onPublishChange} allWorkers={allWorkers} />
-              <div style={hint}>{t('workers.create.publish.default')}</div>
-
-              <div style={sectionLabel}>{t('wd.subscribeAllow')}</div>
-              <SubscribeAllowRows rows={subscribe} onChange={onSubscribeChange} allWorkers={allWorkers} />
-              <div style={hint}>{t('workers.create.subscriptions.default')}</div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', padding: '10px 16px', borderTop: '1px solid ' + colors.border }}>
+        <Modal
+          onClose={() => setOpen(false)}
+          title={t('workers.create.allow')}
+          width={720}
+          headerBorder
+          zIndex={95}
+          footer={(
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <span onClick={() => setOpen(false)} className="btn-hover" style={btn.ghost}>{t('wd.done')}</span>
             </div>
-          </div>
-        </>,
+          )}
+        >
+          <div style={sectionLabel}>{t('wd.publishAllow')}</div>
+          <PublishAllowRows rows={publish} onChange={onPublishChange} allWorkers={allWorkers} />
+          <div style={hint}>{t('workers.create.publish.default')}</div>
+
+          <div style={sectionLabel}>{t('wd.subscribeAllow')}</div>
+          <SubscribeAllowRows rows={subscribe} onChange={onSubscribeChange} allWorkers={allWorkers} />
+          <div style={hint}>{t('workers.create.subscriptions.default')}</div>
+        </Modal>,
         document.body,
       )}
     </div>

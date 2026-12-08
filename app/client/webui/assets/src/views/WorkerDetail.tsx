@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type WatchEntry, type EventPayload } from '../types'
-import { getWorkerTypeColor, formatCompact } from '../components/talk-utils'
+import { formatCompact } from '../components/talk-utils'
 import ContextUsageReport from '../components/ContextUsageReport'
 import SendEventForm from '../components/SendEventForm'
 import SelectDropdown from '../components/SelectDropdown'
@@ -49,7 +49,6 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   const lifecycle = worker.managed
     ? (declStopped ? t('worker.stopped') : suspended ? t('worker.suspended') : t('worker.running'))
     : '\u2014'
-  const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
   // Reason-family workers are the ones with context accounting and a
   // switchable model, so they get the Context tab; other worker types keep the
   // original four tabs.
@@ -201,17 +200,6 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
     }
   }
 
-  const tag: React.CSSProperties = {
-    display: 'inline-block',
-    padding: '0 6px',
-    borderRadius: 4,
-    fontSize: fontSizes.sm,
-    lineHeight: '18px',
-    color: typeColor,
-    background: typeColor + '1f',
-    border: '1px solid ' + typeColor + '55',
-  }
-
   const fs = formStyles(colors)
   // The action status line: dim while the request is in flight, green once it
   // succeeded, red on failure. Rendered from every branch of the actions card.
@@ -221,54 +209,81 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   ) : null
 
   return (
-    <div style={{ flex: 1, width: '100%', minWidth: 0, overflowY: 'auto', fontSize: fontSizes.base, background: colors.bg }}>
-      {/* Sticky header — full width so content scrolling underneath is covered */}
+    // Column shell: the header is a fixed band, only the card column below it
+    // scrolls. The shell owns the height and hides overflow, so the scrollbar
+    // belongs to the content area alone and never runs past the header.
+    <div
+      style={{
+        flex: 1,
+        width: '100%',
+        minWidth: 0,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        fontSize: fontSizes.base,
+        background: colors.bg,
+      }}
+    >
       <div
         style={{
+          flexShrink: 0,
           display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          flexWrap: 'wrap',
-          position: 'sticky',
-          top: 0,
-          zIndex: 1,
+          flexDirection: 'column',
+          gap: 12,
           background: colors.bg,
           borderBottom: '1px solid ' + colors.border,
-          padding: '12px 14px 8px',
+          padding: '16px 16px 10px',
         }}
       >
-        <span style={{ color: colors.text, fontSize: fontSizes.md }}>{worker.label || worker.id}</span>
-        {worker.label && (
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.id}</span>
-        )}
-        {worker.type && <span style={tag}>{worker.type}</span>}
-        <span
-          onClick={onClose}
-          className="btn-hover"
-          title={t('detail.close.tooltip')}
-          style={{
-            cursor: 'pointer',
-            marginLeft: 'auto',
-            border: '1px solid ' + colors.border,
-            borderRadius: 4,
-            padding: '0 8px',
-            color: colors.textDim,
-            fontSize: fontSizes.md,
-            lineHeight: '20px',
-            userSelect: 'none',
-          }}
-        >
-          {'\u2715'}
-        </span>
-      </div>
-
-      {/* Scrollable content: a column of independent cards, each a bg block
-          with a gap of bare page background between them (no separators). */}
-      <div style={{ padding: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* The id is the identity; the label is a human alias that trails it
+              in a quieter tone rather than competing for the headline. */}
+          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2 }}>
+            {worker.id}
+          </span>
+          {worker.label && (
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.label}</span>
+          )}
+          {worker.type && (
+            <span
+              style={{
+                display: 'inline-block',
+                padding: '0 7px',
+                borderRadius: 4,
+                fontSize: fontSizes.xs,
+                lineHeight: '18px',
+                color: colors.textDim,
+                background: colors.bgChip,
+                border: '1px solid ' + colors.borderLight,
+              }}
+            >
+              {worker.type}
+            </span>
+          )}
+          <span
+            onClick={onClose}
+            className="btn-hover"
+            title={t('detail.close.tooltip')}
+            style={{
+              cursor: 'pointer',
+              marginLeft: 'auto',
+              alignSelf: 'center',
+              borderRadius: 4,
+              padding: '2px 8px',
+              color: colors.textDim,
+              fontSize: fontSizes.md,
+              lineHeight: '20px',
+              userSelect: 'none',
+            }}
+          >
+            {'\u2715'}
+          </span>
+        </div>
         {/* Top tabs: Info / Readme / Context / Events / Permissions (the Context
             tab only for reason-family workers). Each tab shows only its own
             card(s); the rest are hidden via display. */}
-        <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {tabs.map(({ key: k, label }) => (
             <span
               key={k}
@@ -288,6 +303,11 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
             </span>
           ))}
         </div>
+      </div>
+
+      {/* The only scroll container: a column of independent cards, each a bg
+          block with a gap of bare page background between them (no separators). */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
