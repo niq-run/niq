@@ -25,6 +25,7 @@ import { useIsMobile } from './hooks/useIsMobile'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import { nearTopPx } from './views/talk/useChatScroll'
+import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
@@ -110,13 +111,9 @@ function MobileDetailPanel({ children }: { children: ReactNode }) {
 
 // Merge incoming events into an existing list: dedupe by id and sort by
 // timestamp (with an id tiebreak). Used for both live appends and history
-// prepends so the timeline is independent of delivery order.
-// When maxLen > 0, drops the oldest events so the retained list (and the
-// DOM/render cost that follows it) stays bounded. maxLen is intentionally a
-// per-call decision rather than a global: trimming happens ONLY on the live
-// append path while the user is following the bottom, never on history
-// prepends (which run when the user has scrolled up to read).
-function mergeEvents(existing: EventPayload[], incoming: EventPayload[], maxLen = 0): EventPayload[] {
+// prepends so the timeline is independent of delivery order. The live-append
+// window is bounded separately by trimLive (App.tsx), never here.
+function mergeEvents(existing: EventPayload[], incoming: EventPayload[]): EventPayload[] {
   const seen = new Set(existing.map((e) => e.id))
   const out = existing.slice()
   for (const e of incoming) {
@@ -126,7 +123,6 @@ function mergeEvents(existing: EventPayload[], incoming: EventPayload[], maxLen 
     }
   }
   out.sort((a, b) => a.timestamp - b.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  if (maxLen > 0 && out.length > maxLen) out.splice(0, out.length - maxLen)
   return out
 }
 
@@ -413,42 +409,28 @@ export default function App() {
     window.clearTimeout(eventsManualTimerRef.current)
     eventsManualTimerRef.current = window.setTimeout(() => { eventsManualRef.current = false }, 400)
   }, [])
-  // The currently-visible list's sticky follow-to-bottom switch (true = pinned
-  // / following the live tail). Both the talk and events scrollers report
-  // through setActiveFollowing; the trim gate only runs while this is true so
-  // trimming never shifts a reader's scrolled-up viewport.
+  // Which scroller is currently following the live tail (true = pinned to the
+  // bottom). Both the talk and events scrollers report through setActiveFollowing.
+  // It exists only to guard the live-window trim below: a trim must never run
+  // while the reader is scrolled up, or it would shift their viewport.
   const activeFollowingRef = useRef(true)
-  // Trims are rare and big (only when the list crosses TRIM_HIGH), deferred
-  // through scheduleTrim(0) so they land after the current render commit and
-  // can't interleave with an in-flight streaming frame. Only while following.
-  const trimTimerRef = useRef(0)
-  // Trim the live list down to TRIM_LOW (newest window). Only runs while
-  // following, so a scrolled-up reader is never shifted. The list is server-
-  // scoped to the selected worker(s), so trimming can't drop a watched
-  // conversation the way the old global feed did.
-  const trimToLow = useCallback(() => {
-    if (!activeFollowingRef.current || eventsRef.current.length <= TRIM_LOW) return
-    const trimmed = mergeEvents(eventsRef.current, [], TRIM_LOW)
-    eventsRef.current = trimmed
-    seenRef.current = new Set(trimmed.map((e) => e.id))
-    setEvents(trimmed)
+  // Bound the live list's memory/DOM as new events stream in. Applied inline in
+  // the append commit (so growth and trim are one render, never a flash of an
+  // oversized list). Runs only while following (new content is at the bottom, so
+  // trimming the top is invisible) and only past TRIM_HIGH; keeps the newest
+  // TRIM_LOW events aligned to a block boundary so a folded run is never cut in
+  // half. The dropped events are older history still in the store, so the "no
+  // older history" latch is cleared to let the reader page them back if they
+  // scroll up.
+  const trimLive = useCallback((list: EventPayload[]): EventPayload[] => {
+    if (!activeFollowingRef.current || list.length <= TRIM_HIGH) return list
+    let start = list.length - TRIM_LOW
+    while (start > 0 && !isVisibleRow(list[start])) start--
+    if (start <= 0) return list
+    noMoreRef.current = false
+    return list.slice(start)
   }, [])
-  const scheduleTrim = useCallback((delay: number) => {
-    window.clearTimeout(trimTimerRef.current)
-    trimTimerRef.current = window.setTimeout(trimToLow, delay)
-  }, [trimToLow])
-  const setActiveFollowing = useCallback((v: boolean) => {
-    const was = activeFollowingRef.current
-    activeFollowingRef.current = v
-    if (!v) {
-      // Reading up: cancel any queued trim so we never collapse history while
-      // the reader is passing back through it.
-      window.clearTimeout(trimTimerRef.current)
-      return
-    }
-    // Re-engaging follow (user landed at the bottom): reclaim excess right away.
-    if (!was) scheduleTrim(0)
-  }, [scheduleTrim])
+  const setActiveFollowing = useCallback((v: boolean) => { activeFollowingRef.current = v }, [])
   // Switching the visible view mounts a fresh scroller, which starts pinned to
   // the bottom until it reports its first scroll.
   useEffect(() => { activeFollowingRef.current = true }, [view])
@@ -872,20 +854,19 @@ export default function App() {
         let next: EventPayload[]
         if (inOrder) {
           next = prev.concat([evt])
-          eventsRef.current = next
           seenRef.current.add(evt.id)
-          setEvents(next)
         } else {
           next = mergeEvents(prev, [evt])
-          eventsRef.current = next
-          setEvents(next)
-          // Rebase the dedupe set to the retained ids (only needs doing on the
-          // rare out-of-order path; the in-order path is kept identical by add).
           seenRef.current = new Set(next.map((e) => e.id))
         }
-        if (activeFollowingRef.current && next.length >= TRIM_HIGH) {
-          scheduleTrim(0)
+        // Trim in the same commit as the append when the window is exceeded.
+        const trimmed = trimLive(next)
+        if (trimmed !== next) {
+          next = trimmed
+          seenRef.current = new Set(next.map((e) => e.id))
         }
+        eventsRef.current = next
+        setEvents(next)
       }
     }
 
@@ -894,7 +875,6 @@ export default function App() {
     return () => {
       disposed = true
       window.clearTimeout(retryTimer)
-      window.clearTimeout(trimTimerRef.current)
       if (es) es.close()
     }
     // Re-run whenever the filter changes (events view), or the selected talk
@@ -1298,7 +1278,8 @@ export default function App() {
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || noMoreRef.current) return
-    if (events.length === 0) return
+    const oldest = eventsRef.current[0]?.id
+    if (!oldest) return
     loadingMoreRef.current = true
     try {
       const myKey = streamKeyRef.current
@@ -1307,7 +1288,7 @@ export default function App() {
       const opts = isTalk
         ? talkLoadOpts
         : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
-      const older = (await loadEventsBefore(events[0].id, HISTORY_PAGE, opts)) as EventPayload[]
+      const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
       if (streamKeyRef.current !== myKey) return
       // Fewer than a full page means the store has nothing older that matches.
       if (older.length < HISTORY_PAGE) noMoreRef.current = true
@@ -1330,7 +1311,9 @@ export default function App() {
     } catch {} finally {
       loadingMoreRef.current = false
     }
-  }, [events, view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+    // events is read through eventsRef, not the (re-created-every-event) prop, so
+    // this callback (and the paging refs that hold it) stays stable.
+  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
 
   // Side-channel paging for the talk view's turn-usage backfill. The page is
   // returned to the caller and never merged into `events`, so the rendered

@@ -12,8 +12,7 @@ import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
-import { AT_BOTTOM_PX, TALK_SCROLL_CLASS } from './useChatScroll'
-import { captureElementAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
+import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
 import {
   InputRow, AbortRow, TimeoutRow,
@@ -183,18 +182,19 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // whether the reader flipped a run from its default. A run keeps its key as
   // events grow at either end, so the choice survives a prepend/append.
   const [openState, setOpenState] = useState<Record<string, boolean>>({})
-  // Folding/unfolding changes the timeline height by however tall the group is
-  // (a big tool list is thousands of pixels), and the chip loses its badge above
-  // it when it opens. Keep the chip the finger is on where it was: one row
-  // anchor, settled once, with the same math the prepend uses (scrollAnchor.ts).
-  // When the reader is already following the bottom, the follow pin owns the
-  // scroll and no anchor is taken.
-  const anchorRef = useRef<{ scroller: HTMLElement; anchor: ScrollAnchor } | null>(null)
+  // A toggle must leave the run's header where the reader sees it. Capture the
+  // header's on-screen Y at click, then after the commit scroll so it returns to
+  // that Y (the header's layout content-position is invariant across a toggle, so
+  // this holds whether the run expanded or collapsed).
+  const keepChipRef = useRef<{ scroller: HTMLElement; chip: HTMLElement; y0: number } | null>(null)
   useLayoutEffect(() => {
-    const pending = anchorRef.current
-    if (!pending) return
-    anchorRef.current = null
-    settleScrollAnchor(pending.scroller, pending.anchor)
+    const p = keepChipRef.current
+    if (!p) return
+    keepChipRef.current = null
+    const sc = p.scroller
+    const st = sc.getBoundingClientRect().top
+    const chipContentTop = p.chip.getBoundingClientRect().top - st + sc.scrollTop
+    sc.scrollTop = chipContentTop - p.y0
   })
   // Track the last DISPLAYED avatar's worker id. Avatars render for reason
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
@@ -436,10 +436,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null
-          const following = !!scroller &&
-            scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= AT_BOTTOM_PX
-          const anchor = scroller && !following ? captureElementAnchor(chip, scroller) : null
-          anchorRef.current = scroller && anchor ? { scroller, anchor } : null
+          // Keep the header still: stop follow so the follow loop does not repin to
+          // the bottom on the height change, and capture the header's on-screen Y
+          // so the commit can re-place it.
+          ctx.deactivateFollow?.()
+          keepChipRef.current = scroller
+            ? { scroller, chip, y0: chip.getBoundingClientRect().top - scroller.getBoundingClientRect().top }
+            : null
           toggleRun(run)
         }}
       >
@@ -447,7 +450,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
           <Fragment key={rowFacts[j].evt.id}>
             {/* Expanded rows are their own visible blocks for counting and
                 anchoring; folded, only the run's chip marker exists. */}
-            <div data-block-key={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
+            <div data-sub-block={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
             {renderRow(j, j === head)}
             {trailFor(j)}
           </Fragment>

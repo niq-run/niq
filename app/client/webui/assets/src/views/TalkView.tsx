@@ -239,7 +239,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
   })
 
@@ -274,12 +274,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
-    scrollToEvent,
+    scrollToEvent, deactivateFollow,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
-    scrollToEvent,
+    scrollToEvent, deactivateFollow,
   ])
 
   // Approval status pill, rendered in the header right after the title (no

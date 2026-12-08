@@ -241,6 +241,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [setFollow])
 
+  // deactivateFollow turns follow-to-bottom off, so a reader who toggles a block
+  // (which changes the timeline height under them) is not yanked to the bottom by
+  // the follow loop repinning; they re-follow by scrolling back down.
+  const deactivateFollow = useCallback(() => setFollow(false), [setFollow])
+
   const scrollToEvent = useCallback((evtId: string) => {
     const el = scrollRef.current
     if (!el) return
@@ -271,6 +276,6 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
     if (events.length > 0) maybeLoadMoreRef.current?.()
   })
 
-  return { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
+  return { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }
 

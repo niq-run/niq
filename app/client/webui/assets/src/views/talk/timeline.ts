@@ -37,6 +37,13 @@ function keepsVisible(evt: EventPayload): boolean {
   return KEEP_VISIBLE.has(evt.type)
 }
 
+// isVisibleRow reports whether an event renders as its own (non-folded) row — a
+// block boundary. Exported for the live-window trim, which must not cut a folded
+// run in half (splitting one dropped its head and shrank its event count).
+export function isVisibleRow(evt: EventPayload): boolean {
+  return keepsVisible(evt)
+}
+
 export interface RowRun {
   // Stable across prepends; assigned after the whole block list is built from
   // the next visible row (see the key pass below).
