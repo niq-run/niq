@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/niq-run/niq/app/standalone/vault"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
@@ -178,19 +179,37 @@ func (b *workerHostBackend) Create(ctx context.Context, spec coreworker.WorkerSp
 	return coreworker.WorkerInfo{}, fmt.Errorf("worker: unknown placement %q", placement)
 }
 
+// validateWorkerID accepts any name that can serve as a bus identity and an
+// event map key. Only characters that would make the id unaddressable or
+// ambiguous are rejected: whitespace, path separators, '@' (the mention
+// prefix), control characters, and the two relative-path names.
+func validateWorkerID(id string) error {
+	if id == "." || id == ".." {
+		return fmt.Errorf("id %q is reserved", id)
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' || r == '@' {
+			return fmt.Errorf("id must not contain whitespace, slashes, '@' or control characters")
+		}
+	}
+	return nil
+}
+
 func (b *workerHostBackend) validateCreate(spec coreworker.WorkerSpec, placement coreworker.Placement) error {
 	if spec.Type == "" {
 		return fmt.Errorf("type is required")
 	}
-	// An explicit id must be safe to use as an identity and a directory name. An
+	// An explicit id must be usable as a bus identity and an event map key. An
 	// empty one is only legal where a builder can derive it (a workspace from its
-	// path), so the non-in-process placements — which have no builder — require it.
+	// path), so the non-in-process placements — which have no builder — require
+	// it. The id is not restricted to ASCII: state and log directories encode it
+	// with helper.DirName, which stays collision-free for any string.
 	if spec.ID == "" {
 		if placement != coreworker.PlacementInProcess {
 			return fmt.Errorf("id is required for placement %s", placement)
 		}
-	} else if SanitizeID(spec.ID) != spec.ID {
-		return fmt.Errorf("id may only contain letters, digits, '-', '_', '.'")
+	} else if err := validateWorkerID(spec.ID); err != nil {
+		return err
 	}
 	if err := ValidateMeta(Manifest{Label: spec.Label, Tags: spec.Tags, Description: spec.Description}); err != nil {
 		return err

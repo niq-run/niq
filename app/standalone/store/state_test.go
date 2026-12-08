@@ -31,6 +31,28 @@ func TestSaveStateLeavesActivityAlone(t *testing.T) {
 	}
 }
 
+// TestLoadAllRecoversEncodedID pins the directory round-trip for an id that is
+// not path-safe: DirName encodes it, and LoadAll must report the original id,
+// not the encoded directory name.
+func TestLoadAllRecoversEncodedID(t *testing.T) {
+	root := t.TempDir()
+	st, err := NewState(root)
+	if err != nil {
+		t.Fatalf("NewState: %v", err)
+	}
+	const id = "泥鳅"
+	if err := st.SaveState(id, coreworker.StateRunning, []byte(`{}`)); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	recs, err := st.LoadAll()
+	if err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if len(recs) != 1 || recs[0].ID != id {
+		t.Fatalf("LoadAll ids = %+v, want [%q]", recs, id)
+	}
+}
+
 // TestDeleteDropsActivity verifies a destroyed worker leaves no stamp behind, in
 // memory or on disk: re-creating the id must start without a position.
 func TestDeleteDropsActivity(t *testing.T) {

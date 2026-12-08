@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	projworker "github.com/niq-run/niq/app/standalone/worker"
+	"github.com/niq-run/niq/app/standalone/helper"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/runtime/workerctl"
 )
@@ -45,7 +45,7 @@ func NewState(root string) (*State, error) {
 func (s *State) Activity() *Activity { return s.activity }
 
 func (s *State) dir(id string) string {
-	return filepath.Join(s.root, projworker.SanitizeID(id))
+	return filepath.Join(s.root, helper.DirName(id))
 }
 
 // SaveState implements workerctl.WorkerStore.
@@ -82,8 +82,10 @@ func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
 		if !de.IsDir() {
 			continue
 		}
-		id := de.Name()
-		state, snapshot, err := readStateFile(filepath.Join(s.root, id, "state.json"))
+		// The directory name is helper.DirName(id): plain for path-safe ids,
+		// hex-encoded otherwise, so an id with non-ASCII text still round-trips.
+		id := helper.DirID(de.Name())
+		state, snapshot, err := readStateFile(filepath.Join(s.root, de.Name(), "state.json"))
 		if err != nil {
 			continue
 		}

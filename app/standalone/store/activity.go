@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	projworker "github.com/niq-run/niq/app/standalone/worker"
+	"github.com/niq-run/niq/app/standalone/helper"
 )
 
 // Activity records when each worker last received an event, so the worker list
@@ -56,7 +56,7 @@ func NewActivity(root string) (*Activity, error) {
 }
 
 func (a *Activity) dir(id string) string {
-	return filepath.Join(a.root, projworker.SanitizeID(id))
+	return filepath.Join(a.root, helper.DirName(id))
 }
 
 // lockFor returns the stripe guarding id.
