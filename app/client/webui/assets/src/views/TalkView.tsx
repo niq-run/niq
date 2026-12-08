@@ -461,6 +461,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           }}
           style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
         >
+          {/* A little top inset so the first message and the very top of the
+              conversation aren't jammed against the header rule. A spacer
+              element, NOT scroller padding: padding on the scroll container
+              offsets the sticky run chip's top edge from the header rule (a
+              gap when it sticks), while a spacer just scrolls away above it. */}
+          <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
           {manualLoad && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
