@@ -41,7 +41,7 @@ export function formStyles(colors: Palette): FormStyles {
     boxSizing: 'border-box',
     background: colors.bg,
     border: '1px solid ' + colors.border,
-    borderRadius: 6,
+    borderRadius: 4,
     padding: '8px 12px',
     color: colors.text,
     fontSize: fontSizes.md,
@@ -55,7 +55,7 @@ export function formStyles(colors: Palette): FormStyles {
     textarea: {
       ...base,
       padding: '8px 12px',
-      borderRadius: 6,
+      borderRadius: 4,
       fontSize: fontSizes.sm,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
       lineHeight: 1.6,
@@ -173,12 +173,38 @@ export const SelectInput = forwardRef<HTMLSelectElement, SelectInputProps>(funct
 
 // The two outline buttons every dialog footer ends with: the accent "commit"
 // action and the neutral "cancel/close" one.
+/** A control that sits BESIDE a form field: the same box as an input (border,
+ *  padding, line box), square corners, so an input + buttons row reads as one
+ *  line at a consistent height. */
+export function controlButtonStyles(colors: Palette): { base: CSSProperties; accent: CSSProperties } {
+  const box: CSSProperties = {
+    boxSizing: 'border-box',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '8px 14px',
+    fontSize: fontSizes.md,
+    lineHeight: 1.6,
+    border: '1px solid ' + colors.border,
+    borderRadius: 4,
+    whiteSpace: 'nowrap',
+    userSelect: 'none',
+    cursor: 'pointer',
+  }
+  return {
+    // A secondary action: transparent with the field's own border.
+    base: { ...box, background: 'transparent', color: colors.textDim },
+    // The row's primary action.
+    accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: '#fff' },
+  }
+}
+
 export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties } {
   return {
     accent: {
       cursor: 'pointer',
       border: '1px solid ' + colors.accent,
-      borderRadius: 6,
+      borderRadius: 4,
       padding: '6px 16px',
       color: colors.accent,
       fontSize: fontSizes.md,
@@ -187,7 +213,7 @@ export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: C
     ghost: {
       cursor: 'pointer',
       border: '1px solid ' + colors.border,
-      borderRadius: 6,
+      borderRadius: 4,
       padding: '6px 16px',
       color: colors.textDim,
       fontSize: fontSizes.md,

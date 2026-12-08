@@ -4,6 +4,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 import { formStyles } from './Form'
+import TagFilterDropdown from './TagFilterDropdown'
 
 interface WorkerViewMenuProps {
   // The trigger's viewport rect; the panel is anchored to it and flips above
@@ -35,8 +36,10 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   // sidebar's options area clips overflow.
   useLayoutEffect(() => {
     const margin = 8
-    const width = Math.min(280, Math.max(220, anchor.width + 120))
-    const h = 430
+    // Wide enough for the three grouping pills on one line: at 220 the middle
+    // label was clipped in Chinese.
+    const width = Math.min(340, Math.max(260, anchor.width + 180))
+    const h = 340
     const spaceBelow = window.innerHeight - anchor.bottom - margin
     const spaceAbove = anchor.top - margin
     let top = anchor.bottom + 6
@@ -102,8 +105,6 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         left: pos.left,
         top: pos.top,
         width: pos.width,
-        maxHeight: 'min(430px, calc(100vh - 16px))',
-        overflowY: 'auto',
         zIndex: 260,
         background: colors.bgLight,
         border: '1px solid ' + colors.border,
@@ -129,6 +130,36 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         </div>
       </div>
 
+      {/* Row grouping. A display option: flat order, one group per linked
+          workspace, or one group per top-level tag. Both grouped modes keep the
+          rows that match nothing in a trailing catch-all group, so nothing is
+          silently hidden. */}
+      <div style={{ marginBottom: 12 }}>
+        <label style={sectionLabel}>{t('sidebar.workerSelector.groupBy.label')}</label>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {(['none', 'workspace', 'tag'] as const).map((value) => (
+            <span
+              key={value}
+              onClick={() => onFilterChange({ ...filter, groupBy: value })}
+              style={pill((filter.groupBy ?? 'none') === value)}
+            >
+              {value === 'none'
+                ? t('sidebar.workerSelector.groupBy.flat')
+                : value === 'workspace'
+                  ? t('sidebar.workerSelector.groupBy.workspace')
+                  : t('sidebar.workerSelector.groupBy.tag')}
+            </span>
+          ))}
+        </div>
+        {(filter.groupBy ?? 'none') !== 'none' && (
+          <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
+            {filter.groupBy === 'tag'
+              ? t('sidebar.workerSelector.groupBy.tagHint')
+              : t('sidebar.workerSelector.groupBy.workspaceHint')}
+          </div>
+        )}
+      </div>
+
       {/* Connection filter. */}
       <div style={{ marginBottom: 12 }}>
         <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>
@@ -147,7 +178,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
 
       {/* Free-text search. */}
       <div style={{ marginBottom: 12 }}>
-        <label style={sectionLabel}>{t('workerPicker.search')}</label>
+        <label style={sectionLabel}>{t('sidebar.workerSelector.search.label')}</label>
         <input
           autoFocus
           value={filter.query}
@@ -158,49 +189,17 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         />
       </div>
 
-      {/* Tag filter (OR: a worker matches when it carries any selected tag). */}
+      {/* Tag filter (OR: a worker matches when it carries any selected tag).
+          A dropdown, not an inline chip wall: the tag set is unbounded, and the
+          panel must stay scrollbar-free at any window height. */}
       <div style={{ marginBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-          <label style={{ ...sectionLabel, flex: 1 }}>{t('sidebar.tagFilter.label')}</label>
-          {filter.tags.length > 0 && (
-            <span
-              onClick={() => onFilterChange({ ...filter, tags: [] })}
-              className="btn-hover"
-              style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.xs, userSelect: 'none' }}
-            >
-              {t('sidebar.tagFilter.clear')}
-            </span>
-          )}
-        </div>
-        {tags.length === 0 ? (
-          <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, fontStyle: 'italic' }}>{t('sidebar.tagFilter.none')}</div>
-        ) : (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {tags.map((tag) => {
-              const on = filter.tags.includes(tag)
-              return (
-                <span
-                  key={tag}
-                  onClick={() => toggleTag(tag)}
-                  className="btn-hover"
-                  style={{
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                    fontSize: fontSizes.xs,
-                    lineHeight: '20px',
-                    padding: '0 7px',
-                    borderRadius: 3,
-                    color: on ? colors.accent : colors.textDim,
-                    border: '1px solid ' + (on ? colors.accent : colors.border),
-                    background: on ? colors.bgChip : undefined,
-                  }}
-                >
-                  {'#' + tag}
-                </span>
-              )
-            })}
-          </div>
-        )}
+        <label style={sectionLabel}>{t('sidebar.tagFilter.label')}</label>
+        <TagFilterDropdown
+          tags={tags}
+          selected={filter.tags}
+          onToggle={toggleTag}
+          onClear={() => onFilterChange({ ...filter, tags: [] })}
+        />
       </div>
 
       <div style={{ borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0', display: 'flex', alignItems: 'center', gap: 10 }}>

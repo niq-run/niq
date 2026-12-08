@@ -71,7 +71,7 @@ export default function PermissionPanel({
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 24 }}>
         <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('workers.create.allow')}</span>
-        <span onClick={() => setOpen(true)} className="btn-hover" style={{ ...btn.accent, borderRadius: 3, padding: '3px 12px' }}>
+        <span onClick={() => setOpen(true)} className="btn-hover" style={{ ...btn.accent, borderRadius: 4, padding: '3px 12px' }}>
           {t('workers.create.allow.button')}
         </span>
         {summary > 0 && (

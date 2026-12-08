@@ -11,6 +11,9 @@ interface SelectDropdownProps {
   render?: (o: string) => React.ReactNode
   /** Show a "clear" (placeholder) option at the top of the panel. Default true. */
   allowClear?: boolean
+  /** A quiet label inside the trigger, before the value ("模板  default"). Use
+   *  it when the chosen value alone does not say what is being chosen. */
+  prefix?: string
 }
 
 // The panel's preferred height, and the minimum room it needs below the trigger
@@ -42,7 +45,7 @@ interface PanelPos {
 // is recomputed while open, and the panel flips above the trigger when there is
 // more room there — the "上下拉框" behaviour a selector near the bottom of a
 // dialog needs.
-export default function SelectDropdown({ value, options, placeholder, onChange, render, allowClear = true }: SelectDropdownProps) {
+export default function SelectDropdown({ value, options, placeholder, onChange, render, allowClear = true, prefix }: SelectDropdownProps) {
   const { colors } = useTheme()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
@@ -119,7 +122,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
         overflowY: 'auto',
         background: colors.bgLight,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
+        borderRadius: 6,
         boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
         zIndex: 200,
       }}
@@ -170,13 +173,16 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
           fontSize: fontSizes.md,
           lineHeight: 1.6,
           padding: '8px 12px',
-          borderRadius: 6,
+          borderRadius: 0,
           color: active ? colors.accent : colors.textDim,
           border: '1px solid ' + (active ? colors.accent : colors.border),
           background: active ? colors.bgChip : undefined,
         }}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {prefix && (
+          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{prefix}</span>
+        )}
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
           {active ? (render ? render(value) : value) : placeholder}
         </span>
         <span style={{ fontSize: fontSizes.base, color: colors.textDimmed, flexShrink: 0 }}>{open ? '▴' : '▾'}</span>

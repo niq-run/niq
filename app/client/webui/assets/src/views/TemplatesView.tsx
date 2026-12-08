@@ -167,7 +167,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
     <span
       onClick={() => setShowCreate(true)}
       className="btn-hover"
-      style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: isMobile ? '6px 14px' : '3px 10px', userSelect: 'none' }}
+      style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: isMobile ? '6px 14px' : '3px 10px', userSelect: 'none' }}
     >
       {t('templates.create')}
     </span>
@@ -265,7 +265,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <span
                 onClick={() => setShowAddWorker(true)}
                 className="btn-hover"
-                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '2px 10px', userSelect: 'none' }}
+                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '2px 10px', userSelect: 'none' }}
               >
                 + {t('templates.addWorker')}
               </span>
@@ -291,7 +291,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <span style={{ flex: 1 }} />
               <button
                 onClick={() => removeWorker(i)}
-                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', fontSize: fontSizes.sm }}
+                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
               >
                 {t('templates.delete')}
               </button>
@@ -412,7 +412,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <div style={{ flex: 1, color: selected === name ? colors.accent : colors.text, fontSize: fontSizes.md }}>{name}</div>
               <button
                 onClick={(e) => { e.stopPropagation(); remove(name) }}
-                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px', fontSize: fontSizes.sm }}
+                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px', fontSize: fontSizes.sm }}
               >
                 {t('templates.delete')}
               </button>

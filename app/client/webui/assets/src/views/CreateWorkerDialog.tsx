@@ -139,7 +139,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     cursor: 'pointer',
     userSelect: 'none',
     border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 2,
+    borderRadius: 4,
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
@@ -621,7 +621,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               <span
                 onClick={() => setEnvRows([...envRows, { key: '', value: '' }])}
                 className="btn-hover"
-                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
+                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
               >
                 {t('wd.add')}
               </span>
@@ -675,7 +675,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               <span
                 onClick={copyCredential}
                 className="btn-hover"
-                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 3, padding: '2px 8px', color: colors.textDim, fontSize: fontSizes.xs, userSelect: 'none' }}
+                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px', color: colors.textDim, fontSize: fontSizes.xs, userSelect: 'none' }}
               >
                 {t('workers.create.copyCredential')}
               </span>
@@ -697,14 +697,14 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               <span
                 onClick={copyConfig}
                 className="btn-hover"
-                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.accent, borderRadius: 3, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
               >
                 {t('workers.create.copyConfig')}
               </span>
               <span
                 onClick={downloadConfig}
                 className="btn-hover"
-                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 3, padding: '3px 12px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
+                style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
               >
                 {t('workers.create.downloadConfig')}
               </span>

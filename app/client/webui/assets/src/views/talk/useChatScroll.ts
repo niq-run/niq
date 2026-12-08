@@ -164,6 +164,14 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
   // directly and bypasses the automatic short-timeline page cap.
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [manualLoad, setManualLoad] = useState(false)
+  // Whether the rendered timeline holds any visible block at all. "No blocks"
+  // is the honest test for "nothing to show": a timeline can be non-empty and
+  // still render nothing (response-only mode hiding a purely process-shaped
+  // window, a window of kept-but-invisible lifecycle events), and paging a
+  // blank list is what used to pop the "load earlier" control onto an empty
+  // conversation. Measured after each commit in a layout effect, so the view
+  // learns it before paint instead of flashing an empty state.
+  const [hasBlocks, setHasBlocks] = useState(false)
   const loadEarlier = useCallback(async (): Promise<boolean> => {
     if (loadingRef.current || !loadMoreRef.current) return false
     loadingRef.current = true
@@ -190,7 +198,8 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
     if (!sc || !loadMoreRef.current || loadingRef.current) return
     // Count the visible blocks, not raw events or pixels: a folded run is one
     // block even when it contains thousands of events.
-    const short = sc.querySelectorAll('[data-block-key]').length < MIN_VISIBLE_BLOCKS
+    const blocks = sc.querySelectorAll('[data-block-key]').length
+    const short = blocks < MIN_VISIBLE_BLOCKS
     if (!short) {
       fillCountRef.current = 0
       setManualLoad(false)
@@ -204,7 +213,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
       // (which may stay one row tall for thousands of events) from hammering
       // the store forever.
       if (fillCountRef.current >= MAX_TALK_BACKFILL) {
-        setManualLoad(true)
+        // Only ask the reader to pull a page explicitly when there is a
+        // timeline to pull from. A blank list shows the empty state instead of
+        // a "load earlier" control floating over nothing.
+        setManualLoad(blocks > 0)
         return
       }
       fillCountRef.current++
@@ -280,6 +292,16 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
     if (events.length > 0) maybeLoadMoreRef.current?.()
   })
 
-  return { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
+  // Measure the rendered timeline after every commit. A layout effect, so the
+  // answer lands before paint: a conversation that turns out to have nothing
+  // visible shows its empty state immediately instead of a blank list frame.
+  useLayoutEffect(() => {
+    const sc = scrollRef.current
+    if (!sc) return
+    const any = sc.querySelectorAll('[data-block-key]').length > 0
+    setHasBlocks((prev) => (prev === any ? prev : any))
+  })
+
+  return { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }
 

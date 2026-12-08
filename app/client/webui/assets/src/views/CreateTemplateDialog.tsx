@@ -124,7 +124,7 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
               <span
                 onClick={() => fileRef.current?.click()}
                 className="btn-hover"
-                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: file ? colors.accent : colors.textDim, fontSize: fontSizes.sm, userSelect: 'none', whiteSpace: 'nowrap' }}
+                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: file ? colors.accent : colors.textDim, fontSize: fontSizes.sm, userSelect: 'none', whiteSpace: 'nowrap' }}
               >
                 {file ? file.name : t('templates.create.filePlaceholder')}
               </span>

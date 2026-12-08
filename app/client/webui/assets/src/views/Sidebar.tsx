@@ -7,14 +7,22 @@ import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
 import PinMark from '../components/PinMark'
+import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, moveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
+import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 import pinSvg from '../assets/pin.svg'
 import pinwSvg from '../assets/pinw.svg'
+
+// The catch-all groups. Sentinels, not worker ids: they are persisted as fold
+// and order keys like the real groups. One per mode, so dragging the tag
+// mode's catch-all cannot move the workspace mode's.
+const UNBOUND_GROUP_ID = '__unbound__'
+const UNTAGGED_GROUP_ID = '__untagged__'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
@@ -54,9 +62,15 @@ interface SidebarProps {
   isMobile: boolean
   open: boolean
   onNavigate: () => void
-  // Desktop only: the user clicked the wordmark logo — hide the sidebar. (The
-  // logo's own flip animation is kept; the exact trigger point is under review.)
+  // Desktop only: the pattern logo (and the collapse strip on the divider)
+  // hides the sidebar. The text logo no longer hides anything — clicking it
+  // flips it to the project name, and a drag that reaches the right divider
+  // flips it too.
   onHideSidebar?: () => void
+  // True while the panel is slid out of the layout (margin pulled left by its
+  // own width). The caller keeps it mounted for the slide and drops it once it
+  // is off-screen.
+  collapsed?: boolean
   // Pending approval requests (HIW-tracked) — shown as a nav badge.
   pendingApprovals?: number
   // Browser notifications for approval requests: the browser's permission
@@ -155,7 +169,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
         style={{
           position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          width: 26, height: 16, borderRadius: 3,
+          width: 26, height: 16, borderRadius: 4,
           pointerEvents: 'none',
         }}
       >
@@ -173,7 +187,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, toggle, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -194,7 +208,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     setPrefTick(x => x + 1)
   }
   // Right-click menu position for the worker under the cursor, or null.
-  const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number; viaDots?: boolean } | null>(null)
   // Drag-and-drop reordering of ANY worker row. dragPinId is the row being
   // dragged; dropTarget is where it would land (before/after that row).
   const [dragPinId, setDragPinId] = useState<string | null>(null)
@@ -228,8 +242,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       },
     }
   }
-  const openRowMenu = (pos: { x: number; y: number }, id: string) => {
-    setRowMenu({ id, x: pos.x, y: pos.y })
+  const openRowMenu = (pos: { x: number; y: number }, id: string, viaDots = false) => {
+    setRowMenu({ id, x: pos.x, y: pos.y, viaDots })
   }
   // Whether the worker under the right-click menu is a mentionable talk
   // partner (the menu then offers an @mention action).
@@ -301,7 +315,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             outline: 'none',
             background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
             border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
-            borderRadius: 3, padding: '0 4px',
+            borderRadius: 4, padding: '0 4px',
           }}
         />
       )
@@ -327,25 +341,50 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       </span>
     )
   }
-  // Left-clicking the top-left logo swaps its wordmark for the current project
-  // name (and back), cross-faded. This is a top-left-only toggle now: the
-  // bottom-left slot always reads "resource management". The pin still toggles
-  // the palette.
-  const [projectLogo, setProjectLogo] = useState(false)
-  // The project-name view only exists while a project is attached; otherwise
-  // fall back to the wordmark even if the toggle was left on.
-  const showProjectName = !!project && projectLogo
+  // The top-left wordmark is the flip: "niq" mirrors to "pin" (the letters are
+  // drawn pre-mirrored, see LogoWordmark). Clicking it plays one full cycle —
+  // out to an apex, one 180° flip, back — and dragging it all the way to the
+  // divider flips it in place on release. The header always shows the brand
+  // mark; the pattern logo on the right is the hide control.
   // Bottom-left slot: plain text links, tinted to the accent on hover.
   const [footerHover, setFooterHover] = useState(false)
-  // Right-side footer controls use the same hover treatment, tracked per
-  // control so hovering one does not tint the other.
-  const [footerControlHover, setFooterControlHover] = useState<'theme' | 'lang' | null>(null)
+  // The footer's theme / language / notification controls collapse into one
+  // "⋯" menu; this is its open state and the anchor for outside-click close.
+  const [footerMenuOpen, setFooterMenuOpen] = useState(false)
+  const footerMenuRef = useRef<HTMLDivElement>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
   const [viewMenuAnchor, setViewMenuAnchor] = useState<DOMRect | null>(null)
-  // The sidebar's "+" creator (type / workspace / name, advanced folded away).
-  const [showCreateUnit, setShowCreateUnit] = useState(false)
+  // The sidebar's "+" menu: the two create entry points, anchored at the click
+  // point. `workspace` is set when the menu came from a workspace group's dots,
+  // which then also offers that workspace's detail and pre-binds the new unit
+  // to it.
+  const [unitMenu, setUnitMenu] = useState<{ x: number; y: number; workspace?: string } | null>(null)
+  // The narrow creator (type / workspace / name, advanced folded away). Its
+  // preset is what the unit menu handed over: type and, for a workspace group,
+  // the group's own worker.
+  const [createUnit, setCreateUnit] = useState<{ type: 'reason' | 'coding'; workspace?: string } | null>(null)
+  // The general creator, opened on the workspace kind from the "+" menu.
+  const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
+  // Folded groups in the selector's grouped view (workspace, tag, catch-all).
+  // Persisted with the other selector preferences, so the fold survives a reload.
+  const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<Set<string>>(loadCollapsedWorkspaceGroups)
+  useEffect(() => { saveCollapsedWorkspaceGroups(collapsedWorkspaceGroups) }, [collapsedWorkspaceGroups])
+  // The user's drag order for those groups; empty until the first drag, which
+  // keeps the derived order as the baseline.
+  const [groupOrder, setGroupOrder] = useState<string[]>(loadGroupOrder)
+  // Group drag-and-drop: which header is being dragged, and which edge it would
+  // land on (the rows use their own pair, so a row drag can never be mistaken
+  // for a group drag).
+  const [dragGroupId, setDragGroupId] = useState<string | null>(null)
+  const [dropGroup, setDropGroup] = useState<{ id: string; before: boolean } | null>(null)
+  const toggleWorkspaceGroup = (id: string) => setCollapsedWorkspaceGroups(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
   // Worker-selector filter rules and select mode. Both persist in localStorage;
   // the expanded picker edits the same filter object the inline list renders.
   const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
@@ -370,6 +409,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       return next
     })
   }
+  // A click anywhere outside the footer menu closes it. The trigger and the
+  // menu both stop propagation, so only genuine outside clicks reach here.
+  useEffect(() => {
+    if (!footerMenuOpen) return
+    const close = (e: MouseEvent) => {
+      if (!footerMenuRef.current?.contains(e.target as Node)) setFooterMenuOpen(false)
+    }
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [footerMenuOpen])
+
   // One section title, shared by every collapsible block so the affordance
   // cannot drift between sections. marginTop keeps the previous spacing (the
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
@@ -473,9 +523,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   )
 
   // ── Logo drag: the logo can be dragged sideways and springs back. Dragging
-  // it all the way right springs back to its resting position.
+  // it all the way right flips it (mirror) on release, and the flip plays out
+  // together with the spring-back.
   const [dragX, setDragX] = useState(0)
   const [dragging, setDragging] = useState(false)
+  // Which face the mark shows: "niq" at 0°, its mirror ("pin") at 180°.
+  const [flipped, setFlipped] = useState(false)
   const [hittingEdge, setHittingEdge] = useState(false)
   // 0 = at rest, 1 = dragged fully right. Drives the pin-icon's fade/shrink so
   // the text logo can reach the far right without overlapping it.
@@ -544,14 +597,37 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const armedRef = useRef(false)
   const logoWrapRef = useRef<HTMLHeadingElement>(null)
   const logoRef = useRef<HTMLSpanElement>(null)
+  // Single click plays the complete back-and-forth in ONE continuous motion:
+  // slow start, fastest at the rightmost apex, slow return — the Web Animations
+  // API applies ease-in on the way out (peaking at the apex) and ease-out on
+  // the way back, with one mirror flip (180°, so "niq" ⇄ "pin") through the
+  // apex. Manual drag stays on the CSS transition.
+  const playFullCycle = () => {
+    const el = logoRef.current
+    if (!el) return
+    const dist = el.offsetWidth > 0 ? el.offsetWidth : 60 // one logo width
+    const dur = parseInt(durFor(dist * 2)) // round trip at the baseline speed
+    const cur = flipped ? 180 : 0
+    const persp = 'perspective(200px) '
+    // Commit the end state first so the CSS transform matches the animation's
+    // final frame (fill: forwards holds it; a drag cancels it).
+    setFlipped(f => !f)
+    el.getAnimations().forEach(a => a.cancel())
+    el.animate([
+      { transform: persp + `translateX(0) rotateY(${cur}deg)`, easing: 'cubic-bezier(0.7, 0, 1, 1)' },
+      { transform: persp + `translateX(${dist}px) rotateY(${cur + 90}deg)`, offset: 0.5, easing: 'cubic-bezier(0, 0, 0.3, 1)' },
+      { transform: persp + `translateX(0) rotateY(${cur + 180}deg)` },
+    ], { duration: dur, fill: 'forwards' })
+  }
   // Pending reveal timer for the pattern icon on the logo's spring-back.
   const iconRevealRef = useRef(0)
-  useEffect(() => () => window.clearTimeout(iconRevealRef.current), [])
+  useEffect(() => () => {
+    window.clearTimeout(iconRevealRef.current)
+  }, [])
 
   const onLogoPointerDown = (e: ReactPointerEvent) => {
-    // Only the primary button drags the logo, and only while the wordmark is
-    // shown (the project-name view is static).
-    if (e.button !== 0 || showProjectName) return
+    // Only the primary button drags the logo.
+    if (e.button !== 0) return
     // A click cycle may be holding its end frame via the Web Animations API;
     // cancel it so the CSS transform fully owns the drag.
     logoRef.current?.getAnimations().forEach(a => a.cancel())
@@ -592,8 +668,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     draggingRef.current = false
     setDragging(false)
     setHittingEdge(false)
+    // Reaching the divider arms the flip: the mirror swap animates together
+    // with the spring-back (the CSS transition on the transform). The click
+    // that ends the drag is still swallowed by dragMoved.
     if (armedRef.current) {
       armedRef.current = false
+      setFlipped(f => !f)
     }
     setMoveDur(returnDurFor(Math.abs(lastDragX.current))) // quick, decelerating return
     setDragX(0) // spring back to the resting position
@@ -607,16 +687,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     e.currentTarget.releasePointerCapture?.(e.pointerId)
   }
 
+  // The wordmark's click plays the full flip cycle; a drag that reaches the
+  // divider flips it in place on release. Hiding the sidebar is the pattern
+  // logo's job, so the two marks no longer share one overloaded click.
   const onLogoClick = () => {
     if (dragMoved.current) {
       dragMoved.current = false // consume the click that ends a drag
       return
     }
-    // Clicking the wordmark hides the sidebar (desktop). This is the trigger for
-    // now; the flip/cross-fade animation above is kept.
-    onHideSidebar?.()
-    if (!project) return
-    setProjectLogo(v => !v)
+    playFullCycle()
   }
 
   const pickWorker = (id: string, navigate: boolean) => {
@@ -680,6 +759,95 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     return ordered
   })()
 
+  // Grouped view (the view menu's display option): flat, one group per linked
+  // workspace, or one group per top-level tag. Groups keep the selector's own
+  // order unless the user dragged them into a new one, which is persisted.
+  //  · workspace — the workspace worker leads its group; units whose
+  //    `params.workspace` names it follow. Units bound to nothing collect in a
+  //    trailing catch-all group instead of disappearing.
+  //  · tag — a unit sits under its first tag's top-level segment; untagged ones
+  //    collect in the same trailing slot.
+  // Both are readings of the project, not filters.
+  const selectorGroups = (() => {
+    const kind = workerFilter.groupBy ?? 'none'
+    if (kind === 'none') return null
+    const out: {
+      id: string
+      label: string
+      rows: WorkerInfo[]
+      // Whether the header can open the workspace worker's detail dialog (only
+      // a real workspace has one).
+      detail: boolean
+    }[] = []
+
+    if (kind === 'workspace') {
+      const groups = new Map<string, WorkerInfo[]>()
+      const unbound: WorkerInfo[] = []
+      for (const w of selectorList) {
+        const ws = w.type === 'workspace' ? w.id : w.params?.workspace
+        if (typeof ws !== 'string' || !ws) {
+          if (w.type !== 'workspace') unbound.push(w)
+          continue
+        }
+        let rows = groups.get(ws)
+        if (!rows) { rows = []; groups.set(ws, rows) }
+        if (w.type === 'workspace') rows.unshift(w)
+        else rows.push(w)
+      }
+      for (const [id, rows] of groups) {
+        // The header reads the workspace worker even in the talk view, where the
+        // workspace itself is not a selectable row; label wins over the id.
+        const head = workers.find(r => r.type === 'workspace' && r.id === id) ?? rows.find(r => r.type === 'workspace')
+        out.push({ id, label: head?.label || id, rows, detail: !!head && !!onOpenDetail })
+      }
+      if (unbound.length > 0) {
+        out.push({ id: UNBOUND_GROUP_ID, label: t('sidebar.workerSelector.groupBy.unbound'), rows: unbound, detail: false })
+      }
+    } else {
+      const groups = new Map<string, WorkerInfo[]>()
+      const untagged: WorkerInfo[] = []
+      for (const w of selectorList) {
+        const tag = w.tags?.[0]?.split('/')[0]
+        if (!tag) { untagged.push(w); continue }
+        const rows = groups.get(tag)
+        if (rows) rows.push(w)
+        else groups.set(tag, [w])
+      }
+      for (const [tag, rows] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+        out.push({ id: 'tag:' + tag, label: tag, rows, detail: false })
+      }
+      if (untagged.length > 0) {
+        out.push({ id: UNTAGGED_GROUP_ID, label: t('picker.group.untagged'), rows: untagged, detail: false })
+      }
+    }
+
+    // The user's drag order wins, for the groups it knows; the rest keep the
+    // order they were built in (so a newly created workspace lands at the end
+    // until it is dragged somewhere).
+    if (groupOrder.length === 0) return out
+    const rank = new Map(groupOrder.map((id, i) => [id, i]))
+    return out
+      .map((g, i) => ({ g, i }))
+      .sort((a, b) => {
+        const ra = rank.get(a.g.id)
+        const rb = rank.get(b.g.id)
+        if (ra !== undefined && rb !== undefined) return ra - rb
+        if (ra !== undefined) return -1
+        if (rb !== undefined) return 1
+        return a.i - b.i
+      })
+      .map((x) => x.g)
+  })()
+  // The section is a talk-partner picker in the conversation view and the
+  // project's full unit list (a plain selector) in the events view, so the
+  // title says which one it is.
+  const selectorTitle = view === 'talk'
+    ? t('sidebar.workerSelector')
+    : t('sidebar.workerSelector.all')
+  const selectorRowCount = selectorGroups === null
+    ? selectorList.length
+    : selectorGroups.reduce((n, g) => n + g.rows.length, 0)
+
   // Desktop: a fixed left column. Mobile: an off-canvas drawer (fixed,
   // translated off-screen when closed) that overlays the main area.
   // The right divider turns accent-colored and glows while the logo is dragged
@@ -724,7 +892,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     background: colors.inputBg,
     borderRight: '1px solid ' + dividerColor,
     boxShadow: dividerGlow,
-    transition: glowTransition,
+    // Hide and reveal slide the whole panel out of the layout by its own width
+    // (negative margin) instead of shrinking it: the content keeps its width,
+    // so nothing rewraps, no child reflows and the column vacates the flex row
+    // exactly. Width itself is never animated — a width drag stays 1:1 with the
+    // pointer.
+    marginLeft: collapsed ? -sidebarWidth : 0,
+    transition: 'margin-left 220ms cubic-bezier(0.4, 0, 0.2, 1), ' + glowTransition,
+    pointerEvents: collapsed ? 'none' : undefined,
     padding: '0 16px 16px',
     display: 'flex',
     flexDirection: 'column',
@@ -780,6 +955,27 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     display: 'flex',
     alignItems: 'center',
     gap: 12,
+  }
+  // A row in the footer's "⋯" menu: the same rhythm as the input actions menu.
+  const footerMenuRow: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'baseline', gap: 0,
+    padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim,
+    lineHeight: 1.4, whiteSpace: 'normal',
+  }
+  // Each row reads "label: state" — the label stays quiet, the state carries
+  // the emphasis (accent when on, muted when off or blocked).
+  const footerMenuLabel: CSSProperties = {
+    color: colors.textDimmed, flexShrink: 0,
+  }
+  const footerMenuState: CSSProperties = {
+    color: colors.textDim, minWidth: 0, overflow: 'hidden',
+    textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  }
+  // The action hint that closes each row: always visible, in a dimmer and
+  // smaller type, rather than a hover-only tooltip.
+  const footerMenuHint: CSSProperties = {
+    color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0,
+    marginLeft: 8, whiteSpace: 'nowrap',
   }
 
   // Line the project nav's block up with the composer when the block sits BELOW
@@ -911,12 +1107,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       : { ...base, boxShadow: 'inset 0 -2px 0 ' + colors.accent }
   }
 
+  // A row stays "live" while its own menu is open: the pointer has left the row
+  // for the panel, but the row (and the dots that opened it) must keep looking
+  // active until the menu closes.
+  const rowLive = (id: string) => hoverId === id || rowMenu?.id === id.slice('worker:'.length)
+
   const workerRowStyle = (id: string, last = false, active = false): CSSProperties => ({
     // Multi-select rows carry a checkbox as their selected mark; single-select
     // rows have none, so the selected row gets a background instead.
     background: active && workerSelectMode === 'single'
       ? colors.bg
-      : hoverId === id ? colors.bgLight : 'transparent',
+      : rowLive(id) ? colors.bgLight : 'transparent',
     // Rows sit flush: a gap between them would show as a dark seam between a
     // hovered row and its selected neighbour, since their backgrounds are
     // painted per row. The padding above/below is what spaces them.
@@ -932,6 +1133,209 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     minWidth: 0,
   })
 
+  // One selector row, shared by the flat list and the workspace groups so the
+  // two modes cannot drift apart. The talk view lists talk partners only (all
+  // reason-family when grouped), so the type is redundant; the events view
+  // adds it in brackets. Grouped rows are not drag-reorderable — the group
+  // defines the order.
+  // One "more" control everywhere in the sidebar: the worker rows, the
+  // workspace group header and the footer menu all draw the same three dots in
+  // the same 24×24 hover band — the footprint of the worker header's "+".
+  const DOTS_BTN = 24
+  const dotsGlyph = (
+    <>
+      {[0, 1, 2].map((i) => (
+        <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+      ))}
+    </>
+  )
+
+  // The row's trailing dots. Hover-revealed, and clicking them opens the same
+  // context menu as a right-click, so 查看详情 / 备注名 / 置顶 / 休眠 are
+  // discoverable without knowing the gesture. The menu is anchored at the click
+  // point, like a real right-click.
+  const rowDots = (id: string) => (
+    <span
+      role="button"
+      aria-label={t('sidebar.rowMenu.open')}
+      title={t('sidebar.rowMenu.open')}
+      draggable={false}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        const r = e.currentTarget.getBoundingClientRect()
+        openRowMenu({ x: r.left + r.width / 2, y: r.bottom }, id, true)
+      }}
+      className={rowMenu?.id === id ? 'btn-hover is-active' : 'btn-hover'}
+      style={{
+        flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+        color: colors.textDimmed,
+      }}
+    >
+      {dotsGlyph}
+    </span>
+  )
+
+  const selectorRowNode = (w: WorkerInfo, last: boolean, draggable = true) => {
+    const isActive = view === 'talk'
+      ? talkWorkers.has(w.id)
+      : filterWorkers.has(w.id)
+    return (
+      <ContextMenuSurface
+        key={w.id}
+        onClick={() => handleWorkerClick(w.id)}
+        onMouseEnter={() => setHoverId('worker:' + w.id)}
+        onMouseLeave={() => setHoverId(null)}
+        onOpenMenu={(pos) => openRowMenu(pos, w.id)}
+        {...(draggable ? dragPropsFor(w.id) : {})}
+        style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, last, isActive), w.id)}
+      >
+        {workerSelectMode !== 'single' && (
+          <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+        )}
+        {view === 'talk' ? (
+          <>
+            {nameNode(w, isActive)}
+            {renaming?.id !== w.id && rowTrailing(w.id, pinnedIds.includes(w.id), isActive ? colors.accent : colors.textDimmed)}
+          </>
+        ) : (
+          <>
+            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
+                {nameNode(w, isActive)}
+              </span>
+              {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
+            </span>
+            {renaming?.id !== w.id && rowTrailing(w.id, pinnedIds.includes(w.id), isActive ? colors.accent : colors.textDimmed)}
+          </>
+        )}
+      </ContextMenuSurface>
+    )
+  }
+
+  // The row's trailing slot. It is reserved on every row so the name never
+  // re-flows, and it holds exactly one thing: the pin mark while the row is at
+  // rest, the dots while it is live. The pin disappears the moment the dots
+  // take the slot — same box, no sideways jump.
+  const rowTrailing = (id: string, pinned: boolean, pinColor: string) => (
+    <span
+      style={{
+        flexShrink: 0, marginLeft: 'auto', width: 18, height: 18,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      }}
+    >
+      {rowLive('worker:' + id)
+        ? rowDots(id)
+        : pinned ? <PinMark colors={colors} color={pinColor} style={{ marginLeft: 0, paddingLeft: 0 }} /> : null}
+    </span>
+  )
+
+  // A group header (workspace or tag). It renders as an ordinary selector row —
+  // same padding and row height — so the grouped list keeps one rhythm, with
+  // the group's display name as the title. Clicking it folds the group; drag it
+  // onto another header to reorder the groups (persisted). Hovering paints the
+  // usual row band and reveals an outlined chevron after the title, plus the
+  // dots at the right, which open the group's own menu (a workspace also has
+  // its detail dialog there).
+  const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean }) => {
+    // The menu can outlive the pointer leaving the row: keep the row looking
+    // active (band + dots) while the group's own menu is open.
+    const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
+    const collapsed = collapsedWorkspaceGroups.has(g.id)
+    return (
+      <div
+        key={'grp:' + g.id}
+        data-group-id={g.id}
+        draggable
+        onDragStart={(e) => {
+          setDragGroupId(g.id)
+          e.dataTransfer.effectAllowed = 'move'
+          try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
+        }}
+        onDragOver={(e) => {
+          if (!dragGroupId || dragGroupId === g.id) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          const r = e.currentTarget.getBoundingClientRect()
+          setDropGroup({ id: g.id, before: e.clientY < r.top + r.height / 2 })
+        }}
+        onDragEnd={() => { setDragGroupId(null); setDropGroup(null) }}
+        onDrop={(e) => {
+          e.preventDefault()
+          const from = dragGroupId
+          const target = dropGroup?.id === g.id ? dropGroup : { id: g.id, before: true }
+          setDragGroupId(null)
+          setDropGroup(null)
+          if (from && from !== target.id && selectorGroups) {
+            setGroupOrder(moveGroupOrder(from, target.id, target.before, selectorGroups.map((x) => x.id)))
+          }
+        }}
+        onClick={() => toggleWorkspaceGroup(g.id)}
+        onMouseEnter={() => setHoverId('ws:' + g.id)}
+        onMouseLeave={() => setHoverId(null)}
+        title={g.detail ? g.id : g.label}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: `${workerItemPadY}px ${contentPadX}px`,
+          background: hovered ? colors.bgLight : 'transparent',
+          transition: 'background 0.12s',
+          // A caption, not a row label: smaller and dimmer than the items it
+          // introduces, while the shared padding keeps the row height identical.
+          color: colors.textDimmed,
+          fontSize: fontSizes.sm, lineHeight: optLine,
+          userSelect: 'none', minWidth: 0, cursor: 'pointer',
+          // The drop indicator shares the rows' idiom: a 2px accent line on the
+          // edge the group would land on.
+          ...(dropGroup?.id === g.id
+            ? { boxShadow: dropGroup.before ? 'inset 0 2px 0 ' + colors.accent : 'inset 0 -2px 0 ' + colors.accent }
+            : null),
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
+        {/* An outlined chevron, not a solid triangle: down while open, right
+            while folded. A folded group keeps its arrow on screen — it is the
+            only remaining sign that rows are hidden there — while an open one
+            reveals it on hover, matching the dots at the far right. */}
+        <span
+          style={{
+            width: 6, height: 6, flexShrink: 0,
+            borderRight: '1.5px solid ' + colors.textDimmed,
+            borderBottom: '1.5px solid ' + colors.textDimmed,
+            transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
+            marginTop: collapsed ? 0 : -3,
+            opacity: hovered || collapsed ? 1 : 0,
+            transition: 'opacity 0.12s, transform 0.12s',
+          }}
+        />
+        <span style={{ flex: 1 }} />
+        {g.detail && (
+          <span
+            onClick={(e) => {
+              e.stopPropagation()
+              const r = e.currentTarget.getBoundingClientRect()
+              setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2, workspace: g.id })
+            }}
+            title={t('sidebar.rowMenu.open')}
+            className={unitMenu?.workspace === g.id ? 'btn-hover is-active' : 'btn-hover'}
+            style={{
+              flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+              color: colors.textDimmed,
+              // Revealed by hovering the row; it keeps its slot either way, so
+              // the title does not shift when it appears.
+              opacity: hovered ? 1 : 0,
+              pointerEvents: hovered ? 'auto' : 'none',
+              transition: 'opacity 0.12s',
+            }}
+          >
+            {dotsGlyph}
+          </span>
+        )}
+      </div>
+    )
+  }
+
   return (
     <>
       {isMobile && open && (
@@ -940,7 +1344,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 29 }}
         />
       )}
-      <div style={rootStyle}>
+      <div data-sidebar-root="" style={rootStyle}>
       {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
           is invisible). At its vertical centre sits the collapse control: a
           solid rect with a left arrow, centred on the divider line, which hides
@@ -963,7 +1367,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               style={{
                 position: 'absolute', top: '50%', right: -8.5, transform: 'translateY(-50%)',
                 // Swap grip's 26x16 turned vertical: 16 wide, 26 tall.
-                width: 16, height: 26, borderRadius: 3,
+                width: 16, height: 26, borderRadius: 4,
                 background: collapseHover ? colors.bgLighter : colors.bgLight,
                 border: '1px solid ' + (collapseHover ? colors.textDim : colors.border),
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -981,7 +1385,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           overflow clips the logo exactly at the right divider instead of
           letting it paint over the main content area. */}
       <div
-        title={project ? t('sidebar.logo.tooltip') : undefined}
         style={{
           flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`,
           borderBottom: '1px solid ' + colors.border,
@@ -990,29 +1393,26 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           ...contextMenuElementStyle,
         }}
       >
-      {/* Logo band — left-click cross-fades between the wordmark and the
-          project name. Drag and the pin's flip apply only while the wordmark is
-          shown. */}
-      <div style={{ flex: 1, minWidth: 0 }} onClick={onLogoClick}>
+      {/* Logo band — the wordmark alone is a control: clicking it (or dragging
+          it to the divider) plays its flip. The band's empty space is inert, so
+          a stray click in the header no longer hides the sidebar. */}
+      <div style={{ flex: 1, minWidth: 0 }}>
         <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.accent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
           <span
             ref={logoRef}
-            aria-hidden={showProjectName}
+            onClick={onLogoClick}
+            title={t('sidebar.logo.tooltip')}
             onPointerDown={onLogoPointerDown}
             onPointerMove={onLogoPointerMove}
             onPointerUp={onLogoPointerUp}
             onPointerCancel={onLogoPointerUp}
             style={{
-              cursor: showProjectName ? 'default' : dragging ? 'grabbing' : 'grab',
+              cursor: dragging ? 'grabbing' : 'grab',
               display: 'inline-block',
-              opacity: showProjectName ? 0 : 1,
-              pointerEvents: showProjectName ? 'none' : undefined,
-              transform: `perspective(200px) translateX(${dragX}px)`,
-              // Fade the wordmark out/in on the text swap; the transform spring
-              // keeps its own timing (and is off while dragging).
-              transition: dragging
-                ? 'opacity 180ms ease'
-                : `opacity 180ms ease, transform ${moveDur} ${logoEasing}`,
+              transform: `perspective(200px) translateX(${dragX}px) rotateY(${flipped ? 180 : 0}deg)`,
+              // The transform spring has its own timing (and is off while
+              // dragging; the flip is a WAAPI animation layered on top).
+              transition: dragging ? 'none' : `transform ${moveDur} ${logoEasing}`,
               // Swallow touch gestures on the logo so the drag wins over page
               // scrolling on any touch device.
               touchAction: 'none',
@@ -1023,41 +1423,21 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           >
             <LogoWordmark />
           </span>
-          {project && (
-            <span
-              aria-hidden={!showProjectName}
-              style={{
-                position: 'absolute', left: 0, right: 34, top: 0,
-                lineHeight: '36px',
-                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
-                fontSize: 26, fontWeight: 'bold',
-                // The wordmark is accent; the project name it swaps to is plain
-                // text, not part of the brand mark.
-                color: colors.text,
-                opacity: showProjectName ? 1 : 0,
-                transition: 'opacity 180ms ease',
-                pointerEvents: 'none',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}
-            >
-              {project}
-            </span>
-          )}
         </h2>
       </div>
       {/* Pin pattern logo — right-aligned in the logo band. It picks the
           version whose background matches the current page theme (light →
-          pinw, dark → pin), so it blends into the backdrop. It is part of the
-          logo's click area (clicking it, like the wordmark, hides the sidebar);
-          it is absolutely positioned so it doesn't take layout space from the
-          draggable text logo, and fades+shrinks as the logo is dragged toward
-          it (invisible at the far right) so the two never overlap. */}
+          pinw, dark → pin), so it blends into the backdrop. Clicking it is the
+          one way the header hides the sidebar; it is absolutely positioned so it
+          doesn't take layout space from the draggable text logo, and
+          fades+shrinks as the logo is dragged toward it (invisible at the far
+          right) so the two never overlap. */}
       <img
         src={dark ? pinSvg : pinwSvg}
         alt=""
-        title={showProjectName ? undefined : t('sidebar.logo.pattern.tooltip')}
+        title={t('sidebar.logo.pattern.tooltip')}
         draggable={false}
-        onClick={onLogoClick}
+        onClick={() => { if (!isMobile) onHideSidebar?.() }}
         onContextMenu={(e) => e.preventDefault()}
         style={{
           position: 'absolute', right: contentPadX, top: '50%',
@@ -1103,7 +1483,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           flexDirection: 'column',
         }}>
           {!swapped && swapDivider}
-          {sectionHeader('workerSelector', t('sidebar.workerSelector'), swapped ? 16 : 0, (
+          {sectionHeader('workerSelector', selectorTitle, swapped ? 16 : 0, (
             <span
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
@@ -1112,10 +1492,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   centres in the line box. No idle frame either — same as the
                   view control; hover paints the shared band. */}
               <span
-                onClick={() => setShowCreateUnit(true)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
+                }}
                 title={t('sidebar.workerSelector.create')}
-                className="btn-hover"
-                style={{ flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative', display: 'inline-block', width: 24, height: 24, borderRadius: 4 }}
+                className={unitMenu && !unitMenu.workspace ? 'btn-hover is-active' : 'btn-hover'}
+                style={{
+                  flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+                  display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                }}
               >
                 <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
                 <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
@@ -1163,73 +1550,32 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               the view rows above instead of stopping at the scroll container's
               padding. */}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}>
-          {selectorList.map((w, rowIdx) => {
-            const lastRow = rowIdx === selectorList.length - 1
-            const isActive = view === 'talk'
-              ? talkWorkers.has(w.id)
-              : filterWorkers.has(w.id)
-            if (view === 'talk') {
-              // Single line: every entry here is a reason worker, so the type
-              // is redundant — just the name (offline workers are not listed).
-              return (
-                <ContextMenuSurface
-                  key={w.id}
-                  onClick={() => handleWorkerClick(w.id)}
-                  onMouseEnter={() => setHoverId('worker:' + w.id)}
-                  onMouseLeave={() => setHoverId(null)}
-                  onOpenMenu={(pos) => openRowMenu(pos, w.id)}
-                  {...dragPropsFor(w.id)}
-                  style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow, isActive), w.id)}
-                >
-                  {workerSelectMode !== 'single' && (
-                    <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
-                  )}
-                  {nameNode(w, isActive)}
-                  {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
-                    <InfoIcon colors={colors} label={t('badge.menu.detail')} onClick={() => onOpenDetail(w.id)} />
-                  )}
-                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
-                </ContextMenuSurface>
-              )
-            }
-            // Events view: single line — id with its type in brackets.
-            return (
-              <ContextMenuSurface
-                key={w.id}
-                onClick={() => handleWorkerClick(w.id)}
-                onMouseEnter={() => setHoverId('worker:' + w.id)}
-                onMouseLeave={() => setHoverId(null)}
-                onOpenMenu={(pos) => openRowMenu(pos, w.id)}
-                {...dragPropsFor(w.id)}
-                style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, lastRow, isActive), w.id)}
-              >
-                {workerSelectMode !== 'single' && (
-                  <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
-                )}
-                <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
-                    {nameNode(w, isActive)}
-                    {renaming?.id !== w.id && onOpenDetail && hoverId === 'worker:' + w.id && (
-                      <InfoIcon colors={colors} label={t('badge.menu.detail')} onClick={() => onOpenDetail(w.id)} />
-                    )}
-                  </span>
-                  {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
-                  {renaming?.id !== w.id && pinnedIds.includes(w.id) && <PinMark colors={colors} color={isActive ? colors.accent : colors.textDimmed} />}
-                </span>
-              </ContextMenuSurface>
-            )
-          })}
+          {selectorGroups === null
+            ? selectorList.map((w, rowIdx) => selectorRowNode(w, rowIdx === selectorList.length - 1))
+            : selectorGroups.map((g, gi) => (
+              <div key={'grp:' + g.id}>
+                {workspaceGroupHeader(g)}
+                {!collapsedWorkspaceGroups.has(g.id) && g.rows.map((w, ri) => selectorRowNode(
+                  w,
+                  gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
+                  false,
+                ))}
+              </div>
+            ))}
           {/* Nothing to show: every worker is offline, nothing matches the
-              search, or all the online/matching ones are hibernated (they are
-              still reachable via the expanded picker). Say which instead of
-              leaving a blank stretch under the header. */}
-          {selectorList.length === 0 && (
+              search, all the online/matching ones are hibernated (they are
+              still reachable via the expanded picker), or workspace grouping
+              found no linked units. Say which instead of leaving a blank
+              stretch under the header. */}
+          {selectorRowCount === 0 && (
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, padding: '2px ' + contentPadX + 'px' }}>
               {filterOn
                 ? t('sidebar.workerSelector.noMatch')
-                : shownSelectorWorkers.length > 0
-                  ? t('sidebar.workerSelector.allSlept')
-                  : t('sidebar.workerSelector.noOnline')}
+                : selectorGroups !== null
+                  ? t('sidebar.workerSelector.groupBy.empty')
+                  : shownSelectorWorkers.length > 0
+                    ? t('sidebar.workerSelector.allSlept')
+                    : t('sidebar.workerSelector.noOnline')}
             </div>
           )}
           </div>
@@ -1286,18 +1632,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
       </div>
 
-      {/* Fixed footer: a bottom-left navigation link (resource management, or
-          back to the project we came from) and theme + language + notification
-          toggles on the right — pinned below the options. The link is plain text
-          that tints to the accent on hover; the toggles are separate siblings,
-          so they don't trigger it. Its top border is the line that splits the
-          sidebar's two regions (see footerStyle). */}
+      {/* Fixed footer: the bottom-left navigation link (resource management, or
+          back to the project we came from) and one "⋯" menu holding the theme /
+          language / notification controls. Its top border is the line that
+          splits the sidebar's two regions (see footerStyle). */}
       <div ref={footerRef} style={footerStyle}>
         {mode === 'project' && project ? (
           // The whole footer-left slot is the hit area. A plain text link — no
-          // hover background, just a tint to the theme colour. The theme /
-          // language / notify controls are separate siblings, so hovering them
-          // leaves this block idle. Independent of the top-left logo toggle.
+          // hover background, just a tint to the theme colour. The "⋯" menu is
+          // a separate sibling, so hovering it leaves this block idle.
           <div
             onClick={onOpenResources}
             onMouseEnter={() => setFooterHover(true)}
@@ -1318,52 +1661,90 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             {t('sidebar.backToProject', { name: fromProject })}
           </div>
         ) : null}
-        {/* Approval notifications: a bell that turns the browser
-            notifications on. Clicking it asks the browser for permission
-            (only a user gesture can), and once granted the bell switches
-            the feature on/off. */}
-        {notifyPermission !== 'unsupported' && (
+
+        {/* The three toggles (notification / theme / language) live in one
+            upward-opening menu, keeping the footer to a single quiet control. */}
+        <div ref={footerMenuRef} style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
           <span
-            onClick={onToggleNotify}
-            title={notifyPermission === 'denied'
-              ? t('sidebar.notify.denied')
-              : notifyOn ? t('sidebar.notify.off') : t('sidebar.notify.on')}
+            onClick={(e) => { e.stopPropagation(); setFooterMenuOpen(v => !v) }}
+            title={t('sidebar.more')}
+            aria-label={t('sidebar.more')}
+            aria-expanded={footerMenuOpen}
+            className={footerMenuOpen ? 'btn-hover is-active' : 'btn-hover'}
             style={{
-              cursor: notifyPermission === 'denied' ? 'default' : 'pointer',
-              display: 'inline-flex', alignItems: 'center', height: 24,
-              color: notifyPermission === 'denied' ? colors.textDimmed : notifyOn ? colors.accent : colors.textMuted,
-              fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none',
+              width: DOTS_BTN, height: DOTS_BTN, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              gap: 1.5, borderRadius: 4, cursor: 'pointer', userSelect: 'none',
+              color: colors.textDimmed,
             }}
           >
-            {/* Drawn bell — the glyph is not reliably present in the mono
-                font, and the codebase draws its icons. */}
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              {/* Dome over a flared body. */}
-              <path
-                d="M7 1.5A3.2 3.2 0 0 0 3.8 4.7v1.8L2.3 9.3h9.4l-1.5-2.8V4.7A3.2 3.2 0 0 0 7 1.5Z"
-                stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"
-              />
-              {/* Clapper. */}
-              <path d="M5.9 10.9a1.1 1.1 0 0 0 2.2 0" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
+            {dotsGlyph}
           </span>
-        )}
-        <div
-          onClick={toggle}
-          onMouseEnter={() => setFooterControlHover('theme')}
-          onMouseLeave={() => setFooterControlHover(null)}
-          style={{ cursor: 'pointer', color: footerControlHover === 'theme' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none', transition: 'color 0.12s', display: 'flex', alignItems: 'center', height: 24 }}
-        >
-          {dark ? t('theme.light') : t('theme.dark')}
-        </div>
-        <div
-          onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
-          onMouseEnter={() => setFooterControlHover('lang')}
-          onMouseLeave={() => setFooterControlHover(null)}
-          title={t('sidebar.lang.tooltip')}
-          style={{ cursor: 'pointer', color: footerControlHover === 'lang' ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', userSelect: 'none', transition: 'color 0.12s', display: 'flex', alignItems: 'center', height: 24 }}
-        >
-          {lang === 'en' ? t('lang.zh') : t('lang.en')}
+          {footerMenuOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: 'absolute', right: 0, bottom: '100%', marginBottom: 8, zIndex: 60,
+                minWidth: 250, maxWidth: 360,
+                background: colors.bgLight,
+                border: '1px solid ' + colors.border,
+                borderRadius: 6,
+                boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+                // No vertical padding: the first and last rows' hover bands
+                // reach the panel's own edges.
+                padding: 0,
+                overflow: 'hidden',
+              }}
+            >
+              {notifyPermission !== 'unsupported' && (
+                <div
+                  onClick={() => {
+                    if (notifyPermission === 'denied') return
+                    onToggleNotify?.()
+                    setFooterMenuOpen(false)
+                  }}
+                  title={notifyPermission === 'denied' ? t('sidebar.notify.denied') : undefined}
+                  className={notifyPermission === 'denied' ? undefined : 'btn-hover'}
+                  style={{
+                    ...footerMenuRow,
+                    cursor: notifyPermission === 'denied' ? 'default' : 'pointer',
+                  }}
+                >
+                  <span style={footerMenuLabel}>{t('sidebar.notify.label')}{t('sidebar.menu.separator')}</span>
+                  <span style={{
+                    ...footerMenuState,
+                    color: notifyPermission === 'denied' ? colors.textDimmed : notifyOn ? colors.accent : colors.textDim,
+                  }}>
+                    {notifyPermission === 'denied'
+                      ? t('sidebar.notify.state.denied')
+                      : notifyOn ? t('sidebar.notify.state.on') : t('sidebar.notify.state.off')}
+                  </span>
+                  <span style={footerMenuHint}>
+                    {notifyPermission === 'denied'
+                      ? t('sidebar.notify.hint.denied')
+                      : notifyOn ? t('sidebar.notify.hint.on') : t('sidebar.notify.hint.off')}
+                  </span>
+                </div>
+              )}
+              <div
+                onClick={() => { toggle(); setFooterMenuOpen(false) }}
+                className="btn-hover"
+                style={footerMenuRow}
+              >
+                <span style={footerMenuLabel}>{t('theme.label')}{t('sidebar.menu.separator')}</span>
+                <span style={footerMenuState}>{dark ? t('theme.state.dark') : t('theme.state.light')}</span>
+                <span style={footerMenuHint}>{dark ? t('theme.hint.toLight') : t('theme.hint.toDark')}</span>
+              </div>
+              <div
+                onClick={() => { setLang(lang === 'en' ? 'zh' : 'en'); setFooterMenuOpen(false) }}
+                className="btn-hover"
+                style={footerMenuRow}
+              >
+                <span style={footerMenuLabel}>{t('lang.label')}{t('sidebar.menu.separator')}</span>
+                <span style={footerMenuState}>{lang === 'en' ? t('lang.state.en') : t('lang.state.zh')}</span>
+                <span style={footerMenuHint}>{lang === 'en' ? t('lang.hint.toZh') : t('lang.hint.toEn')}</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       </div>
@@ -1386,16 +1767,60 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         />
       )}
 
-      {/* Sidebar "+": the narrow creator for reason / coding units. */}
+      {/* The sidebar's unit menu: from the header's "+" it offers both create
+          shapes, from a workspace group's dots it offers that workspace's
+          detail plus a unit bound to it. */}
+      {unitMenu && (
+        <PopupMenu
+          x={unitMenu.x}
+          y={unitMenu.y}
+          items={unitMenu.workspace ? [
+            ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
+            {
+              label: t('sidebar.createMenu.unit'),
+              accent: true,
+              // A unit binds a workspace only as a coding unit, so that is the
+              // shape the dialog opens on — with the group's workspace ticked.
+              onSelect: () => setCreateUnit({ type: 'coding', workspace: unitMenu.workspace }),
+            },
+          ] : [
+            {
+              label: t('sidebar.createMenu.workspace'),
+              onSelect: () => setShowCreateWorkspace(true),
+            },
+            {
+              label: t('sidebar.createMenu.unit'),
+              onSelect: () => setCreateUnit({ type: 'reason' }),
+            },
+          ]}
+          onClose={() => setUnitMenu(null)}
+        />
+      )}
+
+      {/* Sidebar "+": the narrow creator for reason / coding units, opened on
+          the type the menu picked and, from a workspace group, pre-bound. */}
       <CreateUnitDialog
-        open={showCreateUnit}
-        onClose={() => setShowCreateUnit(false)}
+        open={createUnit !== null}
+        initialType={createUnit?.type}
+        initialWorkspaceId={createUnit?.workspace}
+        onClose={() => setCreateUnit(null)}
         onCreated={() => {
-          setShowCreateUnit(false)
+          setCreateUnit(null)
           onRefreshWorkers?.()
         }}
         workers={workers}
         archived={archived}
+      />
+
+      {/* Workspace creator: its own compact form (id + the directories it
+          owns), the peer of the unit creator above. */}
+      <CreateWorkspaceDialog
+        open={showCreateWorkspace}
+        onClose={() => setShowCreateWorkspace(false)}
+        onCreated={() => {
+          setShowCreateWorkspace(false)
+          onRefreshWorkers?.()
+        }}
       />
 
       {/* Expanded worker picker: searchable, tag-grouped modal opened from the
@@ -1403,7 +1828,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           still surfaces hibernated workers. */}
       {showWorkerPicker && (
         <WorkerPickerModal
-          title={t('sidebar.workerSelector')}
+          title={selectorTitle}
           // The same filter rules as the inline list: this dialog is their
           // configurator, and closing it leaves the rules applied to the
           // sidebar. Selection behaves like the inline rows (single or multi).
@@ -1425,6 +1850,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         <WorkerRowMenu
           x={rowMenu.x}
           y={rowMenu.y}
+          anchor={rowMenu.viaDots ? 'center' : 'point'}
           pinned={pinnedIds.includes(rowMenu.id)}
           slept={sleptIds.includes(rowMenu.id)}
           mentionable={rowMenuMentionable}
@@ -1459,35 +1885,6 @@ function LogoWordmark() {
 // A small "i" affordance for the worker selector: hovering a row reveals it,
 // and clicking opens that worker's readme directly (the same destination as the
 // row menu's Readme entry).
-function InfoIcon({ colors, label, onClick }: { colors: Palette; label: string; onClick: () => void }) {
-  return (
-    <span
-      role="button"
-      aria-label={label}
-      title={label}
-      draggable={false}
-      onClick={(e) => { e.stopPropagation(); onClick() }}
-      onMouseDown={(e) => e.stopPropagation()}
-      style={{
-        width: 16, height: 16, borderRadius: '50%', flexShrink: 0,
-        border: '1px solid ' + colors.border, color: colors.textMuted,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 10, fontStyle: 'italic', fontWeight: 600, lineHeight: 1,
-        cursor: 'pointer', userSelect: 'none',
-      }}
-    >i</span>
-  )
-}
-
-// A small drawn checkbox for the selector state: a bordered box that fills
-// with the accent color and shows a checkmark when active.
-//
-// The checkmark is drawn in white — the foreground an accent-filled chip
-// carries in both themes (see TagFilterDropdown's tag chips). It used to be
-// drawn in the page background colour, as a knockout through the accent
-// fill: that colour changes with the theme, so in dark mode the mark was a
-// dark blob on the blue box, and on a hovered row it did not even match the
-// band behind it.
 function CheckBox({ active, accent, border, size = 13, style }: { active: boolean; accent: string; border: string; size?: number; style?: CSSProperties }) {
   return (
     <span
@@ -1499,7 +1896,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
         alignItems: 'center',
         justifyContent: 'center',
         border: '1px solid ' + (active ? accent : border),
-        borderRadius: 3,
+        borderRadius: 0,
         background: active ? accent : 'transparent',
         ...style,
       }}

@@ -523,11 +523,10 @@ function buildTree(name: string, paths: string[]): TreeNode[] {
 // Directories toggle expansion; files (leaf nodes) are clickable and call
 // onSelect(path) so the caller can view a file's content. The currently
 // selected file is highlighted.
-function ContentTree({ name, paths, colors, emptyLabel, selected, onSelect }: {
+function ContentTree({ name, paths, colors, selected, onSelect }: {
   name: string
   paths: string[]
   colors: any
-  emptyLabel: string
   selected?: string | null
   onSelect?: (path: string) => void
 }) {
@@ -570,9 +569,9 @@ function ContentTree({ name, paths, colors, emptyLabel, selected, onSelect }: {
     )
   }
 
-  if (paths.length === 0) {
-    return <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>{emptyLabel}</div>
-  }
+  // A program with no sub-contents simply shows the main entry on its own: the
+  // tree contributes nothing rather than a placeholder line under it.
+  if (paths.length === 0) return null
   return <div>{roots.map((r) => renderNode(r, name + '/' + r.name, 0))}</div>
 }
 
@@ -710,7 +709,6 @@ function ContentList({ name, paths, body, dark, colors, t }: {
           name={name}
           paths={paths}
           colors={colors}
-          emptyLabel={t('programs.noSubContents')}
           selected={isMain ? null : (typeof selected === 'string' ? selected : null)}
           onSelect={viewFile}
         />

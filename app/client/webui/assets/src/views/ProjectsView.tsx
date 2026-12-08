@@ -4,7 +4,8 @@ import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
 import Modal from '../components/Modal'
-import { formStyles } from '../components/Form'
+import { formStyles, controlButtonStyles } from '../components/Form'
+import SelectDropdown from '../components/SelectDropdown'
 import { CONTROL, fetchProjects, fetchTemplates, createProject, linkProject, fetchDirs, startProject, stopProject, restartProject, fetchProviders, providersUsable, projectPath } from '../services/api'
 import type { DirEntry } from '../services/api'
 import type { ProjectInfo } from '../types'
@@ -21,6 +22,9 @@ interface ProjectsViewProps {
 export default function ProjectsView({ onOpenProject, onGoToProviders }: ProjectsViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  // Every button on this page is the shared control box: same height as the
+  // inputs it sits beside, square corners.
+  const cb = controlButtonStyles(colors)
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [templates, setTemplates] = useState<string[]>([])
   const [newName, setNewName] = useState('')
@@ -199,21 +203,22 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           <span
             onClick={() => onGoToProviders?.()}
             className="btn-hover"
-            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', userSelect: 'none' }}
+            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
           >
             {t('projects.goConfigure')}
           </span>
           <span
             onClick={() => { bypassProvCheck.current = true; setProvNotice(false); setError('') }}
             className="btn-hover"
-            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 12px', userSelect: 'none' }}
+            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
           >
             {t('projects.createAnyway')}
           </span>
         </div>
       )}
 
-      {/* New project: pick a name + template, then create & start. */}
+      {/* Create / open in one card: both are "bring a project in", so they share
+          a box and differ only by the action on the right. */}
       <div
         style={{
           border: '1px solid ' + colors.border,
@@ -221,11 +226,12 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           padding: '14px 16px',
           marginBottom: 20,
           display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
+          flexDirection: 'column',
+          gap: 12,
         }}
       >
+      {/* New project: pick a name + template, then create & start. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <input
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
@@ -237,43 +243,34 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           }}
         />
         {templates.length > 0 && (
-          <select
-            value={newTemplate}
-            onChange={(e) => setNewTemplate(e.target.value)}
-            style={{ ...formStyles(colors).inputOnCard, width: 'auto' }}
-          >
-            {templates.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
+          <div style={{ width: 132, flexShrink: 0 }}>
+            <SelectDropdown
+              value={newTemplate}
+              options={templates}
+              prefix={t('projects.template.placeholder')}
+              placeholder={t('projects.template.placeholder')}
+              onChange={setNewTemplate}
+              allowClear={false}
+            />
+          </div>
         )}
         <button
           onClick={create}
           disabled={creating}
-          style={{
-            cursor: creating ? 'default' : 'pointer',
-            background: colors.accent,
-            color: '#fff',
-            border: 'none',
-            borderRadius: 4,
-            padding: '6px 14px',
-            fontSize: fontSizes.sm,
-            opacity: creating ? 0.6 : 1,
-          }}
+         
+          style={{ ...cb.accent, cursor: creating ? 'default' : 'pointer', opacity: creating ? 0.6 : 1 }}
         >
           {creating ? t('projects.creating') : t('projects.create')}
         </button>
       </div>
-
-      {error && <div style={{ color: colors.toolFailed, marginBottom: 12, fontSize: fontSizes.sm, whiteSpace: 'pre-wrap' }}>{error}</div>}
 
       {/* Open an existing project directory: type a path, or browse the control
           plane's filesystem (server-side) and pick a folder. Linking symlinks the
           directory into the niq root so it is scanned while the files stay put. */}
       <div
         style={{
-          border: '1px solid ' + colors.border,
-          borderRadius: 6,
-          padding: '14px 16px',
-          marginBottom: 20,
+          borderTop: '1px solid ' + colors.border,
+          paddingTop: 12,
           display: 'flex',
           alignItems: 'center',
           gap: 10,
@@ -293,28 +290,24 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
         />
         <span
           onClick={openPicker}
+          role="button"
           className="btn-hover"
-          style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.border, borderRadius: 2, padding: '6px 12px', userSelect: 'none', whiteSpace: 'nowrap' }}
+          style={{ ...cb.base, color: colors.accent }}
         >
           {t('projects.link.browse')}
         </span>
         <button
           onClick={link}
           disabled={linking}
-          style={{
-            cursor: linking ? 'default' : 'pointer',
-            background: 'transparent',
-            color: colors.accent,
-            border: '1px solid ' + colors.border,
-            borderRadius: 2,
-            padding: '6px 14px',
-            fontSize: fontSizes.sm,
-            opacity: linking ? 0.6 : 1,
-          }}
+         
+          style={{ ...cb.accent, cursor: linking ? 'default' : 'pointer', opacity: linking ? 0.6 : 1 }}
         >
           {linking ? t('projects.linking') : t('projects.link')}
         </button>
       </div>
+      </div>
+
+      {error && <div style={{ color: colors.toolFailed, marginBottom: 12, fontSize: fontSizes.sm, whiteSpace: 'pre-wrap' }}>{error}</div>}
 
       {projects.length === 0 ? (
         <div style={{ color: colors.textDim, fontSize: fontSizes.md }}>
@@ -386,29 +379,15 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
                 )}
                 <button
                   onClick={() => restart(p.id)}
-                  style={{
-                    cursor: 'pointer',
-                    background: 'transparent',
-                    color: colors.accent,
-                    border: '1px solid ' + colors.border,
-                    borderRadius: 2,
-                    padding: '6px 10px',
-                    fontSize: fontSizes.sm,
-                  }}
+                 
+                  style={{ ...cb.base, padding: '8px 12px', color: colors.accent }}
                 >
                   {t('projects.restart')}
                 </button>
                 <button
                   onClick={() => stop(p.id)}
-                  style={{
-                    cursor: 'pointer',
-                    background: 'transparent',
-                    color: colors.toolFailed,
-                    border: '1px solid ' + colors.border,
-                    borderRadius: 2,
-                    padding: '6px 10px',
-                    fontSize: fontSizes.sm,
-                  }}
+                 
+                  style={{ ...cb.base, padding: '8px 12px', color: colors.toolFailed }}
                 >
                   {t('projects.stop')}
                 </button>
@@ -416,15 +395,8 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
             ) : (
               <button
                 onClick={() => start(p.id)}
-                style={{
-                  cursor: 'pointer',
-                  background: colors.accent,
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 2,
-                  padding: '6px 14px',
-                  fontSize: fontSizes.sm,
-                }}
+               
+                style={{ ...cb.accent, padding: '8px 12px' }}
               >
                 {t('projects.start')}
               </button>
@@ -448,15 +420,15 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           footer={(
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {pickerPath && (
-                <span onClick={() => pickDir(pickerPath)} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '5px 12px', userSelect: 'none' }}>{t('projects.link.selectHere')}</span>
+                <span onClick={() => pickDir(pickerPath)} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '5px 12px', userSelect: 'none' }}>{t('projects.link.selectHere')}</span>
               )}
-              <span onClick={() => setShowingPicker(false)} className="btn-hover" style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '5px 12px', userSelect: 'none', marginLeft: 'auto' }}>{t('projects.link.cancel')}</span>
+              <span onClick={() => setShowingPicker(false)} className="btn-hover" style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 4, padding: '5px 12px', userSelect: 'none', marginLeft: 'auto' }}>{t('projects.link.cancel')}</span>
             </div>
           )}
         >
           {pickerError && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, padding: '10px 16px' }}>{pickerError}</div>}
           <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span onClick={() => loadDirs(parentOf(pickerPath))} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.up')}</span>
+            <span onClick={() => loadDirs(parentOf(pickerPath))} className="btn-hover" style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.up')}</span>
             <span style={{ color: colors.textDim, fontSize: fontSizes.sm, fontFamily: 'monospace', wordBreak: 'break-all', minWidth: 0 }}>{pickerPath || t('projects.link.root')}</span>
           </div>
           <div style={{ maxHeight: 320, overflowY: 'auto', padding: '4px 8px' }}>
@@ -468,7 +440,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
               <div key={d.path} className="btn-hover" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 4, cursor: 'pointer' }} onClick={() => loadDirs(d.path)}>
                 <span style={{ color: colors.textDim }}>📁</span>
                 <span style={{ color: colors.text, fontSize: fontSizes.md }}>{d.name}</span>
-                <span onClick={(e) => { e.stopPropagation(); pickDir(d.path) }} className="btn-hover" style={{ marginLeft: 'auto', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '2px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.select')}</span>
+                <span onClick={(e) => { e.stopPropagation(); pickDir(d.path) }} className="btn-hover" style={{ marginLeft: 'auto', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '2px 10px', userSelect: 'none', whiteSpace: 'nowrap' }}>{t('projects.link.select')}</span>
               </div>
             ))}
           </div>

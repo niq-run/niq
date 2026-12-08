@@ -265,7 +265,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   ? t('sidebar.workerSelector.mode.toMulti')
                   : t('sidebar.workerSelector.mode.toSingle')}
                 className="btn-hover"
-                style={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 3, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
+                style={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: colors.textMuted, border: '1px solid ' + colors.border, borderRadius: 4, fontSize: fontSizes.sm, lineHeight: '18px', padding: '1px 7px' }}
               >
                 {selectMode === 'single'
                   ? t('sidebar.workerSelector.mode.multi')
@@ -317,7 +317,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               <span
                 style={{
                   width: 12, height: 12, flexShrink: 0, display: 'inline-flex',
-                  alignItems: 'center', justifyContent: 'center', borderRadius: 3,
+                  alignItems: 'center', justifyContent: 'center', borderRadius: 0,
                   border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
                   background: groupByTag ? colors.accent : 'transparent', color: '#fff', fontSize: 9, lineHeight: 1,
                 }}
@@ -364,7 +364,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   title={t('picker.selected.remove')}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 2,
-                    background: colors.bgChip, borderRadius: 2, padding: '2px 8px',
+                    background: colors.bgChip, borderRadius: 4, padding: '2px 8px',
                     color: colors.text, fontSize: fontSizes.sm, lineHeight: '18px',
                     cursor: 'pointer', userSelect: 'none',
                   }}
@@ -459,7 +459,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    borderRadius: 3,
+                    borderRadius: 0,
                     border: '1px solid ' + (isActive ? colors.accent : colors.border),
                     background: isActive ? colors.accent : 'transparent',
                     color: '#fff',

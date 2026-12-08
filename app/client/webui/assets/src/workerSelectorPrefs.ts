@@ -6,6 +6,9 @@
 
 export type WorkerOnlineFilter = '' | 'online' | 'offline'
 export type WorkerSelectMode = 'single' | 'multi'
+/** How the sidebar rows are grouped: nothing, one group per linked workspace,
+ *  or one group per (top-level) tag. */
+export type WorkerGrouping = 'none' | 'workspace' | 'tag'
 
 export interface WorkerFilter {
   /** Free-text filter over id / label / type / description / tags. */
@@ -17,6 +20,9 @@ export interface WorkerFilter {
   /** Group the picker rows by tag (default on). A display option, not a filter:
    *  it never hides a worker, so it is excluded from workerFilterActive. */
   groupByTag?: boolean
+  /** The sidebar's grouping (default none). A display option, so it stays out
+   *  of workerFilterActive. */
+  groupBy?: WorkerGrouping
 }
 
 export const DEFAULT_WORKER_FILTER: WorkerFilter = {
@@ -24,10 +30,13 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   tags: [],
   online: 'online',
   groupByTag: true,
+  groupBy: 'none',
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
 const MODE_KEY = 'niq-sidebar-worker-select-mode'
+const COLLAPSED_WS_KEY = 'niq-sidebar-collapsed-workspaces'
+const GROUP_ORDER_KEY = 'niq-sidebar-group-order'
 
 function isOnlineFilter(v: unknown): v is WorkerOnlineFilter {
   return v === '' || v === 'online' || v === 'offline'
@@ -49,6 +58,10 @@ export function loadWorkerFilter(): WorkerFilter {
         : [],
       online: isOnlineFilter(parsed.online) ? parsed.online : DEFAULT_WORKER_FILTER.online,
       groupByTag: typeof parsed.groupByTag === 'boolean' ? parsed.groupByTag : true,
+      // `groupBy` replaced the old boolean flag; a saved boolean still migrates.
+      groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
+        ? parsed.groupBy
+        : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
     }
   } catch {
     return emptyFilter()
@@ -86,4 +99,69 @@ export function saveWorkerSelectMode(mode: WorkerSelectMode): void {
   } catch {
     // See saveWorkerFilter.
   }
+}
+
+/** The folded groups in the selector's grouped view (workspace id, `tag:<name>`
+ *  or the untagged/unbound sentinel). A display preference like the section
+ *  folds, so it survives a reload. */
+export function loadCollapsedWorkspaceGroups(): Set<string> {
+  try {
+    const raw = globalThis.localStorage?.getItem(COLLAPSED_WS_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveCollapsedWorkspaceGroups(ids: Set<string>): void {
+  try {
+    globalThis.localStorage?.setItem(COLLAPSED_WS_KEY, JSON.stringify([...ids]))
+  } catch {
+    // See saveWorkerFilter.
+  }
+}
+
+/** The user's drag order for the selector's groups. Same ids as the fold set:
+ *  workspace id, `tag:<name>`, or a sentinel for the trailing catch-all group. */
+export function loadGroupOrder(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(GROUP_ORDER_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Record that `dragId` now sits immediately before (or after) `targetId` and
+ *  persist the result. `visible` is the on-screen group order: it seeds the
+ *  stored list so the first drag cannot shuffle groups the user never touched. */
+export function moveGroupOrder(
+  dragId: string,
+  targetId: string,
+  before: boolean,
+  visible: string[] = [],
+): string[] {
+  const saved = loadGroupOrder()
+  if (dragId === targetId) return saved
+  const base: string[] = []
+  const seen = new Set<string>()
+  for (const id of [...visible, ...saved]) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    base.push(id)
+  }
+  const next = base.filter((id) => id !== dragId)
+  const targetIdx = next.indexOf(targetId)
+  if (targetIdx < 0) next.push(dragId)
+  else next.splice(before ? targetIdx : targetIdx + 1, 0, dragId)
+  try {
+    globalThis.localStorage?.setItem(GROUP_ORDER_KEY, JSON.stringify(next))
+  } catch {
+    // See saveWorkerFilter.
+  }
+  return next
 }

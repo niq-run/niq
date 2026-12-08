@@ -239,7 +239,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+  const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
   })
 
@@ -293,7 +293,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 6,
         cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        padding: '2px 10px', borderRadius: 0, lineHeight: '22px',
+        padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
         background: colors.accentBg, border: '1px solid ' + colors.accentBorder,
         fontSize: fontSizes.sm, fontWeight: 400,
       }}
@@ -410,21 +410,16 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     />
   ) : null
 
-  if (relevantEvents.length === 0 && streamingTraces.length === 0) {
-    const label = talkWorkers.size > 0
-      ? [...talkWorkers].join(', ')
-      : t('talk.allWorkers')
-    return (
-      <>
-        {header}
-        <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: colors.textDimmed }}>
-            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label })}</p>
-          </div>
-        </div>
-      </>
-    )
-  }
+  // The conversation's name for the empty state ("watching X"). Computed here
+  // because the list can be non-empty and still render nothing visible.
+  const emptyLabel = talkWorkers.size > 0
+    ? [...talkWorkers].join(', ')
+    : t('talk.allWorkers')
+  // Nothing to show: no visible block in the timeline and no live stream to
+  // stand in for one. This replaces the old "relevantEvents is empty" test,
+  // which let a timeline of kept-but-invisible events render a blank list with
+  // a stray "load earlier" control over it.
+  const showEmpty = !hasBlocks && streamingTraces.length === 0
 
   return (
     <>
@@ -434,9 +429,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
         {/* Phone gutters shrink to 12px (desktop keeps 24px) so the full-width
             bubbles really span the screen instead of losing width twice. */}
+        {/* The list alone fades in when the view remounts on a conversation
+            switch: the header and the composer sit outside this scroller and
+            must stay rock-steady while the messages change. */}
         <div
           ref={scrollRef}
-          className={TALK_SCROLL_CLASS}
+          className={TALK_SCROLL_CLASS + ' fade-in'}
           onScroll={handleScroll}
           onWheel={(e) => {
             markManual()
@@ -467,7 +465,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               offsets the sticky run chip's top edge from the header rule (a
               gap when it sticks), while a spacer just scrolls away above it. */}
           <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
-          {manualLoad && onLoadMore && (
+          {manualLoad && hasBlocks && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.
@@ -500,6 +498,16 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
           </FontScaleProvider>
         </div>
+        {/* Empty state, drawn over the scroller rather than replacing it: the
+            list keeps its ref and scroll bookkeeping while there is nothing in
+            it, so the moment the first row lands the overlay simply goes away.
+            This is what keeps the "no messages yet" line from flashing on a
+            conversation switch. */}
+        {showEmpty && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
+            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>
+          </div>
+        )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}
         {!atBottom && (

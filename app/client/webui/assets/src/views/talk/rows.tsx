@@ -345,8 +345,8 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
         ) : (
           ctx.onDecide && (
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <span onClick={() => ctx.onDecide!(evt.id, true)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.accent, borderRadius: 2, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.approve')}</span>
-              <span onClick={() => ctx.onDecide!(evt.id, false)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.textDim, borderRadius: 2, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.reject')}</span>
+              <span onClick={() => ctx.onDecide!(evt.id, true)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.accent, borderRadius: 4, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.approve')}</span>
+              <span onClick={() => ctx.onDecide!(evt.id, false)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.textDim, borderRadius: 4, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.reject')}</span>
             </div>
           )
         )}

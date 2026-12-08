@@ -18,13 +18,18 @@ interface CreateUnitDialogProps {
   // Current worker list: the workspace choices are its `workspace` workers.
   workers: WorkerInfo[]
   archived?: Set<string>
+  // Opened from a menu that already knows the shape: the type switch lands on
+  // it, and a workspace group hands over its own worker so the pairing is
+  // pre-ticked (the group's dots entry).
+  initialType?: UnitType
+  initialWorkspaceId?: string
 }
 
 // CreateUnitDialog is the sidebar's "+" form: a narrow, task-shaped creator for
 // the two reason-family unit types. The general CreateWorkerDialog stays the
 // full-form escape hatch; this one only asks what the sidebar list needs
 // (type, workspace pairing, name) and tucks the rest into 高级选项.
-export default function CreateUnitDialog({ open, onClose, onCreated, workers, archived }: CreateUnitDialogProps) {
+export default function CreateUnitDialog({ open, onClose, onCreated, workers, archived, initialType, initialWorkspaceId }: CreateUnitDialogProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const fs = formStyles(colors)
@@ -55,9 +60,9 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
   // scoped to the open window so a slow reply cannot overwrite a newer one.
   useEffect(() => {
     if (!open) return
-    setType('coding')
+    setType(initialType ?? 'coding')
     setId('')
-    setWorkspaceIds(new Set())
+    setWorkspaceIds(initialWorkspaceId ? new Set([initialWorkspaceId]) : new Set())
     setDisplayName('')
     setTags('')
     setSelectedPrograms(new Set())
@@ -292,8 +297,11 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
                   style={{
                     border: '1px solid ' + colors.border,
                     borderRadius: 4,
-                    maxHeight: 188,
+                    height: 232,
+                    minHeight: 140,
+                    maxHeight: 480,
                     overflowY: 'auto',
+                    resize: 'vertical',
                   }}
                 >
                   {workspaceWorkers.map((w) => {
@@ -398,7 +406,20 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
                       ]}
                       style={{ marginBottom: 8 }}
                     />
-                    <div style={{ border: '1px solid ' + colors.border, borderRadius: 4, maxHeight: 184, overflowY: 'auto' }}>
+                    {/* Drag the bottom edge to size the list; the default is
+                        tall enough for the usual handful of programs without
+                        scrolling. */}
+                    <div
+                      style={{
+                        border: '1px solid ' + colors.border,
+                        borderRadius: 4,
+                        height: 260,
+                        minHeight: 160,
+                        maxHeight: 520,
+                        overflowY: 'auto',
+                        resize: 'vertical',
+                      }}
+                    >
                     {programs.filter((p) => programFilter === 'all' || p.content_type === programFilter).map((p) => {
                       const on = selectedPrograms.has(p.name)
                       return (

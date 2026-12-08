@@ -86,7 +86,7 @@ export default function PickerDropdown({
     return (
       <>
         {text.slice(0, idx)}
-        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 2, padding: '0 1px' }}>{text.slice(idx, end)}</span>
+        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 0, padding: '0 1px' }}>{text.slice(idx, end)}</span>
         {text.slice(end)}
       </>
     )
@@ -213,7 +213,7 @@ export default function PickerDropdown({
               style={{
                 width: '100%', boxSizing: 'border-box',
                 background: colors.bgLight, border: '1px solid ' + colors.border,
-                borderRadius: 4, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
+                borderRadius: 0, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
                 color: colors.text, fontSize: isMobile ? fontSizes.base : fontSizes.sm,
               }}
             />

@@ -254,7 +254,7 @@ function AddButton({ label, onClick, disabled }: { label: string; onClick: () =>
         opacity: disabled ? 0.5 : 1,
         display: 'inline-block',
         border: '1px solid ' + colors.border,
-        borderRadius: 2,
+        borderRadius: 4,
         padding: '3px 10px',
         color: colors.textDim,
         fontSize: fontSizes.sm,

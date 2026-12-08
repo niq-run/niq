@@ -96,7 +96,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         onClick={() => setOpen(v => !v)}
         title={t('talk.viewSettings')}
         className="btn-hover"
-        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 3, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
+        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
       >
         {t('talk.viewSettings')}
       </span>

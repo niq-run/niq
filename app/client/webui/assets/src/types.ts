@@ -369,4 +369,4 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting and its model/provider
 // configuration; it is only offered for reason-family workers.
-export type WorkerDetailTab = 'info' | 'readme' | 'context' | 'events' | 'perms'
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'events' | 'perms'

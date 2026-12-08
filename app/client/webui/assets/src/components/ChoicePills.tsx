@@ -29,8 +29,8 @@ const METRICS: Record<ChoicePillSize, {
   gap: number
   weight: number
 }> = {
-  sm: { padding: '3px 12px', fontSize: fontSizes.sm, lineHeight: '18px', radius: 3, gap: 8, weight: 500 },
-  lg: { padding: '8px 22px', fontSize: fontSizes.lg, lineHeight: '22px', radius: 6, gap: 10, weight: 600 },
+  sm: { padding: '3px 12px', fontSize: fontSizes.sm, lineHeight: '18px', radius: 4, gap: 8, weight: 500 },
+  lg: { padding: '8px 22px', fontSize: fontSizes.lg, lineHeight: '22px', radius: 4, gap: 10, weight: 600 },
 }
 
 // ChoicePills is the shared "pick one of these" control: a row of mutually

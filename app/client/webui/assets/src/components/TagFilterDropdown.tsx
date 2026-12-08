@@ -86,7 +86,7 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
             borderRadius: 6,
             boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
             zIndex: 120,
-            padding: '4px 0',
+            padding: 0,
           }}
         >
           {/* Clear-all row. */}

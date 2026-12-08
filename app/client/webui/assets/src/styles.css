@@ -223,9 +223,22 @@ html, body {
 .project-row-open:hover { background: rgba(128,128,128,0.10); }
 .project-row-open:active { background: rgba(128,128,128,0.16); }
 .btn-hover:hover { background: rgba(128,128,128,0.12); }
+/* A control whose menu is open keeps the hover band: the pointer has left it
+   for the panel, but the trigger must still read as the live one. */
+.btn-hover.is-active { background: rgba(128,128,128,0.12); }
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
+
+/* ── Controls: one small radius ──
+   Fields and buttons share the same 4px corner, so an input + button row has
+   one outline language. Native controls carry their own inline styles from the
+   components (and from future ones), so these rules have to win outright.
+   Containers (cards, dialogs, popovers) keep their own radius decisions.
+   Only real <button> elements are matched: role="button" is also used for
+   clickable rows and collapsible blocks, which are containers, not buttons. */
+input, textarea, select { border-radius: 4px !important; }
+button { border-radius: 4px !important; }
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }

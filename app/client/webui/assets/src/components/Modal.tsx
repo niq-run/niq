@@ -119,7 +119,7 @@ export default function Modal({
                 flexShrink: 0,
                 cursor: 'pointer',
                 border: '1px solid ' + colors.border,
-                borderRadius: 2,
+                borderRadius: 4,
                 padding: '0 8px',
                 color: colors.textDim,
                 fontSize: fontSizes.sm,

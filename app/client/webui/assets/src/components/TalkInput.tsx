@@ -752,7 +752,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
             color: recipients.length > 0 ? colors.accent : colors.textDimmed,
             border: '1px solid ' + (recipients.length > 0 ? colors.accentBorder : colors.border),
-            borderRadius: 2, padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
+            borderRadius: 4, padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
           }}
         >
           {/* Recipients as tokens rather than a comma-separated string. The
@@ -768,7 +768,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                     key={id}
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 1,
-                      background: colors.bgChip, borderRadius: 2, padding: '0 6px',
+                      background: colors.bgChip, borderRadius: 4, padding: '0 6px',
                       lineHeight: '18px', whiteSpace: 'nowrap',
                     }}
                   >
@@ -793,7 +793,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               marginLeft: 6, minWidth: 0, flexShrink: 1,
               fontSize: actionFont, lineHeight: '20px',
               color: colors.warn,
-              border: '1px solid ' + colors.warn, borderRadius: 2,
+              border: '1px solid ' + colors.warn, borderRadius: 4,
               padding: '4px 10px', userSelect: 'none',
             }}
           >
@@ -924,7 +924,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               }}
             >
               {a.kind === 'image' ? (
-                <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 2, display: 'block' }} />
+                <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4, display: 'block' }} />
               ) : (
                 <span>{'📄'}</span>
               )}
@@ -1025,7 +1025,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
               color: colors.textDim,
-              border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px',
+              border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px',
               cursor: 'pointer', userSelect: 'none',
             }}
           >

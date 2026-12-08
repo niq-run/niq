@@ -47,6 +47,11 @@ const HISTORY_CHUNK = 10
 // appear live and vanish on refresh.
 const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
 
+// How long the desktop sidebar takes to slide shut. Matches the width
+// transition on its root (see Sidebar's rootStyle); the panel stays mounted for
+// this long and is then dropped.
+const SIDEBAR_COLLAPSE_MS = 240
+
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
 // were removed/re-added), we let the live list grow up to TRIM_HIGH while the
@@ -342,15 +347,54 @@ export default function App() {
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
   const [talkWorkers, setTalkWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
-  // Desktop: the sidebar can be hidden (the wordmark hides it; the header's
+  // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
   // left button restores it). Persisted like the other UI prefs.
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
     try { return globalThis.localStorage?.getItem('niq-sidebar-hidden') === '1' } catch { return false }
   })
+  // Collapsing and revealing are slides, not mounts: the panel is pulled out of
+  // the flex row by its own width (negative margin) and dropped once it is
+  // off-screen. Revealing mounts it displaced, then releases it on the next
+  // painted frame so the same transition plays inward. Reversing mid-flight
+  // just cancels the pending step and lets the slide run back from where it is.
+  // Nothing about the panel's own geometry changes, so its content never
+  // reflows and the composer-alignment measurement stays valid throughout.
+  const [sidebarClosing, setSidebarClosing] = useState(false)
+  const [sidebarEntering, setSidebarEntering] = useState(false)
+  const sidebarCloseTimer = useRef(0)
+  const sidebarEnterFrame = useRef(0)
   const setSidebarHidden = (v: boolean) => {
+    const wasHidden = sidebarHidden
     setSidebarHiddenState(v)
     try { globalThis.localStorage?.setItem('niq-sidebar-hidden', v ? '1' : '0') } catch { /* ignore */ }
+    window.clearTimeout(sidebarCloseTimer.current)
+    cancelAnimationFrame(sidebarEnterFrame.current)
+    if (v) {
+      if (wasHidden) return
+      // Mounted and visible: let the slide finish, then unmount.
+      setSidebarEntering(false)
+      setSidebarClosing(true)
+      sidebarCloseTimer.current = window.setTimeout(() => setSidebarClosing(false), SIDEBAR_COLLAPSE_MS)
+      return
+    }
+    if (sidebarClosing) {
+      // Reversed while collapsing: the element is still mounted, so dropping
+      // the flag slides it back in from where it is.
+      setSidebarClosing(false)
+      return
+    }
+    if (wasHidden) {
+      // Fresh mount: start displaced, then release on the next painted frame.
+      setSidebarEntering(true)
+      sidebarEnterFrame.current = requestAnimationFrame(() => {
+        sidebarEnterFrame.current = requestAnimationFrame(() => setSidebarEntering(false))
+      })
+    }
   }
+  useEffect(() => () => {
+    window.clearTimeout(sidebarCloseTimer.current)
+    cancelAnimationFrame(sidebarEnterFrame.current)
+  }, [])
   const [mentionTarget, setMentionTarget] = useState('')
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
@@ -1492,7 +1536,7 @@ export default function App() {
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
-      {isMobile || !sidebarHidden ? (
+      {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
         setView={selectView}
@@ -1525,6 +1569,7 @@ export default function App() {
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
+        collapsed={sidebarClosing || sidebarEntering}
       />
       ) : null}
 
@@ -1538,7 +1583,7 @@ export default function App() {
             <button
               onClick={() => setSidebarOpen(true)}
               title={t('app.menu')}
-              style={{ background: 'none', border: '1px solid ' + colors.border, borderRadius: 2, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: 'none', border: '1px solid ' + colors.border, borderRadius: 4, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
               {/* Three drawn bars — the ☰ glyph is not vertically centered in
                   the monospace font, so draw it with real lines instead. */}
@@ -1595,7 +1640,7 @@ export default function App() {
             <span
               onClick={() => window.location.reload()}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('stream.reload')}
             </span>
@@ -1610,7 +1655,7 @@ export default function App() {
             <span
               onClick={() => selectPanel('providers')}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('providers.setupAction')}
             </span>
@@ -1631,11 +1676,13 @@ export default function App() {
             <ProgramsView project={projectName} isMobile={isMobile} />
           </div>
         // Re-key the talk wrapper on the stream scope so switching the selected
-        // conversation remounts with the existing fade-in instead of a hard cut
-        // to the new (possibly empty-while-loading) list. Mirrors the events
-        // view, which re-keys the same way on its filter stream.
+        // conversation remounts with a fresh list instead of keeping a stale
+        // one. Only the message list fades (see TalkView's scroller): the
+        // composer and the view header stay put, so the input box does not
+        // blink on every worker switch. Mirrors the events view, which re-keys
+        // the same way on its filter stream.
         ) : view === 'talk' ? (
-          <div key={streamKey} className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div key={streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <TalkView
               events={events}
               talkWorkers={talkWorkers}
