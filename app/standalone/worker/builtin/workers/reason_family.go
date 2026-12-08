@@ -7,7 +7,6 @@ import (
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/reason"
@@ -35,7 +34,6 @@ type reasonFamilyIn struct {
 	focus            string
 	allowLabelUpdate bool
 	patchConfig      func(map[string]any) error
-	seedBrief        []llm.Message
 	// collaborators is the reason-worker collaboration whitelist; nil means
 	// every reason peer is visible (see reason.Config.Collaborators).
 	collaborators []string
@@ -89,31 +87,10 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	programs := ParsePrograms(p, id)
 	events := parseEvents(p)
 
-	// Spawn seeding (context-builder.md §6): goal lands in the system prompt
-	// (program space, survives compaction); brief lands as the transcript's
-	// first message (working material, compactable).
-	goal, _ := p["goal"].(string)
-	brief, _ := p["brief"].(string)
-	if goal != "" {
-		programs = append(programSeed(goal), programs...)
-	}
-	var seedBrief []llm.Message
-	if brief != "" {
-		seedBrief = []llm.Message{{
-			Role: llm.RoleUser,
-			Content: []llm.ContentBlock{{Type: llm.ContentText,
-				Text: "[handover brief from spawner]\n" + brief}},
-		}}
-	}
-
 	budgetSoft, _ := p["budget_soft"].(float64)
 	budgetHard, _ := p["budget_hard"].(float64)
-	// Tail retention is a token budget now, not a fixed message count. Accept
-	// tail_tokens first with keep_tail as a legacy alias.
+	// Tail retention is a token budget now, not a fixed message count.
 	tailTokens := pInt(p, "tail_tokens")
-	if tailTokens == 0 {
-		tailTokens = pInt(p, "keep_tail")
-	}
 	compactDirective, _ := p["compact_directive"].(string)
 	whoami, _ := p["whoami"].(string)
 	focus, _ := p["focus"].(string)
@@ -154,19 +131,8 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		focus:            focus,
 		allowLabelUpdate: allowLabelUpdate,
 		patchConfig:      patchConfig,
-		seedBrief:        seedBrief,
 		collaborators:    collaborators,
 	}, nil
 }
 
 // ── program / event seeding ──
-
-func programSeed(goal string) []programpkg.Program {
-	return []programpkg.Program{{
-		Meta: programpkg.Meta{
-			Name:        "goal",
-			ContentType: programpkg.ContentTypeInstruction,
-		},
-		EntryContent: programpkg.ProgramContent{Content: "# Goal\n\n" + goal},
-	}}
-}

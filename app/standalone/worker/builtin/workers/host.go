@@ -29,8 +29,29 @@ func buildHostSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corew
 			event.NewPublishPattern("worker.ready"),
 		},
 		[]event.EventPattern{event.NewPattern("worker.health")})
+	// Spawn contracts by type, from the app registry, projected onto the neutral
+	// worker.SpawnParam shape for the host worker (spawn.<type> docs + pre-check).
+	var contracts map[string][]coreworker.SpawnParam
+	if ctx.TypeNames != nil && ctx.TypeSpecs != nil {
+		names := ctx.TypeNames()
+		contracts = make(map[string][]coreworker.SpawnParam, len(names))
+		for _, typ := range names {
+			specs, ok := ctx.TypeSpecs(typ)
+			if !ok {
+				continue
+			}
+			ps := make([]coreworker.SpawnParam, 0, len(specs))
+			for _, s := range specs {
+				ps = append(ps, coreworker.SpawnParam{
+					Name: s.Name, Type: s.Type, Required: s.Required,
+					Default: s.Default, Group: s.Group, Secret: s.Secret,
+				})
+			}
+			contracts[typ] = ps
+		}
+	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: p})
+		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: p, SpawnContracts: contracts})
 	}
 	cfg.ID = id
 	cfg.Type = "host"

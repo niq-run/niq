@@ -38,7 +38,7 @@ func (w *HostWorker) registerExtensions() {
 	w.Register(baseworker.Extension{
 		Event:       TypeSpawn,
 		Response:    baseworker.ObjectSchema(map[string]any{"worker_id": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"created"}}, "type": map[string]any{"type": "string"}, "placement": map[string]any{"type": "string"}}),
-		Description: "Create a worker and start it immediately. `type` selects the kind (reason, workspace, mcp, ...); `placement` selects where it runs: in-process (default, host builds it), managed-process (host launches the command and supervises the OS process), or unmanaged-process (a third party dials in on its own; nothing is launched here). Type-specific construction arguments go in `params` — the same bag the declaration stores — and nothing else is accepted at the top level besides the fixed fields (type/id/placement/command/cwd/label/tags/description). For managed-process, every `params` key becomes a child environment variable. Parameters are validated per type: one the type does not read fails the call and the error lists what that type accepts.",
+		Description: "Create a worker and start it immediately. `type` selects the kind (reason, workspace, mcp, ...); `placement` selects where it runs: in-process (default, host builds it), managed-process (host launches the command and supervises the OS process), or unmanaged-process (a third party dials in on its own; nothing is launched here). Type-specific construction arguments go in `params` — the same bag the declaration stores — and nothing else is accepted at the top level besides the fixed fields (type/id/placement/command/cwd/label/tags/description). For managed-process, every `params` key becomes a child environment variable. Parameters are validated per type: one the type does not read fails the call and the error lists what that type accepts. For a type's exact parameters, discover {\"cap\":[\"spawn.<type>\"]}.",
 		Parameters: obj(map[string]any{
 			"type": map[string]any{
 				"type":        "string",
@@ -64,7 +64,7 @@ func (w *HostWorker) registerExtensions() {
 			},
 			"params": map[string]any{
 				"type":        "object",
-				"description": "Type-specific construction arguments, as this type's spawn contract defines them: the keys a reason worker reads (`instruction`, `goal`, `model`, …), a workspace's `mounts`/`path`/`approver`, an mcp's `servers`, and so on. An unknown key fails the call and the error lists what the type accepts. For managed-process every key becomes a child environment variable; unmanaged-process takes none.",
+				"description": "Type-specific construction arguments, as this type's spawn contract defines them: the keys a reason worker reads (`programs`, `whoami`, `model`, …), a workspace's `mounts`/`path`/`approver`, an mcp's `servers`, and so on. An unknown key fails the call and the error lists what the type accepts. For managed-process every key becomes a child environment variable; unmanaged-process takes none.",
 			},
 			"tags": map[string]any{
 				"type":        "array",
@@ -289,6 +289,9 @@ func (w *HostWorker) handleSpawn(tc baseworker.ToolCall) (any, error) {
 	// accepting it would look like a successful spawn that initialised nothing.
 	if len(tc.Args) > 0 {
 		return "", fmt.Errorf("unknown spawn field(s) %s: type-specific arguments go in \"params\"", quotedKeys(tc.Args))
+	}
+	if err := w.validateSpawnParams(typ, params); err != nil {
+		return "", err
 	}
 
 	spec := worker.WorkerSpec{

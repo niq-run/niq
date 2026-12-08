@@ -1,18 +1,18 @@
 package baseworker
 
 // Capability catalogue: the peer-facing view of the extension registry, rendered
-// by worker.discover in three progressive levels.
+// by worker.discover in two progressive levels.
 //
-//	discover()                    → index:    {event, desc}
-//	discover({"detail": true})    → full:     index + parameters/response
-//	discover({"cap": "<event>"})  → detail:   one entry + parameters/response + notes
+//	discover()                        → index:  {event, desc}
+//	discover({"cap": ["<event>", …]}) → detail: the named entries + parameters/response + notes
 //
-// All three reuse one envelope: worker_id / type / publishes / detail /
-// responds_to, where responds_to is always an array of entries. The difference
-// is which fields each entry carries and whether the list is filtered to one
-// capability. A worker can attach optional prose (examples, caveats, a longer
-// explanation) to any capability with RegisterCapabilityNotes; it appears as
-// "notes" only in the per-capability mode, so the index stays small.
+// Both reuse one envelope: worker_id / type / publishes / detail / responds_to,
+// where responds_to is always an array of entries. The index carries no schemas;
+// the cap mode is filtered to the requested capabilities (one or many) and adds
+// their parameters, reply schema, and note. A worker can attach optional prose
+// (examples, caveats, a longer explanation) to any capability with
+// RegisterCapabilityNotes; it appears only in the cap mode, so the index stays
+// small.
 
 import (
 	"fmt"
@@ -163,37 +163,48 @@ func (w *BaseWorker) WatchEntries(includeInternal bool) []map[string]any {
 	return out
 }
 
-// Contract renders the full capability contract (discover with detail:true). It
-// is live and uncached: every call reads the registry.
+// Contract renders the full capability contract (every peer-visible capability
+// with its schema). It is live and uncached: every call reads the registry.
 func (w *BaseWorker) Contract() map[string]any {
-	return w.discoverPayload(true, "", w.capabilityEntries())
+	return w.discoverPayload(true, nil, w.capabilityEntries())
 }
 
 // renderDiscover builds the answer for a directed worker.discover. args is the
-// request payload: {"detail": true} asks for schemas, {"cap": "<event>"} asks
-// for one capability (plus its note), and an empty object asks for the index.
+// request payload: an empty object asks for the index; {"cap": ["<event>", …]}
+// asks for the schemas and notes of one or more named capabilities. A single
+// string cap is accepted for convenience, but an array lets the caller request
+// several at once.
 func (w *BaseWorker) renderDiscover(args map[string]any) (map[string]any, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-	detail, _ := args["detail"].(bool)
-	name := strings.TrimSpace(ArgString(args, "cap"))
-	if name != "" {
+	caps := ArgStrings(args, "cap")
+	var (
+		entries []map[string]any
+		names   []string
+	)
+	if len(caps) > 0 {
 		params, _ := args["params"].(map[string]any)
-		entry, ok := w.CapabilityDetail(name, params)
-		if !ok {
-			return nil, fmt.Errorf("%s does not serve capability %q; it serves: %s",
-				w.ID(), name, w.servedNamesForError())
+		entries = make([]map[string]any, 0, len(caps))
+		names = make([]string, 0, len(caps))
+		for _, name := range caps {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			entry, ok := w.CapabilityDetail(name, params)
+			if !ok {
+				return nil, fmt.Errorf("%s does not serve capability %q; it serves: %s",
+					w.ID(), name, w.servedNamesForError())
+			}
+			entries = append(entries, entry)
+			names = append(names, name)
 		}
-		return w.discoverPayload(true, name, []map[string]any{entry}), nil
 	}
-	if detail {
-		return w.discoverPayload(true, "", w.capabilityEntries()), nil
+	if len(names) > 0 {
+		return w.discoverPayload(true, names, entries), nil
 	}
-	return w.discoverPayload(false, "", w.CapabilityIndex()), nil
+	return w.discoverPayload(false, nil, w.CapabilityIndex()), nil
 }
 
-func (w *BaseWorker) discoverPayload(detail bool, capName string, entries []map[string]any) map[string]any {
+func (w *BaseWorker) discoverPayload(detail bool, caps []string, entries []map[string]any) map[string]any {
 	p := w.presenceSnapshot()
 	if entries == nil {
 		entries = []map[string]any{}
@@ -209,8 +220,8 @@ func (w *BaseWorker) discoverPayload(detail bool, capName string, entries []map[
 		"publishes":   publishes,
 		"detail":      detail,
 	}
-	if capName != "" {
-		out["cap"] = capName
+	if len(caps) > 0 {
+		out["cap"] = caps
 	}
 	return out
 }

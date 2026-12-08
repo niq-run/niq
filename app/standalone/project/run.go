@@ -345,6 +345,8 @@ func runAssembly(opts assemblyOptions) error {
 		ProviderLoad:  store.LoadProvider,
 		ProgramsRoot:  opts.ProgramsRoot,
 		Secrets:       secrets,
+		TypeNames:     cp.TypeNames,
+		TypeSpecs:     cp.TypeSpecs,
 		// A worker's "last active" stamp is a tiny index write, not a checkpoint:
 		// the WebUI list orders by it and polls, so it must stay cheap. A failed
 		// write is not fatal — it only leaves the worker's position stale.

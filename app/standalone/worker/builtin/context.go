@@ -50,4 +50,9 @@ type BuildContext struct {
 	// itself used; nil means the stamp stays in memory until some other snapshot
 	// persists it.
 	RecordActivity func(id string, at time.Time)
+	// TypeNames lists the registered built-in worker types; TypeSpecs returns one
+	// type's spawn-parameter contract. Injected by the assembly so the host worker
+	// can document and pre-validate spawn params without importing the app registry.
+	TypeNames func() []string
+	TypeSpecs func(typ string) ([]ParamSpec, bool)
 }

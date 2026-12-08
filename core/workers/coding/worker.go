@@ -16,10 +16,6 @@
 package coding
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -66,21 +62,14 @@ type Config struct {
 	// assembly injects it; nil means no declaration store.
 	PatchConfig func(map[string]any) error
 
-	// WorkspaceWorkerID, when set, is the workspace worker this coding worker is
-	// bound to. Its guide and schema are seeded into the transcript.
-	WorkspaceWorkerID string
-	// WorkspaceCwd is the project directory the coding worker works in.
-	// AGENT.md (or AGENTS.md) is read from it and seeded as a transcript
-	// message.
-	WorkspaceCwd string
-	// WorkspaceGuide is the bound workspace worker's readme, seeded so the worker
-	// knows the tool surface without spending a discovery round. The assembly reads
-	// it from the workspace worker and passes it in; empty seeds nothing beyond
-	// the binding header.
-	WorkspaceGuide string
-	// WorkspaceSchema is the bound workspace worker's capability schema
-	// (workspace.SchemaDump()), seeded next to the guide.
-	WorkspaceSchema []map[string]any
+	// PreloadTargets are peer worker ids whose live capability schema is fetched
+	// (worker.discover) and seeded into the transcript before the first round.
+	// Mechanism A: schema-by-id. Independent of the static guide (mechanism B).
+	PreloadTargets []string
+
+	// WorkspaceGuide is the independent static workspace seed (mechanism B); see
+	// reason.Config.WorkspaceGuide. Set WorkerID+Cwd to enable it.
+	WorkspaceGuide reason.WorkspaceGuideSeed
 
 	// Collaborators is the reason-worker collaboration whitelist: nil (default)
 	// means every reason peer is visible, a non-nil slice is an allowlist (empty
@@ -119,7 +108,7 @@ func NewWorker(cfg Config) *Worker {
 		BudgetHard:       cfg.BudgetHard,
 		TailTokens:       cfg.TailTokens,
 		MaxPayloadBytes:  cfg.MaxPayloadBytes,
-		SeedMessages:     seedMessages(cfg),
+		SeedMessages:     cfg.SeedMessages,
 		Whoami:           cfg.Whoami,
 		Focus:            cfg.Focus,
 		AllowLabelUpdate: true, // coding display names track the task
@@ -127,6 +116,8 @@ func NewWorker(cfg Config) *Worker {
 		Collaborators:    cfg.Collaborators,
 		TimerWorkerID:    cfg.TimerWorkerID,
 		ProgramWorkerID:  cfg.ProgramWorkerID,
+		PreloadTargets:   cfg.PreloadTargets,
+		WorkspaceGuide:   cfg.WorkspaceGuide,
 		ToolListBuilder:  reason.DefaultToolListBuilder,
 		// Announce as "coding" (not the default "reason") so peers, the
 		// directory and the control plane see the accurate type.
@@ -138,74 +129,6 @@ func NewWorker(cfg Config) *Worker {
 	reason.RegisterDefaultExtensions(base, compactDirective)
 
 	return &Worker{BaseReasonWorker: base}
-}
-
-// agentFileMaxRunes caps the project instructions seeded from AGENT.md. A
-// pathological file must not fill the context on the first round.
-const agentFileMaxRunes = 32_000
-
-// seedMessages builds the coding-specific transcript prefix: the bound
-// workspace's tool guide, then the project's AGENT.md. Both are messages, not
-// system prompt: they are working material, compactable, and the model can
-// re-read the files if they age out.
-func seedMessages(cfg Config) []llm.Message {
-	var out []llm.Message
-	if id := strings.TrimSpace(cfg.WorkspaceWorkerID); id != "" {
-		var b strings.Builder
-		b.WriteString("[bound workspace: ")
-		b.WriteString(id)
-		b.WriteString("]\n")
-		if cwd := strings.TrimSpace(cfg.WorkspaceCwd); cwd != "" {
-			b.WriteString("Work in ")
-			b.WriteString(cwd)
-			b.WriteString("; use this worker for every file and shell action.\n\n")
-		} else {
-			b.WriteString("Use this worker for every file and shell action.\n\n")
-		}
-		b.WriteString(cfg.WorkspaceGuide)
-		out = append(out, userMessage(b.String()))
-
-		if len(cfg.WorkspaceSchema) > 0 {
-			if schema, err := json.MarshalIndent(cfg.WorkspaceSchema, "", "  "); err == nil {
-				out = append(out, userMessage(
-					"[bound workspace capability schemas: "+id+"]\n\n```json\n"+string(schema)+"\n```"))
-			}
-		}
-	}
-	if cwd := strings.TrimSpace(cfg.WorkspaceCwd); cwd != "" {
-		if text, ok := readAgentFile(cwd); ok {
-			out = append(out, userMessage(text))
-		}
-	}
-	return append(out, cfg.SeedMessages...)
-}
-
-func userMessage(text string) llm.Message {
-	return llm.Message{
-		Role:    llm.RoleUser,
-		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
-	}
-}
-
-// readAgentFile reads the project's agent instructions: AGENT.md first, then
-// the common AGENTS.md spelling. A missing or empty file is not an error.
-func readAgentFile(dir string) (string, bool) {
-	for _, name := range []string{"AGENT.md", "AGENTS.md"} {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		text := strings.TrimSpace(string(raw))
-		if text == "" {
-			return "", false
-		}
-		runes := []rune(text)
-		if len(runes) > agentFileMaxRunes {
-			text = string(runes[:agentFileMaxRunes]) + "\n\n[truncated: " + name + " exceeds the seed cap]"
-		}
-		return "[project instructions: " + name + "]\n\n" + text, true
-	}
-	return "", false
 }
 
 // compactionDirective resolves the summarizer prompt and appends the coding

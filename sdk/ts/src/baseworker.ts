@@ -336,35 +336,40 @@ export class BaseWorker {
 
   /**
    * Build the answer for a directed worker.discover. No arguments → index;
-   * `{detail: true}` → every schema; `{cap: "<event>"}` → one capability plus
-   * its note. Throws for an unknown capability (answered as request.failed).
+   * `{cap: ["<event>", …]}` → the schemas and notes of one or more named
+   * capabilities (a single string cap is also accepted). Throws for an unknown
+   * capability (answered as request.failed).
    */
   renderDiscover(args: Record<string, unknown>): Record<string, unknown> {
-    const detail = args["detail"] === true;
-    const name = argString(args, "cap").trim();
-    if (name !== "") {
+    const caps = argStrings(args, "cap");
+    const entries: Record<string, unknown>[] = [];
+    const names: string[] = [];
+    if (caps.length > 0) {
       const rawParams = args["params"];
       const params = isRecord(rawParams) ? rawParams : {};
-      const entry = this.capabilityDetail(name, params);
-      if (!entry) {
-        const served =
-          this.visibleExtensions(false).map((ext) => ext.event).join(", ") ||
-          "(none)";
-        throw new Error(
-          `${this.id} does not serve capability ${JSON.stringify(name)}; it serves: ${served}`,
-        );
+      for (const name of caps) {
+        const entry = this.capabilityDetail(name, params);
+        if (!entry) {
+          const served =
+            this.visibleExtensions(false).map((ext) => ext.event).join(", ") ||
+            "(none)";
+          throw new Error(
+            `${this.id} does not serve capability ${JSON.stringify(name)}; it serves: ${served}`,
+          );
+        }
+        entries.push(entry);
+        names.push(name);
       }
-      return this.discoverPayload(true, name, [entry]);
     }
-    if (detail) {
-      return this.discoverPayload(true, "", this.capabilityEntries());
+    if (names.length > 0) {
+      return this.discoverPayload(true, names, entries);
     }
-    return this.discoverPayload(false, "", this.capabilityIndex());
+    return this.discoverPayload(false, [], this.capabilityIndex());
   }
 
   private discoverPayload(
     detail: boolean,
-    capName: string,
+    caps: string[],
     entries: Record<string, unknown>[],
   ): Record<string, unknown> {
     const out: Record<string, unknown> = {
@@ -374,7 +379,7 @@ export class BaseWorker {
       publishes: this.presence.publishes ?? [],
       detail,
     };
-    if (capName !== "") out["cap"] = capName;
+    if (caps.length > 0) out["cap"] = caps;
     return out;
   }
 
@@ -545,7 +550,7 @@ export class BaseWorker {
    * from the registry on each call) and excludes Internal extensions.
    */
   contract(): Record<string, unknown> {
-    return this.discoverPayload(true, "", this.capabilityEntries());
+    return this.discoverPayload(true, [], this.capabilityEntries());
   }
 
   // ── Tool-serving helpers ──
@@ -695,6 +700,33 @@ export function parseToolCall(evt: Event): ToolCall {
 export function argString(args: Record<string, unknown>, key: string): string {
   const v = args[key];
   return typeof v === "string" ? v : "";
+}
+
+/**
+ * Return the string values of a tool argument as an array, accepting either a
+ * single string or an array of strings (e.g. discover's `cap`). Mirrors
+ * `baseworker.ArgStrings`.
+ */
+export function argStrings(
+  args: Record<string, unknown>,
+  key: string,
+): string[] {
+  const v = args[key];
+  if (typeof v === "string") {
+    const t = v.trim();
+    return t === "" ? [] : [t];
+  }
+  if (Array.isArray(v)) {
+    const out: string[] = [];
+    for (const it of v) {
+      if (typeof it === "string") {
+        const t = it.trim();
+        if (t !== "") out.push(t);
+      }
+    }
+    return out;
+  }
+  return [];
 }
 
 /**

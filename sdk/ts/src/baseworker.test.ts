@@ -509,7 +509,7 @@ describe("worker.discover", () => {
     ]);
   });
 
-  it("carries schemas with detail:true", async () => {
+  it("carries schemas for a cap array", async () => {
     const ch = new FakeChannel();
     const w = makeWorker(ch);
     w.register(
@@ -522,7 +522,7 @@ describe("worker.discover", () => {
       () => {},
     );
 
-    w.dispatchExtension(discoverEvent({ detail: true }));
+    w.dispatchExtension(discoverEvent({ cap: ["spawn"] }));
     await tick();
 
     const payload = ch.sent[0].evt.payload;
@@ -549,7 +549,7 @@ describe("worker.discover", () => {
     await tick();
 
     const payload = ch.sent[0].evt.payload;
-    expect(payload["cap"]).toBe("spawn");
+    expect(payload["cap"]).toEqual(["spawn"]);
     expect(payload["detail"]).toBe(true);
     const entries = payload["responds_to"] as Record<string, unknown>[];
     expect(entries).toHaveLength(1);

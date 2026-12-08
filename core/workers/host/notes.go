@@ -174,8 +174,8 @@ the declaration's field.
 
 Every type accepts only the parameters it reads. A parameter the type does not
 read fails the call instead of being ignored, and the error lists what that type
-does accept. That is deliberate: a silently dropped ` + "`prompt`" + ` (reason reads
-` + "`instruction`" + ` and ` + "`goal`" + `) would look like a successful spawn that never
+does accept. That is deliberate: a silently dropped ` + "`prompt`" + ` (a reason worker
+reads ` + "`programs`" + `, ` + "`whoami`" + `, …) would look like a successful spawn that never
 initialised anything.
 
 ## Type-specific guides
@@ -190,9 +190,9 @@ Currently documented: ` + "`reason`" + `.
 
 ## Minimal request
 
-` + "```json" + `
-{"type": "reason", "id": "analyst", "goal": "Summarize new issues every morning."}
-` + "```" + `
+	` + "```json" + `
+{"type": "reason", "id": "analyst", "programs": [{"name": "mission", "content_type": "instruction", "content": "Summarize new issues every morning."}]}
+	` + "```" + `
 `
 
 const spawnReasonHelp = `# Spawn a reason worker
@@ -202,14 +202,16 @@ worker immediately; the reply is ` + "`{\"worker_id\": \"<id>\", \"status\": \"c
 Address it by that id with ` + "`message`" + `, ` + "`request`" + ` or ` + "`worker.readme`" + `, or manage it with
 ` + "`suspend`" + ` / ` + "`resume`" + `.
 
-` + "```json" + `
+	` + "```json" + `
 {
   "type": "reason",
   "id": "analyst",
-  "goal": "Watch the issue tracker and summarize new bugs every morning.",
-  "brief": "You are taking over from me; the tracker URL and labels are in the goal."
+  "programs": [
+    {"name": "mission", "content_type": "instruction",
+     "content": "Watch the issue tracker and summarize new bugs every morning."}
+  ]
 }
-` + "```" + `
+	` + "```" + `
 
 ## Required
 
@@ -221,17 +223,12 @@ Address it by that id with ` + "`message`" + `, ` + "`request`" + ` or ` + "`wor
 
 These decide what the worker is and what it pays attention to:
 
-- ` + "`goal`" + ` (string) — the standing mission. Seeded as a dedicated ` + "`goal`" + ` instruction
-  program, rendered into the system prompt every round, so it survives context
-  compression. Use it for what the worker is here to do, not a one-off task.
-- ` + "`instruction`" + ` (string) — standing instructions, seeded as an ` + "`instruction`" + ` program.
-  Used only when ` + "`programs`" + ` is empty. Stays in the system prompt; not compacted away.
-- ` + "`brief`" + ` (string) — handover context, seeded as the first user message. It is
-  working material and can be compacted; put durable facts in ` + "`goal`" + ` or a program.
-- ` + "`programs`" + ` (array) — extra programs, each:
+- ` + "`programs`" + ` (array) — the worker's programs, each:
   ` + "`{\"name\", \"content_type\": \"instruction\"|\"playbook\", \"description\"?, \"content\"?}`" + `.
-  Instructions stay in the system prompt; playbooks are behavior the worker can
-  load on demand. When non-empty, ` + "`instruction`" + ` is ignored.
+  Instructions stay in the system prompt (standards, mission); playbooks are
+  behavior the worker can load on demand. This is the whole prompt/behavior
+  surface — there is no separate ` + "`instruction`" + `, ` + "`goal`" + ` or ` + "`brief`" + `
+  parameter; send extra context with ` + "`message`" + ` after spawn instead.
 - ` + "`whoami`" + ` (string) — one-line identity, used as the presence description and the
   ` + "`worker.readme`" + ` heading. Keep it short.
 - ` + "`focus`" + ` (string) — Markdown note about what the worker is working on; the
@@ -265,7 +262,7 @@ endpoint, add it as a provider entry and reference it by name.
   window, taken from provider.json's per-model ` + "`context_window`" + ` (or the
   provider API). If neither declares one, budget handling stays off rather
   than guessing a size.
-- ` + "`tail_tokens`" + ` (int, default 10000; legacy alias ` + "`keep_tail`" + `) — token budget of
+- ` + "`tail_tokens`" + ` (int, default 10000) — token budget of
   recent transcript kept verbatim after compression. A tool call and its
   results are never split.
 - ` + "`compact_directive`" + ` (string) — overrides the built-in summarizer prompt used

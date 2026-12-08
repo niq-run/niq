@@ -37,6 +37,9 @@ type Config struct {
 	// Params is the manifest's construction params, read only for the optional
 	// readme/readme_append guide customization.
 	Params map[string]any
+	// SpawnContracts maps worker type -> its spawn-parameter contract, injected by
+	// the assembly. Used to document spawn.<type> and pre-validate spawn params.
+	SpawnContracts map[string][]worker.SpawnParam
 }
 
 // HostWorker is a bus-facing worker that manages other worker lifecycles.
@@ -50,11 +53,12 @@ type Config struct {
 // The agent's world manages worker lifecycles, not permissions.
 type HostWorker struct {
 	baseworker.BaseWorker
-	engine  worker.Backend
-	params  map[string]any
-	started bool
-	cancel  context.CancelFunc
-	mu      sync.Mutex
+	engine         worker.Backend
+	params         map[string]any
+	spawnContracts map[string][]worker.SpawnParam
+	started        bool
+	cancel         context.CancelFunc
+	mu             sync.Mutex
 }
 
 // New creates a HostWorker that delegates lifecycle operations to engine.
@@ -64,15 +68,17 @@ func New(cfg Config) *HostWorker {
 		id = "host"
 	}
 	w := &HostWorker{
-		BaseWorker: baseworker.NewBaseWorker(id, cfg.Bus),
-		engine:     cfg.Engine,
-		params:     cfg.Params,
+		BaseWorker:     baseworker.NewBaseWorker(id, cfg.Bus),
+		engine:         cfg.Engine,
+		params:         cfg.Params,
+		spawnContracts: cfg.SpawnContracts,
 	}
 	w.SetPresence(baseworker.Presence{
 		Type:        "host",
 		Description: "Worker lifecycle and declarations: spawn, suspend, resume, restart, destroy, update, archive.",
 	})
 	w.registerExtensions()
+	w.registerSpawnContracts()
 	w.registerReadme()
 	w.registerNotes()
 	return w

@@ -48,7 +48,7 @@ the third belongs to whoever runs it.
   actually used — a builder may derive one (a workspace from its path), so never
   assume the id you passed is the id you got.
   Type-specific arguments go in ` + "`params`" + `, the same bag the declaration stores:
-  a reason worker's ` + "`goal`" + `, ` + "`brief`" + ` and ` + "`programs`" + `, a workspace's
+  a reason worker's ` + "`programs`" + `, a workspace's
   ` + "`path`" + ` or ` + "`mounts`" + `. Anything outside it (other than the fixed fields)
   is rejected rather than ignored.
   For ` + "`managed-process`" + `: ` + "`command`" + ` (argv array, required) and ` + "`cwd`" + ` (must
@@ -70,10 +70,9 @@ the third belongs to whoever runs it.
 - archive { worker_id, archived } — move a worker into or out of the archived
   set. Archiving stops it and drops its bus identity but keeps its declaration,
   so it can be restored unchanged. Not a delete.
-- worker.discover { cap?, detail?, params? } — this worker's capability
-  catalogue: no arguments for the index, ` + "`{detail: true}`" + ` for every schema,
-  ` + "`{cap: \"spawn\", params: {worker: \"reason\"}}`" + ` for one capability's schema and
-  guide. Call it before a non-trivial spawn.
+- worker.discover { cap?, params? } — this worker's capability
+  catalogue: no arguments for the index, ` + "`{cap: [\"spawn\"], params: {worker: \"reason\"}}`" + ` for the
+  named capabilities' schemas and guides. Call it before a non-trivial spawn.
 
 ## How to use
 
@@ -99,7 +98,7 @@ the third belongs to whoever runs it.
 - Spawn is a normal tool, not a privileged API; a reason worker may spawn peers.
 - Spawn parameters are checked per type: a key the type does not read fails the
   call and the error lists what it accepts. ` + "`prompt`" + ` is not a reason
-  argument — a reason worker's standing instructions are ` + "`instruction`" + `, its
-  mission ` + "`goal`" + `. Ask worker.discover ({cap: "spawn", params: {worker: "reason"}}) for the type before a non-trivial spawn.
+  argument — a reason worker's standing instructions and mission live in
+  ` + "`programs`" + `. Ask worker.discover ({cap: "spawn", params: {worker: "reason"}}) for the type before a non-trivial spawn.
 - worker.readme (this text) and worker.discover (the capability catalogue) are
   generic bus conventions: every worker may serve either.`

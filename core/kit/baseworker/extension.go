@@ -277,10 +277,9 @@ func (w *BaseWorker) AnnounceReady() {
 // log) — presence is queried with worker.health.
 //
 // The payload selects the depth (see renderDiscover): no arguments for the
-// index, {"detail": true} for every schema, {"cap": "<event>"} for one
-// capability plus its note. An unknown capability is answered with
-// request.failed rather than an empty list, so the caller learns the name was
-// wrong.
+// index, {"cap": ["<event>", …]} for the named capabilities' schemas and
+// notes (one or many). An unknown capability is answered with request.failed
+// rather than an empty list, so the caller learns the name was wrong.
 func (w *BaseWorker) AnswerDiscover(evt event.Event) {
 	if evt.WorkerId == "" {
 		return // nobody to answer

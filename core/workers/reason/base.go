@@ -157,6 +157,19 @@ type Config struct {
 	// ProgramWorkerID is the worker that serves run. Empty makes run fail.
 	ProgramWorkerID string
 
+	// PreloadTargets are the peer worker ids whose capability schemas this worker
+	// fetches once (via worker.discover) and seeds into the transcript before the
+	// first reasoning round, so the model starts knowing their tools without a
+	// discovery round. The worker's own schema is always included. Empty seeds only
+	// the worker's own schema. The seed is a one-time, prefix-stable action (see
+	// preload.go).
+	PreloadTargets []string
+
+	// WorkspaceGuide is the independent static workspace seed (mechanism B). Zero
+	// disables it; set WorkerID+Cwd to seed the binding header, working dir, and
+	// AGENT.md before the first round (see guide.go).
+	WorkspaceGuide WorkspaceGuideSeed
+
 	// Collaborators, when non-nil, is the whitelist of reason-family workers
 	// this worker may collaborate with. nil (the default) means every reason
 	// worker is visible; an empty non-nil slice means none. A reason peer outside
@@ -234,6 +247,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		peers:            make(map[string]string),
 		timerWorkerID:    cfg.TimerWorkerID,
 		programWorkerID:  cfg.ProgramWorkerID,
+		preloadTargets:   cfg.PreloadTargets,
 	}
 	// Activity is the base's machinery (baseworker): the mechanism only decides
 	// which events count as "use" (see touchActive).
@@ -245,6 +259,9 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		w.SetConfigPatcher(cfg.PatchConfig)
 	}
 	w.SetPresence(baseworker.Presence{Type: w.workerType, Description: w.identityLine()})
+	if msgs := workspaceGuideMessages(cfg.WorkspaceGuide); len(msgs) > 0 {
+		w.transcript.Apply(transcript.InputPatch{Messages: msgs})
+	}
 	if len(cfg.SeedMessages) > 0 {
 		w.transcript.Apply(transcript.InputPatch{Messages: cfg.SeedMessages})
 	}
@@ -339,6 +356,7 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.cancelRun = cancelFn
 
 	busCh, _ := w.Channel.Receive(runCtx)
+	w.beginPreloadLocked(runCtx)
 	go w.watch(runCtx, busCh)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
@@ -377,6 +395,15 @@ func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) 
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	// Hold the first round until the one-time preload is in the transcript: the
+	// seed must be part of the prefix before any request goes out, or a later
+	// injection would invalidate the prompt cache. Only gates while a preload is
+	// actually in progress (Start kicks it off), so a worker used without Start
+	// (tests, embedded) reasons as before.
+	if w.preloadStarted && !w.preloaded {
+		return
+	}
 
 	if !w.needReason || w.isReasoning {
 		return
@@ -609,6 +636,16 @@ type BaseReasonWorker struct {
 	// mechanism's timer and run conventions; empty disables them.
 	timerWorkerID   string
 	programWorkerID string
+
+	// Preload: one-time, prefix-stable seeding of capability schemas into the
+	// transcript before the first round (see preload.go). preloaded gates the
+	// first reasoning round until the seed is in the transcript; preloadPending /
+	// preloadEntries track discover replies in flight. All guarded by mu.
+	preloadTargets []string
+	preloadPending map[string]string           // requestID -> targetID while in flight; nil when done
+	preloadEntries map[string][]map[string]any // targetID -> responds_to collected
+	preloadStarted bool                        // preload has been kicked off (Start)
+	preloaded      bool                        // preload finished (seed is in the transcript)
 
 	// Collaboration scope. collaborators is nil when unrestricted; excludedPeers
 	// accumulates reason peers that announced outside it, so a later directed

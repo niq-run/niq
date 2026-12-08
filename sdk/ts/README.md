@@ -228,17 +228,17 @@ worker.registerCapabilityNotes({
 });
 ```
 
-`worker.discover` is answered in three progressive levels:
+`worker.discover` is answered in two progressive levels:
 
 - `{}` — the capability index: `{event, desc}` per peer-visible capability.
-- `{detail: true}` — the index plus every declared `parameters` / `response` schema.
-- `{cap: "echo"}` — one capability's schema plus its `notes`; `params` selects a
-  more specific note. An unknown capability is answered with `request.failed`.
+- `{cap: ["echo", ...]}` — the named capabilities' schemas plus their `notes`;
+  `params` selects a more specific note. A single string is also accepted. An
+  unknown capability is answered with `request.failed`.
 
-Every reply carries `{worker_id, type, responds_to, publishes, detail}`;
-`responds_to` is always an array, so a parser does not branch on the mode.
-Mirrors Go's `BaseWorker.CapabilityIndex` / `Contract` /
-`RegisterCapabilityNotes`.
+Every reply carries `{worker_id, type, responds_to, publishes, detail}`, plus
+`cap` (the requested names, as an array) in the cap mode; `responds_to` is always
+an array, so a parser does not branch on the mode. Mirrors Go's
+`BaseWorker.CapabilityIndex` / `Contract` / `RegisterCapabilityNotes`.
 
 #### Config updates: the worker asks, the owner writes
 

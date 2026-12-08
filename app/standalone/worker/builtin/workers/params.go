@@ -64,17 +64,6 @@ func parseMountsParam(p map[string]any) ([]string, error) {
 func ParsePrograms(p map[string]any, workerID string) []programpkg.Program {
 	raw, ok := p["programs"].([]any)
 	if !ok || len(raw) == 0 {
-		if instr, _ := p["instruction"].(string); instr != "" {
-			return []programpkg.Program{
-				{
-					Meta: programpkg.Meta{
-						Name:        workerID + "-instruction",
-						ContentType: programpkg.ContentTypeInstruction,
-					},
-					EntryContent: programpkg.ProgramContent{Content: instr},
-				},
-			}
-		}
 		return []programpkg.Program{
 			{
 				Meta: programpkg.Meta{
