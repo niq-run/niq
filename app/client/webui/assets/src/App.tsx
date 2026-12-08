@@ -1276,10 +1276,13 @@ export default function App() {
   // while the page is in flight, which a height snapshot does not.
   const pendingAnchorRef = useRef<ScrollAnchor | null>(null)
 
-  const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || noMoreRef.current) return
+  // Returns true only when a page of older events was actually merged, so callers
+  // (the header prev/next jump) can keep paging until an older row exists or the
+  // store is exhausted.
+  const loadMore = useCallback(async (): Promise<boolean> => {
+    if (loadingMoreRef.current || noMoreRef.current) return false
     const oldest = eventsRef.current[0]?.id
-    if (!oldest) return
+    if (!oldest) return false
     loadingMoreRef.current = true
     try {
       const myKey = streamKeyRef.current
@@ -1289,15 +1292,15 @@ export default function App() {
         ? talkLoadOpts
         : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
       const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
-      if (streamKeyRef.current !== myKey) return
+      if (streamKeyRef.current !== myKey) return false
       // Fewer than a full page means the store has nothing older that matches.
       if (older.length < HISTORY_PAGE) noMoreRef.current = true
       const filtered = older.filter((e) => e.type !== 'event.delivered')
-      if (filtered.length === 0) return
+      if (filtered.length === 0) return false
       // Hold the visible row across every chunk, not just the first commit.
       pendingAnchorRef.current = anchor
       for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
-        if (streamKeyRef.current !== myKey) return
+        if (streamKeyRef.current !== myKey) return false
         const chunk = filtered.slice(i, i + HISTORY_CHUNK)
         const merged = mergeEvents(eventsRef.current, chunk)
         eventsRef.current = merged
@@ -1308,7 +1311,10 @@ export default function App() {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         }
       }
-    } catch {} finally {
+      return true
+    } catch {
+      return false
+    } finally {
       loadingMoreRef.current = false
     }
     // events is read through eventsRef, not the (re-created-every-event) prop, so

@@ -17,7 +17,7 @@ interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
-  onLoadMore?: () => void
+  onLoadMore?: () => void | Promise<boolean>
   onMention?: (workerId: string) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
@@ -307,44 +307,58 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // message (the human's own messages align right). Right-aligned inputs are
   // marked in the DOM (data-align="right"), so this walks the rendered rows by
   // their content offset rather than re-deriving alignment from events.
-  const jumpToInput = useCallback((dir: -1 | 1) => {
+  const jumpToInput = useCallback(async (dir: -1 | 1) => {
     const sc = scrollRef.current
     if (!sc) return
-    const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
-    if (rows.length === 0) return
-    const scRect = sc.getBoundingClientRect()
-    const items = rows
-      .map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
-      .sort((a, b) => a.top - b.top)
-    const cur = sc.scrollTop
-    const EPS = 4
-    const AT_TOP = 12
-    let target: number | null = null
-    if (dir < 0) {
-      // Messages whose top is at/above the viewport top (a prefix of the sorted
-      // list). The nearest one above is the last of these.
-      const above = items.filter(it => it.top <= cur + EPS)
-      if (above.length === 0) {
-        // Viewport sits above every input: go to the first.
-        target = items[0].top
-      } else {
+    // Rebuilt on demand: paging (below) lands older rows asynchronously, so the
+    // nearest previous/next is recomputed after each page.
+    const targetFor = (): number | null => {
+      const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
+      if (rows.length === 0) return null
+      const scRect = sc.getBoundingClientRect()
+      const items = rows
+        .map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
+        .sort((a, b) => a.top - b.top)
+      const cur = sc.scrollTop
+      const EPS = 4
+      const AT_TOP = 12
+      if (dir < 0) {
+        // Messages whose top is at/above the viewport top (a prefix of the
+        // sorted list). The nearest one above is the last of these.
+        const above = items.filter(it => it.top <= cur + EPS)
+        if (above.length === 0) {
+          // Viewport sits above every input: go to the first.
+          return items[0].top
+        }
         const li = above.length - 1
         // If we are sitting ON that message (top ~= viewport top), step to the
         // one before it; if it is merely the nearest one ABOVE (we are scrolled
         // below it, possibly past the last input), jump straight to it.
         const onIt = cur - items[li].top <= AT_TOP
         const idx = onIt ? Math.max(0, li - 1) : li
-        target = items[idx].top
+        return items[idx].top
       }
-    } else {
       // The next input strictly below the viewport top.
       const ni = items.findIndex(it => it.top > cur + EPS)
-      if (ni === -1) return
-      target = items[ni].top
+      return ni === -1 ? null : items[ni].top
+    }
+    let target = targetFor()
+    if (dir < 0) {
+      // The header arrows only see rows already rendered, so paging back used to
+      // dead-end at the oldest loaded input. Pull earlier history in until prev
+      // has an older input to land on (or the store is exhausted), then jump.
+      for (let guard = 0; guard < 15; guard++) {
+        if (target != null && target < sc.scrollTop - 4) break
+        const loaded = await loadEarlier()
+        if (!loaded) break
+        // Wait for the paged rows to mount before re-reading the DOM.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        target = targetFor()
+      }
     }
     if (target == null) return
     sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
-  }, [scrollRef])
+  }, [scrollRef, loadEarlier])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
@@ -384,10 +398,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       contentWidth={centered ? columnMax : undefined}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span className="btn-hover" onClick={() => jumpToInput(-1)} title={t('talk.nav.prev')} style={arrowBtn}>
+          <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
             {arrow(true)}
           </span>
-          <span className="btn-hover" onClick={() => jumpToInput(1)} title={t('talk.nav.next')} style={arrowBtn}>
+          <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
             {arrow(false)}
           </span>
           <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />

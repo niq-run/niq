@@ -45,7 +45,7 @@ export const TALK_SCROLL_CLASS = 'talk-scroll'
 export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
-  onLoadMore?: () => void | Promise<void>
+  onLoadMore?: () => void | Promise<boolean>
   scrollToBottomSignal?: number
   onFollowChange?: (following: boolean) => void
 }) {
@@ -164,16 +164,20 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
   // directly and bypasses the automatic short-timeline page cap.
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [manualLoad, setManualLoad] = useState(false)
-  const loadEarlier = useCallback(() => {
-    if (loadingRef.current || !loadMoreRef.current) return
+  const loadEarlier = useCallback(async (): Promise<boolean> => {
+    if (loadingRef.current || !loadMoreRef.current) return false
     loadingRef.current = true
     setLoadingEarlier(true)
     captureTopAnchor(true)
-    const done = () => {
+    try {
+      // onLoadMore resolves true only when it actually merged a page, so callers
+      // (the header prev/next) can page until an older row exists or the store
+      // ends. A void/Promise<void> provider just reports false.
+      return (await loadMoreRef.current()) === true
+    } finally {
       loadingRef.current = false
       setLoadingEarlier(false)
     }
-    void Promise.resolve(loadMoreRef.current()).finally(done)
   }, [])
 
   // One rule for paging history: pull the next page whenever the top of the
