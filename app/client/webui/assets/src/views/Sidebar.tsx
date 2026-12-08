@@ -9,6 +9,7 @@ import ContextMenuSurface from '../components/ContextMenuSurface'
 import PinMark from '../components/PinMark'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
+import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
@@ -361,6 +362,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const [searchOpen, setSearchOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => { if (searchOpen) searchRef.current?.focus() }, [searchOpen])
+  // Escape closes the search box even after focus has left it (clicking a row
+  // or the list puts focus back on the body). It rides the shared Escape stack,
+  // so an overlay opened on top (dialog, full-screen reader) takes the first
+  // Escape and the search closes on the next one.
+  useEffect(() => {
+    if (!searchOpen) return
+    return pushEscape(() => {
+      setWorkerFilter((f) => ({ ...f, query: '' }))
+      setSearchOpen(false)
+    })
+  }, [searchOpen])
   // The sidebar's "+" menu: the two create entry points, anchored at the click
   // point. `workspace` is set when the menu came from a workspace group's dots,
   // which then also offers that workspace's detail and pre-binds the new unit
@@ -1502,6 +1514,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               <span
                 onClick={(e) => {
                   e.stopPropagation()
+                  // Resident mode has one thing to create, so the plus acts
+                  // directly; the menu only exists where there is a choice.
+                  if ((workerFilter.groupBy ?? 'none') === 'none') {
+                    setUnitMenu(null)
+                    setCreateUnit({ type: 'reason' })
+                    return
+                  }
                   const r = e.currentTarget.getBoundingClientRect()
                   setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
                 }}
@@ -1583,13 +1602,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 ref={searchRef}
                 value={workerFilter.query}
                 onChange={(e) => setWorkerFilter({ ...workerFilter, query: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setWorkerFilter({ ...workerFilter, query: '' })
-                    setSearchOpen(false)
-                  }
-                }}
                 placeholder={t('workerPicker.search')}
                 className="niq-input"
                 style={{
@@ -1840,16 +1852,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
             {
               label: t('sidebar.createMenu.unit'),
-              accent: true,
               // A unit binds a workspace only as a coding unit, so that is the
               // shape the dialog opens on — with the group's workspace ticked.
               onSelect: () => setCreateUnit({ type: 'coding', workspace: unitMenu.workspace }),
             },
           ] : [
-            {
-              label: t('sidebar.createMenu.workspace'),
-              onSelect: () => setShowCreateWorkspace(true),
-            },
+            // Resident mode is the standing-worker view: workspaces are not part
+            // of it, so the create menu offers only a unit there. Workspace
+            // creation stays on the menu in the task/workspace views.
+            ...((workerFilter.groupBy ?? 'none') !== 'none'
+              ? [{
+                  label: t('sidebar.createMenu.workspace'),
+                  onSelect: () => setShowCreateWorkspace(true),
+                }]
+              : []),
             {
               label: t('sidebar.createMenu.unit'),
               onSelect: () => setCreateUnit({ type: 'reason' }),
