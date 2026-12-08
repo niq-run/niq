@@ -7,6 +7,7 @@ import type { CreateWorkerResult, ProgramInfo, WorkerInfo } from '../types'
 import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
 import Modal from '../components/Modal'
 import ChoicePills from '../components/ChoicePills'
+import TagInput from '../components/TagInput'
 import { isValidWorkerId } from '../ids'
 
 type UnitType = 'reason' | 'coding'
@@ -39,7 +40,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
   const [id, setId] = useState('')
   const [workspaceIds, setWorkspaceIds] = useState<Set<string>>(new Set())
   const [displayName, setDisplayName] = useState('')
-  const [tags, setTags] = useState('')
+  const [tags, setTags] = useState<string[]>([])
   const [programs, setPrograms] = useState<ProgramInfo[]>([])
   // Selected program names. Kept separate from `programs` so a refresh never
   // silently drops a selection.
@@ -64,7 +65,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
     setId('')
     setWorkspaceIds(initialWorkspaceId ? new Set([initialWorkspaceId]) : new Set())
     setDisplayName('')
-    setTags('')
+    setTags([])
     setSelectedPrograms(new Set())
     setProgramFilter('all')
     setAdvanced(false)
@@ -220,8 +221,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
         placement: 'in-process',
       }
       if (displayName.trim()) body.label = displayName.trim()
-      const tagList = tags.split(',').map((x) => x.trim()).filter(Boolean)
-      if (tagList.length > 0) body.tags = tagList
+      if (tags.length > 0) body.tags = tags
       if (Object.keys(params).length > 0) body.params = params
 
       const r = await createWorker(body)
@@ -387,7 +387,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
                 />
               </Field>
 
-              <Field label={t('unit.create.programs')} hint={t('unit.create.programs.hint')}>
+              <Field label={t('unit.create.programs')}>
                 {programsLoading ? (
                   <div style={{ ...fs.hint, marginTop: 0 }}>{t('unit.create.programs.loading')}</div>
                 ) : programs.length === 0 ? (
@@ -450,9 +450,10 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
               </Field>
 
               <Field label={t('unit.create.tags')}>
-                <TextInput
+                <TagInput
                   value={tags}
-                  onChange={(e) => setTags(e.target.value)}
+                  onChange={setTags}
+                  suggestions={Array.from(new Set(workers.flatMap((w) => w.tags ?? []))).sort()}
                   placeholder={t('unit.create.tags.placeholder')}
                 />
               </Field>

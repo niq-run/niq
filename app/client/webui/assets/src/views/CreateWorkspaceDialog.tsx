@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
-import type { CreateWorkerResult } from '../types'
+import type { CreateWorkerResult, WorkerInfo } from '../types'
 import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
+import TagInput from '../components/TagInput'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
@@ -12,13 +13,16 @@ interface CreateWorkspaceDialogProps {
   open: boolean
   onClose: () => void
   onCreated: (r: CreateWorkerResult) => void
+  // Live worker list: its tags are the project's existing ones, offered as
+  // one-click suggestions in the tag field.
+  workers?: WorkerInfo[]
 }
 
 // CreateWorkspaceDialog is the sidebar's workspace creator: the counterpart of
 // CreateUnitDialog, kept to what a workspace actually needs (a name and the
 // directories it owns) and folding display metadata away. The general
 // CreateWorkerDialog stays the full-form escape hatch.
-export default function CreateWorkspaceDialog({ open, onClose, onCreated }: CreateWorkspaceDialogProps) {
+export default function CreateWorkspaceDialog({ open, onClose, onCreated, workers = [] }: CreateWorkspaceDialogProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const fs = formStyles(colors)
@@ -30,7 +34,7 @@ export default function CreateWorkspaceDialog({ open, onClose, onCreated }: Crea
   // empty row to type into.
   const [mounts, setMounts] = useState<string[]>([''])
   const [displayName, setDisplayName] = useState('')
-  const [tags, setTags] = useState('')
+  const [tags, setTags] = useState<string[]>([])
   const [advanced, setAdvanced] = useState(false)
   const [advancedHover, setAdvancedHover] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -42,7 +46,7 @@ export default function CreateWorkspaceDialog({ open, onClose, onCreated }: Crea
     setId('')
     setMounts([''])
     setDisplayName('')
-    setTags('')
+    setTags([])
     setAdvanced(false)
     setNote('')
     setBusy(false)
@@ -72,8 +76,7 @@ export default function CreateWorkspaceDialog({ open, onClose, onCreated }: Crea
         params: { mounts: dirs },
       }
       if (displayName.trim()) body.label = displayName.trim()
-      const tagList = tags.split(',').map((x) => x.trim()).filter(Boolean)
-      if (tagList.length > 0) body.tags = tagList
+      if (tags.length > 0) body.tags = tags
       const r = await createWorker(body)
       onCreated(r)
     } catch (e) {
@@ -193,9 +196,10 @@ export default function CreateWorkspaceDialog({ open, onClose, onCreated }: Crea
           </Field>
 
           <Field label={t('unit.create.tags')}>
-            <TextInput
+            <TagInput
               value={tags}
-              onChange={(e) => setTags(e.target.value)}
+              onChange={setTags}
+              suggestions={Array.from(new Set(workers.flatMap((w) => w.tags ?? []))).sort()}
               placeholder={t('unit.create.tags.placeholder')}
             />
           </Field>

@@ -1895,6 +1895,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       <CreateWorkspaceDialog
         open={showCreateWorkspace}
         onClose={() => setShowCreateWorkspace(false)}
+        workers={workers}
         onCreated={() => {
           setShowCreateWorkspace(false)
           onRefreshWorkers?.()

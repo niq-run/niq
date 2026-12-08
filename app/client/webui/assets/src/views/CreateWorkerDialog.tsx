@@ -6,6 +6,7 @@ import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '..
 import PermissionPanel from '../components/PermissionPanel'
 import Modal from '../components/Modal'
 import { formStyles, buttonStyles } from '../components/Form'
+import TagInput from '../components/TagInput'
 import type { PublishRow, SubscribeRow } from '../components/AllowEditors'
 import { defaultAllow, samePublish, sameSubscribe, type AllowDefaults, type WorkerCreateMode } from '../allowDefaults'
 import { isValidWorkerId } from '../ids'
@@ -98,7 +99,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   const [niqConfig, setNiqConfig] = useState('')
   const [niqRecipient, setNiqRecipient] = useState('')
   const [workerLabel, setWorkerLabel] = useState('')
-  const [tags, setTags] = useState('')
+  const [tags, setTags] = useState<string[]>([])
   const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -171,8 +172,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     // Display metadata: label (the name shown instead of the id), slash-path
     // tags (grouping) and a purpose note.
     if (workerLabel.trim()) body.label = workerLabel.trim()
-    const tagList = tags.split(',').map(x => x.trim()).filter(Boolean)
-    if (tagList.length > 0) body.tags = tagList
+    if (tags.length > 0) body.tags = tags
     if (description.trim()) body.description = description.trim()
     if (isManaged) {
       if (isReasonFamilyType(effType)) {
@@ -439,7 +439,12 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         </div>
         <div style={field}>
           <label style={label}>{t('workers.create.tags')}</label>
-          <input style={input} value={tags} onChange={e => setTags(e.target.value)} placeholder="ops/backup, service/analytics" />
+          <TagInput
+            value={tags}
+            onChange={setTags}
+            suggestions={Array.from(new Set((workers ?? []).flatMap(w => w.tags ?? []))).sort()}
+            placeholder="ops/backup"
+          />
           <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
             {t('workers.create.tags.hint')}
           </div>
