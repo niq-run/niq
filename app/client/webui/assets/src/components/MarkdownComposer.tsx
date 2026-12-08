@@ -1,6 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type CSSProperties } from 'react'
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state'
-import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
+import { Compartment, EditorState, Prec, RangeSetBuilder, type Extension } from '@codemirror/state'
+import {
+  Decoration, EditorView, keymap, placeholder as cmPlaceholder,
+  ViewPlugin, type DecorationSet, type ViewUpdate,
+} from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
@@ -22,6 +25,9 @@ export interface MarkdownComposerHandle {
   getCaret: () => number
   setCaret: (pos: number) => void
   getHeight: () => number
+  // Inserts text at the caret (replacing a selection) and leaves the caret
+  // after it. The composer's own change listener reports the new draft.
+  insertText: (text: string) => void
 }
 
 interface MarkdownComposerProps {
@@ -46,6 +52,37 @@ interface MarkdownComposerProps {
   rightInset?: number
   colors: Palette
 }
+
+// Inline image references in the draft look like "[Image #1]" (localized
+// noun): the pasted picture itself is staged as an attachment, and the token
+// only marks where in the sentence it belongs. The mark gives it the accent
+// tint so it reads as a reference, not as ordinary words.
+const IMAGE_TOKEN_RE = /\[(?:图片|Image) #\d+\]/g
+const imageTokenMark = Decoration.mark({ class: 'cm-image-token' })
+
+function scanImageTokens(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  for (const { from, to } of view.visibleRanges) {
+    const text = view.state.doc.sliceString(from, to)
+    IMAGE_TOKEN_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = IMAGE_TOKEN_RE.exec(text)) !== null) {
+      builder.add(from + m.index, from + m.index + m[0].length, imageTokenMark)
+    }
+  }
+  return builder.finish()
+}
+
+const imageTokenPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) { this.decorations = scanImageTokens(view) }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = scanImageTokens(u.view)
+    }
+  },
+  { decorations: (v) => v.decorations },
+)
 
 // Vertical padding inside the editor: half a line of breathing room above the
 // first line and the same below the last. It lives on the editor (outside the
@@ -81,6 +118,16 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
         view.focus()
       },
       getHeight: () => hostRef.current?.offsetHeight ?? 0,
+      insertText: (text: string) => {
+        const view = viewRef.current
+        if (!view) return
+        const { from, to } = view.state.selection.main
+        view.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+        })
+        view.focus()
+      },
     }), [])
 
     useEffect(() => {
@@ -108,6 +155,7 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             markdownLanguage,
             EditorView.lineWrapping,
             placeholderSlot.of(cmPlaceholder(placeholder)),
+            imageTokenPlugin,
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
               if (update.docChanged) {
@@ -226,6 +274,14 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
       },
       '.cm-line': { padding: '0' },
       '.cm-placeholder': { color: colors.textDimmed },
+      // An image pasted at the caret leaves its reference token here; the chip
+      // above the box carries the same number.
+      '.cm-image-token': {
+        color: colors.accent,
+        backgroundColor: colors.accentBg,
+        borderRadius: '4px',
+        padding: '0 3px',
+      },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: colors.text },
       '.cm-selectionBackground, ::selection': { backgroundColor: colors.accentBorder },
       '&.cm-focused .cm-selectionBackground': { backgroundColor: colors.accentBorder },

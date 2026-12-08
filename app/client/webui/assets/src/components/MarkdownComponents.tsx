@@ -53,6 +53,24 @@ function buildMdComponents(dark: boolean, colors: any) {
     // Links use the theme accent instead of the browser-default blue, which is
     // hard to read on the dark background.
     a({ href, children, ...props }: any) {
+      // An inline image reference ("[图片 #1]") is a link to #img-N: it marks
+      // where the attached picture belongs in the sentence, so it renders as a
+      // chip instead of a navigable link.
+      if (typeof href === 'string' && href.startsWith('#img-')) {
+        return (
+          <span
+            style={{
+              color: colors.accent,
+              background: colors.accentBg,
+              borderRadius: 4,
+              padding: '0 4px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {children}
+          </span>
+        )
+      }
       return (
         <a
           href={href}

@@ -265,7 +265,10 @@ export interface McpToolInfo {
 // inline as base64; files are uploaded first and referenced by path. On send
 // these become blocks of the structured worker.input "content" array.
 export type StagedAttachment =
-  | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number }
+  // `n` is the reference number shown in the draft as an inline token and on
+  // the attachment chip, so a message with several pictures stays tellable
+  // apart in the text.
+  | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number; n?: number }
   | { id: string; kind: 'file'; name: string; path: string; size: number }
 
 // InputContent is one block of the structured worker.input "content" array —

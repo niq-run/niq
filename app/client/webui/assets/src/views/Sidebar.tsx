@@ -356,6 +356,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
   const [viewMenuAnchor, setViewMenuAnchor] = useState<DOMRect | null>(null)
+  // The header's magnifier: the free-text filter lives on its own row under the
+  // title, not inside the view popover.
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (searchOpen) searchRef.current?.focus() }, [searchOpen])
   // The sidebar's "+" menu: the two create entry points, anchored at the click
   // point. `workspace` is set when the menu came from a workspace group's dots,
   // which then also offers that workspace's detail and pre-binds the new unit
@@ -844,6 +849,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const selectorTitle = view === 'talk'
     ? t('sidebar.workerSelector')
     : t('sidebar.workerSelector.all')
+  // While a query is active every group opens: a folded group would hide the
+  // very rows the search matched.
+  const searchActive = workerFilter.query.trim() !== ''
   const selectorRowCount = selectorGroups === null
     ? selectorList.length
     : selectorGroups.reduce((n, g) => n + g.rows.length, 0)
@@ -1242,7 +1250,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
     const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
-    const collapsed = collapsedWorkspaceGroups.has(g.id)
+    const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
     return (
       <div
         key={'grp:' + g.id}
@@ -1486,7 +1494,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           {sectionHeader('workerSelector', selectorTitle, swapped ? 16 : 0, (
             <span
               onClick={e => e.stopPropagation()}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 400 }}
+              style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 400 }}
             >
               {/* A drawn plus, not a text glyph: the glyph's baseline never
                   centres in the line box. No idle frame either — same as the
@@ -1506,6 +1514,34 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               >
                 <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
                 <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+              </span>
+              {/* Search: opens a one-line filter under the title, where the
+                  list can grow with it. Not a popover control. */}
+              <span
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setSearchOpen((v) => {
+                    // Closing the box clears the filter: the box is the only
+                    // place the query is visible, so leaving it applied would
+                    // hide rows with nothing on screen explaining why.
+                    if (v) setWorkerFilter((f) => ({ ...f, query: '' }))
+                    return !v
+                  })
+                }}
+                title={t('sidebar.workerSelector.search.open')}
+                className={(searchOpen || workerFilter.query !== '') ? 'btn-hover is-active' : 'btn-hover'}
+                style={{
+                  flexShrink: 0, cursor: 'pointer', userSelect: 'none',
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                  color: (searchOpen || workerFilter.query !== '') ? colors.accent : colors.textDim,
+                }}
+              >
+                {/* A drawn magnifier: a ring plus a handle, crisp at this size. */}
+                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" style={{ display: 'block' }}>
+                  <circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M9.3 9.3 12.4 12.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
               </span>
               {/* Rightmost, and flush to the content edge so its right side
                   lines up with the pin mark at the right of the rows below. */}
@@ -1539,6 +1575,32 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           // top padding. Mirror it below the title: the list starts flush, so
           // the default 8px reads as a lopsided header.
           swapped ? 16 : 8)}
+          {/* Free-text filter: one full-width line under the title. Closing it
+              (the magnifier again, or Escape) clears the query. */}
+          {searchOpen && sectionOpen('workerSelector') && selectorIsPicker && (
+            <div style={{ flexShrink: 0, padding: '0 0 8px' }}>
+              <input
+                ref={searchRef}
+                value={workerFilter.query}
+                onChange={(e) => setWorkerFilter({ ...workerFilter, query: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    setWorkerFilter({ ...workerFilter, query: '' })
+                    setSearchOpen(false)
+                  }
+                }}
+                placeholder={t('workerPicker.search')}
+                className="niq-input"
+                style={{
+                  width: '100%', boxSizing: 'border-box',
+                  background: colors.inputBg, border: '1px solid ' + colors.border,
+                  borderRadius: 4, padding: '6px 10px',
+                  color: colors.text, fontSize: fontSizes.sm, outline: 'none',
+                }}
+              />
+            </div>
+          )}
           {sectionOpen('workerSelector') && (selectorIsPicker ? (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
@@ -1555,7 +1617,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             : selectorGroups.map((g, gi) => (
               <div key={'grp:' + g.id}>
                 {workspaceGroupHeader(g)}
-                {!collapsedWorkspaceGroups.has(g.id) && g.rows.map((w, ri) => selectorRowNode(
+                {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
                   gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
                   false,
@@ -1953,7 +2015,7 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         cursor: 'pointer', userSelect: 'none',
       } as CSSProperties}
     >
-      <span style={{ flex: 1, minWidth: 0 }}>{label}</span>
+      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
       {right}
       {collapsed && (
         <svg

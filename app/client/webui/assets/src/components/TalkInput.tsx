@@ -192,6 +192,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Live drag state: the pointer position the drag started at and the box
   // height at that moment (the new height is derived from the pointer delta).
   const resizeRef = useRef<{ startY: number; startH: number; h: number } | null>(null)
+  // Highest image reference number handed out in this draft. Reset with the
+  // attachment list (a send clears both).
+  const imageSeqRef = useRef(0)
   // Running staged-attachment count (attachments.length is the prop, which
   // is stale inside an async addFiles loop — a folder drop must cap against
   // what's already committed, not the value at render time).
@@ -203,6 +206,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   if (lastPropCount.current !== attachments.length) {
     lastPropCount.current = attachments.length
     stagedCountRef.current = attachments.length
+    // A cleared list is a sent message: the next draft numbers from #1 again.
+    if (attachments.length === 0) imageSeqRef.current = 0
   }
 
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
@@ -290,6 +295,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return { data: url2.split(',')[1] || '', mime: 'image/jpeg', bytes: Math.round((url2.length - url2.indexOf(',')) * 0.75) }
   }
 
+  // Next reference number for a staged image. The draft keeps a "[图片 #n]"
+  // token at the caret where the picture was pasted, and the chip above the box
+  // carries the same number, so several pictures stay tellable apart.
+  const nextImageNo = () => {
+    let max = imageSeqRef.current
+    for (const a of attachments) if (a.kind === 'image' && (a.n ?? 0) > max) max = a.n ?? 0
+    imageSeqRef.current = max + 1
+    return max + 1
+  }
+
   // addFiles stages picked/pasted files: images inline as base64 (capped),
   // everything else via the upload endpoint (path reference).
   const addFiles = async (files: FileList | File[]) => {
@@ -305,7 +320,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             setAttachNote(t('talk.attach.tooLarge'))
             continue
           }
-          stage({ id: crypto.randomUUID(), kind: 'image', name: f.name, mime, data, size: bytes })
+          const n = nextImageNo()
+          stage({ id: crypto.randomUUID(), kind: 'image', name: f.name, mime, data, size: bytes, n })
+          // Leave the reference where the caret was: the picture itself lives in
+          // the chip, the token marks its place in the sentence.
+          composerRef.current?.insertText(t('talk.image.token', { n }) + ' ')
         } catch {
           setAttachNote(t('talk.attach.uploadFailed'))
         }
@@ -324,7 +343,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }
 
   const removeAttachment = (id: string) => {
+    const gone = attachments.find(a => a.id === id)
     onAttachmentsChange(prev => prev.filter(a => a.id !== id))
+    // Drop the draft's token with the chip, or the message would reference a
+    // picture it no longer carries.
+    if (gone?.kind === 'image' && gone.n) {
+      const token = t('talk.image.token', { n: gone.n })
+      if (input.includes(token)) {
+        onInputChange(input.replace(token + ' ', '').replace(token, ''))
+      }
+    }
     setAttachNote('')
     stagedCountRef.current = Math.max(0, stagedCountRef.current - 1)
   }
@@ -927,6 +955,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 <img src={`data:${a.mime};base64,${a.data}`} alt={a.name} style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4, display: 'block' }} />
               ) : (
                 <span>{'📄'}</span>
+              )}
+              {a.kind === 'image' && a.n && (
+                <span style={{ color: colors.accent, flexShrink: 0 }}>{'#' + a.n}</span>
               )}
               <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
               <span

@@ -133,7 +133,9 @@ export default function Modal({
         )}
 
         {subHeader && (
-          <div style={{ flexShrink: 0, padding: '0 16px 10px' }}>{subHeader}</div>
+          // The header's own bottom padding is the gap above this row; a little
+          // of its own keeps the title from crowding the filters.
+          <div style={{ flexShrink: 0, padding: '8px 16px 12px' }}>{subHeader}</div>
         )}
 
         {bare ? (

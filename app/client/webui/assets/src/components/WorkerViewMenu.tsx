@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
-import { formStyles } from './Form'
 import TagFilterDropdown from './TagFilterDropdown'
+import type { WorkerGrouping } from '../workerSelectorPrefs'
 
 interface WorkerViewMenuProps {
   // The trigger's viewport rect; the panel is anchored to it and flips above
@@ -30,6 +30,19 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   const { t } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 260 })
+
+  // The expanded "more options" fold (mode, tag grouping, connection, tags).
+  // The two big cards above are the shortcuts; everything else lives in here.
+  const [more, setMore] = useState(false)
+  // The fold's text button brightens on hover, like the create dialogs'
+  // advanced-options line — no background band.
+  const [moreHover, setMoreHover] = useState(false)
+  // The grouping currently in force, and the two shortcuts onto it.
+  const grouping: WorkerGrouping = filter.groupBy ?? 'none'
+  const bigCards: { value: WorkerGrouping; label: string; hint: string }[] = [
+    { value: 'workspace', label: t('sidebar.workerSelector.big.workspace'), hint: t('sidebar.workerSelector.big.workspaceHint') },
+    { value: 'none', label: t('sidebar.workerSelector.big.resident'), hint: t('sidebar.workerSelector.big.residentHint') },
+  ]
 
   // Position after mount: right-align the panel with the trigger, then clamp it
   // into the viewport. The panel is rendered through a portal because the
@@ -94,8 +107,6 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
     onFilterChange({ ...filter, tags: next })
   }
 
-  const input: CSSProperties = formStyles(colors).input
-
   return createPortal(
     <div
       ref={panelRef}
@@ -117,110 +128,145 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         {t('sidebar.workerSelector.view')}
       </div>
 
-      {/* Selection mode. */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={sectionLabel}>{t('sidebar.workerSelector.mode.label')}</label>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <span onClick={() => onModeChange('single')} style={pill(mode === 'single')}>
-            {t('sidebar.workerSelector.mode.single')}
-          </span>
-          <span onClick={() => onModeChange('multi')} style={pill(mode === 'multi')}>
-            {t('sidebar.workerSelector.mode.multi')}
-          </span>
-        </div>
+      {/* The two ways to read the project, as big shortcut cards. Each one
+          states what it is for while it is hovered or current, so picking a
+          mode never needs a leap of imagination. */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        {bigCards.map((card) => {
+          const on = grouping === card.value
+          return (
+            <div
+              key={card.value}
+              onClick={() => onFilterChange({ ...filter, groupBy: card.value })}
+              style={{
+                flex: '1 1 0', minWidth: 0, boxSizing: 'border-box',
+                minHeight: 78, padding: '10px 10px',
+                display: 'flex', flexDirection: 'column', gap: 4,
+                cursor: 'pointer', userSelect: 'none',
+                border: '1px solid ' + (on ? colors.accent : colors.border),
+                borderRadius: 4,
+                background: on ? colors.bgChip : undefined,
+                transition: 'border-color 0.12s, background 0.12s',
+              }}
+            >
+              <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: on ? colors.accent : colors.text }}>
+                {card.label}
+              </span>
+              {/* The scenario is always spelled out: choosing a mode should not
+                  require hovering each card to compare them. */}
+              <span style={{ fontSize: fontSizes.xs, lineHeight: 1.4, color: colors.textDimmed, flex: 1 }}>
+                {card.hint}
+              </span>
+            </div>
+          )
+        })}
       </div>
 
-      {/* Row grouping. A display option: flat order, one group per linked
-          workspace, or one group per top-level tag. Both grouped modes keep the
-          rows that match nothing in a trailing catch-all group, so nothing is
-          silently hidden. */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={sectionLabel}>{t('sidebar.workerSelector.groupBy.label')}</label>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {(['none', 'workspace', 'tag'] as const).map((value) => (
-            <span
-              key={value}
-              onClick={() => onFilterChange({ ...filter, groupBy: value })}
-              style={pill((filter.groupBy ?? 'none') === value)}
-            >
-              {value === 'none'
-                ? t('sidebar.workerSelector.groupBy.flat')
-                : value === 'workspace'
-                  ? t('sidebar.workerSelector.groupBy.workspace')
-                  : t('sidebar.workerSelector.groupBy.tag')}
-            </span>
-          ))}
-        </div>
-        {(filter.groupBy ?? 'none') !== 'none' && (
-          <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
-            {filter.groupBy === 'tag'
-              ? t('sidebar.workerSelector.groupBy.tagHint')
-              : t('sidebar.workerSelector.groupBy.workspaceHint')}
+      {/* Everything else, folded away: the big cards are the everyday choice,
+          the rest is configuration. */}
+      <div
+        onClick={() => setMore((v) => !v)}
+        onMouseEnter={() => setMoreHover(true)}
+        onMouseLeave={() => setMoreHover(false)}
+        style={{
+          cursor: 'pointer', userSelect: 'none',
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '2px 0', fontSize: fontSizes.sm,
+          color: moreHover ? colors.accent : colors.textDim,
+          transition: 'color 0.12s',
+        }}
+      >
+        {more ? t('sidebar.workerSelector.more.collapse') : t('sidebar.workerSelector.more')}
+      </div>
+
+      {more && (
+        <div style={{ marginTop: 8 }}>
+          {/* Selection mode. */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.mode.label')}</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <span onClick={() => onModeChange('single')} style={pill(mode === 'single')}>
+                {t('sidebar.workerSelector.mode.single')}
+              </span>
+              <span onClick={() => onModeChange('multi')} style={pill(mode === 'multi')}>
+                {t('sidebar.workerSelector.mode.multi')}
+              </span>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Connection filter. */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {([['', t('workerPicker.online.all')], ['online', t('worker.online')], ['offline', t('worker.offline')]] as ['' | 'online' | 'offline', string][]).map(([value, label]) => (
+          {/* Row grouping, including the tag mode the cards do not cover. */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.groupBy.label')}</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['none', 'workspace', 'tag'] as const).map((value) => (
+                <span
+                  key={value}
+                  onClick={() => onFilterChange({ ...filter, groupBy: value })}
+                  style={pill(grouping === value)}
+                >
+                  {value === 'none'
+                    ? t('sidebar.workerSelector.groupBy.flat')
+                    : value === 'workspace'
+                      ? t('sidebar.workerSelector.groupBy.workspace')
+                      : t('sidebar.workerSelector.groupBy.tag')}
+                </span>
+              ))}
+            </div>
+            {grouping === 'tag' && (
+              <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
+                {t('sidebar.workerSelector.groupBy.tagHint')}
+              </div>
+            )}
+          </div>
+
+          {/* Connection filter. */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {([['', t('workerPicker.online.all')], ['online', t('worker.online')], ['offline', t('worker.offline')]] as ['' | 'online' | 'offline', string][]).map(([value, label]) => (
+                <span
+                  key={value || 'all'}
+                  onClick={() => onFilterChange({ ...filter, online: value })}
+                  style={pill(filter.online === value)}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Tag filter (OR: a worker matches when it carries any selected tag). */}
+          <div style={{ marginBottom: 10 }}>
+            <label style={sectionLabel}>{t('sidebar.tagFilter.label')}</label>
+            <TagFilterDropdown
+              tags={tags}
+              selected={filter.tags}
+              onToggle={toggleTag}
+              onClear={() => onFilterChange({ ...filter, tags: [] })}
+            />
+          </div>
+
+          <div style={{ borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
+            {onOpenPicker && (
+              <span
+                onClick={onOpenPicker}
+                className="btn-hover"
+                style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              >
+                {t('sidebar.workerSelector.view.openPicker')}
+              </span>
+            )}
+            <span style={{ flex: 1 }} />
             <span
-              key={value || 'all'}
-              onClick={() => onFilterChange({ ...filter, online: value })}
-              style={pill(filter.online === value)}
+              onClick={() => onFilterChange({ ...filter, query: '', tags: [], online: 'online' })}
+              className="btn-hover"
+              style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
-              {label}
+              {t('sidebar.workerSelector.view.reset')}
             </span>
-          ))}
+          </div>
         </div>
-      </div>
-
-      {/* Free-text search. */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={sectionLabel}>{t('sidebar.workerSelector.search.label')}</label>
-        <input
-          autoFocus
-          value={filter.query}
-          onChange={(e) => onFilterChange({ ...filter, query: e.target.value })}
-          placeholder={t('workerPicker.search')}
-          className="niq-input"
-          style={input}
-        />
-      </div>
-
-      {/* Tag filter (OR: a worker matches when it carries any selected tag).
-          A dropdown, not an inline chip wall: the tag set is unbounded, and the
-          panel must stay scrollbar-free at any window height. */}
-      <div style={{ marginBottom: 10 }}>
-        <label style={sectionLabel}>{t('sidebar.tagFilter.label')}</label>
-        <TagFilterDropdown
-          tags={tags}
-          selected={filter.tags}
-          onToggle={toggleTag}
-          onClear={() => onFilterChange({ ...filter, tags: [] })}
-        />
-      </div>
-
-      <div style={{ borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-        {onOpenPicker && (
-          <span
-            onClick={onOpenPicker}
-            className="btn-hover"
-            style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-          >
-            {t('sidebar.workerSelector.view.openPicker')}
-          </span>
-        )}
-        <span style={{ flex: 1 }} />
-        <span
-          onClick={() => onFilterChange({ ...filter, query: '', tags: [], online: 'online' })}
-          className="btn-hover"
-          style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
-        >
-          {t('sidebar.workerSelector.view.reset')}
-        </span>
-      </div>
+      )}
     </div>,
     document.body,
   )

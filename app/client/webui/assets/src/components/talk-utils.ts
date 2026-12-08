@@ -846,3 +846,11 @@ export function formatElapsed(seconds: number): string {
   const h = Math.floor(m / 60)
   return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
 }
+
+// linkImageTokens rewrites the draft's inline image references ("[图片 #1]" /
+// "[Image #1]") into links with an #img-N target. Markdown renders the text
+// unchanged (the brackets are escaped), and the link override in
+// MarkdownComponents paints them as the same accent chip the composer shows.
+export function linkImageTokens(text: string): string {
+  return text.replace(/\[(图片|Image) #(\d+)\]/g, (_m, noun: string, n: string) => `[\\[${noun} #${n}\\]](#img-${n})`)
+}

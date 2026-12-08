@@ -11,9 +11,10 @@ import CollapsibleCode from '../../components/CollapsibleCode'
 import ThinkingBlock from '../../components/ThinkingBlock'
 import ResponseBlock from '../../components/ResponseBlock'
 import SystemReminderBlock from '../../components/SystemReminderBlock'
+import ImageLightbox from '../../components/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, findReferencedInput, splitSystemReminder, inputContent, getRoundMeta,
+  formatTime, findReferencedInput, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -74,10 +75,15 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
   )
 }
 
+// Height of one thumbnail in a message's image strip (px).
+const THUMB_H = 140
+
 function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
+  // Which image the full-screen viewer is showing, if any.
+  const [zoom, setZoom] = useState<number | null>(null)
   const { reminder, content } = splitSystemReminder(parsed.text)
   const rawMode = (evt.payload?.input_mode as string) || 'append'
   const modeKey = rawMode === 'interrupt' ? 'interrupt' : rawMode === 'schedule' ? 'schedule' : 'append'
@@ -87,6 +93,14 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   const targets = evt.target_worker_id
     ? [evt.target_worker_id]
     : (evt.recipients ?? [])
+  // Attachments split by kind: images go to the strip, everything else is a
+  // plain file chip.
+  const images = parsed.attachments
+    .filter((a) => a.kind === 'image')
+    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment' }))
+  const files = parsed.attachments
+    .filter((a) => a.kind !== 'image')
+    .map((a) => a.name || a.path)
   return (
     <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -133,15 +147,41 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{content}</Markdown> : null}
+          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{linkImageTokens(content)}</Markdown> : null}
         </div>
         {parsed.attachments.length > 0 && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-            {parsed.attachments.map((a, i) => a.kind === 'image' ? (
-              <img key={i} src={`data:${a.mime};base64,${a.data}`} alt={a.name || 'attachment'} style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 4, border: '1px solid ' + colors.border, display: 'block' }} />
-            ) : (
-              <span key={i} title={a.path} style={{ fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px' }}>{'\uD83D\uDCC4 ' + (a.name || a.path)}</span>
-            ))}
+          <div style={{ marginTop: 6 }}>
+            {/* Images: a horizontally scrollable strip of fixed-height thumbs.
+                A full-height image used to dominate the message; the strip keeps
+                the row compact and the thumbnails click through to the viewer. */}
+            {images.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
+                {images.map((img, i) => (
+                  <img
+                    key={i}
+                    src={img.src}
+                    alt={img.alt}
+                    title={t('talk.image.open')}
+                    onClick={() => setZoom(i)}
+                    style={{
+                      height: THUMB_H, width: 'auto', maxWidth: 520, flexShrink: 0,
+                      objectFit: 'cover', borderRadius: 4, border: '1px solid ' + colors.border,
+                      cursor: 'zoom-in', display: 'block',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {files.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: images.length > 0 ? 6 : 0 }}>
+                {files.map((f, i) => (
+                  <span key={i} title={f} style={{ fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px' }}>{'\uD83D\uDCC4 ' + f}</span>
+                ))}
+              </div>
+            )}
+            {zoom !== null && (
+              <ImageLightbox images={images} index={zoom} onClose={() => setZoom(null)} />
+            )}
           </div>
         )}
         {evt.trace_id && (
