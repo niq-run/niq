@@ -32,9 +32,11 @@ export interface Palette {
   // (inputBg) in both themes: a modal then reads as the same material as the
   // rail it covers, and the page behind stays the one brighter/darker slab.
   panelBg: string
-  // The fill of a chosen item in a segmented switch (and of the mode cards that
-  // mirror it): one step *deeper* than the chip track, in both themes, so a
-  // selection always reads as pressed into the control rather than raised.
+  // The track of a segmented switch (and the unselected mode cards beside it):
+  // one step deeper than the floating panel it sits on, in both themes.
+  trackBg: string
+  // The fill of the chosen item in that switch: one more step deeper than the
+  // track, so a selection always reads as pressed into the control.
   sunkenBg: string
   // Menus, dropdown panels and popovers: one step away from panelBg, in the
   // direction each theme's depth runs — lighter in dark mode, deeper in light
@@ -123,6 +125,7 @@ const darkPalette: Palette = {
   bgChip: '#303030',
   inputBg: '#2a2a2a',
   panelBg: '#2a2a2a',
+  trackBg: '#303030',
   sunkenBg: '#1f1f1f',
   overlayBg: '#383838',
   border: '#525252',
@@ -176,7 +179,8 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
-  sunkenBg: '#d7d7d7',
+  trackBg: '#d5d5d5',
+  sunkenBg: '#cbcbcb',
   overlayBg: '#dedede',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',

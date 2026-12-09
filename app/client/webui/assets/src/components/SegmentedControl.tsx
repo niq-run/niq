@@ -52,7 +52,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         // A track of its own, not a frame on the page: the group reads as one
         // inset control, and the chosen segment recedes into it (a step darker
         // than the track, with the accent label).
-        background: colors.bgChip,
+        background: colors.trackBg,
         border: '1px solid ' + colors.borderLight,
         borderRadius: 4,
         overflow: 'hidden',
