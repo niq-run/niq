@@ -105,7 +105,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
               filled. It scales message bodies only (a reply, and what someone
               sent); tool cards, thinking, code and the rest of the UI keep their
               designed size. */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
             {/* The percentage is the only readout when the size was set by
                 Cmd+wheel rather than by one of the presets, so it never looks
                 like nothing took effect. */}

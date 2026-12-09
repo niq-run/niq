@@ -21,7 +21,7 @@ const METRICS: Record<SegmentedSize, { height: number; padding: string; fontSize
   lg: { height: 34, padding: '0 18px', fontSize: fontSizes.md },
 }
 
-export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', style }: {
+export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', pad, style }: {
   value: T
   options: ReadonlyArray<SegmentedOption<T>>
   onChange: (v: T) => void
@@ -32,6 +32,9 @@ export default function SegmentedControl<T extends string>({ value, options, onC
   // subtle: the chosen segment takes a chip fill and the accent label.
   // solid: it takes the accent fill (a compact "current step" readout).
   tone?: 'subtle' | 'solid'
+  // Horizontal padding of each segment; the per-size default is roomy, a
+  // full-width row of four labels needs it tighter.
+  pad?: string
   style?: React.CSSProperties
 }) {
   const { colors } = useTheme()
@@ -72,7 +75,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               justifyContent: 'center',
               flex: fill ? '1 1 0' : undefined,
               minWidth: 0,
-              padding: m.padding,
+              padding: pad ?? m.padding,
               cursor: 'pointer',
               userSelect: 'none',
               whiteSpace: 'nowrap',

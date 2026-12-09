@@ -61,9 +61,9 @@ interface DropdownProps<T extends string = string> {
 // before it prefers opening upward instead.
 const PANEL_MAX_H = 220
 const PANEL_MIN_H = 80
-// The panel sits flush against its trigger: a gap reads as two separate boxes,
-// and the two together are one control once it is open.
-const PANEL_GAP = 0
+// A small gap keeps the panel's shadow outside it: a panel flush against its
+// trigger has nowhere for the shadow to fall, which reads as an inner shadow.
+const PANEL_GAP = 3
 
 interface PanelPos {
   left: number
@@ -233,14 +233,8 @@ export default function Dropdown<T extends string = string>({
         overflowY: 'auto',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        // Open, the trigger and the panel are one box: the shared edge is
-        // square and its border is dropped, so no line splits them.
-        borderRadius: pos.up ? '4px 4px 0 0' : '0 0 4px 4px',
-        // The panel sits above the trigger when `up`: its bottom edge is the
-        // shared one, so that is the border that goes away.
-        borderBottomColor: pos.up ? 'transparent' : undefined,
-        borderTopColor: pos.up ? undefined : 'transparent',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+        borderRadius: 4,
+        boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
         zIndex: pos.z,
       }}
     >
@@ -350,8 +344,7 @@ export default function Dropdown<T extends string = string>({
           // (see Form.tsx's CONTROL_H / COMPACT_CONTROL_H).
           height: field ? CONTROL_H : COMPACT_CONTROL_H,
           padding: field ? '0 12px' : '0 9px',
-          // The edge that meets the panel goes square, so the two halves join.
-          borderRadius: open && pos ? (pos.up ? '0 0 4px 4px' : '4px 4px 0 0') : 4,
+          borderRadius: 4,
           color: triggerColor,
           border: '1px solid ' + triggerBorder,
           // Open, the trigger joins the panel's raised surface, so field and
