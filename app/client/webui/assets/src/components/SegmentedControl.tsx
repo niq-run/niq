@@ -49,15 +49,10 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         flexShrink: 0,
         width: fill ? '100%' : undefined,
         height: m.height,
-        // A track of its own, not a frame on the page: the group reads as one
-        // inset control. The frame is an inset ring rather than a border, so the
-        // chosen segment's accent ring lands on the same 1px line instead of
-        // stacking into a double edge.
-        background: colors.trackBg,
-        boxShadow: 'inset 0 0 0 1px ' + colors.borderLight,
-        borderRadius: 4,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
+        // No frame of its own: each segment carries its border, and adjacent
+        // borders are collapsed with a -1px margin. That way the shared edge is
+        // one line, and the chosen segment's accent border replaces it outright
+        // instead of drawing a second line inside the frame.
         ...style,
       }}
     >
@@ -66,11 +61,11 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         // The end segments follow the frame's corner, so the accent ring on a
         // chosen end piece curves with it instead of squaring off inside it.
         const radius = options.length === 1
-          ? 3
+          ? 4
           : i === 0
-            ? '3px 0 0 3px'
+            ? '4px 0 0 4px'
             : i === options.length - 1
-              ? '0 3px 3px 0'
+              ? '0 4px 4px 0'
               : 0
         return (
           <span
@@ -86,7 +81,15 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               flex: fill ? '1 1 0' : undefined,
               minWidth: 0,
               padding: pad ?? m.padding,
+              position: 'relative',
+              // Collapse the shared border with the previous segment.
+              marginLeft: i === 0 ? undefined : -1,
+              border: '1px solid ' + (on ? colors.accent : colors.borderLight),
               borderRadius: radius,
+              // The chosen one wins the shared edge.
+              zIndex: on ? 1 : 0,
+              background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : colors.trackBg,
+              boxSizing: 'border-box',
               cursor: 'pointer',
               userSelect: 'none',
               whiteSpace: 'nowrap',
@@ -94,11 +97,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               textOverflow: 'ellipsis',
               fontSize: m.fontSize,
               color: on ? (tone === 'solid' ? '#fff' : colors.accent) : colors.textDim,
-              background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : 'transparent',
-              // The chosen segment is outlined in the accent, like the mode
-              // cards beside it. Inset, so it cannot move its neighbours.
-              boxShadow: on && tone !== 'solid' ? 'inset 0 0 0 1px ' + colors.accent : undefined,
-              transition: 'background 0.12s, color 0.12s',
+              transition: 'background 0.12s, color 0.12s, border-color 0.12s',
             }}
           >
             {o.label}
