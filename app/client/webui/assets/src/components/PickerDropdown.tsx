@@ -235,11 +235,13 @@ export default function PickerDropdown({
             className="dd-row"
             data-picker-idx={i}
             title={opt.hint}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(opt.id)}
             onMouseEnter={() => onActivate?.(i)}
             style={{
               padding: isMobile ? '12px' : '7px 12px',
               cursor: 'pointer',
+              userSelect: 'none',
               display: 'flex',
               alignItems: 'center',
               gap: isMobile ? 10 : 8,

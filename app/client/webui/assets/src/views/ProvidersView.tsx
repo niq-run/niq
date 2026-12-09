@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { fetchProviders, updateProviders } from '../services/api'
 import JsonEditor from '../components/JsonEditor'
-import { formStyles } from '../components/Form'
+import { formStyles, TextInput, CONTROL_H } from '../components/Form'
 import ViewHeader from '../components/ViewHeader'
 import Dropdown from '../components/Dropdown'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
@@ -13,6 +13,16 @@ import BufferedInput, { envToText, textToMap } from '../components/BufferedInput
 // cards over the common fields, plus the raw JSON. Providers are referenced by
 // name (the config's active field and runtime provider switches), so names
 // must be unique. All calls go to the control plane, same-origin (CONTROL).
+//
+// The page is read top-down in three bands: the view header (tabs + save), the
+// default-provider pick, then one card per provider. A card names the provider
+// in a header band, groups its connection fields under one label, and keeps the
+// per-model metadata folded away — the dense part of the file is rarely the
+// part being edited.
+//
+// Every field is the shared TextInput (page surface: a dark well on the card,
+// the reverse in light mode), and the only outlines on the page are the card
+// itself and the panel around the model list — no border around each model row.
 export default function ProvidersView() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -26,11 +36,26 @@ export default function ProvidersView() {
   // every card shows its full field set, so each card folds down to its header
   // row. Indices shift when a card above is removed, so removal renumbers.
   const [collapsedCards, setCollapsedCards] = useState<Set<number>>(new Set())
+  // Expanded model rows, keyed "<provider>:<model>". A model's capabilities
+  // (modalities, reasoning, efforts) stay folded: most rows only need a name and
+  // its context window, and showing all five controls per model made the card
+  // unreadable.
+  const [openModels, setOpenModels] = useState<Set<string>>(new Set())
   const toggleCard = (i: number) => {
     setCollapsedCards((prev) => {
       const next = new Set(prev)
       if (next.has(i)) next.delete(i)
       else next.add(i)
+      return next
+    })
+  }
+  const modelKey = (pi: number, mi: number) => pi + ':' + mi
+  const toggleModel = (pi: number, mi: number) => {
+    const key = modelKey(pi, mi)
+    setOpenModels((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
@@ -90,9 +115,15 @@ export default function ProvidersView() {
     const next = { ...cfg, providers }
     // Dropping the active provider must not leave a stale reference.
     if (next.active && !providers.some((p: any) => p.name === next.active)) next.active = ''
-    // Collapsed state is index-keyed: drop the removed card and slide the rest
-    // up, or a neighbour would inherit its collapsed state.
+    // Collapsed / expanded state is index-keyed: drop the removed card and slide
+    // the rest up, or a neighbour would inherit its state.
     setCollapsedCards((prev) => new Set([...prev].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))))
+    setOpenModels((prev) => new Set(
+      [...prev]
+        .map((k) => k.split(':').map(Number) as [number, number])
+        .filter(([pi]) => pi !== i)
+        .map(([pi, mi]) => (pi > i ? pi - 1 : pi) + ':' + mi),
+    ))
     applyConfig(next)
   }
 
@@ -135,6 +166,7 @@ export default function ProvidersView() {
   const removeModel = (pi: number, mi: number) => {
     if (!cfg || jsonError) return
     const models = (cfg.providers[pi].models || []).filter((_: any, j: number) => j !== mi)
+    setOpenModels((prev) => new Set([...prev].filter((k) => k !== modelKey(pi, mi))))
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
   }
   const addModel = (pi: number) => {
@@ -161,264 +193,385 @@ export default function ProvidersView() {
     }
   }
 
-  const { inputOnCard: cardInput, label: cardLabel } = formStyles(colors)
-  const field = (label: string, node: any, key?: string, style?: React.CSSProperties) => (
-    <div key={key} style={style}>
-      <label style={cardLabel}>{label}</label>
+  const { label: cardLabel } = formStyles(colors)
+  // One labelled field in a card's grid: the label sits above, tight to its
+  // control, so a two-column row reads as two fields rather than four lines.
+  const field = (label: string, node: ReactNode, key?: string, style?: CSSProperties) => (
+    <div key={key} style={{ minWidth: 0, ...style }}>
+      <label style={{ ...cardLabel, fontSize: fontSizes.sm, marginBottom: 4, fontWeight: 500 }}>{label}</label>
       {node}
     </div>
   )
+  // A group caption inside a card ("连接" / "模型" / "高级"): a step above the
+  // field labels, so the card reads as sections instead of one long form.
+  const sectionLabel = (text: string, right?: ReactNode) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+      <span style={{ color: colors.text, fontSize: fontSizes.sm, fontWeight: 600 }}>{text}</span>
+      <span style={{ flex: 1 }} />
+      {right}
+    </div>
+  )
+  // A quiet text action inside a card: no border, so a row of them does not
+  // become a row of boxes.
+  const textAction = (label: string, onClick: () => void, accent = false, title?: string) => (
+    <span
+      onClick={onClick}
+      className="btn-hover"
+      title={title}
+      style={{
+        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        height: CONTROL_H, padding: '0 8px', borderRadius: 4,
+        color: accent ? colors.accent : colors.textDim,
+        fontSize: fontSizes.sm,
+      }}
+    >
+      {label}
+    </span>
+  )
+  const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <ViewHeader title={t('providers.title')} count={cfg?.providers?.length ?? 0} />
-
-      {/* Tabs: visual cards and the raw JSON file, plus save on the right. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 24px 14px', flexShrink: 0 }}>
-        {(['visual', 'json'] as const).map((tab) => (
+      <ViewHeader
+        title={t('providers.title')}
+        count={cfg?.providers?.length ?? 0}
+        right={<>
+          {/* The two editors are a view switch, so they sit with the page title
+              rather than in a second toolbar row. */}
+          {(['visual', 'json'] as const).map((tab) => (
+            <span
+              key={tab}
+              onClick={() => setEditorTab(tab)}
+              className="btn-hover"
+              style={{
+                cursor: 'pointer',
+                userSelect: 'none',
+                border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
+                borderRadius: 4,
+                padding: '3px 10px',
+                fontSize: fontSizes.sm,
+                color: editorTab === tab ? colors.accent : colors.textDim,
+                background: editorTab === tab ? colors.bg : undefined,
+              }}
+            >
+              {tab === 'visual' ? t('providers.tab.visual') : t('providers.tab.json')}
+            </span>
+          ))}
+          {saved && <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>✓ {t('providers.saved')}</span>}
+          {!saved && saveError && (
+            <span title={saveError} style={{ color: colors.toolFailed, fontSize: fontSizes.sm, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{saveError}</span>
+          )}
           <span
-            key={tab}
-            onClick={() => setEditorTab(tab)}
+            onClick={save}
+            className="btn-hover"
             style={{
-              cursor: 'pointer',
-              userSelect: 'none',
-              border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
+              cursor: jsonError ? 'not-allowed' : 'pointer',
+              border: '1px solid ' + (jsonError ? colors.border : colors.accent),
               borderRadius: 4,
               padding: '3px 12px',
+              color: jsonError ? colors.textDimmed : colors.accent,
               fontSize: fontSizes.sm,
-              color: editorTab === tab ? colors.accent : colors.textDim,
-              background: editorTab === tab ? colors.bg : undefined,
+              userSelect: 'none',
             }}
           >
-            {tab === 'visual' ? t('providers.tab.visual') : t('providers.tab.json')}
+            {t('templates.save')}
           </span>
-        ))}
-        <span style={{ flex: 1 }} />
-        {saved && (
-          <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>✓ {t('providers.saved')}</span>
-        )}
-        {!saved && saveError && (
-          <span title={saveError} style={{ color: colors.toolFailed, fontSize: fontSizes.sm, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{saveError}</span>
-        )}
-        <span
-          onClick={save}
-          className="btn-hover"
-          style={{
-            cursor: jsonError ? 'not-allowed' : 'pointer',
-            border: '1px solid ' + (jsonError ? colors.border : colors.accent),
-            borderRadius: 4,
-            padding: '3px 12px',
-            color: jsonError ? colors.textDimmed : colors.accent,
-            fontSize: fontSizes.sm,
-            userSelect: 'none',
-          }}
-        >
-          {t('templates.save')}
-        </span>
-      </div>
+        </>}
+      />
 
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '12px 24px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '20px 24px 32px' }}>
         {loadFailed && (
-          <div style={{ border: '1px solid ' + colors.toolFailed, borderRadius: 4, padding: '10px 14px', color: colors.toolFailed, fontSize: fontSizes.sm }}>
+          <div style={{ border: '1px solid ' + colors.toolFailed, borderRadius: 4, padding: '10px 14px', color: colors.toolFailed, fontSize: fontSizes.sm, marginBottom: 16 }}>
             {t('providers.loadFailed')}
           </div>
         )}
         {editorTab === 'visual' && cfg && (
           <>
-            {/* Active provider: names the default the workers start on. */}
-            {field(t('providers.field.active'), (
-              <Dropdown
-                size="field"
-                value={cfg.active || ''}
-                onChange={(v) => applyConfig({ ...cfg, active: v })}
-                allowClear
-                clearLabel={t('providers.field.activeNone')}
-                options={(cfg.providers || []).map((p: any, i: number) => ({
-                  value: p.name,
-                  label: p.name || `#${i + 1}`,
-                }))}
-                style={cardInput}
-                containerStyle={{ width: 280 }}
-              />
-            ))}
-            {(cfg.providers || []).length === 0 && (
-              <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.noProviders')}</div>
-            )}
-            {(cfg.providers || []).map((p: any, i: number) => (
-              // Keyed by index, not by name: renaming is a keystroke-by-keystroke
-              // edit of this card, and a name in the key would remount it (and
-              // drop the input's focus) after every character.
-              <div key={i} style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, background: colors.detailBg }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span
-                    onClick={() => applyConfig({ ...cfg, active: p.name })}
-                    title={t('providers.field.active')}
-                    style={{ cursor: 'pointer', color: cfg.active === p.name ? colors.accent : colors.textDimmed, fontSize: fontSizes.md }}
-                  >
-                    {cfg.active === p.name ? '◉' : '○'}
-                  </span>
-                  <span style={{ color: colors.accent, fontSize: fontSizes.md, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || t('providers.unnamed')}</span>
-                  <span style={{ flex: 1 }} />
-                  <button
-                    onClick={() => removeProvider(i)}
-                    style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
-                  >
-                    {t('templates.delete')}
-                  </button>
-                  <button
-                    onClick={() => toggleCard(i)}
-                    aria-expanded={!collapsedCards.has(i)}
-                    style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
-                  >
-                    {collapsedCards.has(i) ? t('providers.card.expand') : t('providers.card.collapse')}
-                  </button>
-                </div>
-                {!collapsedCards.has(i) && (<>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  {field(t('providers.field.name'), (
-                    <input value={p.name || ''} onChange={(e) => updateProvider(i, { name: e.target.value })} style={cardInput} />
-                  ), 'n')}
-                  {field(t('providers.field.type'), (
-                    <input value={p.type || ''} onChange={(e) => updateProvider(i, { type: e.target.value })} placeholder="openai-compatible" style={cardInput} />
-                  ), 't')}
-                </div>
-                {field(t('providers.field.baseUrl'), (
-                  <input value={p.base_url || ''} onChange={(e) => updateProvider(i, { base_url: e.target.value })} placeholder="https://api.example.com/v1" style={cardInput} />
-                ))}
-                {/* Two equal columns as a grid rather than flex items: the
-                    labels and the fields below them then share one left edge and
-                    one width, whatever the values are. */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  {field(t('providers.field.apiKey'), (
-                    <input value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="sk-… 或 ${VAR}" style={cardInput} />
-                  ), 'k')}
-                  {field(t('providers.field.model'), (
-                    <input value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} style={cardInput} />
-                  ), 'm')}
-                </div>
-                {field(t('providers.field.models'), (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {(Array.isArray(p.models) ? p.models : []).map((m: any, j: number) => {
-                      const f = modelFields(m)
-                      return (
-                      <div key={j} style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid ' + colors.border, borderRadius: 4, padding: '6px 8px' }}>
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                          <input
-                            value={f.name}
-                            onChange={(e) => setModel(i, j, { name: e.target.value })}
-                            placeholder="model-name"
-                            style={{ ...cardInput, flex: 1, minWidth: 0 }}
-                          />
-                          <input
-                            value={f.context_window || ''}
-                            onChange={(e) => {
-                              const n = parseInt(e.target.value, 10)
-                              setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                            }}
-                            placeholder={t('providers.field.contextWindow')}
-                            style={{ ...cardInput, width: 150, flexShrink: 0 }}
-                          />
-                          <input
-                            value={f.max_output || ''}
-                            onChange={(e) => {
-                              const n = parseInt(e.target.value, 10)
-                              setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
-                            }}
-                            placeholder={t('providers.field.maxOutput')}
-                            style={{ ...cardInput, width: 140, flexShrink: 0 }}
-                          />
-                          <button
-                            onClick={() => removeModel(i, j)}
-                            style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 8px', fontSize: fontSizes.sm, flexShrink: 0 }}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                        <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
-                          <span>{t('providers.field.inputs')}</span>
-                          {(['image', 'audio', 'video'] as const).map((mod) => {
-                            const label = {
-                              image: 'providers.modality.image',
-                              audio: 'providers.modality.audio',
-                              video: 'providers.modality.video',
-                            } as const
-                            const types = f.input_types ?? []
-                            const on = types.includes(mod) || types.includes('multimodal')
-                            return (
-                              <label key={mod} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                                <input type="checkbox" checked={on} onChange={() => toggleModality(i, j, m, mod)} />
-                                {t(label[mod])}
-                              </label>
-                            )
-                          })}
-                          <span style={{ color: colors.textDimmed }}>{t('providers.field.inputsHint')}</span>
-                        </div>
-                        <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                            <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
-                            {t('providers.field.reasoning')}
-                          </label>
-                          {f.reasoning !== false && (
-                            <>
-                              <span style={{ color: colors.textDimmed }}>{t('providers.field.efforts')}</span>
-                              {(['minimal', 'low', 'medium', 'high'] as const).map((eff) => {
-                                const on = (f.reasoning_efforts ?? []).includes(eff)
-                                return (
-                                  <label key={eff} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                                    <input type="checkbox" checked={on} onChange={() => toggleEffort(i, j, m, eff)} />
-                                    {eff}
-                                  </label>
-                                )
-                              })}
-                            </>
-                          )}
-                          <span style={{ color: colors.textDimmed }}>{t('providers.field.effortsHint')}</span>
-                        </div>
-                      </div>
-                      )
-                    })}
-                    <span
-                      onClick={() => addModel(i)}
-                      style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, textDecoration: 'underline dotted', userSelect: 'none' }}
-                    >
-                      + {t('providers.addModel')}
-                    </span>
-                  </div>
-                ), 'ms')}
-                {field(t('providers.field.contextWindow'), (
-                  <input
-                    value={p.context_window || ''}
-                    onChange={(e) => {
-                      const n = parseInt(e.target.value, 10)
-                      updateProvider(i, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                    }}
-                    placeholder="128000"
-                    style={cardInput}
-                  />
-                ), 'cw')}
-                {field(t('providers.field.headers'), (
-                  <BufferedInput
-                    value={envToText(p.headers)}
-                    onText={(text) => {
-                      const headers = textToMap(text)
-                      updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })
-                    }}
-                    as="textarea"
-                    style={{ ...cardInput, fontFamily: 'monospace', resize: 'vertical', minHeight: 48 }}
+            {/* Default provider: the one workers start on. Its own band above the
+                cards, so "which is active" is answered before reading any card. */}
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
+              <div style={{ width: 280 }}>
+                {field(t('providers.field.active'), (
+                  <Dropdown
+                    size="field"
+                    value={cfg.active || ''}
+                    onChange={(v) => applyConfig({ ...cfg, active: v })}
+                    allowClear
+                    clearLabel={t('providers.field.activeNone')}
+                    options={(cfg.providers || []).map((p: any, i: number) => ({
+                      value: p.name,
+                      label: p.name || `#${i + 1}`,
+                    }))}
                   />
                 ))}
-                </>)}
               </div>
-            ))}
-            <div>
+              <span style={{ flex: 1 }} />
               <span
                 onClick={addProvider}
                 className="btn-hover"
-                style={{ cursor: 'pointer', display: 'inline-block', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
+                style={{
+                  cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                  display: 'inline-flex', alignItems: 'center',
+                  height: CONTROL_H, boxSizing: 'border-box', padding: '0 14px',
+                  border: '1px solid ' + colors.accent, borderRadius: 4,
+                  color: colors.accent, fontSize: fontSizes.sm,
+                }}
               >
                 + {t('providers.add')}
               </span>
             </div>
+
+            {(cfg.providers || []).length === 0 && (
+              <div style={{ color: colors.textDimmed, fontSize: fontSizes.md }}>{t('providers.noProviders')}</div>
+            )}
+
+            {(cfg.providers || []).map((p: any, i: number) => {
+              const collapsed = collapsedCards.has(i)
+              const isActive = cfg.active === p.name && !!p.name
+              const models: any[] = Array.isArray(p.models) ? p.models : []
+              return (
+                // Keyed by index, not by name: renaming is a keystroke-by-keystroke
+                // edit of this card, and a name in the key would remount it (and
+                // drop the input's focus) after every character.
+                <div
+                  key={i}
+                  style={{
+                    border: '1px solid ' + (isActive ? colors.accentBorder : colors.border),
+                    borderRadius: 4,
+                    marginBottom: 12,
+                    background: colors.detailBg,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {/* Header band: identity on the left, actions on the right.
+                      Clicking it toggles the card, so the whole band is a hit
+                      area rather than a separate "收起" button. */}
+                  <div
+                    onClick={() => toggleCard(i)}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10,
+                      padding: '0 14px', height: 44, cursor: 'pointer', userSelect: 'none',
+                      borderBottom: collapsed ? undefined : '1px solid ' + colors.border,
+                    }}
+                  >
+                    <span
+                      onClick={(e) => { e.stopPropagation(); applyConfig({ ...cfg, active: p.name }) }}
+                      title={t('providers.field.active')}
+                      style={{ cursor: 'pointer', color: isActive ? colors.accent : colors.textDimmed, fontSize: fontSizes.md, lineHeight: 1 }}
+                    >
+                      {isActive ? '◉' : '○'}
+                    </span>
+                    <span style={{ color: colors.text, fontSize: fontSizes.lg, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {p.name || t('providers.unnamed')}
+                    </span>
+                    {p.type && (
+                      <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                        {p.type}
+                      </span>
+                    )}
+                    <span style={{ flex: 1 }} />
+                    <span
+                      onClick={(e) => { e.stopPropagation(); removeProvider(i) }}
+                      className="btn-hover"
+                      style={{ cursor: 'pointer', color: colors.toolFailed, fontSize: fontSizes.sm, padding: '2px 8px', borderRadius: 4, userSelect: 'none' }}
+                    >
+                      {t('templates.delete')}
+                    </span>
+                    <span
+                      aria-hidden
+                      style={{
+                        width: 6, height: 6, flexShrink: 0, margin: '0 4px 4px 2px',
+                        borderRight: '1.5px solid ' + colors.textDimmed,
+                        borderBottom: '1.5px solid ' + colors.textDimmed,
+                        transform: collapsed ? 'rotate(45deg)' : 'rotate(-135deg)',
+                        transition: 'transform 0.12s',
+                      }}
+                    />
+                  </div>
+
+                  {!collapsed && (
+                    <div style={{ padding: '14px 14px 16px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      {/* Connection: the fields that must be right for the
+                          provider to answer at all. */}
+                      <div>
+                        {sectionLabel(t('providers.section.connection'))}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <div style={grid2}>
+                            {field(t('providers.field.name'), (
+                              <TextInput value={p.name || ''} onChange={(e) => updateProvider(i, { name: e.target.value })} />
+                            ), 'n')}
+                            {field(t('providers.field.type'), (
+                              <TextInput value={p.type || ''} onChange={(e) => updateProvider(i, { type: e.target.value })} placeholder="openai-compatible" />
+                            ), 't')}
+                          </div>
+                          {field(t('providers.field.baseUrl'), (
+                            <TextInput value={p.base_url || ''} onChange={(e) => updateProvider(i, { base_url: e.target.value })} placeholder="https://api.example.com/v1" />
+                          ))}
+                          <div style={grid2}>
+                            {field(t('providers.field.apiKey'), (
+                              <TextInput value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="sk-… 或 ${VAR}" />
+                            ), 'k')}
+                            {field(t('providers.field.model'), (
+                              <TextInput value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} />
+                            ), 'm')}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Models: one line per model, separated by hairlines rather
+                          than boxed individually (the card is already a box). The
+                          capability controls live behind the row's Configure. */}
+                      <div>
+                        {sectionLabel(t('providers.section.models', { count: models.length }), (
+                          textAction('+ ' + t('providers.addModel'), () => addModel(i), true)
+                        ))}
+                        {models.length === 0 ? (
+                          <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.models.empty')}</div>
+                        ) : (
+                          <div style={{ borderTop: '1px solid ' + colors.border }}>
+                            {models.map((m: any, j: number) => {
+                              const f = modelFields(m)
+                              const open = openModels.has(modelKey(i, j))
+                              const extra = (f.input_types ?? []).length > 0 || f.reasoning === false || (f.reasoning_efforts ?? []).length > 0
+                              return (
+                                <div key={j} style={{ borderBottom: '1px solid ' + colors.border }}>
+                                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0' }}>
+                                    <TextInput
+                                      value={f.name}
+                                      onChange={(e) => setModel(i, j, { name: e.target.value })}
+                                      placeholder="model-name"
+                                      style={{ flex: 1, minWidth: 0 }}
+                                    />
+                                    <TextInput
+                                      value={f.context_window || ''}
+                                      onChange={(e) => {
+                                        const n = parseInt(e.target.value, 10)
+                                        setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
+                                      }}
+                                      placeholder={t('providers.field.contextShort')}
+                                      title={t('providers.field.contextWindow')}
+                                      style={{ width: 116, flexShrink: 0 }}
+                                    />
+                                    <TextInput
+                                      value={f.max_output || ''}
+                                      onChange={(e) => {
+                                        const n = parseInt(e.target.value, 10)
+                                        setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
+                                      }}
+                                      placeholder={t('providers.field.maxOutputShort')}
+                                      title={t('providers.field.maxOutput')}
+                                      style={{ width: 108, flexShrink: 0 }}
+                                    />
+                                    {/* A dot marks a row whose folded settings are
+                                        not the defaults, so a collapsed model never
+                                        hides a deliberate choice. */}
+                                    {extra && !open && (
+                                      <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />
+                                    )}
+                                    {textAction(open ? t('providers.model.collapse') : t('providers.model.configure'), () => toggleModel(i, j), false, t('providers.model.configure'))}
+                                    <span
+                                      onClick={() => removeModel(i, j)}
+                                      className="btn-hover"
+                                      title={t('templates.delete')}
+                                      style={{ cursor: 'pointer', color: colors.textDim, height: CONTROL_H, display: 'inline-flex', alignItems: 'center', padding: '0 8px', borderRadius: 4, userSelect: 'none', flexShrink: 0 }}
+                                    >
+                                      ✕
+                                    </span>
+                                  </div>
+                                  {open && (
+                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                      {/* The explainers live in the titles: two
+                                          long sentences per model made the folded
+                                          area read as a paragraph. */}
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <span style={{ color: colors.textDimmed }} title={t('providers.field.inputsHint')}>{t('providers.field.inputs')}</span>
+                                        {(['image', 'audio', 'video'] as const).map((mod) => {
+                                          const label = {
+                                            image: 'providers.modality.image',
+                                            audio: 'providers.modality.audio',
+                                            video: 'providers.modality.video',
+                                          } as const
+                                          const types = f.input_types ?? []
+                                          const on = types.includes(mod) || types.includes('multimodal')
+                                          return (
+                                            <label key={mod} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
+                                              <input type="checkbox" checked={on} onChange={() => toggleModality(i, j, m, mod)} />
+                                              {t(label[mod])}
+                                            </label>
+                                          )
+                                        })}
+                                      </div>
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
+                                          <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
+                                          {t('providers.field.reasoning')}
+                                        </label>
+                                        {f.reasoning !== false && (
+                                          <>
+                                            <span style={{ color: colors.textDimmed }} title={t('providers.field.effortsHint')}>{t('providers.field.efforts')}</span>
+                                            {(['minimal', 'low', 'medium', 'high'] as const).map((eff) => {
+                                              const on = (f.reasoning_efforts ?? []).includes(eff)
+                                              return (
+                                                <label key={eff} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
+                                                  <input type="checkbox" checked={on} onChange={() => toggleEffort(i, j, m, eff)} />
+                                                  {eff}
+                                                </label>
+                                              )
+                                            })}
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Advanced: the default context window and the header map.
+                          Rarely touched, so it sits last and stays quiet. */}
+                      <div>
+                        {sectionLabel(t('providers.section.advanced'))}
+                        <div style={grid2}>
+                          {field(t('providers.field.contextWindow'), (
+                            <TextInput
+                              value={p.context_window || ''}
+                              onChange={(e) => {
+                                const n = parseInt(e.target.value, 10)
+                                updateProvider(i, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
+                              }}
+                              placeholder="128000"
+                            />
+                          ), 'cw')}
+                        </div>
+                        <div style={{ marginTop: 10 }}>
+                          {field(t('providers.field.headers'), (
+                            <BufferedInput
+                              value={envToText(p.headers)}
+                              onText={(text) => {
+                                const headers = textToMap(text)
+                                updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })
+                              }}
+                              as="textarea"
+                              style={{
+                                width: '100%', boxSizing: 'border-box',
+                                background: colors.bg, border: '1px solid ' + colors.border,
+                                borderRadius: 4, padding: '8px 12px', color: colors.text,
+                                fontSize: fontSizes.sm, lineHeight: 1.4, outline: 'none',
+                                fontFamily: 'monospace', resize: 'vertical', minHeight: 56,
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </>
         )}
 

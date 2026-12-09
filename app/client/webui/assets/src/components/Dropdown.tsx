@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
+import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
 // option is normalized to { value, label: value }.
@@ -237,6 +238,10 @@ export default function Dropdown<T extends string = string>({
       {allowClear && (
         <div
           className="dd-row"
+          // Pressing a row must not begin a text selection: the panel can
+          // close before the release, and the drag would then select the page
+          // text under the pointer.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             if (multiple) onClear?.()
             else onChange?.('' as T)
@@ -264,6 +269,7 @@ export default function Dropdown<T extends string = string>({
             aria-disabled={o.disabled || undefined}
             title={o.title}
             className="dd-row"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => { if (!o.disabled) pick(o.value) }}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
@@ -330,8 +336,11 @@ export default function Dropdown<T extends string = string>({
           boxSizing: 'border-box',
           justifyContent: 'space-between',
           fontSize: field ? fontSizes.md : fontSizes.base,
-          lineHeight: field ? 1.6 : 1.4,
-          padding: field ? '8px 12px' : '7px 9px',
+          lineHeight: 1.4,
+          // The same two heights as the fields and buttons it shares a row with
+          // (see Form.tsx's CONTROL_H / COMPACT_CONTROL_H).
+          height: field ? CONTROL_H : COMPACT_CONTROL_H,
+          padding: field ? '0 12px' : '0 9px',
           borderRadius: 4,
           color: triggerColor,
           border: '1px solid ' + triggerBorder,
