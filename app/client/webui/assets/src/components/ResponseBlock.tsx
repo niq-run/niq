@@ -379,7 +379,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
       ref={ref}
       style={{
         position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
-        zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
+        zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
         borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}

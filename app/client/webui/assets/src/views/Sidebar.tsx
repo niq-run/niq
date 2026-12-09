@@ -1759,7 +1759,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               style={{
                 position: 'absolute', right: 0, bottom: '100%', marginBottom: 8, zIndex: 60,
                 minWidth: 250, maxWidth: 360,
-                background: colors.bgLight,
+                background: colors.panelBg,
                 border: '1px solid ' + colors.border,
                 borderRadius: 6,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',

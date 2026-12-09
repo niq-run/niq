@@ -127,7 +127,7 @@ export default function PickerDropdown({
     transform: 'translate(-50%, -50%)',
     width: panelWidth,
     maxWidth: panelWidth + 20,
-    background: colors.bg,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
     borderRadius: 6,
     maxHeight: '70vh',
@@ -142,7 +142,7 @@ export default function PickerDropdown({
   } : {
     width,
     maxWidth: width + 20,
-    background: colors.bg,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
     borderRadius: 6,
     // A taller visible window than before so a long option list shows more at
@@ -212,7 +212,7 @@ export default function PickerDropdown({
               spellCheck={false}
               style={{
                 width: '100%', boxSizing: 'border-box',
-                background: colors.bgLight, border: '1px solid ' + colors.border,
+                background: colors.bg, border: '1px solid ' + colors.border,
                 borderRadius: 0, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
                 color: colors.text, fontSize: isMobile ? fontSizes.base : fontSizes.sm,
               }}

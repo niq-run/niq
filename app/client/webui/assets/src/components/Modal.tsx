@@ -88,7 +88,7 @@ export default function Modal({
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          background: colors.bgLight,
+          background: colors.panelBg,
           border: '1px solid ' + colors.border,
           borderRadius: MODAL_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.22)',

@@ -223,13 +223,13 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     return { id, label: w ? (w.label || w.id) : id }
   })
 
-  // Same box as the tag-filter trigger on the row below: the dialog's own
-  // background plus a border. Left unset, a native input would paint the UA's
-  // default field background, which ignores the theme.
+  // A field on the dialog surface: the page-canvas tone (like the form inputs)
+  // plus a border. Left unset, a native input would paint the UA's default field
+  // background, which ignores the theme.
   const input: React.CSSProperties = {
     width: '100%',
     boxSizing: 'border-box',
-    background: colors.bgLight,
+    background: colors.bg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     padding: '6px 9px',

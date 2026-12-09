@@ -261,7 +261,7 @@ button { border-radius: 4px !important; }
    dimmest text, so they read as an affordance, not a message. The talk
    composer sets its placeholder from the palette in MarkdownComposer. ── */
 [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
-[data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
+[data-theme="light"] .niq-input::placeholder { color: #8c8c8c; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */

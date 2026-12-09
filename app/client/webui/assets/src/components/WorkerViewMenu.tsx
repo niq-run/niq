@@ -117,7 +117,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         top: pos.top,
         width: pos.width,
         zIndex: 260,
-        background: colors.bgLight,
+        background: colors.panelBg,
         border: '1px solid ' + colors.border,
         borderRadius: 6,
         boxShadow: '0 6px 20px rgba(0,0,0,0.22)',

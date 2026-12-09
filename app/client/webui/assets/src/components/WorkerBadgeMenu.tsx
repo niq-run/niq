@@ -63,7 +63,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
           onClick={(e) => e.stopPropagation()}
           style={{
             position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            background: colors.bgLight, borderTop: '1px solid ' + colors.border,
+            background: colors.panelBg, borderTop: '1px solid ' + colors.border,
             borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: '0 -4px 20px rgba(0,0,0,0.28)',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
@@ -106,7 +106,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
         // Five rows now (details / readme / context / filter / focus); keep the
         // panel's bottom inside the viewport when the click lands near the edge.
         top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 150),
-        zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
+        zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
         borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}

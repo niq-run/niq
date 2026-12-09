@@ -65,7 +65,7 @@ function optionPanelStyle(colors: Palette): React.CSSProperties {
     width: '100%',
     maxHeight: 220,
     overflowY: 'auto',
-    background: colors.bgLight,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
@@ -231,12 +231,12 @@ function WorkerSelect({ value, allWorkers, anyValue = '', anyLabel, onChange, di
   const style: React.CSSProperties = { ...controlStyle(colors, !!disabled), flex: `0 1 ${width}px`, appearance: 'none' }
   return (
     <select value={value || anyValue} disabled={disabled} onChange={(e) => onChange(e.target.value)} style={style}>
-      <option value={anyValue} style={{ background: colors.bgLight, color: colors.text }}>{anyLabel}</option>
+      <option value={anyValue} style={{ background: colors.panelBg, color: colors.text }}>{anyLabel}</option>
       {value !== '' && value !== anyValue && !allWorkers.some((w) => w.id === value) && (
-        <option value={value} style={{ background: colors.bgLight, color: colors.text }}>{value}</option>
+        <option value={value} style={{ background: colors.panelBg, color: colors.text }}>{value}</option>
       )}
       {allWorkers.map((w) => (
-        <option key={w.id} value={w.id} style={{ background: colors.bgLight, color: colors.text }}>{w.id}</option>
+        <option key={w.id} value={w.id} style={{ background: colors.panelBg, color: colors.text }}>{w.id}</option>
       ))}
     </select>
   )
