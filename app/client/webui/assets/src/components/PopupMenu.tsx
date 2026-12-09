@@ -79,14 +79,14 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
         // label from pushing the panel off screen.
         width: 'max-content',
         maxWidth: 'calc(100vw - 16px)',
-        background: colors.panelBg,
+        background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: 4,
         // No vertical padding: the first and last rows' hover bands reach the
         // panel's own edges (the rounding clips them, so no square corner).
         padding: 0,
         overflow: 'hidden',
-        boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         // Not painted until measured, so it never flashes at the origin.
         visibility: pos ? 'visible' : 'hidden',
       }}

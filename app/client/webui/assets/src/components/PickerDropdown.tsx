@@ -127,7 +127,7 @@ export default function PickerDropdown({
     transform: 'translate(-50%, -50%)',
     width: panelWidth,
     maxWidth: panelWidth + 20,
-    background: colors.panelBg,
+    background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     maxHeight: '70vh',
@@ -137,12 +137,12 @@ export default function PickerDropdown({
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+    boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
     zIndex: 91,
   } : {
     width,
     maxWidth: width + 20,
-    background: colors.panelBg,
+    background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     // A taller visible window than before so a long option list shows more at

@@ -34,6 +34,10 @@ export interface Palette {
   // Distinct from bgLight, which is a hover/lane tint and must stay a step away
   // from the surface it sits on.
   panelBg: string
+  // Menus, dropdown panels and popovers: one step off panelBg so a floating
+  // layer is legible even when it opens on top of a dialog that already uses
+  // panelBg (a select inside a modal used to vanish into the card).
+  overlayBg: string
   border: string
   borderLight: string
   text: string
@@ -115,6 +119,7 @@ const darkPalette: Palette = {
   bgChip: '#303030',
   inputBg: '#2a2a2a',
   panelBg: '#383838',
+  overlayBg: '#464646',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
@@ -166,6 +171,7 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
+  overlayBg: '#ffffff',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
   text: '#1a1a1a',

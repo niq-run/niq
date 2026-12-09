@@ -1,4 +1,4 @@
-import Dropdown from './Dropdown'
+import Dropdown, { type DropdownSize } from './Dropdown'
 
 interface SelectDropdownProps {
   value: string
@@ -14,6 +14,9 @@ interface SelectDropdownProps {
   prefix?: string
   /** Panel width when it should differ from the trigger's. */
   panelWidth?: number
+  /** 'compact' (the default) is the small filter box; 'field' is a form field:
+   *  full input height, page background. */
+  size?: DropdownSize
 }
 
 // SelectDropdown is the compact single-select used by the worker filters and
@@ -29,6 +32,7 @@ export default function SelectDropdown({
   allowClear = true,
   prefix,
   panelWidth,
+  size = 'compact',
 }: SelectDropdownProps) {
   return (
     <Dropdown
@@ -40,7 +44,7 @@ export default function SelectDropdown({
       allowClear={allowClear}
       prefix={prefix}
       panelWidth={panelWidth}
-      size="compact"
+      size={size}
     />
   )
 }

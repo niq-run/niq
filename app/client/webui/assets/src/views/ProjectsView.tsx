@@ -393,6 +393,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           <Field label={t('projects.new.templateLabel')}>
             {templates.length > 0 ? (
               <SelectDropdown
+                size="field"
                 value={newTemplate}
                 options={templates}
                 placeholder={t('projects.template.placeholder')}

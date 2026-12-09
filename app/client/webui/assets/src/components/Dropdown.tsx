@@ -228,10 +228,10 @@ export default function Dropdown<T extends string = string>({
         ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }),
         maxHeight: pos.maxHeight,
         overflowY: 'auto',
-        background: colors.panelBg,
+        background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: 4,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         zIndex: pos.z,
       }}
     >

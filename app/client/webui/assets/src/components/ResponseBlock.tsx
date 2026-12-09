@@ -172,7 +172,7 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
     >
       {open && (
         <div style={{
-          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: 4,
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
           display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
         }}>
@@ -451,8 +451,8 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
       ref={ref}
       style={{
         position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
-        zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
+        borderRadius: 4, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         padding: 0, overflow: 'hidden',
       }}
     >

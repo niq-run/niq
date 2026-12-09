@@ -5,6 +5,7 @@ import { fetchProviders, updateProviders } from '../services/api'
 import JsonEditor from '../components/JsonEditor'
 import { formStyles, TextInput, CONTROL_H } from '../components/Form'
 import ViewHeader from '../components/ViewHeader'
+import SegmentedControl from '../components/SegmentedControl'
 import Dropdown from '../components/Dropdown'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
 
@@ -157,10 +158,18 @@ export default function ProvidersView() {
     setModel(pi, mi, { input_types: next })
   }
 
-  // toggleEffort adds/removes one canonical effort from a model's allowed set.
-  const toggleEffort = (pi: number, mi: number, m: any, effort: string) => {
+  // The canonical effort levels, in order. An empty allowed list means "no
+  // restriction", which is the same thing as allowing all of them — so the
+  // checkboxes show every level ticked by default, and unticking one is what
+  // writes an explicit list.
+  const EFFORTS = ['minimal', 'low', 'medium', 'high'] as const
+  const allowedEfforts = (m: any): readonly string[] => {
     const cur = modelFields(m).reasoning_efforts ?? []
-    const next = cur.includes(effort) ? cur.filter((e) => e !== effort) : [...cur, effort].sort((a, b) => ['minimal', 'low', 'medium', 'high'].indexOf(a) - ['minimal', 'low', 'medium', 'high'].indexOf(b))
+    return cur.length === 0 ? EFFORTS : cur
+  }
+  const toggleEffort = (pi: number, mi: number, m: any, effort: string) => {
+    const cur = allowedEfforts(m)
+    const next = cur.includes(effort) ? cur.filter((e) => e !== effort) : [...cur, effort].sort((a, b) => EFFORTS.indexOf(a as any) - EFFORTS.indexOf(b as any))
     setModel(pi, mi, { reasoning_efforts: next })
   }
   const removeModel = (pi: number, mi: number) => {
@@ -238,26 +247,17 @@ export default function ProvidersView() {
         count={cfg?.providers?.length ?? 0}
         right={<>
           {/* The two editors are a view switch, so they sit with the page title
-              rather than in a second toolbar row. */}
-          {(['visual', 'json'] as const).map((tab) => (
-            <span
-              key={tab}
-              onClick={() => setEditorTab(tab)}
-              className="btn-hover"
-              style={{
-                cursor: 'pointer',
-                userSelect: 'none',
-                border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
-                borderRadius: 4,
-                padding: '3px 10px',
-                fontSize: fontSizes.sm,
-                color: editorTab === tab ? colors.accent : colors.textDim,
-                background: editorTab === tab ? colors.bg : undefined,
-              }}
-            >
-              {tab === 'visual' ? t('providers.tab.visual') : t('providers.tab.json')}
-            </span>
-          ))}
+              rather than in a second toolbar row — and as one segmented control,
+              which cannot be read as two actions beside Save. */}
+          <SegmentedControl
+            ariaLabel={t('providers.title')}
+            value={editorTab}
+            onChange={setEditorTab}
+            options={[
+              { value: 'visual', label: t('providers.tab.visual') },
+              { value: 'json', label: t('providers.tab.json') },
+            ]}
+          />
           {saved && <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>✓ {t('providers.saved')}</span>}
           {!saved && saveError && (
             <span title={saveError} style={{ color: colors.toolFailed, fontSize: fontSizes.sm, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{saveError}</span>
@@ -510,8 +510,8 @@ export default function ProvidersView() {
                                         {f.reasoning !== false && (
                                           <>
                                             <span style={{ color: colors.textDimmed }} title={t('providers.field.effortsHint')}>{t('providers.field.efforts')}</span>
-                                            {(['minimal', 'low', 'medium', 'high'] as const).map((eff) => {
-                                              const on = (f.reasoning_efforts ?? []).includes(eff)
+                                            {EFFORTS.map((eff) => {
+                                              const on = allowedEfforts(m).includes(eff)
                                               return (
                                                 <label key={eff} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
                                                   <input type="checkbox" checked={on} onChange={() => toggleEffort(i, j, m, eff)} />

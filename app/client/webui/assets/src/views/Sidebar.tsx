@@ -1824,7 +1824,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               style={{
                 position: 'absolute', right: -footerMenuShift, bottom: '100%', marginBottom: 8, zIndex: 60,
                 minWidth: 250, maxWidth: 360,
-                background: colors.panelBg,
+                background: colors.overlayBg,
                 border: '1px solid ' + colors.border,
                 borderRadius: 4,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',

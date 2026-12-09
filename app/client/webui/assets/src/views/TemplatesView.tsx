@@ -6,6 +6,7 @@ import JsonEditor from '../components/JsonEditor'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
 import { isReasonFamilyType } from '../types'
 import ViewHeader from '../components/ViewHeader'
+import SegmentedControl from '../components/SegmentedControl'
 import { formStyles } from '../components/Form'
 import ResizablePanel from '../components/ResizablePanel'
 import { CONTROL, fetchTemplates, fetchTemplate, createTemplateBody, updateTemplate, deleteTemplate, fetchProjects } from '../services/api'
@@ -212,24 +213,15 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
           same template object — edits in either regenerate the other. Save
           lives on this row too, right-aligned. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px 14px', flexShrink: 0 }}>
-        {(['workers', 'json'] as const).map((tab) => (
-          <span
-            key={tab}
-            onClick={() => setEditorTab(tab)}
-            style={{
-              cursor: 'pointer',
-              userSelect: 'none',
-              border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
-              borderRadius: 4,
-              padding: '3px 12px',
-              fontSize: fontSizes.sm,
-              color: editorTab === tab ? colors.accent : colors.textDim,
-              background: editorTab === tab ? colors.bg : undefined,
-            }}
-          >
-            {tab === 'workers' ? t('templates.tab.visual') : t('templates.tab.json')}
-          </span>
-        ))}
+        <SegmentedControl
+          ariaLabel={t('templates.title')}
+          value={editorTab}
+          onChange={setEditorTab}
+          options={[
+            { value: 'workers', label: t('templates.tab.visual') },
+            { value: 'json', label: t('templates.tab.json') },
+          ]}
+        />
         <span style={{ flex: 1 }} />
         {saved && (
           <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>✓ {t('templates.saved')}</span>

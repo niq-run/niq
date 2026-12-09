@@ -49,9 +49,10 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   // sidebar's options area clips overflow.
   useLayoutEffect(() => {
     const margin = 8
-    // Wide enough for the three grouping pills on one line: at 220 the middle
-    // label was clipped in Chinese.
-    const width = Math.min(340, Math.max(260, anchor.width + 180))
+    // Wide enough for the three grouping pills on one line, and for the two
+    // mode cards' hints to wrap to a couple of lines rather than a tall column
+    // (English needs noticeably more room than Chinese here).
+    const width = Math.min(470, Math.max(320, anchor.width + 240), window.innerWidth - margin * 2)
     const h = 340
     const spaceBelow = window.innerHeight - anchor.bottom - margin
     const spaceAbove = anchor.top - margin
@@ -117,10 +118,10 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         top: pos.top,
         width: pos.width,
         zIndex: 260,
-        background: colors.panelBg,
+        background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: 4,
-        boxShadow: '0 6px 20px rgba(0,0,0,0.22)',
+        boxShadow: '0 8px 28px rgba(0,0,0,0.42)',
         padding: '12px 12px 10px',
       }}
     >

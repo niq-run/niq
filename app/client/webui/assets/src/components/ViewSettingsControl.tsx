@@ -95,8 +95,8 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
           minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
-          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>
           {rows.map(r => (
             <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} dark={dark} />
