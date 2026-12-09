@@ -59,6 +59,7 @@ export const en = {
   'sidebar.workerSelector.filter.active': 'filter active — click to change',
   'sidebar.rename': 'Display name',
   'sidebar.rowMenu.open': 'More actions',
+  'sidebar.groupMenu.collapseOthers': 'collapse other groups',
   'sidebar.rename.hint': 'Enter saves, Escape cancels; empty falls back to the worker id',
   'sidebar.workerSelector.noOnline': 'no online workers',
   'sidebar.workerSelector.noMatch': 'no match',

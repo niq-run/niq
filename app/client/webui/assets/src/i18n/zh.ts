@@ -59,6 +59,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.filter.active': '筛选已启用 — 点击修改',
   'sidebar.rename': '备注名',
   'sidebar.rowMenu.open': '更多操作',
+  'sidebar.groupMenu.collapseOthers': '折叠其他分组',
   'sidebar.rename.hint': '回车保存，Esc 取消；留空则显示 worker id',
   'sidebar.workerSelector.noOnline': '无在线工作单元',
   'sidebar.workerSelector.noMatch': '无匹配',

@@ -1856,6 +1856,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               // shape the dialog opens on — with the group's workspace ticked.
               onSelect: () => setCreateUnit({ type: 'coding', workspace: unitMenu.workspace }),
             },
+            {
+              // Fold everything else away, keeping this group open: the list
+              // becomes the one workspace's units instead of a long scroll.
+              label: t('sidebar.groupMenu.collapseOthers'),
+              onSelect: () => {
+                const keep = unitMenu.workspace
+                setCollapsedWorkspaceGroups(new Set(
+                  (selectorGroups ?? []).filter((g) => g.id !== keep).map((g) => g.id),
+                ))
+              },
+            },
           ] : [
             // Resident mode is the standing-worker view: workspaces are not part
             // of it, so the create menu offers only a unit there. Workspace
