@@ -865,8 +865,11 @@ function ProviderSection({ workerId }: { workerId: string }) {
   const [doneNote, setDoneNote] = useState('')
   const [error, setError] = useState('')
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
+  // A quiet reload (after a switch) keeps the form on screen: flipping
+  // `loading` unmounts it, and the shrunken scroll content drags the drawer
+  // back toward the top.
+  const load = useCallback(async (signal?: AbortSignal, quiet = false) => {
+    if (!quiet) setLoading(true)
     setError('')
     try {
       const res = await fetchWorkerProviders(workerId, signal)
@@ -885,7 +888,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
       if ((e as Error)?.name === 'AbortError') return
       setError((e as Error)?.message || 'failed to load providers')
     } finally {
-      setLoading(false)
+      if (!quiet) setLoading(false)
     }
   }, [workerId])
 
@@ -920,7 +923,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
         return
       }
       setDoneNote(t('wd.switched'))
-      await load()
+      await load(undefined, true)
     } catch (e) {
       setError((e as Error)?.message || 'provider switch failed')
     } finally {
