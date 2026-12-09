@@ -104,7 +104,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         left: pos.left,
         top: pos.top,
         width: pos.width,
-        zIndex: 260,
+        zIndex: 400,
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: 4,

@@ -28,11 +28,9 @@ export interface Palette {
   // right-side (user input) messages. Currently the neutral surface while the
   // main content carries the stronger one — the two are deliberately swappable.
   inputBg: string
-  // Dialogs and floating panels. In light mode this is the sidebar's surface
-  // (inputBg), so an overlay looks like a lifted part of the app rather than a
-  // darker slab; in dark mode it stays the raised grey the panels already used.
-  // Distinct from bgLight, which is a hover/lane tint and must stay a step away
-  // from the surface it sits on.
+  // Every dialog and panel surface. Deliberately the sidebar's own tone
+  // (inputBg) in both themes: a modal then reads as the same material as the
+  // rail it covers, and the page behind stays the one brighter/darker slab.
   panelBg: string
   // Menus, dropdown panels and popovers: one step off panelBg so a floating
   // layer is legible even when it opens on top of a dialog that already uses
@@ -118,8 +116,8 @@ const darkPalette: Palette = {
   bgLighter: '#404040',
   bgChip: '#303030',
   inputBg: '#2a2a2a',
-  panelBg: '#383838',
-  overlayBg: '#464646',
+  panelBg: '#2a2a2a',
+  overlayBg: '#383838',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
