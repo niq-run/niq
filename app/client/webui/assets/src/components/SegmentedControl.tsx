@@ -50,10 +50,11 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         width: fill ? '100%' : undefined,
         height: m.height,
         // A track of its own, not a frame on the page: the group reads as one
-        // inset control, and the chosen segment recedes into it (a step darker
-        // than the track, with the accent label).
+        // inset control. The frame is an inset ring rather than a border, so the
+        // chosen segment's accent ring lands on the same 1px line instead of
+        // stacking into a double edge.
         background: colors.trackBg,
-        border: '1px solid ' + colors.borderLight,
+        boxShadow: 'inset 0 0 0 1px ' + colors.borderLight,
         borderRadius: 4,
         overflow: 'hidden',
         boxSizing: 'border-box',
