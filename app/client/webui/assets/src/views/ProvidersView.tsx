@@ -340,7 +340,9 @@ export default function ProvidersView() {
                     border: '1px solid ' + (isActive ? colors.accentBorder : colors.border),
                     borderRadius: 4,
                     marginBottom: 12,
-                    background: colors.detailBg,
+                    // The panel material, not the detail-block tone: a provider
+                    // card is a panel like any other, and matches the sidebar.
+                    background: colors.panelBg,
                     overflow: 'hidden',
                   }}
                 >
