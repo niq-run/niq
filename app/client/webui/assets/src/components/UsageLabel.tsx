@@ -58,7 +58,7 @@ export default function UsageLabel({ usage, isMobile, compact = false }: UsageLa
           display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center',
           columnGap: 12, rowGap: 2,
           fontSize: fontSizes.xs, color: colors.textDimmed, userSelect: 'none',
-          cursor: canOpen ? 'pointer' : undefined, borderRadius: 3, padding: '1px 4px',
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4, padding: '1px 4px',
           minWidth: 0, flexShrink: 1,
           ...(compact ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : null),
         }}

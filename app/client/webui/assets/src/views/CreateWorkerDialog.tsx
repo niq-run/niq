@@ -667,16 +667,16 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             downloadable). The form fields are replaced by this block once
             created. */}
         {result && (
-          <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.detailBg, borderRadius: 6 }}>
+          <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.detailBg, borderRadius: 4 }}>
             <div style={{ fontSize: fontSizes.sm, color: colors.textDim, marginBottom: 8, lineHeight: 1.5 }}>
               {t('workers.create.remoteConfig.desc')}
             </div>
             {/* Copyable worker id + credential. */}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('wd.id')}:</span>
-              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 3, padding: '2px 6px' }}>{result.id}</code>
+              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 6px' }}>{result.id}</code>
               <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('wd.credential')}:</span>
-              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 3, padding: '2px 6px', wordBreak: 'break-all' }}>{result.credential}</code>
+              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 6px', wordBreak: 'break-all' }}>{result.credential}</code>
               <span
                 onClick={copyCredential}
                 className="btn-hover"

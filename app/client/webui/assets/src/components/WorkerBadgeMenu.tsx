@@ -68,7 +68,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 2, margin: '10px auto 6px' }} />
+          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '10px auto 6px' }} />
           <div style={{ padding: '4px 8px 8px 20px', color: colors.textDim, fontSize: fontSizes.sm }}>{workerId}</div>
           <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
           {onReadme && (
@@ -107,7 +107,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
         // panel's bottom inside the viewport when the click lands near the edge.
         top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 150),
         zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
-        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}
     >

@@ -189,7 +189,7 @@ export default function ContextUsageReport({
         <div
           aria-hidden
           style={{
-            display: 'flex', gap: 1, height: 8, borderRadius: 3, overflow: 'hidden',
+            display: 'flex', gap: 1, height: 8, borderRadius: 4, overflow: 'hidden',
             background: colors.borderLight,
           }}
         >

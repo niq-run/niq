@@ -543,7 +543,7 @@ export default function McpWorkerPanel({
             return (
               <div
                 key={s.name}
-                style={{ border: '1px solid ' + colors.detailBorder, borderRadius: 6, padding: '10px 12px', marginBottom: 8, background: colors.bg }}
+                style={{ border: '1px solid ' + colors.detailBorder, borderRadius: 4, padding: '10px 12px', marginBottom: 8, background: colors.bg }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ color: colors.text, fontSize: fontSizes.md }}>{s.name}</strong>
@@ -621,7 +621,7 @@ export default function McpWorkerPanel({
           draftServers.map((r) => (
             <div
               key={r.key}
-              style={{ border: '1px solid ' + colors.detailBorder, borderRadius: 6, padding: '10px 12px', marginBottom: 8, background: colors.bg }}
+              style={{ border: '1px solid ' + colors.detailBorder, borderRadius: 4, padding: '10px 12px', marginBottom: 8, background: colors.bg }}
             >
               <Row style={{ marginBottom: 8 }}>
                 <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>

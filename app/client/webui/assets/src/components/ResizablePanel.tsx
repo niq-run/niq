@@ -64,7 +64,7 @@ export default function ResizablePanel({ width, minWidth, maxWidth, onWidthChang
         {/* Thin full-height line, flush with the panel's left edge */}
         <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 1, background: colors.border }} />
         {/* Grip centered on the line, painted above it */}
-        <div className="grip" style={{ position: 'absolute', top: '50%', right: -2, width: 5, height: 30, marginTop: -15, borderRadius: 3, zIndex: 1 }} />
+        <div className="grip" style={{ position: 'absolute', top: '50%', right: -2, width: 5, height: 30, marginTop: -15, borderRadius: 4, zIndex: 1 }} />
       </div>
       {/* Panel content overlays the list beneath; a soft left shadow marks the edge */}
       <div ref={panelRef} style={{ flex: 1, minWidth: 0, display: 'flex', height: '100%', boxShadow: '-3px 0 8px rgba(0,0,0,0.15)' }}>

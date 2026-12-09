@@ -83,7 +83,7 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
             overflowY: 'auto',
             background: colors.panelBg,
             border: '1px solid ' + colors.border,
-            borderRadius: 6,
+            borderRadius: 4,
             boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
             zIndex: 120,
             padding: 0,
@@ -111,7 +111,7 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
             <span
               style={{
                 width: 13, height: 13, flexShrink: 0, marginRight: 2, display: 'inline-flex',
-                alignItems: 'center', justifyContent: 'center', borderRadius: 3,
+                alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                 border: '1px solid ' + (active ? colors.accent : colors.border),
                 background: active ? colors.accent : 'transparent', color: '#fff', fontSize: 10, lineHeight: 1,
               }}
@@ -146,7 +146,7 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
                 <span
                   style={{
                     width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
-                    alignItems: 'center', justifyContent: 'center', borderRadius: 3,
+                    alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                     border: '1px solid ' + (on ? colors.accent : colors.border),
                     background: on ? colors.accent : 'transparent', color: '#fff', fontSize: 10, lineHeight: 1,
                   }}

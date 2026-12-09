@@ -41,7 +41,7 @@ export function Pill({
         fontSize: small ? fontSizes.xs : fontSizes.sm,
         color: accent ? colors.accent : colors.textDim,
         border: '1px solid ' + (accent ? colors.accent : colors.border),
-        borderRadius: 2,
+        borderRadius: 4,
         padding: small ? '2px 8px' : '3px 10px',
         userSelect: 'none',
         whiteSpace: 'nowrap',
@@ -77,7 +77,7 @@ export function Action({
         fontSize: fontSizes.xs,
         color,
         border: '1px solid ' + border,
-        borderRadius: 3,
+        borderRadius: 4,
         padding: '0 8px',
         lineHeight: '18px',
         userSelect: 'none',
@@ -138,7 +138,7 @@ export function Section({
   children: ReactNode
 }) {
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 6 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 4 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{title}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>{right}</span>

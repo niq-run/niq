@@ -104,7 +104,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
           minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
-          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 6,
+          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
         }}>
           {rows.map(r => (
@@ -137,7 +137,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
                     className={active ? undefined : 'btn-hover'}
                     style={{
                       cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-                      padding: '2px 7px', borderRadius: 3, fontSize: fontSizes.xs,
+                      padding: '2px 7px', borderRadius: 4, fontSize: fontSizes.xs,
                       background: active ? colors.accent : 'transparent',
                       color: active ? colors.bg : colors.textDim,
                     }}

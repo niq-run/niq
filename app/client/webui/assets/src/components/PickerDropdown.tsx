@@ -86,7 +86,7 @@ export default function PickerDropdown({
     return (
       <>
         {text.slice(0, idx)}
-        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 0, padding: '0 1px' }}>{text.slice(idx, end)}</span>
+        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 4, padding: '0 1px' }}>{text.slice(idx, end)}</span>
         {text.slice(end)}
       </>
     )
@@ -129,7 +129,7 @@ export default function PickerDropdown({
     maxWidth: panelWidth + 20,
     background: colors.panelBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 6,
+    borderRadius: 4,
     maxHeight: '70vh',
     minHeight: 60,
     // The header/search stay put and only the rows scroll (see the inner
@@ -144,7 +144,7 @@ export default function PickerDropdown({
     maxWidth: width + 20,
     background: colors.panelBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 6,
+    borderRadius: 4,
     // A taller visible window than before so a long option list shows more at
     // once; a floor on the empty/very-short state keeps it from looking cramped.
     maxHeight: 320,
@@ -213,7 +213,7 @@ export default function PickerDropdown({
               style={{
                 width: '100%', boxSizing: 'border-box',
                 background: colors.bg, border: '1px solid ' + colors.border,
-                borderRadius: 0, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
+                borderRadius: 4, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
                 color: colors.text, fontSize: isMobile ? fontSizes.base : fontSizes.sm,
               }}
             />

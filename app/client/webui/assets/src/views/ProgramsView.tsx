@@ -283,7 +283,7 @@ function ProgramDetailPanel({ name, onClose, onDeleted, onSaved }: PanelProps) {
 
             {tab === 'info' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, fontSize: fontSizes.base }}>
+                <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, fontSize: fontSizes.base }}>
                   <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     {t('programs.section.details')}
                     {!locked && (
@@ -311,7 +311,7 @@ function ProgramDetailPanel({ name, onClose, onDeleted, onSaved }: PanelProps) {
                 {/* Entry body editor: only while editing, since the content tab
                     renders the saved body read-only. */}
                 {editing && (
-                  <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
+                  <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
                     <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                       {t('programs.field.body')}
                     </div>
@@ -324,7 +324,7 @@ function ProgramDetailPanel({ name, onClose, onDeleted, onSaved }: PanelProps) {
                   </div>
                 )}
 
-                <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
+                <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
                   <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     {t('wd.actions')}
                   </div>
@@ -556,7 +556,7 @@ function ContentTree({ name, paths, colors, selected, onSelect }: {
           title={isFile ? node.path : undefined}
           style={{
             display: 'flex', alignItems: 'center', gap: 5, cursor: clickable ? 'pointer' : 'default', userSelect: 'none',
-            padding: '2px 4px', paddingLeft: depth * 16 + 4, borderRadius: 3,
+            padding: '2px 4px', paddingLeft: depth * 16 + 4, borderRadius: 4,
             background: isSelected ? colors.bgLight : undefined,
             color: isFile && isSelected ? colors.accent : undefined,
           }}
@@ -697,7 +697,7 @@ function ContentList({ name, paths, body, dark, colors, t }: {
           onClick={viewMain}
           style={{
             display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', userSelect: 'none',
-            padding: '2px 4px', borderRadius: 3,
+            padding: '2px 4px', borderRadius: 4,
             background: isMain ? colors.bgLight : undefined,
             color: isMain ? colors.accent : colors.text,
           }}
@@ -737,7 +737,7 @@ function ContentList({ name, paths, body, dark, colors, t }: {
         ) : loadErr && rightBody === undefined ? (
           <div style={{ color: colors.toolFailed, fontSize: fontSizes.md, wordBreak: 'break-all' }}>{loadErr}</div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid ' + colors.border, borderRadius: 6, overflow: 'hidden', minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid ' + colors.border, borderRadius: 4, overflow: 'hidden', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight }}>
               <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, wordBreak: 'break-all', flex: 1, minWidth: 0 }}>{rightTitle}</span>
             </div>

@@ -85,7 +85,7 @@ export default function VaultView() {
     background: 'transparent',
     color: colors.textDim,
     border: '1px solid ' + colors.border,
-    borderRadius: 2,
+    borderRadius: 4,
     padding: '3px 10px',
     fontSize: fontSizes.sm,
   }
@@ -109,7 +109,7 @@ export default function VaultView() {
           {entries.map((e) => (
             <div
               key={e.name}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: colors.detailBg, borderRadius: 6 }}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: colors.detailBg, borderRadius: 4 }}
             >
               <code style={{ fontSize: fontSizes.sm, color: colors.text, flex: 1, wordBreak: 'break-all' }}>{e.name}</code>
               <span style={{ fontSize: fontSizes.xs, color: colors.textDim }}>

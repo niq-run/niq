@@ -91,7 +91,7 @@ function TurnChip({ turnUsage, colors, t }: {
           fontSize: fontSizes.xs, color: colors.textDimmed,
           whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
           fontVariantNumeric: 'tabular-nums',
-          cursor: canOpen ? 'pointer' : undefined, borderRadius: 3,
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4,
         }}
       >
         {t('turn.summary', {
@@ -192,7 +192,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
         style={{
           position: 'fixed', top: 14, right: 18, zIndex: 601,
           cursor: 'pointer', userSelect: 'none',
-          border: '1px solid ' + colors.border, borderRadius: 3,
+          border: '1px solid ' + colors.border, borderRadius: 4,
           padding: '1px 8px', lineHeight: '20px',
           fontSize: fontSizes.sm, color: colors.textDim,
           background: colors.bg,
@@ -293,7 +293,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
             title={t('response.fullscreen.tooltip')}
             style={{
               cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-              color: colors.textDimmed, padding: '0 3px', borderRadius: 3,
+              color: colors.textDimmed, padding: '0 3px', borderRadius: 4,
             }}
           >
             {t('response.fullscreen')}
@@ -380,7 +380,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
       style={{
         position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
         zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
-        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}
     >
@@ -473,7 +473,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
           width: 2,
           height: 14,
           background: lineColor,
-          borderRadius: 1,
+          borderRadius: 4,
         }}
       />
 

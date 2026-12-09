@@ -371,13 +371,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // affordance).
   const navBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    padding: '4px 10px', borderRadius: 3,
+    padding: '4px 10px', borderRadius: 4,
   }
   // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
   // view-settings control on the right (~20px line box) so they line up.
   const arrowBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    height: 20, padding: '0 8px', borderRadius: 3, background: colors.bgLight,
+    height: 20, padding: '0 8px', borderRadius: 4, background: colors.bgLight,
   }
   // Solid triangles for prev/next input jumps.
   const arrow = (up: boolean) => (
@@ -387,7 +387,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // the header (drawn icon: a panel with a left rail).
   const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
     <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
-      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
+      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 4, background: colors.textDimmed }}>
         <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
       </span>
     </span>
@@ -479,7 +479,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
                 style={{
                   cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
                   color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
-                  padding: '2px 10px', borderRadius: 3, border: '1px solid ' + colors.borderLight,
+                  padding: '2px 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
                 }}
               >
                 {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}

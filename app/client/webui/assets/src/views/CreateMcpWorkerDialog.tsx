@@ -55,7 +55,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     cursor: 'pointer',
     userSelect: 'none',
     border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 2,
+    borderRadius: 4,
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
@@ -235,7 +235,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
           {servers.map((s, i) => (
             <div
               key={s.key}
-              style={{ border: '1px solid ' + colors.border, borderRadius: 6, padding: 10, marginBottom: 8, background: colors.bg }}
+              style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: 10, marginBottom: 8, background: colors.bg }}
             >
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
                 <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.create.serverN', { n: i + 1 })}</span>

@@ -1655,9 +1655,9 @@ export default function App() {
               {/* Three drawn bars — the ☰ glyph is not vertically centered in
                   the monospace font, so draw it with real lines instead. */}
               <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
               </span>
             </button>
             <strong style={{ fontSize: fontSizes.md, color: colors.text }}>
@@ -1691,7 +1691,7 @@ export default function App() {
             <span
               onClick={startCurrentProject}
               className="btn-hover"
-              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {startingProj && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />}
               {startingProj ? t('projects.starting') : t('projects.start')}

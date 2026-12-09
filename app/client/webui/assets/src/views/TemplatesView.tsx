@@ -220,7 +220,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               cursor: 'pointer',
               userSelect: 'none',
               border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
-              borderRadius: 2,
+              borderRadius: 4,
               padding: '3px 12px',
               fontSize: fontSizes.sm,
               color: editorTab === tab ? colors.accent : colors.textDim,
@@ -282,11 +282,11 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
             </div>
           )
           return (
-          <div key={i + ':' + (w.id || '')} style={{ border: '1px solid ' + colors.border, borderRadius: 6, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, background: colors.detailBg }}>
+          <div key={i + ':' + (w.id || '')} style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, background: colors.detailBg }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ color: colors.accent, fontSize: fontSizes.md }}>{w.type || '?'}</span>
               {w.managed === false && (
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, border: '1px solid ' + colors.border, borderRadius: 2, padding: '1px 6px' }}>{t('templates.external')}</span>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, border: '1px solid ' + colors.border, borderRadius: 4, padding: '1px 6px' }}>{t('templates.external')}</span>
               )}
               <span style={{ flex: 1 }} />
               <button
@@ -400,7 +400,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               onClick={() => openTemplate(name)}
               style={{
                 border: '1px solid ' + (selected === name ? colors.accent : colors.border),
-                borderRadius: 6,
+                borderRadius: 4,
                 padding: '10px 14px',
                 marginBottom: 8,
                 display: 'flex',

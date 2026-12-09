@@ -317,7 +317,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               <span
                 style={{
                   width: 12, height: 12, flexShrink: 0, display: 'inline-flex',
-                  alignItems: 'center', justifyContent: 'center', borderRadius: 0,
+                  alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                   border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
                   background: groupByTag ? colors.accent : 'transparent', color: '#fff', fontSize: 9, lineHeight: 1,
                 }}
@@ -459,7 +459,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    borderRadius: 0,
+                    borderRadius: 4,
                     border: '1px solid ' + (isActive ? colors.accent : colors.border),
                     background: isActive ? colors.accent : 'transparent',
                     color: '#fff',

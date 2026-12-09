@@ -40,7 +40,7 @@ html, body {
   background: #c3c3c3; color: #a1455c;
 }
 .md-content code:not(pre code):not(div code) {
-  padding: 1px 5px; border-radius: 3px; font-size: 12px;
+  padding: 1px 5px; border-radius: 4px; font-size: 12px;
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in
@@ -305,7 +305,7 @@ input[type='checkbox'] {
   place-content: center;
   background: transparent;
   border: 1px solid var(--cb-border);
-  border-radius: 3px;
+  border-radius: 4px;
   cursor: pointer;
   vertical-align: middle;
   transition: background 0.12s, border-color 0.12s;

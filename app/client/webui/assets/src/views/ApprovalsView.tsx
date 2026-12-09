@@ -50,7 +50,7 @@ export default function ApprovalsView({ approvals, onDecide, isMobile }: Approva
     background: 'transparent',
     color: accent ? colors.accent : colors.textDim,
     border: '1px solid ' + colors.border,
-    borderRadius: 2,
+    borderRadius: 4,
     padding: '0 14px',
     fontSize: fontSizes.sm,
     whiteSpace: 'nowrap',
@@ -78,7 +78,7 @@ export default function ApprovalsView({ approvals, onDecide, isMobile }: Approva
           key={a.id}
           style={{
             border: '1px solid ' + colors.accent,
-            borderRadius: 6,
+            borderRadius: 4,
             padding: '12px 16px',
             marginBottom: 10,
             background: colors.bgLight,
@@ -103,7 +103,7 @@ export default function ApprovalsView({ approvals, onDecide, isMobile }: Approva
       ))}
 
       {decided.map(a => (
-        <div key={a.id} style={{ border: '1px solid ' + colors.border, borderRadius: 6, padding: '12px 16px', marginBottom: 10, opacity: 0.65 }}>
+        <div key={a.id} style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: '12px 16px', marginBottom: 10, opacity: 0.65 }}>
           <ApprovalHead a={a} colors={colors} t={t} />
           <div style={{ marginTop: 8, fontSize: fontSizes.sm, color: a.decision!.approved ? colors.toolCompleted : colors.toolFailed }}>
             {a.decision!.approved ? t('approvals.approved') : t('approvals.rejected')}
@@ -131,7 +131,7 @@ function ApprovalHead({ a, colors, t }: { a: ApprovalEntry; colors: ReturnType<t
         {t(a.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}
       </div>
       {Object.keys(a.payload ?? {}).length > 0 && (
-      <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 2, padding: '6px 8px', marginTop: 8 }}>
+      <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 4, padding: '6px 8px', marginTop: 8 }}>
         {Object.keys(a.payload ?? {}).length > 0 ? (
           <CollapsibleCode code={JSON.stringify(a.payload, null, 2)} language="json" />
         ) : (

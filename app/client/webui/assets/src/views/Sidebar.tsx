@@ -477,7 +477,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     // (larger inner padding) without any overlap.
     margin: '0 -' + contentPadX + 'px',
     padding: workerRowPadY + 'px ' + contentPadX + 'px',
-    borderRadius: 0,
+    borderRadius: 4,
     transition: 'background 0.12s',
   })
 
@@ -534,7 +534,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
-        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 2, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
+        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
       )}
     </div>
   )
@@ -1761,7 +1761,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 minWidth: 250, maxWidth: 360,
                 background: colors.panelBg,
                 border: '1px solid ' + colors.border,
-                borderRadius: 6,
+                borderRadius: 4,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                 // No vertical padding: the first and last rows' hover bands
                 // reach the panel's own edges.
@@ -1986,7 +1986,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
         alignItems: 'center',
         justifyContent: 'center',
         border: '1px solid ' + (active ? accent : border),
-        borderRadius: 0,
+        borderRadius: 4,
         background: active ? accent : 'transparent',
         ...style,
       }}

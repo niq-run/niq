@@ -32,6 +32,9 @@ interface PanelPos {
   top?: number
   bottom?: number
   maxHeight: number
+  // The panel is portaled to the body, so it needs an explicit stack level: one
+  // above the dialog it was opened from, or the dialog's backdrop covers it.
+  z: number
 }
 
 // SelectDropdown is a single-select dropdown styled like the sidebar picker's
@@ -52,18 +55,26 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
   const wrapRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
-  // Measure the trigger and pick the side with room. The window (not the
-  // nearest scroll parent) is the boundary: the drawer's scrollport and the
-  // viewport share the same bottom edge here, and using the window keeps the
-  // panel on screen regardless of which ancestor clips it.
+  // Measure the trigger and pick the side with room. Inside a dialog the dialog
+  // is the boundary — a panel that hangs past the card reads as detached, and
+  // the card's backdrop would sit on top of it. Elsewhere (the detail drawer,
+  // the sidebar) the window is the boundary: it keeps the panel on screen
+  // regardless of which ancestor scrollport clips it.
   const place = () => {
     const el = wrapRef.current
     if (!el) return
     const r = el.getBoundingClientRect()
-    const spaceBelow = window.innerHeight - r.bottom - PANEL_GAP - 8
-    const spaceAbove = r.top - PANEL_GAP - 8
+    const dialog = el.closest('[role="dialog"]') as HTMLElement | null
+    const card = dialog?.getBoundingClientRect()
+    const limitTop = card ? Math.max(8, card.top) : 8
+    const limitBottom = card ? Math.min(window.innerHeight, card.bottom) : window.innerHeight
+    const spaceBelow = limitBottom - r.bottom - PANEL_GAP - 8
+    const spaceAbove = r.top - PANEL_GAP - limitTop
     const up = spaceBelow < Math.min(PANEL_MAX_H, 120) && spaceAbove > spaceBelow
     const maxHeight = Math.max(PANEL_MIN_H, Math.min(PANEL_MAX_H, up ? spaceAbove : spaceBelow))
+    // Above the dialog card it belongs to (Modal renders the card one level
+    // over its backdrop); otherwise the old, umbrella-level 200.
+    const cardZ = dialog ? parseInt(getComputedStyle(dialog).zIndex, 10) || 0 : 0
     setPos({
       left: Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8)),
       width: r.width,
@@ -71,6 +82,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
       top: up ? undefined : r.bottom + PANEL_GAP,
       bottom: up ? window.innerHeight - r.top + PANEL_GAP : undefined,
       maxHeight,
+      z: cardZ ? cardZ + 2 : 200,
     })
   }
 
@@ -122,9 +134,9 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
         overflowY: 'auto',
         background: colors.panelBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 6,
+        borderRadius: 4,
         boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-        zIndex: 200,
+        zIndex: pos.z,
       }}
     >
       {allowClear && (
@@ -173,7 +185,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
           fontSize: fontSizes.md,
           lineHeight: 1.6,
           padding: '8px 12px',
-          borderRadius: 0,
+          borderRadius: 4,
           color: active ? colors.accent : colors.textDim,
           border: '1px solid ' + (active ? colors.accent : colors.border),
           background: active ? colors.bg : undefined,

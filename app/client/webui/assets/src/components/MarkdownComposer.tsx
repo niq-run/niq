@@ -308,7 +308,7 @@ function markdownHighlight(colors: Palette): HighlightStyle {
       tag: tags.monospace,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
       backgroundColor: colors.bgChip,
-      borderRadius: 3,
+      borderRadius: 4,
     },
     { tag: tags.quote, color: colors.textDim, fontStyle: 'italic' },
     { tag: tags.list, color: colors.accentDim },

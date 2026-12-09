@@ -172,7 +172,7 @@ export default function ProvidersView() {
               cursor: 'pointer',
               userSelect: 'none',
               border: '1px solid ' + (editorTab === tab ? colors.accent : colors.border),
-              borderRadius: 2,
+              borderRadius: 4,
               padding: '3px 12px',
               fontSize: fontSizes.sm,
               color: editorTab === tab ? colors.accent : colors.textDim,
@@ -208,7 +208,7 @@ export default function ProvidersView() {
 
       <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '12px 24px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         {loadFailed && (
-          <div style={{ border: '1px solid ' + colors.toolFailed, borderRadius: 6, padding: '10px 14px', color: colors.toolFailed, fontSize: fontSizes.sm }}>
+          <div style={{ border: '1px solid ' + colors.toolFailed, borderRadius: 4, padding: '10px 14px', color: colors.toolFailed, fontSize: fontSizes.sm }}>
             {t('providers.loadFailed')}
           </div>
         )}
@@ -231,7 +231,10 @@ export default function ProvidersView() {
               <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.noProviders')}</div>
             )}
             {(cfg.providers || []).map((p: any, i: number) => (
-              <div key={i + ':' + (p.name || '')} style={{ border: '1px solid ' + colors.border, borderRadius: 6, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, background: colors.detailBg }}>
+              // Keyed by index, not by name: renaming is a keystroke-by-keystroke
+              // edit of this card, and a name in the key would remount it (and
+              // drop the input's focus) after every character.
+              <div key={i} style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, background: colors.detailBg }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span
                     onClick={() => applyConfig({ ...cfg, active: p.name })}
@@ -257,31 +260,34 @@ export default function ProvidersView() {
                   </button>
                 </div>
                 {!collapsedCards.has(i) && (<>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   {field(t('providers.field.name'), (
                     <input value={p.name || ''} onChange={(e) => updateProvider(i, { name: e.target.value })} style={cardInput} />
-                  ), 'n', { flex: 1, minWidth: 0 })}
+                  ), 'n')}
                   {field(t('providers.field.type'), (
                     <input value={p.type || ''} onChange={(e) => updateProvider(i, { type: e.target.value })} placeholder="openai-compatible" style={cardInput} />
-                  ), 't', { flex: 1, minWidth: 0 })}
+                  ), 't')}
                 </div>
                 {field(t('providers.field.baseUrl'), (
                   <input value={p.base_url || ''} onChange={(e) => updateProvider(i, { base_url: e.target.value })} placeholder="https://api.example.com/v1" style={cardInput} />
                 ))}
-                <div style={{ display: 'flex', gap: 8 }}>
+                {/* Two equal columns as a grid rather than flex items: the
+                    labels and the fields below them then share one left edge and
+                    one width, whatever the values are. */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   {field(t('providers.field.apiKey'), (
                     <input value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="sk-… 或 ${VAR}" style={cardInput} />
-                  ), 'k', { flex: 1, minWidth: 0 })}
+                  ), 'k')}
                   {field(t('providers.field.model'), (
                     <input value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} style={cardInput} />
-                  ), 'm', { flex: 1, minWidth: 0 })}
+                  ), 'm')}
                 </div>
                 {field(t('providers.field.models'), (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {(Array.isArray(p.models) ? p.models : []).map((m: any, j: number) => {
                       const f = modelFields(m)
                       return (
-                      <div key={j} style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid ' + colors.border, borderRadius: 3, padding: '6px 8px' }}>
+                      <div key={j} style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid ' + colors.border, borderRadius: 4, padding: '6px 8px' }}>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           <input
                             value={f.name}

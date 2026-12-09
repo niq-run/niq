@@ -89,7 +89,7 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
         // Not painted until measured, so it never flashes at the raw point.
         visibility: pos ? 'visible' : 'hidden',
         zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
-        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         // No vertical padding: the first and last rows sit flush with the panel.
         padding: 0, overflow: 'hidden',
       }}
