@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
-import { useI18n, type StringKey } from '../i18n'
+import { useI18n } from '../i18n'
+import FontSizeChoices from './FontSizeChoices'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -36,16 +37,6 @@ function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
     </div>
   )
 }
-
-// The conversation text sizes offered by the popover. Multipliers over the
-// theme's body size; the labels are localized, the multipliers are not
-// (they are what gets persisted).
-const FONT_SCALES: { value: number; label: StringKey }[] = [
-  { value: 0.9, label: 'view.fontSize.small' },
-  { value: 1, label: 'view.fontSize.standard' },
-  { value: 1.15, label: 'view.fontSize.large' },
-  { value: 1.3, label: 'view.fontSize.xlarge' },
-]
 
 // The talk view's settings, moved here from the sidebar: a plain text trigger
 // with a small popover. Reused on desktop (the view header) and in the mobile
@@ -127,26 +118,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
                 {Math.round((settings.fontScale ?? 1) * 100)}%
               </span>
             </span>
-            <div style={{ display: 'flex', gap: 2 }}>
-              {FONT_SCALES.map(o => {
-                const active = Math.abs((settings.fontScale ?? 1) - o.value) < 0.01
-                return (
-                  <span
-                    key={o.value}
-                    onClick={() => onFontScale(o.value)}
-                    className={active ? undefined : 'btn-hover'}
-                    style={{
-                      cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-                      padding: '2px 7px', borderRadius: 4, fontSize: fontSizes.xs,
-                      background: active ? colors.accent : 'transparent',
-                      color: active ? colors.bg : colors.textDim,
-                    }}
-                  >
-                    {t(o.label)}
-                  </span>
-                )
-              })}
-            </div>
+            <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />
           </div>
         </div>
       )}

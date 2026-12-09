@@ -236,12 +236,28 @@ export function useFontScale(): number {
 // scale so an untouched reader still opens at the size the list was read at.
 const FullscreenFontScaleContext = createContext<number | null>(null)
 
-export function FullscreenFontScaleProvider({ scale, children }: { scale: number; children: ReactNode }) {
-  return <FullscreenFontScaleContext.Provider value={scale}>{children}</FullscreenFontScaleContext.Provider>
+// The setter travels beside the scale: the reader draws its own size control,
+// but the value is owned by the view settings (persisted next to the
+// conversation's multiplier), so the control only asks the owner to change it.
+const FullscreenFontScaleSetContext = createContext<((n: number) => void) | null>(null)
+
+export function FullscreenFontScaleProvider({ scale, onChange, children }: { scale: number; onChange?: (n: number) => void; children: ReactNode }) {
+  return (
+    <FullscreenFontScaleSetContext.Provider value={onChange ?? null}>
+      <FullscreenFontScaleContext.Provider value={scale}>{children}</FullscreenFontScaleContext.Provider>
+    </FullscreenFontScaleSetContext.Provider>
+  )
 }
 
 export function useFullscreenFontScale(): number {
   return useContext(FullscreenFontScaleContext) ?? useContext(FontScaleContext)
+}
+
+// useSetFullscreenFontScale returns the reader's size setter, or null when the
+// host offers none (a reader outside the talk view) — callers then simply do
+// not draw the control.
+export function useSetFullscreenFontScale(): ((n: number) => void) | null {
+  return useContext(FullscreenFontScaleSetContext)
 }
 
 // What the user asked for: follow the OS ('auto'), or pin one of the two

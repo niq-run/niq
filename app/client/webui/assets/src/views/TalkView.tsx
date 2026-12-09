@@ -40,6 +40,10 @@ interface TalkViewProps {
   onToggleViewSetting: (k: ViewSettingKey) => void
   // The conversation text-size choice (a multiplier; see ViewSettings.fontScale).
   onFontScale: (n: number) => void
+  // The full-screen reader's own multiplier (ViewSettings.fullscreenFontScale).
+  // Handed to the reader so its corner control can resize while reading; the
+  // conversation behind it keeps its own size.
+  onFullscreenFontScale: (n: number) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -69,7 +73,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -487,7 +491,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             </div>
           )}
           <FontScaleProvider scale={fontScale}>
-            <FullscreenFontScaleProvider scale={fullscreenFontScale}>
+            <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}

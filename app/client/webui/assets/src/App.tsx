@@ -1770,6 +1770,7 @@ export default function App() {
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
+              onFullscreenFontScale={setFullscreenFontScale}
               isMobile={isMobile}
               sidebarHidden={sidebarHidden}
               onShowSidebar={() => setSidebarHidden(false)}

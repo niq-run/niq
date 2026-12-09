@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes, useFontScale, useFullscreenFontScale } from '../theme'
+import { useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
+import FontSizeChoices from './FontSizeChoices'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
@@ -124,6 +125,78 @@ async function copyText(text: string) {
   }
 }
 
+// FullscreenSizeControl is the reader's text-size control, tucked into the
+// bottom-right corner. It mirrors the conversation's view-settings popover —
+// the same four steps, the same live percentage — because the reader has its
+// own multiplier (the reading surface can be resized without touching the
+// conversation behind it). A preset click and Cmd+wheel write the same value,
+// so the percentage is the honest readout in both cases.
+function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
+  const scale = useFullscreenFontScale()
+  const setScale = useSetFullscreenFontScale()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Outside click closes the choices. Registered a frame late so the click
+  // that opens them does not immediately count as one.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  // Escape closes the choices first: the reader pushed its own handler on
+  // mount and this one sits above it while the popover is open, so a second
+  // Escape still leaves full screen.
+  useEffect(() => {
+    if (!open) return
+    return pushEscape(() => setOpen(false))
+  }, [open])
+
+  // No setter means the host has no reading size to change (a reader opened
+  // outside the talk view); the corner stays clean instead of offering a
+  // control that cannot do anything.
+  if (!setScale) return null
+
+  return (
+    <div
+      ref={ref}
+      style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 601, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}
+    >
+      {open && (
+        <div style={{
+          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
+        }}>
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+          <FontSizeChoices value={scale} onChange={setScale} />
+        </div>
+      )}
+      <span
+        onClick={() => setOpen(v => !v)}
+        title={t('view.fontSize.hint')}
+        className="btn-hover"
+        style={{
+          cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', gap: 6,
+          border: '1px solid ' + colors.border, borderRadius: 4, padding: '1px 8px', lineHeight: '20px',
+          fontSize: fontSizes.sm, color: colors.textDim, background: colors.bg,
+        }}
+      >
+        {t('view.fontSize')}
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{open ? '\u25B4' : '\u25BE'}</span>
+      </span>
+    </div>
+  )
+}
+
 // FullscreenResponse is the reading view: the response alone, on an opaque
 // full-viewport canvas, in one centered column. Everything else — sidebar,
 // conversation, its own card chrome — is gone, so a long answer is read
@@ -200,6 +273,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
       >
         {'\u2715'}
       </span>
+      <FullscreenSizeControl colors={colors} t={t} />
     </>,
     document.body,
   )
