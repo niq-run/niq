@@ -61,8 +61,17 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         ...style,
       }}
     >
-      {options.map((o) => {
+      {options.map((o, i) => {
         const on = o.value === value
+        // The end segments follow the frame's corner, so the accent ring on a
+        // chosen end piece curves with it instead of squaring off inside it.
+        const radius = options.length === 1
+          ? 3
+          : i === 0
+            ? '3px 0 0 3px'
+            : i === options.length - 1
+              ? '0 3px 3px 0'
+              : 0
         return (
           <span
             key={o.value}
@@ -77,6 +86,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               flex: fill ? '1 1 0' : undefined,
               minWidth: 0,
               padding: pad ?? m.padding,
+              borderRadius: radius,
               cursor: 'pointer',
               userSelect: 'none',
               whiteSpace: 'nowrap',
