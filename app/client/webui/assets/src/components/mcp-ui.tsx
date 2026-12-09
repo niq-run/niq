@@ -114,7 +114,7 @@ export function Chip({
         lineHeight: '18px',
         color: active ? colors.accent : colors.textDim,
         cursor: onClick ? 'pointer' : 'default',
-        background: active ? colors.bgChip : colors.bgLight,
+        background: active ? colors.selectedBg : colors.bgLight,
         border: '1px solid ' + (active ? colors.accent : colors.detailBorder),
         whiteSpace: 'nowrap',
         userSelect: 'none',

@@ -76,7 +76,7 @@ export default function ChoicePills<T extends string>({
               lineHeight: m.lineHeight,
               fontWeight: active ? m.weight : 400,
               color: active ? colors.accent : colors.textDim,
-              background: active ? colors.bgChip : undefined,
+              background: active ? colors.selectedBg : undefined,
               transition: 'border-color 0.12s, color 0.12s, background 0.12s',
             }}
           >

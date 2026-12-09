@@ -224,7 +224,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               padding: '3px 12px',
               fontSize: fontSizes.sm,
               color: editorTab === tab ? colors.accent : colors.textDim,
-              background: editorTab === tab ? colors.bgChip : undefined,
+              background: editorTab === tab ? colors.selectedBg : undefined,
             }}
           >
             {tab === 'workers' ? t('templates.tab.visual') : t('templates.tab.json')}

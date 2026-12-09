@@ -133,7 +133,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
           style={{
             cursor: 'pointer', padding: '8px 12px', fontSize: fontSizes.md,
             color: !active ? colors.accent : colors.textDim,
-            background: !active ? colors.bgChip : undefined,
+            background: !active ? colors.selectedBg : undefined,
           }}
         >
           {placeholder}
@@ -146,7 +146,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
           style={{
             cursor: 'pointer', padding: '8px 12px', fontSize: fontSizes.md,
             color: o === value ? colors.accent : colors.text,
-            background: o === value ? colors.bgChip : undefined,
+            background: o === value ? colors.selectedBg : undefined,
           }}
         >
           {render ? render(o) : o}
@@ -176,7 +176,7 @@ export default function SelectDropdown({ value, options, placeholder, onChange, 
           borderRadius: 0,
           color: active ? colors.accent : colors.textDim,
           border: '1px solid ' + (active ? colors.accent : colors.border),
-          background: active ? colors.bgChip : undefined,
+          background: active ? colors.selectedBg : undefined,
         }}
       >
         {prefix && (
