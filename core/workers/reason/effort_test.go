@@ -2,6 +2,7 @@ package reason
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/niq-run/niq/core/itfs/event"
@@ -33,7 +34,7 @@ func ptrEffort(e llm.ReasoningEffort) *llm.ReasoningEffort { return &e }
 // changes the desired effort without touching the provider selection, and is a
 // durable change.
 func TestProviderSwitchSetsEffortOnly(t *testing.T) {
-	var durable int
+	var durable atomic.Int32
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
 		ID:              "r1",
@@ -41,7 +42,7 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		Bus:             ch,
-		OnDurableChange: func() { durable++ },
+		OnDurableChange: func() { durable.Add(1) },
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := w.Start(ctx); err != nil {
@@ -60,7 +61,7 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 	if got == nil || *got != llm.ReasoningEffortHigh {
 		t.Fatalf("effort = %v, want high", got)
 	}
-	if durable == 0 {
+	if durable.Load() == 0 {
 		t.Fatal("effort change must notify the durable-change callback")
 	}
 }
