@@ -139,7 +139,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
                 // The same two surfaces as the segmented rows below: an
                 // unselected card is the chip track, the chosen one is the
                 // deeper "pressed in" tone.
-                background: on ? colors.sunkenBg : colors.trackBg,
+                background: on ? colors.selectedBg : colors.trackBg,
                 transition: 'border-color 0.12s, background 0.12s',
               }}
             >
