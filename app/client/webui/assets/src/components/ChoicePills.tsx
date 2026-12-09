@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useTheme, fontSizes } from '../theme'
+import SegmentedControl from './SegmentedControl'
 
 export interface ChoicePillOption<T extends string> {
   value: T
@@ -21,22 +21,10 @@ interface ChoicePillsProps<T extends string> {
   style?: CSSProperties
 }
 
-const METRICS: Record<ChoicePillSize, {
-  padding: string
-  fontSize: number
-  lineHeight: string
-  radius: number
-  gap: number
-  weight: number
-}> = {
-  sm: { padding: '3px 12px', fontSize: fontSizes.sm, lineHeight: '18px', radius: 4, gap: 8, weight: 500 },
-  lg: { padding: '8px 22px', fontSize: fontSizes.lg, lineHeight: '22px', radius: 4, gap: 10, weight: 600 },
-}
-
-// ChoicePills is the shared "pick one of these" control: a row of mutually
-// exclusive chips. Selected chips carry the accent border, a chip fill and a
-// heavier label; the same component serves the compact form rows (sm) and the
-// dialog-heading choice (lg) so both look like the same control at two sizes.
+// ChoicePills is the "pick one of these" control: the shared SegmentedControl
+// at the two sizes form rows and dialog headings use. It stays a thin spelling
+// of that component so the whole app has one switch shape — an outlined frame
+// with the chosen value filled, not a row of separate pills.
 export default function ChoicePills<T extends string>({
   value,
   options,
@@ -45,45 +33,14 @@ export default function ChoicePills<T extends string>({
   stretch = false,
   style,
 }: ChoicePillsProps<T>) {
-  const { colors } = useTheme()
-  const m = METRICS[size]
-
   return (
-    <div
-      role="radiogroup"
-      style={{ display: 'flex', alignItems: 'stretch', gap: m.gap, ...style }}
-    >
-      {options.map((opt) => {
-        const active = opt.value === value
-        return (
-          <span
-            key={opt.value}
-            role="radio"
-            aria-checked={active}
-            title={opt.title}
-            onClick={() => onChange(opt.value)}
-            className="btn-hover"
-            style={{
-              flex: stretch ? '1 1 0' : '0 0 auto',
-              cursor: 'pointer',
-              userSelect: 'none',
-              textAlign: 'center',
-              whiteSpace: 'nowrap',
-              border: '1px solid ' + (active ? colors.accent : colors.border),
-              borderRadius: m.radius,
-              padding: m.padding,
-              fontSize: m.fontSize,
-              lineHeight: m.lineHeight,
-              fontWeight: active ? m.weight : 400,
-              color: active ? colors.accent : colors.textDim,
-              background: active ? colors.bg : undefined,
-              transition: 'border-color 0.12s, color 0.12s, background 0.12s',
-            }}
-          >
-            {opt.label}
-          </span>
-        )
-      })}
-    </div>
+    <SegmentedControl
+      value={value}
+      options={options}
+      onChange={onChange}
+      size={size}
+      fill={stretch}
+      style={style}
+    />
   )
 }

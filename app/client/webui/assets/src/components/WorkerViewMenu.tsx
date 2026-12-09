@@ -4,6 +4,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 import TagFilterDropdown from './TagFilterDropdown'
+import SegmentedControl from './SegmentedControl'
 import type { WorkerGrouping } from '../workerSelectorPrefs'
 
 interface WorkerViewMenuProps {
@@ -81,20 +82,6 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
       window.removeEventListener('keydown', onKey)
     }
   }, [onClose])
-
-  const pill = (active: boolean): CSSProperties => ({
-    flex: '1 1 0',
-    cursor: 'pointer',
-    userSelect: 'none',
-    textAlign: 'center',
-    fontSize: fontSizes.sm,
-    lineHeight: '24px',
-    whiteSpace: 'nowrap',
-    color: active ? colors.accent : colors.textDim,
-    border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 4,
-    background: active ? colors.bg : undefined,
-  })
 
   const sectionLabel: CSSProperties = {
     display: 'block',
@@ -185,34 +172,32 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
           {/* Selection mode. */}
           <div style={{ marginBottom: 12 }}>
             <label style={sectionLabel}>{t('sidebar.workerSelector.mode.label')}</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <span onClick={() => onModeChange('single')} style={pill(mode === 'single')}>
-                {t('sidebar.workerSelector.mode.single')}
-              </span>
-              <span onClick={() => onModeChange('multi')} style={pill(mode === 'multi')}>
-                {t('sidebar.workerSelector.mode.multi')}
-              </span>
-            </div>
+            <SegmentedControl
+              ariaLabel={t('sidebar.workerSelector.mode.label')}
+              fill
+              value={mode}
+              onChange={onModeChange}
+              options={[
+                { value: 'single', label: t('sidebar.workerSelector.mode.single') },
+                { value: 'multi', label: t('sidebar.workerSelector.mode.multi') },
+              ]}
+            />
           </div>
 
           {/* Row grouping, including the tag mode the cards do not cover. */}
           <div style={{ marginBottom: 12 }}>
             <label style={sectionLabel}>{t('sidebar.workerSelector.groupBy.label')}</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {(['none', 'workspace', 'tag'] as const).map((value) => (
-                <span
-                  key={value}
-                  onClick={() => onFilterChange({ ...filter, groupBy: value })}
-                  style={pill(grouping === value)}
-                >
-                  {value === 'none'
-                    ? t('sidebar.workerSelector.groupBy.flat')
-                    : value === 'workspace'
-                      ? t('sidebar.workerSelector.groupBy.workspace')
-                      : t('sidebar.workerSelector.groupBy.tag')}
-                </span>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel={t('sidebar.workerSelector.groupBy.label')}
+              fill
+              value={grouping}
+              onChange={(value) => onFilterChange({ ...filter, groupBy: value })}
+              options={[
+                { value: 'none', label: t('sidebar.workerSelector.groupBy.flat') },
+                { value: 'workspace', label: t('sidebar.workerSelector.groupBy.workspace') },
+                { value: 'tag', label: t('sidebar.workerSelector.groupBy.tag') },
+              ]}
+            />
             {grouping === 'tag' && (
               <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
                 {t('sidebar.workerSelector.groupBy.tagHint')}
@@ -223,17 +208,17 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
           {/* Connection filter. */}
           <div style={{ marginBottom: 12 }}>
             <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {([['', t('workerPicker.online.all')], ['online', t('worker.online')], ['offline', t('worker.offline')]] as ['' | 'online' | 'offline', string][]).map(([value, label]) => (
-                <span
-                  key={value || 'all'}
-                  onClick={() => onFilterChange({ ...filter, online: value })}
-                  style={pill(filter.online === value)}
-                >
-                  {label}
-                </span>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel={t('sidebar.workerSelector.online.label')}
+              fill
+              value={filter.online}
+              onChange={(value) => onFilterChange({ ...filter, online: value })}
+              options={[
+                { value: '', label: t('workerPicker.online.all') },
+                { value: 'online', label: t('worker.online') },
+                { value: 'offline', label: t('worker.offline') },
+              ]}
+            />
           </div>
 
           {/* Tag filter (OR: a worker matches when it carries any selected tag). */}
