@@ -77,7 +77,7 @@ func New(cfg Config) *WorkspaceWorker {
 	w.SetOnDurableChange(cfg.OnDurableChange)
 	w.SetPresence(baseworker.Presence{
 		Type:        "workspace",
-		Description: "Filesystem and terminal access: read, write, edit, glob, grep, and bash.",
+		Description: "Filesystem and terminal environment: read, write, edit, glob, grep, bash, and skill discovery.",
 	})
 	return w
 }

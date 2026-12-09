@@ -99,7 +99,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
             <span
               onClick={() => setShowCreate(true)}
               className="btn-hover"
-              style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 10px', userSelect: 'none' }}
+              style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 10px', userSelect: 'none' }}
             >
               {t('workers.create')}
             </span>
@@ -108,7 +108,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
                 onClick={onRefresh}
                 className="btn-hover"
                 title={t('workers.refresh.tooltip')}
-                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', userSelect: 'none' }}
+                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', userSelect: 'none' }}
               >
                 {t('workers.refresh')}
               </span>
@@ -124,7 +124,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           <span
             onClick={() => setShowCreate(true)}
             className="btn-hover"
-            style={{ flex: 1, textAlign: 'center', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '10px 14px', userSelect: 'none' }}
+            style={{ flex: 1, textAlign: 'center', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '10px 14px', userSelect: 'none' }}
           >
             {t('workers.create')}
           </span>

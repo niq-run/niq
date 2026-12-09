@@ -72,6 +72,53 @@ func TestUsageFooterOnResponse(t *testing.T) {
 	}
 }
 
+func TestDurationFooterOnResponse(t *testing.T) {
+	ev := usageEvent("reason")
+	ev.Payload["meta"].(map[string]any)["duration_ms"] = float64(1234)
+	r, ok := describe(ev, 60)
+	if !ok {
+		t.Fatal("response dropped")
+	}
+	if !strings.Contains(r.footer, "1.2s") {
+		t.Fatalf("footer = %q, want the round's wall clock", r.footer)
+	}
+	// A response with a duration but no usage still trails the wall clock.
+	bare := contract.Event{Type: "reason.response", WorkerID: "reason", Payload: map[string]any{
+		"content": []any{"x"},
+		"meta":    map[string]any{"duration_ms": float64(850)},
+	}}
+	rb, ok := describe(bare, 60)
+	if !ok {
+		t.Fatal("bare response dropped")
+	}
+	if rb.footer != "850ms" {
+		t.Fatalf("bare footer = %q, want 850ms", rb.footer)
+	}
+	for _, c := range []struct {
+		ms   int
+		want string
+	}{{0, ""}, {850, "850ms"}, {1234, "1.2s"}, {60000, "1m"}} {
+		if got := formatDurationMS(c.ms); got != c.want {
+			t.Fatalf("formatDurationMS(%d) = %q, want %q", c.ms, got, c.want)
+		}
+	}
+}
+
+func TestThinkingDurationFooter(t *testing.T) {
+	ev := contract.Event{Type: "reason.thinking", WorkerID: "niq", Payload: map[string]any{
+		"content": []any{"pondering..."},
+		"meta":    map[string]any{"duration_ms": float64(1234)},
+	}}
+	r, ok := describe(ev, 60)
+	if !ok {
+		t.Fatal("thinking dropped")
+	}
+	joined := strings.Join(blockBody(r, 60), "\n")
+	if !strings.Contains(joined, "1.2s") {
+		t.Fatalf("thinking body missing duration:\n%s", joined)
+	}
+}
+
 func TestContextWorkerAndLine(t *testing.T) {
 	c, _ := newTestChat(t)
 	c.partners = []contract.Worker{{ID: "reason", Type: "reason", Label: "ReasonBot"}}

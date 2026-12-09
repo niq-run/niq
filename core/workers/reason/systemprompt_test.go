@@ -15,16 +15,15 @@ func TestBuildInstructionEmpty(t *testing.T) {
 	if !strings.Contains(s, "r1") {
 		t.Fatalf("prompt should mention worker ID r1, got: %q", s)
 	}
-	// The prompt names the three built-in sends and the discovery chain instead
-	// of enumerating every capability a worker might hold. Case-insensitive: the
-	// prompt opens sentences with these words.
+	// The prompt names the built-in sends and the discovery chain instead of
+	// enumerating every capability a worker might hold; run and program.attach
+	// are retired. Case-insensitive: the prompt opens sentences with these words.
 	lower := strings.ToLower(s)
 	for _, want := range []string{
-		"request", "message", "run",
+		"request", "message",
 		"search", "worker.discover",
 		"readme",
-		"program", "directory",
-		"program.attach",
+		"directory", "discover",
 	} {
 		if !strings.Contains(lower, want) {
 			t.Fatalf("prompt should mention %q (missing): %q", want, s)

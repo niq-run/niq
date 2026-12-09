@@ -46,7 +46,8 @@
         "mounts": [
           "~/.niq/projects/{project}/workspace",
           "~/.niq/projects/{project}/programs",
-          "~/.niq/projects/{project}/uploads"
+          "~/.niq/projects/{project}/uploads",
+          "~/.agents"
         ]
       }
     }

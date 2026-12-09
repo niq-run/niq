@@ -34,7 +34,6 @@ export default function SystemReminderBlock({ reminder }: SystemReminderBlockPro
         padding: open ? '4px 10px' : 0,
         border: open ? '1px solid ' + colors.detailBorder : 'none',
         background: open ? colors.bgLight : 'none',
-        borderRadius: 5,
         cursor: 'pointer',
         userSelect: 'none',
         boxSizing: 'border-box',

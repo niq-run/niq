@@ -1,7 +1,7 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
-import { useTheme, fontSizes, FontScaleProvider } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
@@ -17,7 +17,7 @@ interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
-  onLoadMore?: () => void
+  onLoadMore?: () => void | Promise<boolean>
   onMention?: (workerId: string) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
@@ -43,6 +43,10 @@ interface TalkViewProps {
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
+  // Desktop only: the sidebar is hidden, so the header shows a "show sidebar"
+  // button at its far left.
+  sidebarHidden?: boolean
+  onShowSidebar?: () => void
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
@@ -65,7 +69,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -196,6 +200,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       const recipients = deliveries[evt.id] || evt.recipients
       return inReasonScope(evt.worker_id) ||
         inReasonScope(evt.target_worker_id) ||
+        // A delegated event (e.g. program.run's sub-calls) belongs to the
+        // delegator it was issued for, so it joins that worker's conversation
+        // even though the envelope's sender is the executor.
+        inReasonScope(evt.delegator_id) ||
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
@@ -231,7 +239,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, handleScroll, markManual, scrollToBottom, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+  const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
   })
 
@@ -243,6 +251,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // Message bodies (a response, and a human's own input on either side) follow
   // the view's text size. Handed to the rows as a multiplier.
   const fontScale = viewSettings.fontScale || 1
+  // The full-screen reader's own size; independent of the list's.
+  const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -266,12 +276,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
-    scrollToEvent,
+    scrollToEvent, deactivateFollow,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
-    scrollToEvent,
+    scrollToEvent, deactivateFollow,
   ])
 
   // Approval status pill, rendered in the header right after the title (no
@@ -285,7 +295,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 6,
         cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        padding: '2px 10px', borderRadius: 0, lineHeight: '22px',
+        padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
         background: colors.accentBg, border: '1px solid ' + colors.accentBorder,
         fontSize: fontSizes.sm, fontWeight: 400,
       }}
@@ -295,32 +305,123 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     </span>
   ) : null
 
+  // Jump the conversation to the nearest previous/next RIGHT-SIDE input
+  // message (the human's own messages align right). Right-aligned inputs are
+  // marked in the DOM (data-align="right"), so this walks the rendered rows by
+  // their content offset rather than re-deriving alignment from events.
+  const jumpToInput = useCallback(async (dir: -1 | 1) => {
+    const sc = scrollRef.current
+    if (!sc) return
+    // Rebuilt on demand: paging (below) lands older rows asynchronously, so the
+    // nearest previous/next is recomputed after each page.
+    const targetFor = (): number | null => {
+      const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
+      if (rows.length === 0) return null
+      const scRect = sc.getBoundingClientRect()
+      const items = rows
+        .map(el => ({ top: el.getBoundingClientRect().top - scRect.top + sc.scrollTop }))
+        .sort((a, b) => a.top - b.top)
+      const cur = sc.scrollTop
+      const EPS = 4
+      const AT_TOP = 12
+      if (dir < 0) {
+        // Messages whose top is at/above the viewport top (a prefix of the
+        // sorted list). The nearest one above is the last of these.
+        const above = items.filter(it => it.top <= cur + EPS)
+        if (above.length === 0) {
+          // Viewport sits above every input: go to the first.
+          return items[0].top
+        }
+        const li = above.length - 1
+        // If we are sitting ON that message (top ~= viewport top), step to the
+        // one before it; if it is merely the nearest one ABOVE (we are scrolled
+        // below it, possibly past the last input), jump straight to it.
+        const onIt = cur - items[li].top <= AT_TOP
+        const idx = onIt ? Math.max(0, li - 1) : li
+        return items[idx].top
+      }
+      // The next input strictly below the viewport top.
+      const ni = items.findIndex(it => it.top > cur + EPS)
+      return ni === -1 ? null : items[ni].top
+    }
+    let target = targetFor()
+    if (dir < 0) {
+      // The header arrows only see rows already rendered, so paging back used to
+      // dead-end at the oldest loaded input. Pull earlier history in until prev
+      // has an older input to land on (or the store is exhausted), then jump.
+      for (let guard = 0; guard < 15; guard++) {
+        if (target != null && target < sc.scrollTop - 4) break
+        const loaded = await loadEarlier()
+        if (!loaded) break
+        // Wait for the paged rows to mount before re-reading the DOM.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        target = targetFor()
+      }
+    }
+    if (target == null) return
+    sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+  }, [scrollRef, loadEarlier])
+
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
   // page, so this in-view header is skipped to avoid a double header.
+  // Hollow chevrons (two thin angled bars), not filled triangles: lighter and
+  // flatter, so the two nav buttons recede next to the view-settings control.
+  // Borderless chrome for the show-sidebar control (its icon is the whole
+  // affordance).
+  const navBtn: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    padding: '4px 10px', borderRadius: 3,
+  }
+  // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
+  // view-settings control on the right (~20px line box) so they line up.
+  const arrowBtn: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    height: 20, padding: '0 8px', borderRadius: 3, background: colors.bgLight,
+  }
+  // Solid triangles for prev/next input jumps.
+  const arrow = (up: boolean) => (
+    <span style={{ width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', ...(up ? { borderBottom: '6px solid ' + colors.textDimmed } : { borderTop: '6px solid ' + colors.textDimmed }) }} />
+  )
+  // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
+  // the header (drawn icon: a panel with a left rail).
+  const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
+    <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
+      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
+        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
+      </span>
+    </span>
+  ) : null
   const header = !isMobile ? (
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
-      right={<ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />}
+      leading={headerLeading}
+      contentWidth={centered ? columnMax : undefined}
+      right={
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
+            {arrow(true)}
+          </span>
+          <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
+            {arrow(false)}
+          </span>
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
+        </div>
+      }
     />
   ) : null
 
-  if (relevantEvents.length === 0 && streamingTraces.length === 0) {
-    const label = talkWorkers.size > 0
-      ? [...talkWorkers].join(', ')
-      : t('talk.allWorkers')
-    return (
-      <>
-        {header}
-        <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: colors.textDimmed }}>
-            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label })}</p>
-          </div>
-        </div>
-      </>
-    )
-  }
+  // The conversation's name for the empty state ("watching X"). Computed here
+  // because the list can be non-empty and still render nothing visible.
+  const emptyLabel = talkWorkers.size > 0
+    ? [...talkWorkers].join(', ')
+    : t('talk.allWorkers')
+  // Nothing to show: no visible block in the timeline and no live stream to
+  // stand in for one. This replaces the old "relevantEvents is empty" test,
+  // which let a timeline of kept-but-invisible events render a blank list with
+  // a stray "load earlier" control over it.
+  const showEmpty = !hasBlocks && streamingTraces.length === 0
 
   return (
     <>
@@ -330,9 +431,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
         {/* Phone gutters shrink to 12px (desktop keeps 24px) so the full-width
             bubbles really span the screen instead of losing width twice. */}
+        {/* The list alone fades in when the view remounts on a conversation
+            switch: the header and the composer sit outside this scroller and
+            must stay rock-steady while the messages change. */}
         <div
           ref={scrollRef}
-          className={TALK_SCROLL_CLASS}
+          className={TALK_SCROLL_CLASS + ' fade-in'}
+          data-font-zoom=""
           onScroll={handleScroll}
           onWheel={(e) => {
             markManual()
@@ -357,7 +462,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           }}
           style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
         >
-          {manualLoad && onLoadMore && (
+          {/* A little top inset so the first message and the very top of the
+              conversation aren't jammed against the header rule. A spacer
+              element, NOT scroller padding: padding on the scroll container
+              offsets the sticky run chip's top edge from the header rule (a
+              gap when it sticks), while a spacer just scrolls away above it. */}
+          <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
+          {manualLoad && hasBlocks && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.
@@ -376,6 +487,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             </div>
           )}
           <FontScaleProvider scale={fontScale}>
+            <FullscreenFontScaleProvider scale={fullscreenFontScale}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}
@@ -388,8 +500,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+            </FullscreenFontScaleProvider>
           </FontScaleProvider>
         </div>
+        {/* Empty state, drawn over the scroller rather than replacing it: the
+            list keeps its ref and scroll bookkeeping while there is nothing in
+            it, so the moment the first row lands the overlay simply goes away.
+            This is what keeps the "no messages yet" line from flashing on a
+            conversation switch. */}
+        {showEmpty && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
+            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>
+          </div>
+        )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}
         {!atBottom && (

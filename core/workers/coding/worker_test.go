@@ -2,8 +2,6 @@ package coding
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -62,24 +60,24 @@ func transcriptText(w *Worker) string {
 }
 
 // TestToolSurfaceMatchesReason pins the alignment: coding exposes exactly the
-// reason worker's default whitelist (message / request / run). There is no PTC
-// tool-mode branch any more.
+// reason worker's default whitelist (message / request). The program worker's
+// run is reached through request, not as a listed tool.
 func TestToolSurfaceMatchesReason(t *testing.T) {
 	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
 	names := toolNames(w)
 
-	for _, want := range []string{"message", "request", "run"} {
+	for _, want := range []string{"message", "request"} {
 		if !names[want] {
 			t.Errorf("coding tool list missing %q (got %v)", want, names)
 		}
 	}
-	for _, unwanted := range []string{"context_compress", "program_query", "program_attach", "program_detach", "directory__search", "workspace__bash"} {
+	for _, unwanted := range []string{"run", "context_compress", "program_query", "program_attach", "program_detach", "directory__search", "workspace__bash"} {
 		if names[unwanted] {
 			t.Errorf("coding tool list must not include %q (got %v)", unwanted, names)
 		}
 	}
-	if len(names) != 3 {
-		t.Errorf("coding should expose exactly message/request/run, got %v", names)
+	if len(names) != 2 {
+		t.Errorf("coding should expose exactly message/request, got %v", names)
 	}
 }
 
@@ -127,36 +125,22 @@ func TestCompactionAddendumSurvivesCustomDirective(t *testing.T) {
 	}
 }
 
-// TestWorkspaceAndAgentSeeds verifies the bound workspace guide and the
-// project's AGENT.md become transcript messages (not system prompt).
-func TestWorkspaceAndAgentSeeds(t *testing.T) {
+// TestWorkspaceGuideSeed verifies the bound-workspace seed becomes a transcript
+// message (binding header + working dir), not a system-prompt program. No file
+// content is read here: AGENT.md is the workspace worker's job.
+func TestWorkspaceGuideSeed(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "AGENT.md"), []byte("Use tabs, run go test."), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	w := NewWorker(Config{
-		ID:                "coder",
-		Bus:               stubChannel{},
-		WorkspaceWorkerID: "ws",
-		WorkspaceCwd:      dir,
-		// The assembly reads these from the bound workspace worker; here they
-		// are fixtures, so the coding package never imports workspace.
-		WorkspaceGuide: "workspace — files and shell\n\nread / write / bash",
-		WorkspaceSchema: []map[string]any{{
-			"event":      "bash",
-			"parameters": map[string]any{"type": "object"},
-		}},
+		ID:             "coder",
+		Bus:            stubChannel{},
+		PreloadTargets: []string{"ws"},
+		WorkspaceGuide: reason.WorkspaceGuideSeed{WorkerID: "ws", Cwd: dir},
 	})
 
 	got := transcriptText(w)
 	for _, want := range []string{
 		"[bound workspace: ws]",
-		"workspace — files and shell",
-		"[bound workspace capability schemas: ws]",
-		`"event": "bash"`,
-		`"parameters"`,
-		"[project instructions: AGENT.md]",
-		"Use tabs, run go test.",
+		"Work in ",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("transcript seed missing %q:\n%s", want, got)

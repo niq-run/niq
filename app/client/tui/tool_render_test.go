@@ -169,8 +169,8 @@ func TestRequestOutputExpand(t *testing.T) {
 // TestHeadersCarryTimestamp pins that message, request and input first lines all
 // carry the event's date/time.
 func TestHeadersCarryTimestamp(t *testing.T) {
-	ts := int64(1764600000)
-	want := time.Unix(ts, 0).Format("2006-01-02 15:04")
+	ts := int64(1764600000000) // Unix milliseconds, the bus's unit
+	want := time.UnixMilli(ts).Format("2006-01-02 15:04")
 
 	m := messageBlock(contract.Event{Type: "message", WorkerID: "niq", Timestamp: ts,
 		Payload: map[string]any{"target": "coding", "text": "x"}}, nil, 60)

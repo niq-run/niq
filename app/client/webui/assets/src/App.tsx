@@ -5,6 +5,7 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
+import Modal from './components/Modal'
 import ProjectsView from './views/ProjectsView'
 import TemplatesView from './views/TemplatesView'
 import ProvidersView from './views/ProvidersView'
@@ -25,6 +26,7 @@ import { useIsMobile } from './hooks/useIsMobile'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import { nearTopPx } from './views/talk/useChatScroll'
+import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
@@ -44,6 +46,11 @@ const HISTORY_CHUNK = 10
 // history queries — a keep override that only covers the stream makes a row
 // appear live and vanish on refresh.
 const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
+
+// How long the desktop sidebar takes to slide shut. Matches the width
+// transition on its root (see Sidebar's rootStyle); the panel stays mounted for
+// this long and is then dropped.
+const SIDEBAR_COLLAPSE_MS = 240
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -75,6 +82,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
+  fullscreenFontScale: 1,
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
@@ -84,6 +92,11 @@ function loadViewSettings(): ViewSettings {
   } catch { /* fall through to defaults */ }
   return DEFAULT_VIEW_SETTINGS
 }
+
+// The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
+// (which stay the quick choices) but small enough that every step still reads.
+const FONT_SCALE_MIN = 0.7
+const FONT_SCALE_MAX = 2
 
 // Right-hand event detail panel: default 40% of the viewport, resizable by
 // dragging its left edge, never narrower than this.
@@ -110,13 +123,9 @@ function MobileDetailPanel({ children }: { children: ReactNode }) {
 
 // Merge incoming events into an existing list: dedupe by id and sort by
 // timestamp (with an id tiebreak). Used for both live appends and history
-// prepends so the timeline is independent of delivery order.
-// When maxLen > 0, drops the oldest events so the retained list (and the
-// DOM/render cost that follows it) stays bounded. maxLen is intentionally a
-// per-call decision rather than a global: trimming happens ONLY on the live
-// append path while the user is following the bottom, never on history
-// prepends (which run when the user has scrolled up to read).
-function mergeEvents(existing: EventPayload[], incoming: EventPayload[], maxLen = 0): EventPayload[] {
+// prepends so the timeline is independent of delivery order. The live-append
+// window is bounded separately by trimLive (App.tsx), never here.
+function mergeEvents(existing: EventPayload[], incoming: EventPayload[]): EventPayload[] {
   const seen = new Set(existing.map((e) => e.id))
   const out = existing.slice()
   for (const e of incoming) {
@@ -126,7 +135,6 @@ function mergeEvents(existing: EventPayload[], incoming: EventPayload[], maxLen 
     }
   }
   out.sort((a, b) => a.timestamp - b.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  if (maxLen > 0 && out.length > maxLen) out.splice(0, out.length - maxLen)
   return out
 }
 
@@ -345,6 +353,54 @@ export default function App() {
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
   const [talkWorkers, setTalkWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
+  // left button restores it). Persisted like the other UI prefs.
+  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
+    try { return globalThis.localStorage?.getItem('niq-sidebar-hidden') === '1' } catch { return false }
+  })
+  // Collapsing and revealing are slides, not mounts: the panel is pulled out of
+  // the flex row by its own width (negative margin) and dropped once it is
+  // off-screen. Revealing mounts it displaced, then releases it on the next
+  // painted frame so the same transition plays inward. Reversing mid-flight
+  // just cancels the pending step and lets the slide run back from where it is.
+  // Nothing about the panel's own geometry changes, so its content never
+  // reflows and the composer-alignment measurement stays valid throughout.
+  const [sidebarClosing, setSidebarClosing] = useState(false)
+  const [sidebarEntering, setSidebarEntering] = useState(false)
+  const sidebarCloseTimer = useRef(0)
+  const sidebarEnterFrame = useRef(0)
+  const setSidebarHidden = (v: boolean) => {
+    const wasHidden = sidebarHidden
+    setSidebarHiddenState(v)
+    try { globalThis.localStorage?.setItem('niq-sidebar-hidden', v ? '1' : '0') } catch { /* ignore */ }
+    window.clearTimeout(sidebarCloseTimer.current)
+    cancelAnimationFrame(sidebarEnterFrame.current)
+    if (v) {
+      if (wasHidden) return
+      // Mounted and visible: let the slide finish, then unmount.
+      setSidebarEntering(false)
+      setSidebarClosing(true)
+      sidebarCloseTimer.current = window.setTimeout(() => setSidebarClosing(false), SIDEBAR_COLLAPSE_MS)
+      return
+    }
+    if (sidebarClosing) {
+      // Reversed while collapsing: the element is still mounted, so dropping
+      // the flag slides it back in from where it is.
+      setSidebarClosing(false)
+      return
+    }
+    if (wasHidden) {
+      // Fresh mount: start displaced, then release on the next painted frame.
+      setSidebarEntering(true)
+      sidebarEnterFrame.current = requestAnimationFrame(() => {
+        sidebarEnterFrame.current = requestAnimationFrame(() => setSidebarEntering(false))
+      })
+    }
+  }
+  useEffect(() => () => {
+    window.clearTimeout(sidebarCloseTimer.current)
+    cancelAnimationFrame(sidebarEnterFrame.current)
+  }, [])
   const [mentionTarget, setMentionTarget] = useState('')
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
@@ -365,6 +421,67 @@ export default function App() {
       return next
     })
   }
+  // The full-screen reader has its own multiplier, stored beside the
+  // conversation's so the two never move each other.
+  const setFullscreenFontScale = (fullscreenFontScale: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fullscreenFontScale }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Cmd/Ctrl + wheel over the conversation (or the full-screen reader, which
+  // portals out of the view but keeps this state) scales the reading text the
+  // same way the view-settings popover does, only continuously — and each
+  // surface has its own size. A trackpad emits a burst of small deltas, so they
+  // are accumulated and committed once a frame, which keeps a single gesture
+  // from racing through the whole range. Diagrams own their own Cmd+wheel zoom
+  // and are left alone.
+  const fontScaleRef = useRef(viewSettings.fontScale || 1)
+  fontScaleRef.current = viewSettings.fontScale || 1
+  const fullscreenFontScaleRef = useRef(viewSettings.fullscreenFontScale || 1)
+  fullscreenFontScaleRef.current = viewSettings.fullscreenFontScale || 1
+  useEffect(() => {
+    let acc = 0
+    let raf = 0
+    // Which size this gesture is changing: the reader that received the wheel.
+    let fullscreen = false
+    const flush = () => {
+      raf = 0
+      const delta = acc
+      acc = 0
+      if (!delta) return
+      const current = fullscreen ? fullscreenFontScaleRef.current : fontScaleRef.current
+      const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
+      if (Math.abs(next - current) < 0.005) return
+      if (fullscreen) {
+        fullscreenFontScaleRef.current = next
+        setFullscreenFontScale(next)
+      } else {
+        fontScaleRef.current = next
+        setFontScale(next)
+      }
+    }
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return
+      const target = e.target as Element | null
+      if (target?.closest?.('.niq-mermaid-zone')) return
+      const zone = target?.closest?.('[data-font-zoom]')
+      if (!zone) return
+      fullscreen = zone.getAttribute('data-font-zoom') === 'fullscreen'
+      // Also stops the browser's own page zoom, which Cmd+wheel would trigger.
+      e.preventDefault()
+      acc += e.deltaY
+      if (!raf) raf = requestAnimationFrame(flush)
+    }
+    document.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    return () => {
+      document.removeEventListener('wheel', onWheel, true)
+      if (raf) cancelAnimationFrame(raf)
+    }
+    // setFontScale is a stable closure over the state setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // The talk input's default panel height, reported by the sidebar from its
   // fixed bottom band. The composer sizes itself to this line; the sidebar
   // never stretches to the composer, so a memory of a manually resized box
@@ -404,42 +521,28 @@ export default function App() {
     window.clearTimeout(eventsManualTimerRef.current)
     eventsManualTimerRef.current = window.setTimeout(() => { eventsManualRef.current = false }, 400)
   }, [])
-  // The currently-visible list's sticky follow-to-bottom switch (true = pinned
-  // / following the live tail). Both the talk and events scrollers report
-  // through setActiveFollowing; the trim gate only runs while this is true so
-  // trimming never shifts a reader's scrolled-up viewport.
+  // Which scroller is currently following the live tail (true = pinned to the
+  // bottom). Both the talk and events scrollers report through setActiveFollowing.
+  // It exists only to guard the live-window trim below: a trim must never run
+  // while the reader is scrolled up, or it would shift their viewport.
   const activeFollowingRef = useRef(true)
-  // Trims are rare and big (only when the list crosses TRIM_HIGH), deferred
-  // through scheduleTrim(0) so they land after the current render commit and
-  // can't interleave with an in-flight streaming frame. Only while following.
-  const trimTimerRef = useRef(0)
-  // Trim the live list down to TRIM_LOW (newest window). Only runs while
-  // following, so a scrolled-up reader is never shifted. The list is server-
-  // scoped to the selected worker(s), so trimming can't drop a watched
-  // conversation the way the old global feed did.
-  const trimToLow = useCallback(() => {
-    if (!activeFollowingRef.current || eventsRef.current.length <= TRIM_LOW) return
-    const trimmed = mergeEvents(eventsRef.current, [], TRIM_LOW)
-    eventsRef.current = trimmed
-    seenRef.current = new Set(trimmed.map((e) => e.id))
-    setEvents(trimmed)
+  // Bound the live list's memory/DOM as new events stream in. Applied inline in
+  // the append commit (so growth and trim are one render, never a flash of an
+  // oversized list). Runs only while following (new content is at the bottom, so
+  // trimming the top is invisible) and only past TRIM_HIGH; keeps the newest
+  // TRIM_LOW events aligned to a block boundary so a folded run is never cut in
+  // half. The dropped events are older history still in the store, so the "no
+  // older history" latch is cleared to let the reader page them back if they
+  // scroll up.
+  const trimLive = useCallback((list: EventPayload[]): EventPayload[] => {
+    if (!activeFollowingRef.current || list.length <= TRIM_HIGH) return list
+    let start = list.length - TRIM_LOW
+    while (start > 0 && !isVisibleRow(list[start])) start--
+    if (start <= 0) return list
+    noMoreRef.current = false
+    return list.slice(start)
   }, [])
-  const scheduleTrim = useCallback((delay: number) => {
-    window.clearTimeout(trimTimerRef.current)
-    trimTimerRef.current = window.setTimeout(trimToLow, delay)
-  }, [trimToLow])
-  const setActiveFollowing = useCallback((v: boolean) => {
-    const was = activeFollowingRef.current
-    activeFollowingRef.current = v
-    if (!v) {
-      // Reading up: cancel any queued trim so we never collapse history while
-      // the reader is passing back through it.
-      window.clearTimeout(trimTimerRef.current)
-      return
-    }
-    // Re-engaging follow (user landed at the bottom): reclaim excess right away.
-    if (!was) scheduleTrim(0)
-  }, [scheduleTrim])
+  const setActiveFollowing = useCallback((v: boolean) => { activeFollowingRef.current = v }, [])
   // Switching the visible view mounts a fresh scroller, which starts pinned to
   // the bottom until it reports its first scroll.
   useEffect(() => { activeFollowingRef.current = true }, [view])
@@ -863,20 +966,19 @@ export default function App() {
         let next: EventPayload[]
         if (inOrder) {
           next = prev.concat([evt])
-          eventsRef.current = next
           seenRef.current.add(evt.id)
-          setEvents(next)
         } else {
           next = mergeEvents(prev, [evt])
-          eventsRef.current = next
-          setEvents(next)
-          // Rebase the dedupe set to the retained ids (only needs doing on the
-          // rare out-of-order path; the in-order path is kept identical by add).
           seenRef.current = new Set(next.map((e) => e.id))
         }
-        if (activeFollowingRef.current && next.length >= TRIM_HIGH) {
-          scheduleTrim(0)
+        // Trim in the same commit as the append when the window is exceeded.
+        const trimmed = trimLive(next)
+        if (trimmed !== next) {
+          next = trimmed
+          seenRef.current = new Set(next.map((e) => e.id))
         }
+        eventsRef.current = next
+        setEvents(next)
       }
     }
 
@@ -885,7 +987,6 @@ export default function App() {
     return () => {
       disposed = true
       window.clearTimeout(retryTimer)
-      window.clearTimeout(trimTimerRef.current)
       if (es) es.close()
     }
     // Re-run whenever the filter changes (events view), or the selected talk
@@ -1247,6 +1348,18 @@ export default function App() {
     setFilterWorkers(new Set([id]))
   }, [])
 
+  // Clear the whole worker selection (→ "all"). Mirrors the inline single-click-
+  // again gesture and backs the expanded picker's header "clear selection".
+  const clearTalkWorkers = useCallback(() => {
+    const next = new Set<string>()
+    setTalkWorkers(next)
+    writeTalkWorkersToUrl(next)
+    setMentionTarget('')
+  }, [])
+  const clearFilterWorkers = useCallback(() => {
+    setFilterWorkers(new Set())
+  }, [])
+
   // Jump from a worker list / worker ID link into that worker's event stream.
   const handleSelectWorker = useCallback((id: string) => {
     setFilterWorkers(new Set([id]))
@@ -1287,9 +1400,13 @@ export default function App() {
   // while the page is in flight, which a height snapshot does not.
   const pendingAnchorRef = useRef<ScrollAnchor | null>(null)
 
-  const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || noMoreRef.current) return
-    if (events.length === 0) return
+  // Returns true only when a page of older events was actually merged, so callers
+  // (the header prev/next jump) can keep paging until an older row exists or the
+  // store is exhausted.
+  const loadMore = useCallback(async (): Promise<boolean> => {
+    if (loadingMoreRef.current || noMoreRef.current) return false
+    const oldest = eventsRef.current[0]?.id
+    if (!oldest) return false
     loadingMoreRef.current = true
     try {
       const myKey = streamKeyRef.current
@@ -1298,16 +1415,16 @@ export default function App() {
       const opts = isTalk
         ? talkLoadOpts
         : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
-      const older = (await loadEventsBefore(events[0].id, HISTORY_PAGE, opts)) as EventPayload[]
-      if (streamKeyRef.current !== myKey) return
+      const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
+      if (streamKeyRef.current !== myKey) return false
       // Fewer than a full page means the store has nothing older that matches.
       if (older.length < HISTORY_PAGE) noMoreRef.current = true
       const filtered = older.filter((e) => e.type !== 'event.delivered')
-      if (filtered.length === 0) return
+      if (filtered.length === 0) return false
       // Hold the visible row across every chunk, not just the first commit.
       pendingAnchorRef.current = anchor
       for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
-        if (streamKeyRef.current !== myKey) return
+        if (streamKeyRef.current !== myKey) return false
         const chunk = filtered.slice(i, i + HISTORY_CHUNK)
         const merged = mergeEvents(eventsRef.current, chunk)
         eventsRef.current = merged
@@ -1318,10 +1435,15 @@ export default function App() {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         }
       }
-    } catch {} finally {
+      return true
+    } catch {
+      return false
+    } finally {
       loadingMoreRef.current = false
     }
-  }, [events, view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+    // events is read through eventsRef, not the (re-created-every-event) prop, so
+    // this callback (and the paging refs that hold it) stays stable.
+  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
 
   // Side-channel paging for the talk view's turn-usage backfill. The page is
   // returned to the caller and never merged into `events`, so the rendered
@@ -1481,6 +1603,7 @@ export default function App() {
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
+      {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
         setView={selectView}
@@ -1491,6 +1614,8 @@ export default function App() {
         onToggleWorker={toggleWorker}
         onSelectOnlyWorker={selectOnlyWorker}
         onSelectOnlyFilterWorker={selectOnlyFilterWorker}
+        onClearTalkWorkers={clearTalkWorkers}
+        onClearFilterWorkers={clearFilterWorkers}
         mode={mode}
         project={projectName}
         onOpenResources={openResources}
@@ -1510,7 +1635,10 @@ export default function App() {
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}
+        onHideSidebar={() => setSidebarHidden(true)}
+        collapsed={sidebarClosing || sidebarEntering}
       />
+      ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
@@ -1522,7 +1650,7 @@ export default function App() {
             <button
               onClick={() => setSidebarOpen(true)}
               title={t('app.menu')}
-              style={{ background: 'none', border: '1px solid ' + colors.border, borderRadius: 2, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: 'none', border: '1px solid ' + colors.border, borderRadius: 4, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
               {/* Three drawn bars — the ☰ glyph is not vertically centered in
                   the monospace font, so draw it with real lines instead. */}
@@ -1579,7 +1707,7 @@ export default function App() {
             <span
               onClick={() => window.location.reload()}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('stream.reload')}
             </span>
@@ -1594,7 +1722,7 @@ export default function App() {
             <span
               onClick={() => selectPanel('providers')}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('providers.setupAction')}
             </span>
@@ -1615,11 +1743,13 @@ export default function App() {
             <ProgramsView project={projectName} isMobile={isMobile} />
           </div>
         // Re-key the talk wrapper on the stream scope so switching the selected
-        // conversation remounts with the existing fade-in instead of a hard cut
-        // to the new (possibly empty-while-loading) list. Mirrors the events
-        // view, which re-keys the same way on its filter stream.
+        // conversation remounts with a fresh list instead of keeping a stale
+        // one. Only the message list fades (see TalkView's scroller): the
+        // composer and the view header stay put, so the input box does not
+        // blink on every worker switch. Mirrors the events view, which re-keys
+        // the same way on its filter stream.
         ) : view === 'talk' ? (
-          <div key={streamKey} className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div key={streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <TalkView
               events={events}
               talkWorkers={talkWorkers}
@@ -1641,6 +1771,8 @@ export default function App() {
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
               isMobile={isMobile}
+              sidebarHidden={sidebarHidden}
+              onShowSidebar={() => setSidebarHidden(false)}
               onDecide={handleDecide}
               pendingApprovals={pendingApprovalCount}
               onOpenApprovals={() => selectView('approvals')}
@@ -1841,33 +1973,31 @@ export default function App() {
         const w = detailOverlayId ? workers.find(x => x.id === detailOverlayId) : undefined
         if (!w) return null
         return (
-          <div
-            onClick={() => setDetailOverlayId(null)}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          <Modal
+            onClose={() => setDetailOverlayId(null)}
+            width={780}
+            height="min(86vh, 660px)"
+            zIndex={300}
+            bare
           >
-            <div
-              onClick={e => e.stopPropagation()}
-              style={{ width: 'min(780px, 100%)', height: 'min(86vh, 660px)', display: 'flex', flexDirection: 'column', background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.25)', overflow: 'hidden' }}
-            >
-              <WorkerDetail
-                // Keyed by the requested tab: asking for another tab while the
-                // panel is already open must remount, since the tab is local
-                // state initialized on mount.
-                key={w.id + ':' + (detailOverlayTab ?? 'info')}
-                initialTab={detailOverlayTab ?? undefined}
-                worker={w}
-                allWorkers={workers}
-                watch={workerWatch[w.id] ?? []}
-                onClose={() => setDetailOverlayId(null)}
-                archived={archived}
-                onToggleArchived={toggleArchived}
-                onDeleted={(id) => { setDetailOverlayId(null); refreshWorkers() }}
-                onRefresh={refreshWorkers}
-                onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port}
-              />
-            </div>
-          </div>
+            <WorkerDetail
+              // Keyed by the requested tab: asking for another tab while the
+              // panel is already open must remount, since the tab is local
+              // state initialized on mount.
+              key={w.id + ':' + (detailOverlayTab ?? 'info')}
+              initialTab={detailOverlayTab ?? undefined}
+              worker={w}
+              allWorkers={workers}
+              watch={workerWatch[w.id] ?? []}
+              onClose={() => setDetailOverlayId(null)}
+              archived={archived}
+              onToggleArchived={toggleArchived}
+              onDeleted={(id) => { setDetailOverlayId(null); refreshWorkers() }}
+              onRefresh={refreshWorkers}
+              onOpenEvents={openWorkerEvents}
+              busPort={context.bus_port}
+            />
+          </Modal>
         )
       })()}
     </div>

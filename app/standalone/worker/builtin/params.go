@@ -23,6 +23,16 @@ import (
 type ParamSpec struct {
 	Name   string
 	Secret bool
+	// Type is the JSON type the value should have ("string", "number", "boolean",
+	// "array", "object"); "" means undocumented. Documentation only.
+	Type string
+	// Required fails the call when the key is absent from params.
+	Required bool
+	// Default is the documented default (prose), not applied here.
+	Default string
+	// Group is a display category (e.g. "identity", "model", "budget",
+	// "collaboration") for grouping the parameter list in help / schema.
+	Group string
 }
 
 // Names returns the accepted parameter names of a contract, in declaration order.
@@ -62,16 +72,23 @@ func ValidateProcessParams(params map[string]any) error {
 }
 
 // CheckSpawnParams returns the validator for one type: it reports every
-// parameter the type does not read, and lists what it does.
+// parameter the type does not read, and lists what it does; it also fails when
+// a required parameter is absent.
 func CheckSpawnParams(typ string, specs []ParamSpec) func(params map[string]any) error {
-	accepted := Names(specs)
-	sort.Strings(accepted)
-
-	valid := make(map[string]bool, len(accepted))
-	for _, k := range accepted {
-		valid[k] = true
+	recognized := Names(specs)
+	acceptedList := make([]string, 0, len(recognized))
+	valid := make(map[string]bool, len(recognized))
+	var required []string
+	for _, s := range specs {
+		acceptedList = append(acceptedList, s.Name)
+		valid[s.Name] = true
+		if s.Required {
+			required = append(required, s.Name)
+		}
 	}
-	acceptedList := strings.Join(accepted, ", ")
+	sort.Strings(acceptedList)
+	sort.Strings(required)
+	acceptedJoined := strings.Join(acceptedList, ", ")
 
 	return func(params map[string]any) error {
 		var unknown []string
@@ -80,20 +97,32 @@ func CheckSpawnParams(typ string, specs []ParamSpec) func(params map[string]any)
 				unknown = append(unknown, k)
 			}
 		}
-		if len(unknown) == 0 {
-			return nil
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			described := make([]string, 0, len(unknown))
+			for _, k := range unknown {
+				described = append(described, fmt.Sprintf("%q", k))
+			}
+			noun := "parameter"
+			if len(unknown) > 1 {
+				noun = "parameters"
+			}
+			return fmt.Errorf("unknown spawn %s %s; %s accepts: %s",
+				noun, strings.Join(described, ", "), typ, acceptedJoined)
 		}
-		sort.Strings(unknown)
-
-		described := make([]string, 0, len(unknown))
-		for _, k := range unknown {
-			described = append(described, fmt.Sprintf("%q", k))
+		var missing []string
+		for _, name := range required {
+			if _, ok := params[name]; !ok {
+				missing = append(missing, name)
+			}
 		}
-		noun := "parameter"
-		if len(unknown) > 1 {
-			noun = "parameters"
+		if len(missing) > 0 {
+			noun := "parameter"
+			if len(missing) > 1 {
+				noun = "parameters"
+			}
+			return fmt.Errorf("%s requires spawn %s: %s", typ, noun, strings.Join(missing, ", "))
 		}
-		return fmt.Errorf("unknown spawn %s %s; %s accepts: %s",
-			noun, strings.Join(described, ", "), typ, acceptedList)
+		return nil
 	}
 }

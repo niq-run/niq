@@ -510,13 +510,13 @@ func TestCreateValidatesIdentityAndMeta(t *testing.T) {
 		want string
 	}{
 		{"missing type", coreworker.WorkerSpec{}, "type is required"},
-		{"unsafe in-process id", coreworker.WorkerSpec{
+		{"id with whitespace", coreworker.WorkerSpec{
 			WorkerConfig: coreworker.WorkerConfig{ID: "a b", Type: "fake"},
-		}, "may only contain"},
-		{"unsafe process id", coreworker.WorkerSpec{
+		}, "must not contain"},
+		{"id with a slash", coreworker.WorkerSpec{
 			WorkerConfig: coreworker.WorkerConfig{ID: "a/b", Type: "mcp"},
 			Placement:    coreworker.PlacementUnmanagedProcess,
-		}, "may only contain"},
+		}, "must not contain"},
 		{"missing process id", coreworker.WorkerSpec{
 			WorkerConfig: coreworker.WorkerConfig{Type: "mcp"},
 			Placement:    coreworker.PlacementUnmanagedProcess,
@@ -528,6 +528,22 @@ func TestCreateValidatesIdentityAndMeta(t *testing.T) {
 		if _, err := rig.backend.Create(ctx, tt.spec); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
 		}
+	}
+}
+
+// TestCreateAcceptsUnicodeID pins the relaxed id rule: the id is a bus identity
+// and an event key, not a path, so a non-ASCII name is legal — its state and
+// log directories are encoded by helper.DirName instead.
+func TestCreateAcceptsUnicodeID(t *testing.T) {
+	rig := newTestRig(t)
+	const id = "泥鳅"
+	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+		WorkerConfig: coreworker.WorkerConfig{ID: id, Type: "fake"},
+	}); err != nil {
+		t.Fatalf("Create(%q): %v", id, err)
+	}
+	if _, ok, err := rig.manifests.Get(id); err != nil || !ok {
+		t.Fatalf("manifest %q: ok=%v err=%v", id, ok, err)
 	}
 }
 

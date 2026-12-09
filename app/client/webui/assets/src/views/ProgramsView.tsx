@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
 import ResizablePanel from '../components/ResizablePanel'
+import { formStyles } from '../components/Form'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { getApiBase, fetchPrograms, fetchProgramDetail, fetchProgramContent, updateProgram, deleteProgram } from '../services/api'
 import type { ProgramContent, ProgramDetail, ProgramInfo } from '../types'
@@ -442,10 +443,7 @@ function EditFields({ draft, setDraft, colors, t }: {
 }
 
 function inputStyle(colors: any): React.CSSProperties {
-  return {
-    padding: '5px 8px', fontSize: fontSizes.sm, background: colors.bgLight, color: colors.text,
-    border: '1px solid ' + colors.border, borderRadius: 4, outline: 'none',
-  }
+  return formStyles(colors).inputOnCard
 }
 
 // DetailRow is the label/value row in the details grid (matches the worker
@@ -525,11 +523,10 @@ function buildTree(name: string, paths: string[]): TreeNode[] {
 // Directories toggle expansion; files (leaf nodes) are clickable and call
 // onSelect(path) so the caller can view a file's content. The currently
 // selected file is highlighted.
-function ContentTree({ name, paths, colors, emptyLabel, selected, onSelect }: {
+function ContentTree({ name, paths, colors, selected, onSelect }: {
   name: string
   paths: string[]
   colors: any
-  emptyLabel: string
   selected?: string | null
   onSelect?: (path: string) => void
 }) {
@@ -572,9 +569,9 @@ function ContentTree({ name, paths, colors, emptyLabel, selected, onSelect }: {
     )
   }
 
-  if (paths.length === 0) {
-    return <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>{emptyLabel}</div>
-  }
+  // A program with no sub-contents simply shows the main entry on its own: the
+  // tree contributes nothing rather than a placeholder line under it.
+  if (paths.length === 0) return null
   return <div>{roots.map((r) => renderNode(r, name + '/' + r.name, 0))}</div>
 }
 
@@ -712,7 +709,6 @@ function ContentList({ name, paths, body, dark, colors, t }: {
           name={name}
           paths={paths}
           colors={colors}
-          emptyLabel={t('programs.noSubContents')}
           selected={isMain ? null : (typeof selected === 'string' ? selected : null)}
           onSelect={viewFile}
         />

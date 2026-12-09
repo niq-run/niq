@@ -2,7 +2,7 @@
 // WorkerBadge (speaker label) and the RowCtx carrying the colors/l10n/lookups/
 // callbacks they read. TalkView computes the cheap per-row facts (alignment +
 // whether to show the avatar) and hands each event to the matching row.
-import { memo, type CSSProperties } from 'react'
+import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
@@ -11,9 +11,10 @@ import CollapsibleCode from '../../components/CollapsibleCode'
 import ThinkingBlock from '../../components/ThinkingBlock'
 import ResponseBlock from '../../components/ResponseBlock'
 import SystemReminderBlock from '../../components/SystemReminderBlock'
+import ImageLightbox from '../../components/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, findReferencedInput, splitSystemReminder, inputContent,
+  formatTime, findReferencedInput, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -74,10 +75,15 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
   )
 }
 
+// Height of one thumbnail in a message's image strip (px).
+const THUMB_H = 140
+
 function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
+  // Which image the full-screen viewer is showing, if any.
+  const [zoom, setZoom] = useState<number | null>(null)
   const { reminder, content } = splitSystemReminder(parsed.text)
   const rawMode = (evt.payload?.input_mode as string) || 'append'
   const modeKey = rawMode === 'interrupt' ? 'interrupt' : rawMode === 'schedule' ? 'schedule' : 'append'
@@ -87,8 +93,16 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   const targets = evt.target_worker_id
     ? [evt.target_worker_id]
     : (evt.recipients ?? [])
+  // Attachments split by kind: images go to the strip, everything else is a
+  // plain file chip.
+  const images = parsed.attachments
+    .filter((a) => a.kind === 'image')
+    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment' }))
+  const files = parsed.attachments
+    .filter((a) => a.kind !== 'image')
+    .map((a) => a.name || a.path)
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{
@@ -133,15 +147,41 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{content}</Markdown> : null}
+          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{linkImageTokens(content)}</Markdown> : null}
         </div>
         {parsed.attachments.length > 0 && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-            {parsed.attachments.map((a, i) => a.kind === 'image' ? (
-              <img key={i} src={`data:${a.mime};base64,${a.data}`} alt={a.name || 'attachment'} style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 4, border: '1px solid ' + colors.border, display: 'block' }} />
-            ) : (
-              <span key={i} title={a.path} style={{ fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px' }}>{'\uD83D\uDCC4 ' + (a.name || a.path)}</span>
-            ))}
+          <div style={{ marginTop: 6 }}>
+            {/* Images: a horizontally scrollable strip of fixed-height thumbs.
+                A full-height image used to dominate the message; the strip keeps
+                the row compact and the thumbnails click through to the viewer. */}
+            {images.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
+                {images.map((img, i) => (
+                  <img
+                    key={i}
+                    src={img.src}
+                    alt={img.alt}
+                    title={t('talk.image.open')}
+                    onClick={() => setZoom(i)}
+                    style={{
+                      height: THUMB_H, width: 'auto', maxWidth: 520, flexShrink: 0,
+                      objectFit: 'cover', borderRadius: 4, border: '1px solid ' + colors.border,
+                      cursor: 'zoom-in', display: 'block',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {files.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: images.length > 0 ? 6 : 0 }}>
+                {files.map((f, i) => (
+                  <span key={i} title={f} style={{ fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px' }}>{'\uD83D\uDCC4 ' + f}</span>
+                ))}
+              </div>
+            )}
+            {zoom !== null && (
+              <ImageLightbox images={images} index={zoom} onClose={() => setZoom(null)} />
+            )}
           </div>
         )}
         {evt.trace_id && (
@@ -252,10 +292,23 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
 
 function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; allEvents: EventPayload[]; turnUsage?: TurnUsage }) {
   const ref = findReferencedInput(allEvents, evt)
+  // Only the terminal reply (tool_calls == 0) cites the trigger. A mid-turn
+  // reply — folded into the process run — is not the answer to the trigger, so
+  // it carries no quoted-input block; regardless of whether it is expanded.
+  // Responses without the marker (historical events) keep the previous quote.
+  const round = getRoundMeta(evt)
+  const quoteIt = !round || round.toolCalls === 0
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
-      <ResponseBlock evt={evt} quotedText={ref?.text} quotedWorker={ref?.workerId} quotedEvtId={ref?.evtId} onQuoteClick={ctx.scrollToEvent} turnUsage={turnUsage} />
+      <ResponseBlock
+        evt={evt}
+        quotedText={quoteIt ? ref?.text : undefined}
+        quotedWorker={quoteIt ? ref?.workerId : undefined}
+        quotedEvtId={quoteIt ? ref?.evtId : undefined}
+        onQuoteClick={ctx.scrollToEvent}
+        turnUsage={turnUsage}
+      />
     </div>
   )
 }
@@ -321,7 +374,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
             it survives the fold; only the payload JSON is expandable. */}
         <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.text }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
-          <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 2, padding: '6px 8px', marginTop: 8 }}>
+          <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />
           </div>
         )}
@@ -332,8 +385,8 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
         ) : (
           ctx.onDecide && (
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <span onClick={() => ctx.onDecide!(evt.id, true)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.accent, borderRadius: 2, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.approve')}</span>
-              <span onClick={() => ctx.onDecide!(evt.id, false)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.textDim, borderRadius: 2, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.reject')}</span>
+              <span onClick={() => ctx.onDecide!(evt.id, true)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.accent, borderRadius: 4, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.approve')}</span>
+              <span onClick={() => ctx.onDecide!(evt.id, false)} className="btn-hover" style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, color: colors.textDim, borderRadius: 4, padding: '4px 12px', fontSize: fontSizes.md, userSelect: 'none' }}>{t('talk.approval.reject')}</span>
             </div>
           )
         )}
@@ -342,7 +395,69 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   )
 }
 
-function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; ctx: RowCtx }) {
+// formatToolDuration renders a call's span in the units a wait is actually felt
+// in: seconds, then minutes and seconds. Same shape in both languages; the
+// wording lives in the i18n strings so "1 分 23 秒" is not assembled in code.
+// Sub-second spans never reach it — see ToolElapsed.
+function formatToolDuration(seconds: number, t: RowCtx['t']): string {
+  const whole = Math.max(0, Math.floor(seconds))
+  if (whole < 60) return t('duration.sec', { s: whole })
+  const m = Math.floor(whole / 60)
+  const s = whole % 60
+  if (m < 60) return s ? t('duration.minSec', { m, s }) : t('duration.min', { m })
+  const h = Math.floor(m / 60)
+  return t('duration.hourMin', { h, m: m % 60 })
+}
+
+// ToolElapsed is the time badge on a tool card: the call's own span, ticking
+// while the reply is out and frozen once it lands. Both ends are event
+// timestamps in Unix milliseconds, so the span is exact whether the card was
+// watched live or loaded from history — and a sub-second call reads in
+// milliseconds instead of rounding away to "under a second".
+//
+// The tick lives in this child rather than the row: rows are memoized on their
+// event, so a per-row clock is what lets a running card count up without
+// re-rendering the timeline around it.
+function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
+  startedAt: number
+  // undefined while the reply is still out.
+  endedAt?: number
+  t: RowCtx['t']
+  color: string
+  size: number
+  // The meta row's divider, printed only when the badge itself is: a card with
+  // no duration must not leave a dangling "|" behind.
+  sep?: ReactNode
+}) {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (endedAt !== undefined) return
+    // 100ms while it runs: the badge is showing milliseconds at this point, and
+    // a once-a-second tick would make them look frozen.
+    const id = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(id)
+  }, [endedAt])
+
+  const done = endedAt !== undefined
+  const spanMs = Math.max(0, (endedAt ?? now) - startedAt)
+  const secs = Math.floor(spanMs / 1000)
+  // Never "0 毫秒": a sub-second span is at least a millisecond, and a zero
+  // would read as "not measured".
+  const text = secs < 1
+    ? t('duration.ms', { ms: Math.max(1, Math.round(spanMs)) })
+    : formatToolDuration(secs, t)
+  return (
+    <>
+      {sep}
+      <span style={{ color, fontSize: size, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+        {done ? t('tool.time.done', { d: text }) : t('tool.time.running', { d: text })}
+      </span>
+    </>
+  )
+}
+
+function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, segmented, divider, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; segmented?: boolean; divider?: boolean; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
   const isExpanded = ctx.openToolId === evt.id
   const content = toolContent(evt, isExpanded)
@@ -383,23 +498,48 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
   const partialText = !resultEvt ? partial : ''
   const dir = ctx.directionOf(evt, alignRight)
   const segSep = <span style={{ color: colors.textDimmed, opacity: 0.6 }}>|</span>
+  // Time spent on the call. Only a calling card has a start to measure from (a
+  // result rendered on its own does not), and a call the turn dropped never
+  // answered, so it shows no number at all rather than one that keeps climbing.
+  // The separator rides with the badge: ToolElapsed decides whether it has a
+  // duration to print at all.
+  const elapsedBadge = (sep?: ReactNode) => (
+    !interrupted && !isToolResult(evt.type) ? (
+      <ToolElapsed
+        startedAt={evt.timestamp}
+        endedAt={resultEvt?.timestamp}
+        t={t} color={colors.textDimmed} size={fontSizes.xs} sep={sep}
+      />
+    ) : null
+  )
+  // A grouped member (a run block or one of its sub-calls) stacks inside the
+  // shared frame: no outer margin, no own border/radius — just a dashed bottom
+  // divider (lighter than the frame) so adjacent rows read as one connected box,
+  // the shared edge being the divider.
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginBottom: 12, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        textAlign: 'left', boxSizing: 'border-box', width: '100%',
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
+	        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
+        padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
+        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
+      }
   return (
-    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} style={outerStyle}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         data-block=""
         className={!isExpanded ? 'block-card' : undefined}
-        style={{
-          ...cardBox(ctx, alignRight),
-          textAlign: 'left',
-          boxSizing: 'border-box',
-          border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
-          padding: ctx.tPad,
-          fontSize: ctx.tFontSize,
-          lineHeight: 1.5,
-          color: colors.textDim,
-          background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
-        }}
+        style={cardStyle}
       >
         <div onClick={() => ctx.toggleTool(evt.id)} style={{ cursor: 'pointer', userSelect: 'none' }}>
           {isMobile ? (
@@ -408,7 +548,10 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
                 <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
               </span>
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+                {elapsedBadge()}
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
+              </span>
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -420,6 +563,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, ct
               {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
               {/* The round that dispatched this call, right before the time. */}
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
+              {elapsedBadge(segSep)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
             </div>
           )}
@@ -479,7 +623,8 @@ const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
 const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
-    p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage && p.ctx === n.ctx,
+    p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage &&
+    p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
 )
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on

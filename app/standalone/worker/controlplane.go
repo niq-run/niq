@@ -98,6 +98,14 @@ func New(cfg Config) *ControlPlane {
 	return cp
 }
 
+// TypeSpecs returns one built-in worker type's spawn-parameter contract.
+func (c *ControlPlane) TypeSpecs(typ string) ([]builtin.ParamSpec, bool) {
+	return c.types.Specs(typ)
+}
+
+// TypeNames lists every registered built-in type.
+func (c *ControlPlane) TypeNames() []string { return c.types.Types() }
+
 // RegisterBuilders registers one builder per known worker type.
 func (c *ControlPlane) RegisterBuilders(ctx builtin.BuildContext) { workers.Register(ctx, c.types) }
 

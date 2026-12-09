@@ -47,7 +47,7 @@ const (
 // QueryOpts controls the results returned by [EventStore.List].
 type QueryOpts struct {
 	Limit     int      // max events to return; 0 means unlimited
-	Since     int64    // Unix timestamp; only events at or after this time
+	Since     int64    // Unix milliseconds; only events at or after this time
 	AfterID   string   // only events after this event ID (for replay / rebuild)
 	BeforeID  string   // only events before this event ID (for pagination)
 	WorkerIDs []string // filter by worker ID set (overrides List's workerID arg)

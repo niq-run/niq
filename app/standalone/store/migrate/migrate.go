@@ -55,6 +55,11 @@ func EnsureProject(dir string) error {
 			if err := normalizeNames(dir); err != nil {
 				return err
 			}
+			// Drop spawn params the reason family no longer accepts (goal/brief/
+			// instruction/keep_tail), so an already-migrated project keeps starting.
+			if err := stripRetiredParams(dir); err != nil {
+				return err
+			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			return migrateInlineIdentities(dir)
@@ -276,7 +281,12 @@ func convertWorker(wm map[string]any, legacy *legacyIdentity) (projworker.Manife
 		params[k] = v
 	}
 	if len(params) > 0 {
-		d.Params = params
+		for _, key := range retiredParamKeys {
+			delete(params, key)
+		}
+		if len(params) > 0 {
+			d.Params = params
+		}
 	}
 	if d.Placement == projworker.PlacementUnmanagedProcess && len(d.Params) > 0 {
 		log.Printf("[migrate] worker %s: unmanaged-process cannot carry params; dropping %d", d.ID, len(d.Params))
@@ -651,6 +661,54 @@ func rewriteACL(v any) bool {
 					entry[key] = next
 					changed = true
 				}
+			}
+		}
+	}
+	return changed
+}
+
+// retiredParamKeys are spawn params removed from the reason family. Migration
+// drops them so older declarations keep starting.
+var retiredParamKeys = []string{"goal", "brief", "instruction", "keep_tail"}
+
+// stripRetiredParams rewrites workers.json / workers.archived.json to remove the
+// retired params from every worker's params map. It is a no-op when nothing
+// changes.
+func stripRetiredParams(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil {
+			return err
+		}
+		if set == nil {
+			continue
+		}
+		if stripWorkerSetParams(set) {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func stripWorkerSetParams(set map[string]any) bool {
+	workers, _ := set["workers"].([]any)
+	changed := false
+	for _, raw := range workers {
+		d, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		params, ok := d["params"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range retiredParamKeys {
+			if _, present := params[key]; present {
+				delete(params, key)
+				changed = true
 			}
 		}
 	}

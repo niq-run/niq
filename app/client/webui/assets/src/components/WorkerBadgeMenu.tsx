@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
+import { MODAL_RADIUS } from './Modal'
 import { useI18n } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
 
@@ -63,7 +64,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
           style={{
             position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
             background: colors.bgLight, borderTop: '1px solid ' + colors.border,
-            borderRadius: '12px 12px 0 0', boxShadow: '0 -4px 20px rgba(0,0,0,0.28)',
+            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: '0 -4px 20px rgba(0,0,0,0.28)',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >
@@ -106,7 +107,8 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
         // panel's bottom inside the viewport when the click lands near the edge.
         top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 150),
         zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)', padding: '3px 0',
+        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        padding: 0, overflow: 'hidden',
       }}
     >
       <div className="btn-hover" style={itemDesktop} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>

@@ -3,6 +3,8 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createTemplate, fetchTemplatePreview, importTemplate } from '../services/api'
 import { formStyles, buttonStyles } from '../components/Form'
+import Modal from '../components/Modal'
+import ChoicePills from '../components/ChoicePills'
 
 interface CreateTemplateDialogProps {
   open: boolean
@@ -39,17 +41,6 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
 
   const { input, label, field, hint } = formStyles(colors)
   const btn = buttonStyles(colors)
-  const pill = (active: boolean): React.CSSProperties => ({
-    cursor: 'pointer',
-    userSelect: 'none',
-    border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 2,
-    padding: '3px 12px',
-    fontSize: fontSizes.sm,
-    color: active ? colors.accent : colors.textDim,
-    background: active ? colors.bgChip : undefined,
-  })
-
   const submit = async () => {
     if (busy) return
     setNote('')
@@ -83,53 +74,41 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
   }
 
   return (
-    <>
-      {/* Backdrop: tapping it closes the dialog. */}
-      <div
-        onClick={onClose}
-        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90 }}
-      />
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 'min(460px, calc(100vw - 32px))',
-          maxHeight: '80vh',
-          overflowY: 'auto',
-          background: colors.bgLight,
-          border: '1px solid ' + colors.border,
-          borderRadius: 6,
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          zIndex: 91,
-          padding: '14px 16px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-          <span style={{ color: colors.text, fontSize: fontSizes.md }}>{t('templates.create.title')}</span>
+    <Modal
+      onClose={onClose}
+      title={t('templates.create.title')}
+      width={460}
+      footer={(
+        <div style={{ display: 'flex', gap: 8 }}>
+          <span
+            onClick={submit}
+            className="btn-hover"
+            style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
+          >
+            {busy ? t('templates.create.saving') : t('templates.create.submit')}
+          </span>
           <span
             onClick={onClose}
             className="btn-hover"
-            style={{ cursor: 'pointer', marginLeft: 'auto', border: '1px solid ' + colors.border, borderRadius: 2, padding: '0 8px', color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px', userSelect: 'none' }}
+            style={btn.ghost}
           >
-            {'\u2715'}
+            {t('wd.cancel')}
           </span>
         </div>
+      )}
+    >
 
         {/* Source: another template (immediate clone), a project (draft), or a shared zip package. */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-          <span onClick={() => { setSource('template'); setNote('') }} style={pill(source === 'template')}>
-            {t('templates.create.sourceTemplate')}
-          </span>
-          <span onClick={() => { setSource('project'); setNote('') }} style={pill(source === 'project')}>
-            {t('templates.create.sourceProject')}
-          </span>
-          <span onClick={() => { setSource('zip'); setNote('') }} style={pill(source === 'zip')}>
-            {t('templates.create.sourceZip')}
-          </span>
-        </div>
+        <ChoicePills
+          value={source}
+          onChange={(v) => { setSource(v); setNote('') }}
+          options={[
+            { value: 'template', label: t('templates.create.sourceTemplate') },
+            { value: 'project', label: t('templates.create.sourceProject') },
+            { value: 'zip', label: t('templates.create.sourceZip') },
+          ]}
+          style={{ marginBottom: 8 }}
+        />
         <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
           {source === 'template' ? t('templates.create.sourceTemplateHint') : source === 'project' ? t('templates.create.sourceProjectHint') : t('templates.create.sourceZipHint')}
         </div>
@@ -145,7 +124,7 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
               <span
                 onClick={() => fileRef.current?.click()}
                 className="btn-hover"
-                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: file ? colors.accent : colors.textDim, fontSize: fontSizes.sm, userSelect: 'none', whiteSpace: 'nowrap' }}
+                style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: file ? colors.accent : colors.textDim, fontSize: fontSizes.sm, userSelect: 'none', whiteSpace: 'nowrap' }}
               >
                 {file ? file.name : t('templates.create.filePlaceholder')}
               </span>
@@ -201,24 +180,6 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
         {note && (
           <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginBottom: 10, lineHeight: 1.5, wordBreak: 'break-all' }}>{note}</div>
         )}
-
-        <div style={{ display: 'flex', gap: 8 }}>
-          <span
-            onClick={submit}
-            className="btn-hover"
-            style={{ ...btn.accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
-          >
-            {busy ? t('templates.create.saving') : t('templates.create.submit')}
-          </span>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            style={btn.ghost}
-          >
-            {t('wd.cancel')}
-          </span>
-        </div>
-      </div>
-    </>
+    </Modal>
   )
 }

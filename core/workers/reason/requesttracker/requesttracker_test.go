@@ -83,6 +83,30 @@ func TestRequestTrackerParkAll(t *testing.T) {
 	}
 }
 
+// TestRequestTrackerParkOne verifies Park parks a single still-Pending call
+// (leaving the others Pending), that it is the async fire-and-forget path, and
+// that an already-parked or unknown call does not park again.
+func TestRequestTrackerParkOne(t *testing.T) {
+	m := NewRequestTracker()
+	m.Add("workspace", []llm.ContentBlock{tcBlock("a", "bash"), tcBlock("b", "read")})
+
+	parked := m.Park("a", PreemptCauseAsync)
+	if parked == nil || parked.CallID != "a" || parked.ParkCause != PreemptCauseAsync {
+		t.Fatalf("Park should park call a with async cause, got %+v", parked)
+	}
+	if m.Resolved() {
+		t.Fatal("call b is still Pending; Resolved should be false")
+	}
+	// A late result for the parked call still matches.
+	if got := m.ResolveLate(resultEvent(event.TypeRequestCompleted, "a")); got == nil {
+		t.Fatal("parked call a should match a late result")
+	}
+	// Parking an unknown or already-resolved call is a no-op.
+	if m.Park("a", PreemptCauseAsync) != nil {
+		t.Fatal("Park on an already-resolved call should return nil")
+	}
+}
+
 // TestRequestTrackerResolveLate verifies a late result on a Parked call is
 // matched and removed, and a late result on an untracked call is ignored.
 func TestRequestTrackerResolveLate(t *testing.T) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerInfo } from '../types'
+import { formStyles } from './Form'
 import { BUILTIN_EVENT_TYPES } from '../eventTypes'
 
 // PublishRow / SubscribeRow are the editable row shapes of the two allow lists.
@@ -22,14 +23,10 @@ export interface SubscribeRow {
 // selects line up with the detail panel's other form controls.
 function controlStyle(colors: Palette, disabled: boolean): React.CSSProperties {
   return {
+    ...formStyles(colors).inputOnCard,
+    width: undefined,
     flex: 1,
     minWidth: 0,
-    padding: '5px 8px',
-    fontSize: fontSizes.sm,
-    background: colors.bgLight,
-    color: colors.text,
-    border: '1px solid ' + colors.border,
-    borderRadius: 4,
     opacity: disabled ? 0.75 : 1,
   }
 }
@@ -257,7 +254,7 @@ function AddButton({ label, onClick, disabled }: { label: string; onClick: () =>
         opacity: disabled ? 0.5 : 1,
         display: 'inline-block',
         border: '1px solid ' + colors.border,
-        borderRadius: 2,
+        borderRadius: 4,
         padding: '3px 10px',
         color: colors.textDim,
         fontSize: fontSizes.sm,

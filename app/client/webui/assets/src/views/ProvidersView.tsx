@@ -244,14 +244,14 @@ export default function ProvidersView() {
                   <span style={{ flex: 1 }} />
                   <button
                     onClick={() => removeProvider(i)}
-                    style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', fontSize: fontSizes.sm }}
+                    style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
                   >
                     {t('templates.delete')}
                   </button>
                   <button
                     onClick={() => toggleCard(i)}
                     aria-expanded={!collapsedCards.has(i)}
-                    style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', fontSize: fontSizes.sm }}
+                    style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
                   >
                     {collapsedCards.has(i) ? t('providers.card.expand') : t('providers.card.collapse')}
                   </button>
@@ -309,7 +309,7 @@ export default function ProvidersView() {
                           />
                           <button
                             onClick={() => removeModel(i, j)}
-                            style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 8px', fontSize: fontSizes.sm, flexShrink: 0 }}
+                            style={{ cursor: 'pointer', background: 'transparent', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 8px', fontSize: fontSizes.sm, flexShrink: 0 }}
                           >
                             ✕
                           </button>
@@ -373,7 +373,7 @@ export default function ProvidersView() {
               <span
                 onClick={addProvider}
                 className="btn-hover"
-                style={{ cursor: 'pointer', display: 'inline-block', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', userSelect: 'none' }}
+                style={{ cursor: 'pointer', display: 'inline-block', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
               >
                 + {t('providers.add')}
               </span>

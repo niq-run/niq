@@ -3,9 +3,20 @@ export interface EventPayload {
   type: string
   worker_id: string
   target_worker_id: string
+  // Unix milliseconds, the bus's unit (rows written before it moved off
+  // seconds are normalized on the way out of the store).
   timestamp: number
   trace_id: string
   request_id?: string
+  // delegator_id names the worker that delegated this event when one worker
+  // acts for another (e.g. the program worker relaying a script's tool call for
+  // the reason worker that ran program.run). Absent = the sender acted for
+  // itself.
+  delegator_id?: string
+  // parent_request_id is the request id of the call that spawned this event
+  // (the program.run request id), forming the parent edge of an invocation
+  // tree. Absent = a top-level event.
+  parent_request_id?: string
   recipients?: string[]
   // Live-only UI queries (read-only asks such as provider.list). Delivered on
   // the stream but never persisted; their replies carry the same request_id.
@@ -254,7 +265,10 @@ export interface McpToolInfo {
 // inline as base64; files are uploaded first and referenced by path. On send
 // these become blocks of the structured worker.input "content" array.
 export type StagedAttachment =
-  | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number }
+  // `n` is the reference number shown in the draft as an inline token and on
+  // the attachment chip, so a message with several pictures stays tellable
+  // apart in the text.
+  | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number; n?: number }
   | { id: string; kind: 'file'; name: string; path: string; size: number }
 
 // InputContent is one block of the structured worker.input "content" array —
@@ -272,15 +286,19 @@ export interface ViewSettings {
   thinkingExpanded: boolean
   streamingMode: boolean
   responseOnly: boolean
-  // Folds runs of process events (thinking, tool cards, interruptions) that
-  // sit between responses into one collapsed row, so a turn reads as
-  // input → [12 process events] → response.
+  // The default open state of a turn's process run (thinking, tool cards,
+  // interruptions). On: a run starts folded; off: it starts expanded. Process
+  // rows always group behind a summary chip; this only picks its starting state.
   collapseEvents: boolean
   // Reading text size of the conversation, as a multiplier over the theme's
   // body size (1 = as designed). It applies to message bodies (a reply, and a
   // message someone sent) and nothing else: tool cards, thinking, code and the
   // chrome keep their designed size.
   fontScale: number
+  // The same multiplier for the full-screen reading view, kept separate: the
+  // reader is a different task (long-form, one column), so resizing it must not
+  // also resize the conversation behind it, or the other way round.
+  fullscreenFontScale: number
   // centered puts both sides in ONE centered column of the same width, so a
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.
@@ -358,4 +376,4 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting and its model/provider
 // configuration; it is only offered for reason-family workers.
-export type WorkerDetailTab = 'info' | 'readme' | 'context' | 'events' | 'perms'
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'events' | 'perms'

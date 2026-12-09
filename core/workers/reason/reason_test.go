@@ -143,6 +143,70 @@ func TestRequestRouteDoesNotForceFollowupRound(t *testing.T) {
 	}
 }
 
+// TestRequestAsyncParksImmediately verifies async=true dispatches the call but
+// parks it at once instead of awaiting it: the invocation still goes out to the
+// target (the work happens), the transcript placeholder is rewritten with the
+// async reason so the call pairs immediately, the tracker holds it as parked
+// (resolved, not awaited), and — because nothing is awaited — the round
+// self-schedules a follow-up so the model proceeds with other work.
+func TestRequestAsyncParksImmediately(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	ch := newTestChannel()
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: TypeRequest, Internal: true, Description: "forward a call"}, func(event.Event) {})
+
+	args, _ := json.Marshal(map[string]any{
+		"target": "workspace", "event": "bash", "arguments": map[string]any{"cmd": "sleep 10"}, "async": true,
+	})
+	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "req-1", ToolName: "request", ToolArguments: string(args)}
+
+	// finishReasoning seeds the placeholder before dispatch; mirror that here.
+	w.mu.Lock()
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+	// The invocation still goes out to the target: async only skips the wait.
+	found := false
+	for _, e := range ch.eventsOf("bash") {
+		if e.RequestId == "req-1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("async request must still dispatch the peer call")
+	}
+
+	// The call pairs in the transcript with a parked tool_result (reason async).
+	msgs := w.transcript.Render()
+	if len(msgs) != 1 {
+		t.Fatalf("expected one tool_result, got %d messages", len(msgs))
+	}
+	if !strings.Contains(msgs[0].Content[0].Text, "async") {
+		t.Fatalf("parked reason = %q, want async wording", msgs[0].Content[0].Text)
+	}
+
+	// Parked, not awaited: the tracker has no Pending call left.
+	if !w.requestTracker.Resolved() {
+		t.Fatal("async call must be parked (not awaited)")
+	}
+
+	// Nothing is awaited, so a follow-up round must start (the model proceeds).
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "follow-up reasoning round starts after an async-only round")
+	close(prov.release)
+	waitCond(t, testTimeout, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return !w.isReasoning
+	}, "follow-up round completes")
+}
+
 // TestPrepareReasoningNeutralParkCause verifies prepareReasoning's fallback: a
 // round started with no recorded cause (i.e. not a user input) parks a leftover
 // pending tool with the neutral "superseded" wording, never the input wording.
@@ -353,9 +417,12 @@ func TestConsumeStreamSummarizesText(t *testing.T) {
 		es.Push(llm.EventTextEnd{})
 		es.End(llm.Message{Role: llm.RoleAssistant, StopReason: "stop"})
 	}()
-	out := w.consumeStream(context.Background(), es, "trace1")
+	out := w.consumeStream(context.Background(), es, "trace1", time.Now())
 	if out.interrupted || out.streamErr != nil {
 		t.Fatalf("unexpected outcome: %+v", out)
+	}
+	if out.ttft <= 0 {
+		t.Fatalf("ttft = %v, want > 0 after text deltas", out.ttft)
 	}
 }
 
@@ -912,6 +979,15 @@ func TestRoundStampsModel(t *testing.T) {
 	usage, _ := meta["usage"].(map[string]any)
 	if usage["model"] != "m" {
 		t.Fatalf("reason.response meta.usage model = %v, want %q", usage["model"], "m")
+	}
+	// The response always carries the round's observability numbers: a
+	// text-only round dispatched no tool calls, so tool_calls is 0 (the app
+	// layer reads that as a terminal round), and duration_ms is present.
+	if _, ok := meta["duration_ms"]; !ok {
+		t.Fatalf("reason.response meta missing duration_ms: %v", meta)
+	}
+	if meta["tool_calls"] != 0 {
+		t.Fatalf("reason.response meta.tool_calls = %v, want 0 for a text-only round", meta["tool_calls"])
 	}
 
 	// reason.end carries the same accounting: the tool calls a round dispatches

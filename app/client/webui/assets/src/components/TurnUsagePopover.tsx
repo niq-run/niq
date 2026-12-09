@@ -9,6 +9,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { fontSizes, useTheme } from '../theme'
+import { MODAL_RADIUS } from './Modal'
 import { useI18n, type StringKey } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { formatCompact, formatElapsed, formatPercent, type TurnUsage } from './talk-utils'
@@ -82,15 +83,24 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
         </button>
       </div>
 
-      {/* Totals */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: isMobile ? 20 : 22, fontWeight: 600, color: colors.text, lineHeight: 1.1 }}>
-            {formatCompact(turnUsage.spent)}
-          </span>
-          <span style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
-            {t('turn.total', { n: turnUsage.rounds })}
-          </span>
+      {/* Totals: token consumption and wall clock as two balanced stats — each
+          a large value over a small caption — so neither label floats loose. */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 28 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <span style={{ fontSize: isMobile ? 20 : 22, fontWeight: 600, color: colors.text, lineHeight: 1.1 }}>
+              {formatCompact(turnUsage.spent)}
+            </span>
+            <span style={{ fontSize: fontSizes.sm, color: colors.textDim }}>
+              {t('turn.total', { n: turnUsage.rounds })}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <span style={{ fontSize: isMobile ? 20 : 22, fontWeight: 600, color: colors.text, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+              {formatElapsed(turnUsage.elapsed)}
+            </span>
+            <span style={{ fontSize: fontSizes.sm, color: colors.textDim }}>{t('turn.elapsed')}</span>
+          </div>
         </div>
         <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
           {t('turn.totalsLine', {
@@ -98,7 +108,6 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
             cached: formatCompact(turnUsage.cached),
             pct: formatPercent(hit),
             output: formatCompact(turnUsage.output),
-            elapsed: formatElapsed(turnUsage.elapsed),
           })}
         </div>
       </div>
@@ -147,7 +156,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
         <div
           style={{
             ...surface, position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            borderRadius: '12px 12px 0 0', maxHeight: '72vh', overflowY: 'auto',
+            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, maxHeight: '72vh', overflowY: 'auto',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >

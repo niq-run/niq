@@ -68,6 +68,6 @@ the page. query is "" and matched is absent in roster mode.
 
 Search results are pointers, not contracts. Read the candidate's worker.readme
 to learn what it is for, then ask the worker itself with worker.discover:
-no arguments for its capability index, {"detail": true} for every schema, or
-{"cap": "<event>"} for one capability's schema and guide.
+no arguments for its capability index, or {"cap": ["<event>", ...]} for the
+schemas and guides of the capabilities you name.
 `

@@ -515,6 +515,44 @@ export function getUsageMeta(evt: EventPayload): UsageMeta | undefined {
   }
 }
 
+// RoundMeta is the per-round observability annotation a reason worker attaches
+// to reason.response's meta: this LLM request's wall clock, its time-to-first
+// token, and how many tool calls the round dispatched. tool_calls == 0 means the
+// round dispatched none — the app layer reads that as a terminal round; niq
+// itself attaches no turn semantics to it. Returns undefined when the event
+// carries no duration (older events, or a non-reason response).
+export interface RoundMeta {
+  durationMs: number
+  // ttftMs is 0 when the provider never streamed a token.
+  ttftMs: number
+  toolCalls: number
+}
+
+export function getRoundMeta(evt: EventPayload): RoundMeta | undefined {
+  const meta = evt.payload?.meta
+  if (!meta || typeof meta !== 'object') return undefined
+  const m = meta as Record<string, any>
+  const durationMs = Number(m.duration_ms)
+  if (!Number.isFinite(durationMs)) return undefined
+  const ttftMs = Number(m.ttft_ms)
+  const toolCalls = Number(m.tool_calls)
+  return {
+    durationMs,
+    ttftMs: Number.isFinite(ttftMs) ? ttftMs : 0,
+    toolCalls: Number.isFinite(toolCalls) ? toolCalls : 0,
+  }
+}
+
+// formatDuration renders a single request's wall clock: milliseconds under a
+// second, one decimal up to a minute, then the same m/h roll-up as a turn.
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  const s = ms / 1000
+  if (s < 60) return `${Math.round(s * 10) / 10}s`
+  return formatElapsed(s)
+}
+
 // parseBreakdown decodes the optional sections array, dropping malformed
 // entries rather than showing a broken panel.
 function parseBreakdown(raw: any): UsageSection[] {
@@ -616,7 +654,7 @@ export interface TurnUsage {
 export interface TurnRound {
   // id of the reason.end event it came from (stable React key).
   id: string
-  // at is the end event's timestamp (unix seconds).
+  // at is the end event's timestamp (unix milliseconds).
   at: number
   input: number
   cached: number
@@ -633,9 +671,15 @@ const TURN_TRIGGERS = new Set(['worker.input', 'timer.timeout'])
 export const isTurnTrigger = (type: string) => TURN_TRIGGERS.has(type)
 
 // computeTurnUsage walks the conversation in order and returns the running totals
-// for each worker, keyed by the response event that should carry them: the last
-// response so far. Attaching them there — instead of to every response — keeps
-// the number from repeating when one trigger produced several replies.
+// for each worker, keyed by the response event that should carry them: the round
+// that CLOSED the turn. A turn ends when a worker's round dispatches no tool
+// calls (the per-round marker meta.tool_calls == 0), so the totals ride on that
+// terminal response instead of merely the last response seen — the two coincide
+// in the normal flow, but the marker keeps the chip off a stray intermediate
+// reply when a turn ends abnormally (abort/timeout). niq itself has no turn
+// concept; this is purely an app-level read of the round marker. Responses
+// without the marker (older events) fall back to the previous "last response"
+// rule so historical conversations still show their chip.
 //
 // A turn whose trigger is not in the walked list is left out entirely. Loading a
 // history page can start in the middle of a turn, and a total that begins there
@@ -677,7 +721,8 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
         const end = u.items[u.items.length - 1]?.at ?? 0
         out[u.lastResponse] = {
           rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
-          elapsed: Math.max(0, end - start), items: u.items,
+          // The stamps are milliseconds; the chip reads in seconds.
+          elapsed: Math.max(0, end - start) / 1000, items: u.items,
         }
       }
     }
@@ -692,7 +737,13 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
     }
     const wid = evt.worker_id
     if (evt.type === 'reason.response') {
-      acc(wid).lastResponse = evt.id
+      // Attach the totals to the response of the round that closed the turn: the
+      // one whose round dispatched no tool calls. Responses that carried tool
+      // calls (or the marker is missing on older events) do not take the chip.
+      const round = getRoundMeta(evt)
+      if (!round || round.toolCalls === 0) {
+        acc(wid).lastResponse = evt.id
+      }
       continue
     }
     if (evt.type !== 'reason.end') continue
@@ -761,9 +812,10 @@ function clock(d: Date): string {
   })
 }
 
-// Full timestamp for the event detail panel and for hover titles.
+// Full timestamp for the event detail panel and for hover titles. Timestamps
+// come off the bus in Unix milliseconds, so they go to Date as they are.
 export function formatDateTime(ts: number): string {
-  const d = new Date(ts * 1000)
+  const d = new Date(ts)
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${clock(d)}`
 }
 
@@ -771,7 +823,7 @@ export function formatDateTime(ts: number): string {
 // anything older gains its date, and a previous year also the year — so a long
 // history is readable without opening each event.
 export function formatTime(ts: number): string {
-  const d = new Date(ts * 1000)
+  const d = new Date(ts)
   const now = new Date()
   const time = clock(d)
   if (d.toDateString() === now.toDateString()) return time
@@ -782,8 +834,8 @@ export function formatTime(ts: number): string {
 }
 
 // formatElapsed renders a turn's wall-clock seconds compactly: sub-second
-// rounds read "1s" rather than a distracting decimal, and longer ones roll up
-// to minutes / hours. Timestamps come from the bus in whole seconds.
+// rounds read "<1s" rather than a distracting decimal, and longer ones roll up
+// to minutes / hours. Callers convert the bus's millisecond spans first.
 export function formatElapsed(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 1) return '<1s'
   const whole = Math.round(seconds)
@@ -793,4 +845,12 @@ export function formatElapsed(seconds: number): string {
   if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
   const h = Math.floor(m / 60)
   return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+}
+
+// linkImageTokens rewrites the draft's inline image references ("[图片 #1]" /
+// "[Image #1]") into links with an #img-N target. Markdown renders the text
+// unchanged (the brackets are escaped), and the link override in
+// MarkdownComponents paints them as the same accent chip the composer shows.
+export function linkImageTokens(text: string): string {
+  return text.replace(/\[(图片|Image) #(\d+)\]/g, (_m, noun: string, n: string) => `[\\[${noun} #${n}\\]](#img-${n})`)
 }

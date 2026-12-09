@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type WatchEntry, type EventPayload } from '../types'
-import { getWorkerTypeColor, formatCompact } from '../components/talk-utils'
+import { formatCompact } from '../components/talk-utils'
 import ContextUsageReport from '../components/ContextUsageReport'
 import SendEventForm from '../components/SendEventForm'
 import SelectDropdown from '../components/SelectDropdown'
@@ -49,13 +49,16 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   const lifecycle = worker.managed
     ? (declStopped ? t('worker.stopped') : suspended ? t('worker.suspended') : t('worker.running'))
     : '\u2014'
-  const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
   // Reason-family workers are the ones with context accounting and a
   // switchable model, so they get the Context tab; other worker types keep the
   // original four tabs.
   const reasonFamily = isReasonFamilyType(worker.type)
+  // A workspace's mounted directories are its read/write boundary, so they get
+  // their own tab right after Info instead of living under Events.
+  const isWorkspace = worker.type === 'workspace'
   const tabs: { key: WorkerDetailTab; label: string }[] = [
     { key: 'info', label: t('wd.tab.info') },
+    ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
     { key: 'readme', label: t('wd.tab.readme') },
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
@@ -69,7 +72,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    k === 'context' && !reasonFamily ? 'info' : (k ?? 'info')
+    (k === 'context' && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
   const [draftTags, setDraftTags] = useState('')
@@ -201,17 +204,6 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
     }
   }
 
-  const tag: React.CSSProperties = {
-    display: 'inline-block',
-    padding: '0 6px',
-    borderRadius: 4,
-    fontSize: fontSizes.sm,
-    lineHeight: '18px',
-    color: typeColor,
-    background: typeColor + '1f',
-    border: '1px solid ' + typeColor + '55',
-  }
-
   const fs = formStyles(colors)
   // The action status line: dim while the request is in flight, green once it
   // succeeded, red on failure. Rendered from every branch of the actions card.
@@ -221,54 +213,81 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
   ) : null
 
   return (
-    <div style={{ flex: 1, width: '100%', minWidth: 0, overflowY: 'auto', fontSize: fontSizes.base, background: colors.bg }}>
-      {/* Sticky header — full width so content scrolling underneath is covered */}
+    // Column shell: the header is a fixed band, only the card column below it
+    // scrolls. The shell owns the height and hides overflow, so the scrollbar
+    // belongs to the content area alone and never runs past the header.
+    <div
+      style={{
+        flex: 1,
+        width: '100%',
+        minWidth: 0,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        fontSize: fontSizes.base,
+        background: colors.bg,
+      }}
+    >
       <div
         style={{
+          flexShrink: 0,
           display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          flexWrap: 'wrap',
-          position: 'sticky',
-          top: 0,
-          zIndex: 1,
+          flexDirection: 'column',
+          gap: 12,
           background: colors.bg,
           borderBottom: '1px solid ' + colors.border,
-          padding: '12px 14px 8px',
+          padding: '16px 16px 10px',
         }}
       >
-        <span style={{ color: colors.text, fontSize: fontSizes.md }}>{worker.label || worker.id}</span>
-        {worker.label && (
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.id}</span>
-        )}
-        {worker.type && <span style={tag}>{worker.type}</span>}
-        <span
-          onClick={onClose}
-          className="btn-hover"
-          title={t('detail.close.tooltip')}
-          style={{
-            cursor: 'pointer',
-            marginLeft: 'auto',
-            border: '1px solid ' + colors.border,
-            borderRadius: 4,
-            padding: '0 8px',
-            color: colors.textDim,
-            fontSize: fontSizes.md,
-            lineHeight: '20px',
-            userSelect: 'none',
-          }}
-        >
-          {'\u2715'}
-        </span>
-      </div>
-
-      {/* Scrollable content: a column of independent cards, each a bg block
-          with a gap of bare page background between them (no separators). */}
-      <div style={{ padding: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* The id is the identity; the label is a human alias that trails it
+              in a quieter tone rather than competing for the headline. */}
+          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2 }}>
+            {worker.id}
+          </span>
+          {worker.label && (
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.label}</span>
+          )}
+          {worker.type && (
+            <span
+              style={{
+                display: 'inline-block',
+                padding: '0 7px',
+                borderRadius: 4,
+                fontSize: fontSizes.xs,
+                lineHeight: '18px',
+                color: colors.textDim,
+                background: colors.bgChip,
+                border: '1px solid ' + colors.borderLight,
+              }}
+            >
+              {worker.type}
+            </span>
+          )}
+          <span
+            onClick={onClose}
+            className="btn-hover"
+            title={t('detail.close.tooltip')}
+            style={{
+              cursor: 'pointer',
+              marginLeft: 'auto',
+              alignSelf: 'center',
+              borderRadius: 4,
+              padding: '2px 8px',
+              color: colors.textDim,
+              fontSize: fontSizes.md,
+              lineHeight: '20px',
+              userSelect: 'none',
+            }}
+          >
+            {'\u2715'}
+          </span>
+        </div>
         {/* Top tabs: Info / Readme / Context / Events / Permissions (the Context
             tab only for reason-family workers). Each tab shows only its own
             card(s); the rest are hidden via display. */}
-        <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {tabs.map(({ key: k, label }) => (
             <span
               key={k}
@@ -277,7 +296,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
               style={{
                 cursor: 'pointer',
                 padding: '4px 14px',
-                borderRadius: 6,
+                borderRadius: 4,
                 userSelect: 'none',
                 fontSize: fontSizes.sm,
                 background: tab === k ? colors.accent : 'transparent',
@@ -288,6 +307,11 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
             </span>
           ))}
         </div>
+      </div>
+
+      {/* The only scroll container: a column of independent cards, each a bg
+          block with a gap of bare page background between them (no separators). */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
@@ -345,8 +369,8 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                 </div>
                 {metaNote && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginBottom: 8, lineHeight: 1.4 }}>{metaNote}</div>}
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <span onClick={saveMeta} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 3, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.save')}</span>
-                  <span onClick={() => setEditingMeta(false)} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 3, padding: '3px 12px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.cancel')}</span>
+                  <span onClick={saveMeta} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.save')}</span>
+                  <span onClick={() => setEditingMeta(false)} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.cancel')}</span>
                 </div>
               </div>
             ) : (
@@ -385,7 +409,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                   onClick={() => onOpenEvents(worker.id)}
                   className="btn-hover"
                   title={t('workers.viewEvents.tooltip', { id: worker.id })}
-                  style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 3, padding: '4px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                  style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
                 >
                   {t('wd.viewEvents')}
                 </span>
@@ -463,7 +487,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                     <span
                       onClick={handleAction}
                       className="btn-hover"
-                      style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
                     >
                       {suspended ? t('wd.resume') : t('wd.suspend')}
                     </span>
@@ -473,7 +497,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                       onClick={() => unmanagedAction('restart')}
                       title={t('wd.managedRestart.desc')}
                       className="btn-hover"
-                      style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
                     >
                       {umBusy === 'restart' ? t('wd.restarting') : t('wd.restart')}
                     </span>
@@ -490,7 +514,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                   <span
                     onClick={() => onToggleArchived(worker.id)}
                     className="btn-hover"
-                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
                   >
                     {isArchived ? t('wd.restore') : t('wd.archive')}
                   </span>
@@ -505,7 +529,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                 <span
                   onClick={copyRemoteConfig}
                   className="btn-hover"
-                  style={{ cursor: 'pointer', display: 'inline-block', marginTop: 8, border: '1px solid ' + colors.accent, borderRadius: 3, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                  style={{ cursor: 'pointer', display: 'inline-block', marginTop: 8, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
                 >
                   {t('workers.create.copyConfig')}
                 </span>
@@ -568,7 +592,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
 				                      <span
 				                        onClick={() => setConfirmDel(false)}
 				                        className="btn-hover"
-				                        style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+				                        style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
 				                      >
 				                        {t('wd.cancel')}
 				                      </span>
@@ -580,7 +604,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
 				                  <span
 				                    onClick={() => { setConfirmDel(true); setUmNote('') }}
 				                    className="btn-hover"
-				                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid #' + 'c33', borderRadius: 2, padding: '4px 12px', color: '#c33', fontSize: fontSizes.md, userSelect: 'none' }}
+				                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid #' + 'c33', borderRadius: 4, padding: '4px 12px', color: '#c33', fontSize: fontSizes.md, userSelect: 'none' }}
 				                  >
 				                    {t('wd.delete')}
 				                  </span>
@@ -622,8 +646,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
 
 					{/* Mounts — the workspace counterpart: the worker's mounted
 							 directories are its read/write boundary; list, mount and
-								 unmount them here. */}
-					{worker.type === 'workspace' && tab === 'events' && <MountsSection key={worker.id} workerId={worker.id} />}
+								 unmount them here. It has its own tab, so it is always
+								 open while it is on screen. */}
+					{isWorkspace && tab === 'mounts' && <MountsSection key={worker.id} workerId={worker.id} />}
         </div>
       </div>
     </div>
@@ -698,7 +723,7 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
           <span
             onClick={() => setNonce((n) => n + 1)}
             className="btn-hover"
-            style={{ marginLeft: 'auto', cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 2, padding: '2px 8px', userSelect: 'none' }}
+            style={{ marginLeft: 'auto', cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px', userSelect: 'none' }}
           >
             {t('wd.readme.refresh')}
           </span>
@@ -1006,12 +1031,10 @@ function ProviderSection({ workerId }: { workerId: string }) {
 // directories (mount.add / mount.remove) over the bus. A UI add applies
 // directly — the workspace's default approver is this UI's HIW; with another
 // approver configured the request parks behind an approval and times out.
-// Default-expanded like ProviderSection, so worker-specific capability blocks
-// start open.
+// It has its own tab, so it is always open while on screen.
 function MountsSection({ workerId }: { workerId: string }) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const [expanded, setExpanded] = useState(true)
   const [mounts, setMounts] = useState<string[]>([])
   const [primary, setPrimary] = useState('')
   const [path, setPath] = useState('')
@@ -1035,15 +1058,14 @@ function MountsSection({ workerId }: { workerId: string }) {
     }
   }, [workerId])
 
-  // Fetched lazily on first expand, not on mount: the answer comes from the
-  // worker over the bus, so it must not fire for every worker selection (the
-  // worker list also re-polls every few seconds).
+  // Fetched when the tab opens: the answer comes from the worker over the bus,
+  // so it must not fire for every worker selection (the worker list also
+  // re-polls every few seconds).
   useEffect(() => {
-    if (!expanded) return
     const ac = new AbortController()
     load(ac.signal)
     return () => ac.abort()
-  }, [expanded, load])
+  }, [load])
 
   // applyMount runs an add or remove; a successful reply carries the fresh
   // mount snapshot, so the list updates without a second round trip.
@@ -1080,23 +1102,6 @@ function MountsSection({ workerId }: { workerId: string }) {
 
   return (
     <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
-      <div
-        onClick={() => setExpanded((v) => !v)}
-        style={{ cursor: 'pointer', display: 'flex', alignItems: 'baseline', gap: 8, userSelect: 'none' }}
-      >
-        <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-          {t('wd.mounts')}
-        </span>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{expanded ? '−' : '+'}</span>
-        {!expanded && mounts.length > 0 && (
-          <span style={{ color: colors.detailValue, fontSize: fontSizes.sm, marginLeft: 'auto' }}>
-            {mounts.length} · {primary}
-          </span>
-        )}
-      </div>
-
-      {expanded && (
-        <div style={{ marginTop: 12 }}>
           {loading && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
               <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
@@ -1174,8 +1179,6 @@ function MountsSection({ workerId }: { workerId: string }) {
               {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
             </span>
           </div>
-        </div>
-      )}
     </div>
   )
 }

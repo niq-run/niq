@@ -43,6 +43,10 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 	// index (see base.go).
 	w.touchActive(evt.Type)
 
+	if w.dispatchPreloadReply(evt) {
+		return
+	}
+
 	switch {
 	case evt.Type == event.TypeWorkerAbort:
 		w.handleAbort(evt)

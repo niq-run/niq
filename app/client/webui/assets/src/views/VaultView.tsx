@@ -148,7 +148,7 @@ export default function VaultView() {
             <button
               disabled={busy}
               onClick={save}
-              style={{ cursor: 'pointer', background: 'transparent', color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '4px 14px', fontSize: fontSizes.sm }}
+              style={{ cursor: 'pointer', background: 'transparent', color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '4px 14px', fontSize: fontSizes.sm }}
             >
               {t('vault.save')}
             </button>

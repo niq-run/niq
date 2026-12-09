@@ -96,7 +96,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         onClick={() => setOpen(v => !v)}
         title={t('talk.viewSettings')}
         className="btn-hover"
-        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 3, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
+        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
       >
         {t('talk.viewSettings')}
       </span>
@@ -115,7 +115,18 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
               sent); tool cards, thinking, code and the rest of the UI keep their
               designed size. */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
-            <span style={{ color: colors.textMuted, fontSize: fontSizes.sm }}>{t('view.fontSize')}</span>
+            {/* The percentage is the only readout when the size was set by
+                Cmd+wheel rather than by one of the presets, so it never looks
+                like nothing took effect. */}
+            <span
+              title={t('view.fontSize.hint')}
+              style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
+            >
+              {t('view.fontSize')}
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                {Math.round((settings.fontScale ?? 1) * 100)}%
+              </span>
+            </span>
             <div style={{ display: 'flex', gap: 2 }}>
               {FONT_SCALES.map(o => {
                 const active = Math.abs((settings.fontScale ?? 1) - o.value) < 0.01

@@ -56,6 +56,11 @@ const (
 	// concurrent wake, ...) and parked a leftover wait. It must NOT be confused
 	// with PreemptCauseInput — the model would wrongly think the user typed.
 	PreemptCauseSuperseded PreemptCause = "superseded"
+	// PreemptCauseAsync is not a preemption: the model dispatched this request in
+	// async (fire-and-forget) mode, so it was parked at dispatch time rather than
+	// awaited. A late result is still matched and framed as the async result the
+	// model chose not to wait for.
+	PreemptCauseAsync PreemptCause = "async"
 )
 
 // RequestStatus tracks the lifecycle stage of an issued request while it is
@@ -154,6 +159,24 @@ func (m *RequestTracker) ParkAll(cause PreemptCause) []*TrackedRequest {
 		tcs = append(tcs, call)
 	}
 	return tcs
+}
+
+// Park marks a single still-Pending request as Parked with the given cause and
+// returns it, or nil when the call is unknown or already parked/resolved. The
+// caller keeps the entry in the map so a late result can still be matched. This
+// is the fire-and-forget (async) path: park the call at dispatch time instead of
+// awaiting it.
+func (m *RequestTracker) Park(callID string, cause PreemptCause) *TrackedRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	call, ok := m.pending[callID]
+	if !ok || call.Status != RequestPending {
+		return nil
+	}
+	call.Status = RequestParked
+	call.ParkCause = cause
+	return call
 }
 
 // ResolveLate matches a tool result event against a Parked request — a late

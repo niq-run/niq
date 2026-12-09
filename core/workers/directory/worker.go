@@ -273,8 +273,7 @@ worker.gone; it has no lifecycle authority.
 2. worker.readme on a candidate — read what it is responsible for and what it
    has recently been working on.
 3. worker.discover on a candidate — no arguments for its capability index,
-   {"detail": true} for every schema, {"cap": "<event>"} for one capability and
-   its notes.
+   {"cap": ["<event>", ...]} for the named capabilities and their notes.
 
 ## Notes
 

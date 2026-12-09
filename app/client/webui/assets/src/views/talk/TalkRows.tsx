@@ -2,18 +2,17 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, computeTurnUsage, type TurnUsage, type UsageParts,
+  getUsageParts, computeTurnUsage, formatElapsed, type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
-import { AT_BOTTOM_PX, TALK_SCROLL_CLASS } from './useChatScroll'
-import { captureElementAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
+import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
 import {
   InputRow, AbortRow, TimeoutRow,
@@ -96,10 +95,11 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
 // folded, expandable in place. Because a run is one speaker on one side, the
 // chip's badge and its edge are unambiguous; the run's trailing marker still
 // renders below the chip when folded, so the block keeps its speaker hint.
-function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
+function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed }: {
   run: RowRun
   open: boolean
   blockKey: string
+  elapsed?: string
   // The run's opening speaker badge, shown only while folded: expanded, the
   // first row renders its own.
   badge: React.ReactNode
@@ -110,6 +110,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
   const { colors, t, centered, columnMax } = ctx
   const detail = [
     run.tools > 0 ? t('talk.processGroup.tools', { n: run.tools }) : '',
+    run.replies > 0 ? t('talk.processGroup.replies', { n: run.replies }) : '',
     run.thinking > 0 ? t('talk.processGroup.thinking', { n: run.thinking }) : '',
     run.other > 0 ? t('talk.processGroup.other', { n: run.other }) : '',
   ].filter(Boolean).join(' · ')
@@ -142,7 +143,12 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
           marginLeft: centered ? 'auto' : run.alignRight ? 'auto' : undefined,
           marginRight: centered ? 'auto' : undefined,
           cursor: 'pointer', userSelect: 'none',
-          background: colors.bgLight, border: '1px solid ' + colors.border, borderRadius: 2,
+          // Sticky: while an expanded run is scrolled through, the chip pins to
+          // the top of the scroller and rides along until the run's last row
+          // slides off the top, then it scrolls away with the group. zIndex lifts
+          // it above the rows passing underneath; its opaque surface hides them.
+          position: 'sticky', top: -1, zIndex: 3, // -1 merges its top line with the header's bottom rule
+          background: colors.bgLight, border: '1px solid ' + colors.border,
           padding: '4px 10px', fontSize: fontSizes.xs, lineHeight: '18px', color: colors.textDim,
         }}
       >
@@ -160,6 +166,9 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
           }}
         />
         <span style={{ flexShrink: 0 }}>{t('talk.processGroup', { n: run.rows.length })}</span>
+        {elapsed && (
+          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'\u00b7'} {t('response.duration', { duration: elapsed })}</span>
+        )}
         {detail && <span style={{ color: colors.textDimmed, marginLeft: 'auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{detail}</span>}
       </div>
       {open && <div style={{ marginTop: 6 }}>{children}</div>}
@@ -168,23 +177,24 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey }: {
 }
 
 export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, ctx }: TalkRowsProps) {
-  // The blocks the reader has unfolded, keyed by the stable visible-block id.
-  // A run keeps its key as events grow at either end, so the open state survives
-  // a prepend/append; a split produces new keys, which start folded. Purely
-  // local; reopening the view folds again.
-  const [openBlocks, setOpenBlocks] = useState<Set<string>>(new Set())
-  // Folding/unfolding changes the timeline height by however tall the group is
-  // (a big tool list is thousands of pixels), and the chip loses its badge above
-  // it when it opens. Keep the chip the finger is on where it was: one row
-  // anchor, settled once, with the same math the prepend uses (scrollAnchor.ts).
-  // When the reader is already following the bottom, the follow pin owns the
-  // scroll and no anchor is taken.
-  const anchorRef = useRef<{ scroller: HTMLElement; anchor: ScrollAnchor } | null>(null)
+  // Each run's explicit open/closed choice, keyed by the stable visible-block id
+  // (absent = the default). The summary chip is always shown; this only tracks
+  // whether the reader flipped a run from its default. A run keeps its key as
+  // events grow at either end, so the choice survives a prepend/append.
+  const [openState, setOpenState] = useState<Record<string, boolean>>({})
+  // A toggle must leave the run's header where the reader sees it. Capture the
+  // header's on-screen Y at click, then after the commit scroll so it returns to
+  // that Y (the header's layout content-position is invariant across a toggle, so
+  // this holds whether the run expanded or collapsed).
+  const keepChipRef = useRef<{ scroller: HTMLElement; chip: HTMLElement; y0: number } | null>(null)
   useLayoutEffect(() => {
-    const pending = anchorRef.current
-    if (!pending) return
-    anchorRef.current = null
-    settleScrollAnchor(pending.scroller, pending.anchor)
+    const p = keepChipRef.current
+    if (!p) return
+    keepChipRef.current = null
+    const sc = p.scroller
+    const st = sc.getBoundingClientRect().top
+    const chipContentTop = p.chip.getBoundingClientRect().top - st + sc.scrollTop
+    sc.scrollTop = chipContentTop - p.y0
   })
   // Track the last DISPLAYED avatar's worker id. Avatars render for reason
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
@@ -198,7 +208,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
   const roundUsage = new Map<string, UsageParts>()
-  let lastAvatarId = ''
   for (const evt of relevantEvents) {
     if (evt.type === 'reason.end') {
       const key = evt.trace_id || ''
@@ -219,32 +228,70 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     // streak invisibly.
     if (isToolResult(evt.type) && evt.request_id) continue
     const alignRight = isRightAligned(evt, ctx, talkWorkers)
-    const shouldShowAvatar = ctx.isReason(evt.worker_id) || evt.worker_id === ctx.humanId || alignRight
-    const showBadge = shouldShowAvatar && evt.worker_id !== lastAvatarId &&
-      evt.type !== 'reason.interrupted' && evt.type !== 'request.cancel'
-    if (showBadge) lastAvatarId = evt.worker_id
-    rowFacts.push({ evt, alignRight, showBadge, roundUsage: roundUsage.get(evt.trace_id || '') })
+    rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
 
-  // Trailing avatar: at the end of every speaker run (the last row sharing one
-  // display avatar) stamp a small avatar — on the block's right edge — so the
-  // reader always knows whose output this is without scrolling back to the top
-  // badge. Always shown (no height heuristic), matching the compact footer look.
-  // When the run ends on a reason.response that carries context usage, that
-  // usage label rides along next to the trailing avatar.
+  // Delegated sub-calls (what a program.run script invoked) fold under the call
+  // that spawned them, keyed by parent_request_id → the parent invocation's
+  // request_id. A child nests only when its parent is itself present as a
+  // visible invocation row; otherwise (the parent sits outside the window) it
+  // stays a top-level row, so nothing is silently dropped.
+  const invocationByReqId = new Map<string, number>()
+  rowFacts.forEach((f, i) => {
+    if (f.evt.request_id && isToolInvocation(f.evt.type)) invocationByReqId.set(f.evt.request_id, i)
+  })
+  const childrenOfParent = new Map<number, number[]>()
+  const nestedChild = new Set<number>()
+  rowFacts.forEach((f, i) => {
+    const parentReqId = f.evt.parent_request_id
+    if (!parentReqId) return
+    const pi = invocationByReqId.get(parentReqId)
+    if (pi === undefined || pi === i) return
+    const list = childrenOfParent.get(pi) ?? []
+    list.push(i)
+    childrenOfParent.set(pi, list)
+    nestedChild.add(i)
+  })
+  // Visible rows (everything but nested children): the units the avatar streak,
+  // the trailing markers, and the timeline blocks are computed over. Children
+  // render inside their parent card with no badge of their own.
+  const visibleIdx: number[] = []
+  for (let i = 0; i < rowFacts.length; i++) {
+    if (!nestedChild.has(i)) visibleIdx.push(i)
+  }
+
+  // Track the last DISPLAYED avatar's worker id across the visible rows. Avatars
+  // render for reason workers and the human; hidden workers (workspace, timer,
+  // ...) don't reset the streak, so a single speaker's avatar stays until the
+  // speaker switches.
+  let lastAvatarId = ''
+  for (const i of visibleIdx) {
+    const f = rowFacts[i]
+    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
+    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId &&
+      f.evt.type !== 'reason.interrupted' && f.evt.type !== 'request.cancel'
+    if (f.showBadge) lastAvatarId = f.evt.worker_id
+  }
+
+  // Trailing avatar: at the end of every speaker run (the last visible row
+  // sharing one display avatar) stamp a small avatar — on the block's right
+  // edge — so the reader always knows whose output this is without scrolling
+  // back to the top badge. When the run ends on a reason.response that carries
+  // context usage, that usage label rides along next to the trailing avatar.
   const trails: Record<number, string> = {}
   const trailUsage: Record<number, UsageParts> = {}
   {
     let runAvatar = ''
     let runUsage: UsageParts | null = null
-    for (let i = 0; i < rowFacts.length; i++) {
+    for (let v = 0; v < visibleIdx.length; v++) {
+      const i = visibleIdx[v]
       const f = rowFacts[i]
       if (f.showBadge) {
         runAvatar = f.evt.worker_id
         runUsage = null // new speaker: reset the run's usage label
       }
       if (f.evt.type === 'reason.response') runUsage = getUsageParts(f.evt, ctx.t)
-      const runEnds = (i === rowFacts.length - 1) || rowFacts[i + 1].showBadge
+      const runEnds = (v === visibleIdx.length - 1) || rowFacts[visibleIdx[v + 1]].showBadge
       if (runEnds && runAvatar) {
         trails[i] = runAvatar
         if (runUsage && (runUsage.left || runUsage.right)) trailUsage[i] = runUsage
@@ -252,7 +299,17 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     }
   }
 
-  const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
+  // Where the timeline stopped talking about open work. A tool card that never
+  // got a reply is only "running" until the turn is cut: after an abort, a
+  // cancel or an interrupt below it, no reply is coming, so its elapsed badge
+  // must stop rather than count seconds forever in an old transcript.
+  let stoppedAt = -1
+  for (let i = 0; i < rowFacts.length; i++) {
+    const ty = rowFacts[i].evt.type
+    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
+  }
+
+  const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
     switch (evt.type) {
@@ -278,9 +335,36 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const callId = toolCallId(evt)
         const resultEvt = resultByRequestId[callId]
         const partial = toolPartials[callId] || ''
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} ctx={ctx} />
+        // See stoppedAt: a dropped call has no reply coming.
+        const interrupted = !resultEvt && stoppedAt > i
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
       }
     }
+  }
+
+  // renderRow is the visible row plus, when the row is a program.run-style call
+  // that delegated sub-calls, one box holding the run block and its sub-calls:
+  // a solid outer frame, rows stacked with no gap, each internal edge drawn as a
+  // lighter divider (the shared/overlapping border collapses to one line). The
+  // last segment has no bottom divider — the frame closes it. Children render
+  // whenever the parent row is rendered (the folded run chip hides the whole
+  // group when collapsed), not gated on the parent card's own accordion — else
+  // opening a child card (which switches the single openToolId) would collapse
+  // the parent and unmount the child just clicked.
+  const renderRow = (i: number, suppressBadge = false): React.ReactNode => {
+    const kids = childrenOfParent.get(i)
+    if (!kids) return renderRowBody(i, suppressBadge, false, false)
+    const wrap: CSSProperties = ctx.centered
+      ? { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto' }
+      : { width: '100%', maxWidth: ctx.columnMax }
+    return (
+      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + ctx.colors.border, overflow: 'hidden' }}>
+        {renderRowBody(i, suppressBadge, true, true)}
+        {kids.map((ci, k) => (
+          <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>
+        ))}
+      </div>
+    )
   }
 
   // The speaker marker closes a run; it travels with whatever ends the run, so
@@ -293,15 +377,27 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
 
   // The visible timeline: rows and folded runs, with stable keys. This is the
   // same unit the scroller counts and anchors on (see timeline.ts).
-  const blocks = buildBlocks(rowFacts, ctx.collapseEvents)
+  const blocks = buildBlocks(rowFacts, i => nestedChild.has(i))
 
-  const runOpen = (run: RowRun) => openBlocks.has(run.key)
-  const toggleRun = (run: RowRun) => setOpenBlocks(prev => {
-    const next = new Set(prev)
-    if (next.has(run.key)) next.delete(run.key)
-    else next.add(run.key)
-    return next
-  })
+  // A folded run at the very TAIL is still growing (the turn has not produced its
+  // terminal response yet): its chip elapsed counts up live. reason.start/end are
+  // dropped from rowFacts and a terminal reply is a visible row, so a trailing
+  // run means "in progress".
+  const lastBlock = blocks[blocks.length - 1]
+  const tailRunKey = lastBlock && lastBlock.kind === 'run' ? lastBlock.key : null
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!tailRunKey) return
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [tailRunKey])
+
+  // A run starts folded when the style setting asks for collapsed-by-default
+  // (collapseEvents), and open otherwise; the summary chip exists either way and
+  // the reader can flip each run.
+  const defaultOpen = !ctx.collapseEvents
+  const runOpen = (run: RowRun) => openState[run.key] ?? defaultOpen
+  const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
   for (const block of blocks) {
@@ -322,6 +418,12 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const { run } = block
     const head = run.rows[0]
     const open = runOpen(run)
+    // Elapsed on the chip: the span of the folded events. The tail run is still
+    // growing, so measure to "now" instead of its last event.
+    const ongoing = block.key === tailRunKey
+    const endAt = ongoing ? nowTick : run.lastAt
+    const elapsedMs = run.firstAt > 0 && endAt > 0 ? Math.max(0, endAt - run.firstAt) : 0
+    const elapsed = elapsedMs > 0 ? formatElapsed(elapsedMs / 1000) : ''
     nodes.push(
       <Fragment key={block.key}>
         {marker}
@@ -330,13 +432,17 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         open={open}
         ctx={ctx}
         blockKey={block.key}
+        elapsed={elapsed}
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null
-          const following = !!scroller &&
-            scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= AT_BOTTOM_PX
-          const anchor = scroller && !following ? captureElementAnchor(chip, scroller) : null
-          anchorRef.current = scroller && anchor ? { scroller, anchor } : null
+          // Keep the header still: stop follow so the follow loop does not repin to
+          // the bottom on the height change, and capture the header's on-screen Y
+          // so the commit can re-place it.
+          ctx.deactivateFollow?.()
+          keepChipRef.current = scroller
+            ? { scroller, chip, y0: chip.getBoundingClientRect().top - scroller.getBoundingClientRect().top }
+            : null
           toggleRun(run)
         }}
       >
@@ -344,7 +450,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
           <Fragment key={rowFacts[j].evt.id}>
             {/* Expanded rows are their own visible blocks for counting and
                 anchoring; folded, only the run's chip marker exists. */}
-            <div data-block-key={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
+            <div data-sub-block={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
             {renderRow(j, j === head)}
             {trailFor(j)}
           </Fragment>

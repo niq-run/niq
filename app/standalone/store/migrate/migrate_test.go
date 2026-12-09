@@ -110,8 +110,17 @@ func TestEnsureProjectLegacy(t *testing.T) {
 	if niq["placement"] != "in-process" {
 		t.Fatalf("niq placement = %v", niq["placement"])
 	}
-	if len(niq["params"].(map[string]any)) != 3 { // instruction/provider/goal
+	// The retired spawn params (instruction/goal) are dropped on migration; only
+	// the live provider param survives.
+	niqParams := niq["params"].(map[string]any)
+	if len(niqParams) != 1 || niqParams["provider"] != "volc" {
 		t.Fatalf("niq params = %+v", niq["params"])
+	}
+	if _, ok := niqParams["instruction"]; ok {
+		t.Fatalf("retired instruction param survived: %+v", niqParams)
+	}
+	if _, ok := niqParams["goal"]; ok {
+		t.Fatalf("retired goal param survived: %+v", niqParams)
 	}
 	if _, ok := niq["subscriptions"]; ok {
 		t.Fatalf("subscriptions still inline in workers.json: %+v", niq)
@@ -191,8 +200,13 @@ func TestEnsureTemplates(t *testing.T) {
 	}
 	workers := m["workers"].([]any)
 	r := workers[0].(map[string]any)
-	if r["params"].(map[string]any)["instruction"] != "do x" {
-		t.Fatalf("reason params = %+v", r["params"])
+	rParams := r["params"].(map[string]any)
+	// instruction is a retired spawn param: converted away, mounts kept.
+	if _, ok := rParams["instruction"]; ok {
+		t.Fatalf("retired instruction param survived: %+v", rParams)
+	}
+	if mounts, _ := rParams["mounts"].([]any); len(mounts) != 1 || mounts[0] != "/tmp/x" {
+		t.Fatalf("reason params = %+v", rParams)
 	}
 	p := workers[1].(map[string]any)
 	if p["placement"] != "managed-process" || p["params"].(map[string]any)["K"] != "V" {

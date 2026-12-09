@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
@@ -6,6 +6,10 @@ import { useI18n } from '../i18n'
 interface WorkerRowMenuProps {
   x: number
   y: number
+  // How the point anchors the panel. 'point' is the right-click case: the
+  // panel's top-left corner lands on the cursor. 'center' is the dots case: the
+  // panel hangs centred under them, like the sidebar's other dropdowns.
+  anchor?: 'point' | 'center'
   pinned: boolean
   slept: boolean
   // Shown when the worker under the cursor is a mentionable talk partner;
@@ -32,10 +36,29 @@ interface WorkerRowMenuProps {
 // (sleep) for a worker row. The view entries read exactly like the talk badge
 // menu's, so right-clicking the same worker means the same thing in both places.
 // Closes on outside click / Escape.
-export default function WorkerRowMenu({ x, y, pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, onTogglePin, onToggleSleep, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, onTogglePin, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+
+  // Measure after mount: the panel's width depends on its longest entry (and on
+  // the language), so the anchor math needs the real box.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const margin = 8
+    const r = el.getBoundingClientRect()
+    const left = anchor === 'center'
+      ? Math.max(margin, Math.min(x - r.width / 2, window.innerWidth - r.width - margin))
+      : Math.min(x, window.innerWidth - r.width - margin)
+    // Below the trigger when it fits, above it otherwise (a row near the
+    // sidebar's bottom would otherwise push the panel off screen).
+    const top = y + r.height + margin > window.innerHeight
+      ? Math.max(margin, y - r.height - 4)
+      : y + 4
+    setPos({ left, top })
+  }, [x, y, anchor])
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -60,12 +83,15 @@ export default function WorkerRowMenu({ x, y, pinned, slept, mentionable, onMent
       ref={ref}
       onClick={(e) => e.stopPropagation()}
       style={{
-        position: 'fixed', left: Math.min(x, (typeof window !== 'undefined' ? window.innerWidth : x) - 140),
-        // Up to six rows (mention / details / readme / rename / pin / sleep);
-        // keep the panel inside the viewport when the click lands near the bottom.
-        top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 180),
+        position: 'fixed',
+        left: pos?.left ?? x,
+        top: pos?.top ?? y,
+        // Not painted until measured, so it never flashes at the raw point.
+        visibility: pos ? 'visible' : 'hidden',
         zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)', padding: '3px 0',
+        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        // No vertical padding: the first and last rows sit flush with the panel.
+        padding: 0, overflow: 'hidden',
       }}
     >
       {mentionable && (

@@ -53,9 +53,9 @@ func TestDiscoverIndexIsThin(t *testing.T) {
 	}
 }
 
-// TestDiscoverDetailCarriesSchemas verifies detail:true returns every
-// peer-visible capability with its request parameters and reply schema.
-func TestDiscoverDetailCarriesSchemas(t *testing.T) {
+// TestDiscoverCapArrayCarriesSchemas verifies cap accepts an array: several
+// capabilities come back in one call, each with its schema and note.
+func TestDiscoverCapArrayCarriesSchemas(t *testing.T) {
 	ch := &recordingChannel{}
 	w := NewBaseWorker("w", ch)
 	w.SetPresence(Presence{Type: "test"})
@@ -65,20 +65,33 @@ func TestDiscoverDetailCarriesSchemas(t *testing.T) {
 		Parameters:  ObjectSchema(map[string]any{"type": map[string]any{"type": "string"}}),
 		Response:    StringSchema("the created worker"),
 	}, func(event.Event) {})
+	w.Register(Extension{Event: "archive", Description: "Archive a worker."}, func(event.Event) {})
+	w.RegisterCapabilityNotes(map[event.EventType]CapabilityNoteFunc{
+		"archive": func(map[string]any) string { return "# Archive" },
+	})
 
-	reply := discoverReply(t, &w, ch, map[string]any{"detail": true})
+	reply := discoverReply(t, &w, ch, map[string]any{"cap": []any{"spawn", "archive"}})
 	if reply.Payload["detail"] != true {
 		t.Fatalf("detail = %v, want true", reply.Payload["detail"])
 	}
 	entries, _ := reply.Payload["responds_to"].([]map[string]any)
-	if len(entries) != 1 || entries[0]["event"] != "spawn" {
-		t.Fatalf("responds_to = %+v", reply.Payload["responds_to"])
+	if len(entries) != 2 {
+		t.Fatalf("responds_to = %+v, want spawn + archive", reply.Payload["responds_to"])
 	}
-	if _, present := entries[0]["parameters"]; !present {
-		t.Fatal("detail mode must carry parameters")
-	}
-	if _, present := entries[0]["response"]; !present {
-		t.Fatal("detail mode must carry the reply schema")
+	for _, e := range entries {
+		switch e["event"] {
+		case "spawn":
+			if _, present := e["parameters"]; !present {
+				t.Fatal("cap mode must carry parameters for spawn")
+			}
+			if _, present := e["response"]; !present {
+				t.Fatal("cap mode must carry the reply schema for spawn")
+			}
+		case "archive":
+			if _, present := e["notes"]; !present {
+				t.Fatal("archive must carry its note")
+			}
+		}
 	}
 }
 
@@ -111,7 +124,8 @@ func TestDiscoverCapReturnsOneEntryAndNote(t *testing.T) {
 	if len(entries) != 1 || entries[0]["event"] != "spawn" {
 		t.Fatalf("cap mode must return exactly spawn: %+v", reply.Payload["responds_to"])
 	}
-	if reply.Payload["cap"] != "spawn" || reply.Payload["detail"] != true {
+	caps, _ := reply.Payload["cap"].([]string)
+	if len(caps) != 1 || caps[0] != "spawn" || reply.Payload["detail"] != true {
 		t.Fatalf("cap/detail = %v/%v", reply.Payload["cap"], reply.Payload["detail"])
 	}
 	if got, _ := entries[0]["notes"].(string); !strings.Contains(got, "Spawn a reason worker") {

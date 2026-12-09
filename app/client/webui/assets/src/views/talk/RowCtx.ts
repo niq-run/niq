@@ -50,4 +50,8 @@ export interface RowCtx {
   onTraceClick: (traceId: string) => void
   onDecide?: (id: string, approved: boolean, note?: string) => void
   scrollToEvent: (evtId: string) => void
+  // deactivateFollow turns follow-to-bottom off when a reader toggles a run, so
+  // the follow loop cannot repin to the bottom (which flung the view past a tall
+  // expanded run) — the toggle keeps the chip anchored instead.
+  deactivateFollow?: () => void
 }

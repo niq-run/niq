@@ -20,6 +20,12 @@ type Worker struct {
 // compactor object into the mechanism. The compaction directive override is
 // this worker's own config, not the mechanism's.
 func NewWorker(cfg Config) *Worker {
+	// Default: preload the program worker's schema alongside our own, so the
+	// model starts knowing its tools (see preload.go). A caller can override via
+	// Config.PreloadTargets.
+	if len(cfg.PreloadTargets) == 0 && cfg.ProgramWorkerID != "" {
+		cfg.PreloadTargets = []string{cfg.ProgramWorkerID}
+	}
 	base := NewBaseReasonWorker(cfg)
 	registerDefaultExtensions(base, cfg.CompactDirective)
 	return &Worker{BaseReasonWorker: base}

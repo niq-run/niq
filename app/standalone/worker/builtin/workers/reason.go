@@ -48,7 +48,6 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			ProgramWorkerID:  "program",
 			// Fixed per-message payload cap for tool results / inputs.
 			MaxPayloadBytes: 20 * 1024,
-			SeedMessages:    in.seedBrief,
 			// A runtime provider switch must outlive this process, so the
 			// worker signals it and the assembly checkpoints it.
 			OnDurableChange: func() {
@@ -68,12 +67,18 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 // What this type accepts. It is registered with the builder above, so the
 // contract and the implementation are one edit.
 var spawnParamsReason = []builtin.ParamSpec{
-	{Name: "instruction"}, {Name: "goal"}, {Name: "brief"},
-	{Name: "programs"}, {Name: "events"}, {Name: "whoami"}, {Name: "focus"},
-	{Name: "allow_label_update"},
-	{Name: "provider"}, {Name: "model"}, {Name: "collaborators"},
-	{Name: "budget_soft"}, {Name: "budget_hard"},
-	{Name: "tail_tokens"}, {Name: "keep_tail"}, {Name: "compact_directive"},
+	{Name: "programs", Type: "array", Group: "prompt"},
+	{Name: "events", Type: "array", Group: "attention"},
+	{Name: "whoami", Type: "string", Group: "identity"},
+	{Name: "focus", Type: "string", Group: "identity"},
+	{Name: "allow_label_update", Type: "boolean", Group: "identity"},
+	{Name: "provider", Type: "string", Group: "model"},
+	{Name: "model", Type: "string", Group: "model"},
+	{Name: "collaborators", Type: "array", Group: "collaboration"},
+	{Name: "budget_soft", Type: "number", Group: "budget"},
+	{Name: "budget_hard", Type: "number", Group: "budget"},
+	{Name: "tail_tokens", Type: "number", Group: "budget"},
+	{Name: "compact_directive", Type: "string", Group: "budget"},
 }
 
 func registerReason(ctx builtin.BuildContext, reg *builtin.Registry) {

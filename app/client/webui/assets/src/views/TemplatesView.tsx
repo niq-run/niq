@@ -6,6 +6,7 @@ import JsonEditor from '../components/JsonEditor'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
 import { isReasonFamilyType } from '../types'
 import ViewHeader from '../components/ViewHeader'
+import { formStyles } from '../components/Form'
 import ResizablePanel from '../components/ResizablePanel'
 import { CONTROL, fetchTemplates, fetchTemplate, createTemplateBody, updateTemplate, deleteTemplate, fetchProjects } from '../services/api'
 import CreateTemplateDialog from './CreateTemplateDialog'
@@ -166,7 +167,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
     <span
       onClick={() => setShowCreate(true)}
       className="btn-hover"
-      style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: isMobile ? '6px 14px' : '3px 10px', userSelect: 'none' }}
+      style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: isMobile ? '6px 14px' : '3px 10px', userSelect: 'none' }}
     >
       {t('templates.create')}
     </span>
@@ -182,7 +183,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
             value={draftId}
             onChange={(e) => { setDraftId(e.target.value); setSaved(false) }}
             placeholder={t('templates.newId.placeholder')}
-            style={{ flex: 1, minWidth: 0, padding: '5px 8px', fontSize: fontSizes.md, background: colors.bgLight, color: colors.text, border: '1px solid ' + colors.border, borderRadius: 4, outline: 'none' }}
+            style={{ ...formStyles(colors).inputOnCard, flex: 1, minWidth: 0 }}
           />
         ) : (
           <span style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: fontSizes.md, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{draftId}</span>
@@ -264,7 +265,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <span
                 onClick={() => setShowAddWorker(true)}
                 className="btn-hover"
-                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '2px 10px', userSelect: 'none' }}
+                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '2px 10px', userSelect: 'none' }}
               >
                 + {t('templates.addWorker')}
               </span>
@@ -290,7 +291,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <span style={{ flex: 1 }} />
               <button
                 onClick={() => removeWorker(i)}
-                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 2, padding: '3px 10px', fontSize: fontSizes.sm }}
+                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
               >
                 {t('templates.delete')}
               </button>
@@ -411,7 +412,7 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
               <div style={{ flex: 1, color: selected === name ? colors.accent : colors.text, fontSize: fontSizes.md }}>{name}</div>
               <button
                 onClick={(e) => { e.stopPropagation(); remove(name) }}
-                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 2, padding: '4px 10px', fontSize: fontSizes.sm }}
+                style={{ cursor: 'pointer', background: 'transparent', color: colors.toolFailed, border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px', fontSize: fontSizes.sm }}
               >
                 {t('templates.delete')}
               </button>
@@ -459,16 +460,8 @@ export default function TemplatesView({ isMobile }: { isMobile?: boolean }) {
   )
 }
 
-// cardInput is the drawer card's form-control style (the webui convention).
+// cardInput is the drawer card's form-control style (the shared form factory).
 function cardInput(colors: any) {
-  return {
-    padding: '5px 8px',
-    fontSize: fontSizes.sm,
-    background: colors.bgLight,
-    color: colors.text,
-    border: '1px solid ' + colors.border,
-    borderRadius: 4,
-    outline: 'none',
-  }
+  return formStyles(colors).inputOnCard
 }
 

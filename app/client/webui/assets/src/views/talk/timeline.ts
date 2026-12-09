@@ -8,6 +8,7 @@
 // run's first process event. That keeps the block's DOM node, open state, and
 // scroll anchor stable while its member events change.
 import type { EventPayload } from '../../types'
+import { getRoundMeta } from '../../components/talk-utils'
 
 export interface BlockRowFact {
   evt: EventPayload
@@ -21,6 +22,28 @@ export const KEEP_VISIBLE = new Set([
   'worker.input', 'reason.response', 'approval.request', 'worker.abort', 'timer.timeout',
 ])
 
+// keepsVisible decides whether an event renders as its own row or folds into the
+// surrounding process run. reason.response is the one type with a data-driven
+// answer: a round that dispatched tool calls (meta.tool_calls != 0) is an
+// intermediate reply inside a turn, so it folds with the process that produced
+// it; only a terminal round (tool_calls == 0) stays visible. Events without the
+// marker (historical data, or any non-reason response) fall back to the static
+// rule, so old conversations keep their exact previous layout.
+function keepsVisible(evt: EventPayload): boolean {
+  if (evt.type === 'reason.response') {
+    const round = getRoundMeta(evt)
+    return !round || round.toolCalls === 0
+  }
+  return KEEP_VISIBLE.has(evt.type)
+}
+
+// isVisibleRow reports whether an event renders as its own (non-folded) row — a
+// block boundary. Exported for the live-window trim, which must not cut a folded
+// run in half (splitting one dropped its head and shrank its event count).
+export function isVisibleRow(evt: EventPayload): boolean {
+  return keepsVisible(evt)
+}
+
 export interface RowRun {
   // Stable across prepends; assigned after the whole block list is built from
   // the next visible row (see the key pass below).
@@ -31,7 +54,12 @@ export interface RowRun {
   alignRight: boolean
   tools: number
   thinking: number
+  replies: number
   other: number
+  // Span of the events inside the run, in event milliseconds (normalized).
+  // Elapsed shown on the folded chip is lastAt - firstAt (live while ongoing).
+  firstAt: number
+  lastAt: number
 }
 
 export type TimelineBlock =
@@ -52,7 +80,7 @@ function runKeyMaker() {
   }
 }
 
-export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): TimelineBlock[] {
+export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => boolean): TimelineBlock[] {
   const blocks: TimelineBlock[] = []
   let run: RowRun | null = null
   const makeRunKey = runKeyMaker()
@@ -65,7 +93,16 @@ export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): 
 
   for (let i = 0; i < rowFacts.length; i++) {
     const fact = rowFacts[i]
-    const fold = collapseEvents && !KEEP_VISIBLE.has(fact.evt.type)
+    const ts = fact.evt.timestamp || 0
+    // Nested rows (a delegated program.run's sub-calls) are not laid out at the
+    // top level: they render inside their parent card (see TalkRows). Skipping
+    // them here keeps the timeline a flat sequence of top-level blocks while the
+    // avatar/streak pass already ignores them.
+    if (isNested && isNested(i)) continue
+    // Process rows always fold into a run, so the summary chip is present
+    // whether the run is expanded or folded; the setting only picks its default
+    // open state (see TalkRows).
+    const fold = !keepsVisible(fact.evt)
     if (!fold) {
       flush()
       blocks.push({ kind: 'row', key: 'row:' + fact.evt.id, rowIndex: i })
@@ -83,12 +120,17 @@ export function buildBlocks(rowFacts: BlockRowFact[], collapseEvents: boolean): 
         alignRight: fact.alignRight,
         tools: 0,
         thinking: 0,
+        replies: 0,
         other: 0,
+        firstAt: ts,
+        lastAt: ts,
       }
     }
     run.rows.push(i)
     run.ids.push(fact.evt.id)
+    if (ts > run.lastAt) run.lastAt = ts
     if (fact.evt.type === 'reason.thinking') run.thinking++
+    else if (fact.evt.type === 'reason.response') run.replies++
     else if (fact.evt.type === 'reason.interrupted' || fact.evt.type === 'request.cancel') run.other++
     else run.tools++
   }

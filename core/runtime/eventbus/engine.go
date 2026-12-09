@@ -45,6 +45,20 @@ type Engine struct {
 	// request's transient nature to its response without touching workers.
 	trMu          sync.Mutex
 	transientReqs map[string]time.Time
+	// delegations maps a request_id → the delegation of a request issued on
+	// another worker's behalf, so the reply echoing it can inherit the same
+	// DelegatorID/ParentRequestID attribution (see noteDelegation /
+	// delegationFor). Replies stay ACL-exempt from that attribution.
+	dlMu        sync.Mutex
+	delegations map[string]delegationRecord
+}
+
+// delegationRecord is one remembered delegated request: who it was issued for
+// and its parent edge, plus an expiry so the map cannot grow without bound.
+type delegationRecord struct {
+	delegator string
+	parent    string
+	exp       time.Time
 }
 
 // PersistStats returns cumulative persistence counters for observation.
@@ -56,10 +70,13 @@ func (e *Engine) PersistStats() (total, dropped uint64) {
 // store may be nil; if nil, events are not persisted.
 func NewEngine(registry corebus.IdentityRegistry, store event.AppendStore) *Engine {
 	return &Engine{
-		channels:      make(map[string]corebus.BusSideChannel),
-		registry:      registry,
-		store:         store,
+		channels: make(map[string]corebus.BusSideChannel),
+		registry: registry,
+		store:    store,
+		// transientReqs and delegations are small id maps; allocate eagerly so the
+		// note helpers need no lazy-init under their locks.
 		transientReqs: make(map[string]time.Time),
+		delegations:   make(map[string]delegationRecord),
 	}
 }
 
@@ -181,6 +198,25 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 		if !ok {
 			continue
 		}
+		// A reply inherits the delegation of the request it answers. Stamp it BEFORE
+		// the audit snapshot and the ACL so the answer is attributed to the delegator
+		// (filter/audit) even though its sender is the responder. Replies are exempt
+		// from the delegator's ACL (see publishSendAllowedDelegated): their grant is
+		// the responder's own, never tightened by the delegator — otherwise a
+		// narrowed delegator could block the very answer it awaits.
+		if isReplyType(evt.Type) && evt.RequestId != "" && evt.DelegatorID == "" {
+			if delegator, parent, ok := e.delegationFor(evt.RequestId); ok {
+				evt.DelegatorID = delegator
+				evt.ParentRequestID = parent
+			} else if delegator, parent, ok := e.delegationForPersisted(ctx, evt.RequestId); ok {
+				// Cache miss (a restart, or a cluster node other than the one that
+				// routed the request): read the request back from the store, stamp the
+				// reply, and backfill the cache so later replies for this id are cheap.
+				evt.DelegatorID = delegator
+				evt.ParentRequestID = parent
+				e.noteDelegation(evt.RequestId, delegator, parent)
+			}
+		}
 		// Keep the audit snapshot before delivery: see auditCopy.
 		audit := auditCopy(evt)
 		evt.WorkerId = from // ensure identity is set by bus, not by sender
@@ -199,8 +235,8 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 
 		delivered := 0
 		for _, target := range req.Targets {
-			if !e.publishSendAllowed(from, evt.Type, target) {
-				log.Printf("[eventbus] send: %s denied publish %s to %s", from, evt.Type, target)
+			if !e.publishSendAllowedDelegated(from, evt, target) {
+				log.Printf("[eventbus] send: %s denied publish %s to %s (delegator %q)", from, evt.Type, target, evt.DelegatorID)
 				e.replyUndelivered(ctx, from, target, evt, event.TypeRequestRejected,
 					fmt.Sprintf("publish denied: %s may not send %s to %s", from, evt.Type, target))
 				continue
@@ -232,6 +268,13 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 		if delivered > 0 {
 			audit.Recipients = req.Targets
 			e.persistEvent(ctx, audit)
+		}
+		// Remember the delegation of a delivered delegated REQUEST so its later
+		// reply can inherit the same attribution (see the stamp at the top of this
+		// loop). Only actual requests, only when they were delivered (a denied one
+		// gets no reply).
+		if delivered > 0 && evt.RequestId != "" && evt.DelegatorID != "" && !isReplyType(evt.Type) {
+			e.noteDelegation(evt.RequestId, evt.DelegatorID, evt.ParentRequestID)
 		}
 	}
 }
@@ -288,8 +331,8 @@ func (e *Engine) handleBroadcast(ctx context.Context, req corebus.Request, from 
 			continue
 		}
 		evt.WorkerId = from
-		if !e.publishBroadcastAllowed(from, evt.Type) {
-			log.Printf("[eventbus] broadcast: %s denied publish %s", from, evt.Type)
+		if !e.publishBroadcastAllowedDelegated(from, evt) {
+			log.Printf("[eventbus] broadcast: %s denied publish %s (delegator %q)", from, evt.Type, evt.DelegatorID)
 			continue
 		}
 		// Preserve the trace_id the sender stamped on the event when the request
@@ -451,6 +494,72 @@ func (e *Engine) isTransientReq(id string) bool {
 	return ok
 }
 
+// delegatedReqTTL bounds how long a delegated request's id is remembered so its
+// reply can inherit the delegation. A reply arrives within the run timeout
+// (program.run's default is 120s), so a generous window is safe and cheap.
+const delegatedReqTTL = 15 * time.Minute
+
+// noteDelegation records a delivered delegated request so its reply can inherit
+// the same DelegatorID/ParentRequestID. Prunes expired entries on each call so
+// the map stays bounded without a background sweeper.
+func (e *Engine) noteDelegation(reqID, delegator, parent string) {
+	e.dlMu.Lock()
+	defer e.dlMu.Unlock()
+	now := time.Now()
+	for rid, rec := range e.delegations {
+		if now.After(rec.exp) {
+			delete(e.delegations, rid)
+		}
+	}
+	e.delegations[reqID] = delegationRecord{delegator: delegator, parent: parent, exp: now.Add(delegatedReqTTL)}
+}
+
+// delegationFor returns the delegation recorded for a request id, if still live.
+func (e *Engine) delegationFor(reqID string) (delegator, parent string, ok bool) {
+	e.dlMu.Lock()
+	defer e.dlMu.Unlock()
+	rec, ok := e.delegations[reqID]
+	if !ok {
+		return "", "", false
+	}
+	if time.Now().After(rec.exp) {
+		delete(e.delegations, reqID)
+		return "", "", false
+	}
+	return rec.delegator, rec.parent, true
+}
+
+// delegatedLookupTimeout bounds the read-through fallback's store query so a
+// slow or contended store cannot stall reply routing.
+const delegatedLookupTimeout = 2 * time.Second
+
+// delegationForPersisted is delegationFor's cache-miss fallback: it reads the
+// delegated request back from the event store by request_id (the request and its
+// reply share that id; the request row carries the DelegatorID). It covers the
+// gap the in-memory cache cannot — a process restart, or a cluster node other
+// than the one that routed the request. ok=false when the store is not
+// configured, the row is absent, or the lookup errors; the reply then simply
+// lacks the attribution (no ACL impact — replies are exempt from the delegator
+// ACL).
+func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent string, ok bool) {
+	if e.store == nil || reqID == "" {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, delegatedLookupTimeout)
+	defer cancel()
+	evs, err := e.store.List(ctx, "*", event.QueryOpts{RequestID: reqID, Limit: 10})
+	if err != nil {
+		log.Printf("[eventbus] delegation lookup for %s failed: %v", reqID, err)
+		return "", "", false
+	}
+	for _, ev := range evs {
+		if ev.DelegatorID != "" && !isReplyType(ev.Type) {
+			return ev.DelegatorID, ev.ParentRequestID, true
+		}
+	}
+	return "", "", false
+}
+
 // isReplyType reports whether an event is a request.* reply (completed/failed/
 // rejected). These are the events whose loss is most visible: a tool runs, the
 // caller sees the result, but the event query/reply pairing shows nothing.
@@ -527,6 +636,43 @@ func (e *Engine) publishBroadcastAllowed(from string, typ event.EventType) bool 
 		}
 	}
 	return false
+}
+
+// publishSendAllowedDelegated applies the delegation rule to a directed send.
+// The sender must be allowed to send the event on its own; when the event names
+// a delegator (DelegatorID) other than the sender, the delegator must be allowed
+// to send it too. Because a send passes only when BOTH grants allow it, a
+// delegation is the INTERSECTION of the two — it can only shrink a worker's
+// reach, never widen it. An empty / self delegator is today's behavior and is
+// exempt (a worker acts for itself with its own grant).
+func (e *Engine) publishSendAllowedDelegated(from string, evt event.Event, target string) bool {
+	if !e.publishSendAllowed(from, evt.Type, target) {
+		return false
+	}
+	// A reply is the responder's own action: its ACL is the responder's grant
+	// (checked above), never the delegator's intersection. Imposing the
+	// delegator's grant on an answer could deny the very result the delegator
+	// awaits; the inherited DelegatorID on a reply is attribution only.
+	if isReplyType(evt.Type) {
+		return true
+	}
+	if evt.DelegatorID == "" || evt.DelegatorID == from {
+		return true
+	}
+	return e.publishSendAllowed(evt.DelegatorID, evt.Type, target)
+}
+
+// publishBroadcastAllowedDelegated is the delegation rule for a broadcast: the
+// sender and (when present) the delegator must both be allowed to broadcast the
+// type — again an intersection, never a widening.
+func (e *Engine) publishBroadcastAllowedDelegated(from string, evt event.Event) bool {
+	if !e.publishBroadcastAllowed(from, evt.Type) {
+		return false
+	}
+	if evt.DelegatorID == "" || evt.DelegatorID == from {
+		return true
+	}
+	return e.publishBroadcastAllowed(evt.DelegatorID, evt.Type)
 }
 
 // patternMatchesAny reports whether a routed event matches any of a worker's

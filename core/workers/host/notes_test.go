@@ -47,8 +47,6 @@ func TestNotesSpawnReason(t *testing.T) {
 		"# Spawn a reason worker",
 		`"type": "reason"`,
 		"`id`",
-		"`goal`",
-		"`brief`",
 		"`programs`",
 		"`subscriptions`",
 		"`provider`",

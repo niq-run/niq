@@ -274,12 +274,31 @@ type Event struct {
 	// the response echoes it back (JSON-RPC id semantics). Empty means the
 	// event is a notification — no response is expected. Distinct from ID
 	// (this event's own identity) and TraceID (the reasoning trace).
-	RequestId   string   `json:"request_id,omitempty"`
-	TraceID     string   `json:"trace_id,omitempty"`
-	SpecVersion string   `json:"specversion,omitempty"`
-	DataSchema  string   `json:"dataschema,omitempty"`
-	Timestamp   int64    `json:"timestamp"`
-	Recipients  []string `json:"recipients,omitempty"` // populated by engine during routing
+	RequestId string `json:"request_id,omitempty"`
+	TraceID   string `json:"trace_id,omitempty"`
+	// DelegatorID names the worker that delegated this event when the sender is
+	// acting for another — e.g. the program worker relaying a script's tool call
+	// for the reason worker that called program.run. Empty (the default) means
+	// the sender acts for itself. The bus evaluates such an event's effective
+	// publish rights as the INTERSECTION of the sender's and the delegator's
+	// grants — a delegation can only shrink, never widen. The value must be
+	// derived from the bus-authenticated caller, never from untrusted input; a
+	// sender naming a broader delegator gains nothing, an intersection can never
+	// exceed its own grant.
+	DelegatorID string `json:"delegator_id,omitempty"`
+	// ParentRequestID is the request id of the call that spawned this delegated
+	// event (the program.run request id). It is the parent edge of an invocation
+	// tree, so consumers (audit, the WebUI) can collect a run's sub-calls under
+	// the run itself. Empty means a top-level event.
+	ParentRequestID string `json:"parent_request_id,omitempty"`
+	SpecVersion     string `json:"specversion,omitempty"`
+	DataSchema      string `json:"dataschema,omitempty"`
+	// Timestamp is when the event was created, in Unix milliseconds. It used to
+	// be whole seconds, which is why [NormalizeTimestamp] exists: rows written
+	// before the switch still hold seconds, and a consumer that needs a duration
+	// (a tool call's span) cannot tell 90ms from 900ms out of one second.
+	Timestamp  int64    `json:"timestamp"`
+	Recipients []string `json:"recipients,omitempty"` // populated by engine during routing
 
 	// ExcludeWorkerID names a worker the sender does not want to receive this
 	// event even if it matches the broadcast subscription. The engine skips it
@@ -299,11 +318,29 @@ func New(typ EventType, workerId string, payload map[string]any) Event {
 		ID:          newID(),
 		Type:        typ,
 		WorkerId:    workerId,
-		Timestamp:   time.Now().Unix(),
+		Timestamp:   time.Now().UnixMilli(),
 		Payload:     payload,
 		SpecVersion: "niq/1.0",
 		Status:      StatusCreated,
 	}
+}
+
+// secondsCutoff separates the two timestamp eras: a value below it is Unix
+// seconds, at or above it Unix milliseconds. The two never collide, because the
+// switch happened in 2026 — seconds only pass 1e11 in the year 5138, and
+// milliseconds passed 1e11 in 1973. So magnitude alone dates a value, which is
+// what lets old rows and old callers keep working without a schema version.
+const secondsCutoff = 100_000_000_000
+
+// NormalizeTimestamp lifts a legacy Unix-seconds stamp to Unix milliseconds;
+// milliseconds pass through untouched. Call it wherever an old value enters —
+// a row read back from the store, a tool argument a model may have computed
+// with `date +%s` — and the rest of the code only ever handles milliseconds.
+func NormalizeTimestamp(ts int64) int64 {
+	if ts > 0 && ts < secondsCutoff {
+		return ts * 1000
+	}
+	return ts
 }
 
 // CanonicalizePayload rewrites an event's Payload to a uniform JSON-generic

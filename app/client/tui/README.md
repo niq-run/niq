@@ -64,8 +64,12 @@ divider rule under the composer, and the context/model line at the very bottom
 ## Context usage and model
 
 A `reason.response` carries the round's token accounting in `payload.meta.usage`
-(the same numbers the WebUI draws). Each response trails a dim label with its
-occupancy, e.g. `ctx 12% · 36K/128K · in 3.2K · out 800 · cache 68%`.
+(the same numbers the WebUI draws), alongside that round's observability numbers
+in the same `payload.meta`: `duration_ms` (request wall clock), `ttft_ms` (time to
+first token, absent when nothing streamed), and `tool_calls` (how many tool calls
+the round dispatched; 0 marks a terminal round for consumers). Each response
+trails a dim footer with its occupancy and, when the round reported one, its wall
+clock, e.g. `ctx 12% · in 3.2K · out 800 · cache 68% · 1.2s`.
 
 The line under the composer mirrors that for the view: on the left, the worker and
 its latest occupancy — the worker the view is scoped to, or the newest response's

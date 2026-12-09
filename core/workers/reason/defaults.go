@@ -73,11 +73,12 @@ func registerDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 		// reached).
 		Internal:    true,
 		Response:    baseworker.ObjectSchema(map[string]any{"result": map[string]any{"type": "string", "description": "the target capability's reply text — its shape is whatever that capability declares as its response"}}),
-		Description: "Invoke a capability on another worker without it being a listed tool: provide target (worker id), event (the capability event type, as shown by the target's worker.discover), and arguments. The call awaits the worker's request.completed and returns its result. Not limited to capabilities discovered by this worker — the target may serve events that were never announced here (e.g. a peer reason worker's worker.readme).",
+		Description: "Invoke a capability on another worker without it being a listed tool: provide target (worker id), event (the capability event type, as shown by the target's worker.discover), and arguments. The call awaits the worker's request.completed and returns its result. Set async=true for a long-running task: the call is dispatched but not awaited — it is parked immediately (reason: chose async) and you proceed with other work; its result arrives later as a separate message. Not limited to capabilities discovered by this worker — the target may serve events that were never announced here (e.g. a peer reason worker's worker.readme).",
 		Parameters: obj(map[string]any{
 			"target":    map[string]any{"type": "string", "description": "Target worker ID"},
 			"event":     map[string]any{"type": "string", "description": "Capability event type on the target worker"},
 			"arguments": map[string]any{"type": "object", "description": "Capability arguments"},
+			"async":     map[string]any{"type": "boolean", "description": "If true, dispatch the call but do not wait for its result (fire-and-forget) — use it for long-running tasks; the result arrives later as a separate message. Default false: wait for the result."},
 		}),
 	}, func(evt event.Event) {
 		// Defensive: handleToolCalls pre-expands request into a real peer call,
@@ -87,38 +88,9 @@ func registerDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 		w.ReplyFailed(tc.CallerID, tc.CallID, "request must be dispatched via the forward path", tc.TraceID)
 	})
 
-	// run: the third built-in send, alongside message and request — it executes
-	// a script program. handleToolCalls fills in the target (the program worker)
-	// and the event, so this registration only declares the contract the model
-	// sees; the handler is defensive for the same reason request's is.
-	w.Register(baseworker.Extension{
-		Event:    TypeRunProgram,
-		Internal: true, // the worker's own tool: not something peers call
-		Response: baseworker.ObjectSchema(map[string]any{
-			"output":        map[string]any{"description": "the script's return value (sdk.result or a top-level return), any JSON type"},
-			"log":           baseworker.ArraySchema(map[string]any{"type": "string"}),
-			"log_truncated": map[string]any{"type": "number", "description": "how many earlier log lines were dropped"},
-		}),
-		Description: "Run a JavaScript program on the program worker: a stored script (path) or inline source. Inside it, " +
-			"await sdk.call(target, event, arguments) sends the same event a tool call or request would and resolves with " +
-			"its reply value; await sdk.message(target, text) leaves a note without waiting; sdk.result(payload) sets the " +
-			"output; sdk.log(text) comes back with it. Use it to send a whole " +
-			"sequence of events in one step instead of one reasoning round per call. The sandbox has no filesystem, " +
-			"process or network access — everything goes through sdk.call.",
-		Parameters: obj(map[string]any{
-			"path": map[string]any{"type": "string",
-				"description": "Run a stored script program by its content path (its name for the entry content). Provide this or source."},
-			"source": map[string]any{"type": "string",
-				"description": "Run inline JavaScript (nothing persisted). Provide this or path."},
-			"args": map[string]any{"type": "object",
-				"description": "Arguments handed to the script as sdk.args (default {})."},
-			"timeout_seconds": map[string]any{"type": "number",
-				"description": "Wall-clock limit for the whole run in seconds (default 120), covering nested calls."},
-		}),
-	}, func(evt event.Event) {
-		tc := baseworker.ParseToolCall(evt)
-		w.ReplyFailed(tc.CallerID, tc.CallID, "run must be dispatched via the forward path", tc.TraceID)
-	})
+	// No dedicated run tool is registered: the model reaches the program worker's
+	// own run event through request (target = the program worker, event = run),
+	// so the tool list stays down to message / request.
 
 	w.Register(baseworker.Extension{
 		// The event type comes from the mechanism, so the emitter
@@ -188,11 +160,12 @@ func registerDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 	})
 }
 
-// The default worker's own LLM-facing tools are TypeMessage / TypeRequest /
-// TypeRunProgram, declared with the rest of the package's event types (see
-// reason.go). The fleet roster deliberately lives on the directory worker, not
-// here: a reason worker must not treat peer reasons' ready events as callable
-// tools, and discovery is the directory's service.
+// The default worker's own LLM-facing tools are TypeMessage / TypeRequest,
+// declared with the rest of the package's event types (see reason.go). The
+// program worker's run is reached through request, not as its own tool. The
+// fleet roster deliberately lives on the directory worker, not here: a reason
+// worker must not treat peer reasons' ready events as callable tools, and
+// discovery is the directory's service.
 
 // TypeProgramQuery / TypeProgramAttach / TypeProgramDetach are the program
 // management extensions: read this worker's instruction/playbook list, mount one

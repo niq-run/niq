@@ -38,6 +38,11 @@ export interface Event {
   trace_id?: string;
   specversion?: string;
   dataschema?: string;
+  /**
+   * When the event was created, in Unix milliseconds. Mirrors
+   * `Event.Timestamp`. Events recorded before the bus moved to milliseconds
+   * hold seconds; `NormalizeTimestamp` on the Go side lifts those.
+   */
   timestamp: number;
   recipients?: string[];
   /**
