@@ -33,10 +33,11 @@ export interface Palette {
   // rail it covers, and the page behind stays the one brighter/darker slab.
   panelBg: string
   // The track of a segmented switch (and the unselected mode cards beside it):
-  // one step away from the panel, toward whichever direction that theme reads
-  // as depth — darker in dark mode, lighter in light mode.
+  // halfway between the panel and the conversation canvas.
   trackBg: string
-  // The fill of the chosen item: one step further in that same direction.
+  // The fill of the chosen item: the conversation canvas itself, so a selection
+  // reads as a cut-out back to the surface the panel floats over — one step
+  // deeper than the panel in dark mode, one step lighter in light.
   selectedBg: string
   // Menus, dropdown panels and popovers: the same material as the sidebar and
   // every dialog (one surface for the whole chrome). A floating layer is told
@@ -124,7 +125,7 @@ const darkPalette: Palette = {
   inputBg: '#2a2a2a',
   panelBg: '#2a2a2a',
   trackBg: '#242424',
-  selectedBg: '#1c1c1c',
+  selectedBg: '#1f1f1f',
   overlayBg: '#2a2a2a',
   border: '#525252',
   borderLight: '#434343',
@@ -177,8 +178,8 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
-  trackBg: '#f3f3f3',
-  selectedBg: '#ffffff',
+  trackBg: '#eeeeee',
+  selectedBg: '#f2f2f2',
   overlayBg: '#ebebeb',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
