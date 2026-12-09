@@ -381,7 +381,7 @@ func TestDefaultPresetShipsUsingNiqPlaybook(t *testing.T) {
 func TestLinkProjectMigratesLegacy(t *testing.T) {
 	setupProjectsRoot(t)
 	ext := t.TempDir()
-	legacy := `{"id":"legacy","created_at":"2026-01-01T00:00:00Z","workers":[{"type":"reason","id":"niq","instruction":"do x"}],"archived":{"old":true}}`
+	legacy := `{"id":"legacy","created_at":"2026-01-01T00:00:00Z","workers":[{"type":"reason","id":"niq","instruction":"do x","provider":"volc"}],"archived":{"old":true}}`
 	if err := os.WriteFile(filepath.Join(ext, "project.json"), []byte(legacy), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -392,8 +392,17 @@ func TestLinkProjectMigratesLegacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadWorkers: %v", err)
 	}
-	if wc, ok := store.FindWorker(set, "niq"); !ok || wc.Params["instruction"] != "do x" {
+	// The declaration survives; only the retired instruction param is dropped,
+	// and the live provider param comes along.
+	wc, ok := store.FindWorker(set, "niq")
+	if !ok {
 		t.Fatalf("legacy declaration lost: %+v", wc)
+	}
+	if _, retired := wc.Params["instruction"]; retired {
+		t.Fatalf("retired instruction param survived: %+v", wc.Params)
+	}
+	if wc.Params["provider"] != "volc" {
+		t.Fatalf("legacy declaration lost its live params: %+v", wc.Params)
 	}
 	if _, err := os.Stat(archivedPath("legacy")); err != nil {
 		t.Fatalf("archived file missing: %v", err)

@@ -75,10 +75,10 @@ func TestHandleSendMessageSendsAppendInput(t *testing.T) {
 	}
 }
 
-// TestCoreToolPolicy verifies the reason worker's tool list is exactly the three
-// built-in sends — message, request, run — and nothing else. Everything
-// else (capability workers' tools, the directory's lookups, the worker's own meta
-// events) is reachable only through request.
+// TestCoreToolPolicy verifies the reason worker's tool list is exactly the two
+// built-in sends — message and request — and nothing else. Everything else
+// (capability workers' tools, the directory's lookups, the worker's own meta
+// events) is reachable only through request; run was retired.
 func TestCoreToolPolicy(t *testing.T) {
 	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
 
@@ -113,7 +113,7 @@ func TestCoreToolPolicy(t *testing.T) {
 	for _, d := range w.LLMToolDefs() {
 		got[d.Name] = true
 	}
-	for _, want := range []string{"message", "request", "run"} {
+	for _, want := range []string{"message", "request"} {
 		if !got[want] {
 			t.Fatalf("expected %q in LLM tool list, got %v", want, keysOf(got))
 		}

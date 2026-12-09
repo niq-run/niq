@@ -66,9 +66,13 @@ func TestExportProjectTemplateRoundTrip(t *testing.T) {
 	if niq.Type != "reason" {
 		t.Fatalf("niq type = %q", niq.Type)
 	}
+	// The retired instruction param is dropped on the way in, so it does not
+	// travel back out; the live params are untouched.
+	if _, ok := niq.Params["instruction"]; ok {
+		t.Fatalf("retired instruction param survived: %+v", niq.Params)
+	}
 	want := src.Workers[0]
-	if niq.Params["instruction"] != want.Params["instruction"] ||
-		niq.Params["provider"] != want.Params["provider"] ||
+	if niq.Params["provider"] != want.Params["provider"] ||
 		niq.Params["model"] != want.Params["model"] {
 		t.Fatalf("niq params drifted:\n got %+v\nwant %+v", niq.Params, want.Params)
 	}
