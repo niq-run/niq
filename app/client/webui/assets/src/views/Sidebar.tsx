@@ -6,6 +6,7 @@ import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
+import ChoicePills from '../components/ChoicePills'
 import PinMark from '../components/PinMark'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
@@ -189,7 +190,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 }
 
 export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
-  const { dark, toggle, colors } = useTheme()
+  const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
@@ -435,6 +436,39 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     }
     window.addEventListener('click', close)
     return () => window.removeEventListener('click', close)
+  }, [footerMenuOpen])
+
+  // The footer menu is right-aligned to its "⋯" trigger, which sits near the
+  // window's left edge whenever the sidebar is narrow. Any menu wider than the
+  // distance from the trigger to that edge would then hang off-screen (the
+  // theme row's three pills made that easy to hit). Shift the panel right by
+  // just enough to clear the edge; measure against the unshifted box so the
+  // resize echo does not oscillate back.
+  const footerMenuPanelRef = useRef<HTMLDivElement>(null)
+  const footerMenuShiftRef = useRef(0)
+  const [footerMenuShift, setFooterMenuShift] = useState(0)
+  useLayoutEffect(() => {
+    if (!footerMenuOpen) {
+      footerMenuShiftRef.current = 0
+      setFooterMenuShift(0)
+      return
+    }
+    const el = footerMenuPanelRef.current
+    if (!el) return
+    const fit = () => {
+      // `right: -shift` moves the panel right by `shift`, so subtract it to
+      // recover the box the layout would have without the shift.
+      const left = el.getBoundingClientRect().left - footerMenuShiftRef.current
+      const shift = Math.max(0, Math.round(8 - left))
+      if (shift !== footerMenuShiftRef.current) {
+        footerMenuShiftRef.current = shift
+        setFooterMenuShift(shift)
+      }
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [footerMenuOpen])
 
   // One section title, shared by every collapsible block so the affordance
@@ -1755,9 +1789,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           </span>
           {footerMenuOpen && (
             <div
+              ref={footerMenuPanelRef}
               onClick={(e) => e.stopPropagation()}
               style={{
-                position: 'absolute', right: 0, bottom: '100%', marginBottom: 8, zIndex: 60,
+                position: 'absolute', right: -footerMenuShift, bottom: '100%', marginBottom: 8, zIndex: 60,
                 minWidth: 250, maxWidth: 360,
                 background: colors.panelBg,
                 border: '1px solid ' + colors.border,
@@ -1799,14 +1834,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   </span>
                 </div>
               )}
-              <div
-                onClick={() => { toggle(); setFooterMenuOpen(false) }}
-                className="btn-hover"
-                style={footerMenuRow}
-              >
-                <span style={footerMenuLabel}>{t('theme.label')}{t('sidebar.menu.separator')}</span>
-                <span style={footerMenuState}>{dark ? t('theme.state.dark') : t('theme.state.light')}</span>
-                <span style={footerMenuHint}>{dark ? t('theme.hint.toLight') : t('theme.hint.toDark')}</span>
+              {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
+                  the other two pin a palette. Keeping the menu open lets the
+                  user compare the two themes without reopening it. */}
+              <div style={{ ...footerMenuRow, cursor: 'default', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <span style={footerMenuLabel}>{t('theme.label')}</span>
+                <ChoicePills
+                  value={themeMode}
+                  options={[
+                    { value: 'auto', label: t('theme.state.auto'), title: t('theme.hint.auto') },
+                    { value: 'dark', label: t('theme.state.dark') },
+                    { value: 'light', label: t('theme.state.light') },
+                  ]}
+                  onChange={setThemeMode}
+                />
               </div>
               <div
                 onClick={() => { setLang(lang === 'en' ? 'zh' : 'en'); setFooterMenuOpen(false) }}

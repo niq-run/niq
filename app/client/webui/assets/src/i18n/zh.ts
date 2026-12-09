@@ -157,10 +157,10 @@ export const zh: Record<StringKey, string> = {
 
   // ── 主题与语言切换 ──
   'theme.label': '主题',
+  'theme.state.auto': '自动',
   'theme.state.light': '浅色',
   'theme.state.dark': '深色',
-  'theme.hint.toLight': '点击切换浅色',
-  'theme.hint.toDark': '点击切换深色',
+  'theme.hint.auto': '跟随系统',
   'lang.label': '语言',
   'lang.state.zh': '中文',
   'lang.state.en': 'EN',

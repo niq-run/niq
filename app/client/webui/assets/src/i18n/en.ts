@@ -157,10 +157,10 @@ export const en = {
 
   // ── Theme + language toggles ──
   'theme.label': 'theme',
+  'theme.state.auto': 'auto',
   'theme.state.light': 'light',
   'theme.state.dark': 'dark',
-  'theme.hint.toLight': 'switch to light',
-  'theme.hint.toDark': 'switch to dark',
+  'theme.hint.auto': 'follow the system',
   'lang.label': 'language',
   'lang.state.zh': '中文',
   'lang.state.en': 'English',

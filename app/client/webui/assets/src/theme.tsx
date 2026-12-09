@@ -108,7 +108,7 @@ export interface Palette {
   }
 }
 
-const dark: Palette = {
+const darkPalette: Palette = {
   bg: '#1f1f1f',
   bgLight: '#383838',
   bgLighter: '#404040',
@@ -159,7 +159,7 @@ const dark: Palette = {
   },
 }
 
-const light: Palette = {
+const lightPalette: Palette = {
   bg: '#f2f2f2',
   bgLight: '#dbdbdb',
   bgLighter: '#d1d1d1',
@@ -244,50 +244,59 @@ export function useFullscreenFontScale(): number {
   return useContext(FullscreenFontScaleContext) ?? useContext(FontScaleContext)
 }
 
+// What the user asked for: follow the OS ('auto'), or pin one of the two
+// palettes. 'auto' is the absence of a choice, not a third palette.
+export type ThemeMode = 'auto' | 'dark' | 'light'
+
 interface ThemeCtx {
+  // The palette actually in force (auto resolved against the OS).
   dark: boolean
-  toggle: () => void
+  mode: ThemeMode
+  setMode: (m: ThemeMode) => void
   colors: Palette
 }
 
-const ThemeContext = createContext<ThemeCtx>({ dark: true, toggle: () => {}, colors: dark })
+const ThemeContext = createContext<ThemeCtx>({ dark: true, mode: 'auto', setMode: () => {}, colors: darkPalette })
 
-function getInitialDark(): boolean {
-  const stored = globalThis.localStorage?.getItem('niq-theme')
-  if (stored === 'dark') return true
-  if (stored === 'light') return false
-  if (globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches) return true
-  return false
+function systemIsDark(): boolean {
+  return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches
+}
+
+// A stored value is only trusted for the two pinned modes; anything else
+// (including an old key we no longer understand) means "follow the OS".
+function getInitialMode(): ThemeMode {
+  let stored: string | null = null
+  try { stored = globalThis.localStorage?.getItem('niq-theme') ?? null } catch { /* ignore */ }
+  return stored === 'dark' || stored === 'light' ? stored : 'auto'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [isDark, setIsDark] = useState(getInitialDark)
+  const [mode, setModeState] = useState<ThemeMode>(getInitialMode)
+  // The OS preference is tracked separately from the choice: in 'auto' the
+  // palette follows this, and the two pinned modes simply ignore it.
+  const [osDark, setOsDark] = useState(systemIsDark)
 
-  // Follow live OS theme switches, but only while the user has not made an
-  // explicit choice — a stored 'niq-theme' is authoritative.
   useEffect(() => {
     if (!globalThis.matchMedia) return
     const mq = globalThis.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = (e: MediaQueryListEvent) => {
-      let pinned = false
-      try { pinned = !!globalThis.localStorage?.getItem('niq-theme') } catch { /* ignore */ }
-      if (!pinned) setIsDark(e.matches)
-    }
+    const onChange = (e: MediaQueryListEvent) => setOsDark(e.matches)
+    setOsDark(mq.matches)
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  // Persist only explicit choices: the system fallback must not pin the
-  // last-observed value into localStorage.
-  const toggle = useCallback(() => setIsDark(d => {
-    const next = !d
-    globalThis.localStorage?.setItem('niq-theme', next ? 'dark' : 'light')
-    return next
-  }), [])
+  // Every mode is persisted, 'auto' included: an explicit "follow the OS" is
+  // still a choice, and keeping it in storage means a later OS switch is
+  // followed without the app having to guess whether the user opted in.
+  const setMode = useCallback((next: ThemeMode) => {
+    try { globalThis.localStorage?.setItem('niq-theme', next) } catch { /* ignore */ }
+    setModeState(next)
+  }, [])
 
-  const colors = isDark ? dark : light
+  const dark = mode === 'auto' ? osDark : mode === 'dark'
+  const colors = dark ? darkPalette : lightPalette
   return (
-    <ThemeContext.Provider value={{ dark: isDark, toggle, colors }}>
+    <ThemeContext.Provider value={{ dark, mode, setMode, colors }}>
       {children}
     </ThemeContext.Provider>
   )
