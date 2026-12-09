@@ -84,6 +84,9 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               fontSize: m.fontSize,
               color: on ? (tone === 'solid' ? '#fff' : colors.accent) : colors.textDim,
               background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : 'transparent',
+              // The chosen segment is outlined in the accent, like the mode
+              // cards beside it. Inset, so it cannot move its neighbours.
+              boxShadow: on && tone !== 'solid' ? 'inset 0 0 0 1px ' + colors.accent : undefined,
               transition: 'background 0.12s, color 0.12s',
             }}
           >
