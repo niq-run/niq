@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes, useFontScale, useFullscreenFontScale } from '../theme'
+import { useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
+import FontSizeChoices from './FontSizeChoices'
+import TextButton from './TextButton'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
@@ -91,7 +93,7 @@ function TurnChip({ turnUsage, colors, t }: {
           fontSize: fontSizes.xs, color: colors.textDimmed,
           whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
           fontVariantNumeric: 'tabular-nums',
-          cursor: canOpen ? 'pointer' : undefined, borderRadius: 3,
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4,
         }}
       >
         {t('turn.summary', {
@@ -122,6 +124,80 @@ async function copyText(text: string) {
     document.execCommand('copy')
     document.body.removeChild(ta)
   }
+}
+
+// FullscreenSizeControl is the reader's text-size control, tucked into the
+// bottom-right corner. It mirrors the conversation's view-settings popover —
+// the same four steps, the same live percentage — because the reader has its
+// own multiplier (the reading surface can be resized without touching the
+// conversation behind it). A preset click and Cmd+wheel write the same value,
+// so the percentage is the honest readout in both cases.
+function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
+  const scale = useFullscreenFontScale()
+  const setScale = useSetFullscreenFontScale()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Outside click closes the choices. Registered a frame late so the click
+  // that opens them does not immediately count as one.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  // Escape closes the choices first: the reader pushed its own handler on
+  // mount and this one sits above it while the popover is open, so a second
+  // Escape still leaves full screen.
+  useEffect(() => {
+    if (!open) return
+    return pushEscape(() => setOpen(false))
+  }, [open])
+
+  // No setter means the host has no reading size to change (a reader opened
+  // outside the talk view); the corner stays clean instead of offering a
+  // control that cannot do anything.
+  if (!setScale) return null
+
+  return (
+    <div
+      ref={ref}
+      style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 601, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}
+    >
+      {open && (
+        <div style={{
+          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
+        }}>
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+          <FontSizeChoices value={scale} onChange={setScale} />
+        </div>
+      )}
+      {/* The same trigger the conversation's view settings use: a quiet text
+          control that paints the shared hover band, with no frame of its own.
+          The percentage rides along so the size reads without opening it. */}
+      <span
+        onClick={() => setOpen(v => !v)}
+        title={t('view.fontSize.hint')}
+        className="btn-hover"
+        style={{
+          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
+          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
+          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
+        }}
+      >
+        {t('view.fontSize')}
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
+      </span>
+    </div>
+  )
 }
 
 // FullscreenResponse is the reading view: the response alone, on an opaque
@@ -192,7 +268,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
         style={{
           position: 'fixed', top: 14, right: 18, zIndex: 601,
           cursor: 'pointer', userSelect: 'none',
-          border: '1px solid ' + colors.border, borderRadius: 3,
+          border: '1px solid ' + colors.border, borderRadius: 4,
           padding: '1px 8px', lineHeight: '20px',
           fontSize: fontSizes.sm, color: colors.textDim,
           background: colors.bg,
@@ -200,6 +276,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
       >
         {'\u2715'}
       </span>
+      <FullscreenSizeControl colors={colors} t={t} />
     </>,
     document.body,
   )
@@ -276,28 +353,23 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
       {/* Footer: copy + fullscreen on the left, when the reply landed on the right. */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
-          <span
+          <TextButton
+            size="xs"
+            tone="dim"
             onClick={copy}
-            className="btn-hover"
             title={t('response.copy.tooltip')}
-            style={{
-              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-              color: copied ? colors.toolCompleted : colors.textDimmed,
-            }}
+            style={copied ? { color: colors.toolCompleted } : undefined}
           >
             {copied ? t('response.copied') : t('response.copy')}
-          </span>
-          <span
+          </TextButton>
+          <TextButton
+            size="xs"
+            tone="dim"
             onClick={() => setFull(true)}
-            className="btn-hover"
             title={t('response.fullscreen.tooltip')}
-            style={{
-              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-              color: colors.textDimmed, padding: '0 3px', borderRadius: 3,
-            }}
           >
             {t('response.fullscreen')}
-          </span>
+          </TextButton>
         </span>
         {timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
@@ -379,8 +451,8 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
       ref={ref}
       style={{
         position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
-        zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
-        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
+        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}
     >
@@ -473,7 +545,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
           width: 2,
           height: 14,
           background: lineColor,
-          borderRadius: 1,
+          borderRadius: 4,
         }}
       />
 

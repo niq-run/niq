@@ -76,7 +76,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
           title={t('talk.usage.close')}
           style={{
             marginLeft: 'auto', background: 'transparent', border: 'none', cursor: 'pointer',
-            color: colors.textDim, fontSize: fontSizes.lg, lineHeight: 1, padding: '2px 4px', borderRadius: 3,
+            color: colors.textDim, fontSize: fontSizes.lg, lineHeight: 1, padding: '2px 4px', borderRadius: 4,
           }}
         >
           {'\u00d7'}
@@ -143,10 +143,10 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
   )
 
   const surface: React.CSSProperties = {
-    background: colors.bgLight,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
     boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
-    borderRadius: 8,
+    borderRadius: 4,
   }
 
   if (isMobile) {
@@ -160,7 +160,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 2, margin: '8px auto 0' }} />
+          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '8px auto 0' }} />
           {body}
         </div>
       </>,

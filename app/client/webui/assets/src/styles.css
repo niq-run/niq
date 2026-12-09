@@ -40,7 +40,7 @@ html, body {
   background: #c3c3c3; color: #a1455c;
 }
 .md-content code:not(pre code):not(div code) {
-  padding: 1px 5px; border-radius: 3px; font-size: 12px;
+  padding: 1px 5px; border-radius: 4px; font-size: 12px;
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in
@@ -151,30 +151,14 @@ html, body {
   text-decoration-style: dotted;
   text-underline-offset: 2px;
 }
-.badge-mention .badge-tip {
-  position: absolute;
-  left: calc(100% + 8px);
-  top: 50%;
-  transform: translateY(-50%);
-  background: rgba(0,0,0,0.8);
-  color: #fff;
-  font-size: 11px;
-  font-family: inherit;
-  padding: 3px 8px;
-  border-radius: 4px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s;
-  z-index: 50;
-}
-.badge-mention:hover .badge-tip {
-  opacity: 1;
-}
 
 /* ── Shared option dropdown rows ── */
-.picker-row { transition: background 0.12s; }
-.picker-row:hover { background: rgba(128,128,128,0.15); }
+/* Every dropdown option row (the shared Dropdown, and the picker lists that
+   render their own rows): one hover band, in both themes. An inline background
+   on a row would override this, so rows never paint one. */
+.dd-row { transition: background 0.12s; }
+.dd-row:hover { background: rgba(128,128,128,0.15); }
+.dd-row[aria-disabled="true"]:hover { background: transparent; }
 
 /* ── Collapsible content blocks (thinking, tool cards, request results): subtle
    background on hover so their click-to-toggle affordance is visible */
@@ -239,6 +223,9 @@ html, body {
    clickable rows and collapsible blocks, which are containers, not buttons. */
 input, textarea, select { border-radius: 4px !important; }
 button { border-radius: 4px !important; }
+/* A control that is a circle by design (the floating jump-to-bottom arrows):
+   the global button rule above must not square it off. */
+button.btn-round { border-radius: 50% !important; }
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
@@ -261,7 +248,7 @@ button { border-radius: 4px !important; }
    dimmest text, so they read as an affordance, not a message. The talk
    composer sets its placeholder from the palette in MarkdownComposer. ── */
 [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
-[data-theme="light"] .niq-input::placeholder { color: #b3b3b3; }
+[data-theme="light"] .niq-input::placeholder { color: #8c8c8c; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */
@@ -305,7 +292,7 @@ input[type='checkbox'] {
   place-content: center;
   background: transparent;
   border: 1px solid var(--cb-border);
-  border-radius: 3px;
+  border-radius: 4px;
   cursor: pointer;
   vertical-align: middle;
   transition: background 0.12s, border-color 0.12s;

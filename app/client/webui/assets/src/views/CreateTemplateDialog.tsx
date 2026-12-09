@@ -3,6 +3,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createTemplate, fetchTemplatePreview, importTemplate } from '../services/api'
 import { formStyles, buttonStyles } from '../components/Form'
+import Dropdown from '../components/Dropdown'
 import Modal from '../components/Modal'
 import ChoicePills from '../components/ChoicePills'
 
@@ -151,15 +152,21 @@ export default function CreateTemplateDialog({ open, templates, projects, onClos
           <div style={field}>
             <label style={label}>{source === 'template' ? t('templates.templatePlaceholder') : t('templates.projectPlaceholder')}</label>
             {source === 'template' ? (
-              <select style={input} value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
-                <option value=""></option>
-                {templates.map(x => <option key={x} value={x}>{x}</option>)}
-              </select>
+              <Dropdown
+                size="field"
+                value={copyFrom}
+                onChange={setCopyFrom}
+                style={input}
+                options={templates}
+              />
             ) : (
-              <select style={input} value={fromProject} onChange={e => setFromProject(e.target.value)}>
-                <option value=""></option>
-                {projects.map(x => <option key={x} value={x}>{x}</option>)}
-              </select>
+              <Dropdown
+                size="field"
+                value={fromProject}
+                onChange={setFromProject}
+                style={input}
+                options={projects}
+              />
             )}
           </div>
         )}

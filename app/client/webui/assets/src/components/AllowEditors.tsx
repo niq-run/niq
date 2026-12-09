@@ -3,6 +3,7 @@ import { useTheme, fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerInfo } from '../types'
 import { formStyles } from './Form'
+import Dropdown from './Dropdown'
 import { BUILTIN_EVENT_TYPES } from '../eventTypes'
 
 // PublishRow / SubscribeRow are the editable row shapes of the two allow lists.
@@ -65,7 +66,7 @@ function optionPanelStyle(colors: Palette): React.CSSProperties {
     width: '100%',
     maxHeight: 220,
     overflowY: 'auto',
-    background: colors.bgLight,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
@@ -135,7 +136,7 @@ function EventTypeField({ value, onChange, options, placeholder, disabled }: {
                 fontSize: fontSizes.sm,
                 whiteSpace: 'nowrap',
                 color: o === value ? colors.accent : colors.text,
-                background: o === value ? colors.bgChip : undefined,
+                background: o === value ? colors.bg : undefined,
               }}
             >
               {o}
@@ -201,7 +202,7 @@ function EventSelect({ value, options, onChange, placeholder, disabled }: {
                 fontSize: fontSizes.sm,
                 whiteSpace: 'nowrap',
                 color: o === value ? colors.accent : colors.text,
-                background: o === value ? colors.bgChip : undefined,
+                background: o === value ? colors.bg : undefined,
               }}
             >
               {o}
@@ -228,17 +229,26 @@ function WorkerSelect({ value, allWorkers, anyValue = '', anyLabel, onChange, di
   width: number
 }) {
   const { colors } = useTheme()
-  const style: React.CSSProperties = { ...controlStyle(colors, !!disabled), flex: `0 1 ${width}px`, appearance: 'none' }
+  // '' is the shared Dropdown's "nothing chosen", so the "any" row needs a real
+  // value of its own; it maps back to anyValue on the way out.
+  const ANY = '\u0000any'
+  const options = [
+    { value: ANY, label: anyLabel },
+    ...(value !== '' && value !== anyValue && !allWorkers.some((w) => w.id === value)
+      ? [{ value, label: value }]
+      : []),
+    ...allWorkers.map((w) => ({ value: w.id, label: w.id })),
+  ]
   return (
-    <select value={value || anyValue} disabled={disabled} onChange={(e) => onChange(e.target.value)} style={style}>
-      <option value={anyValue} style={{ background: colors.bgLight, color: colors.text }}>{anyLabel}</option>
-      {value !== '' && value !== anyValue && !allWorkers.some((w) => w.id === value) && (
-        <option value={value} style={{ background: colors.bgLight, color: colors.text }}>{value}</option>
-      )}
-      {allWorkers.map((w) => (
-        <option key={w.id} value={w.id} style={{ background: colors.bgLight, color: colors.text }}>{w.id}</option>
-      ))}
-    </select>
+    <Dropdown
+      size="field"
+      options={options}
+      value={value === '' || value === anyValue ? ANY : value}
+      onChange={(v) => onChange(v === ANY ? anyValue : v)}
+      disabled={disabled}
+      style={controlStyle(colors, !!disabled)}
+      containerStyle={{ flex: `0 1 ${width}px`, width: undefined }}
+    />
   )
 }
 

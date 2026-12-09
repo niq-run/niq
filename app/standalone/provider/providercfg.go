@@ -66,6 +66,13 @@ type Entry struct {
 	// InputTypes is the provider-wide default input modalities (text / image /
 	// audio / video), applied to models that do not declare their own.
 	InputTypes []string `json:"input_types,omitempty"`
+	// Reasoning declares provider-wide reasoning behavior. It is a tri-state so
+	// old configs (which never carried the field) keep working: nil = "undeclared"
+	// and therefore treated as SUPPORTED (the pre-existing behavior of always
+	// sending an effort); explicit false disables it; explicit true enables it.
+	// Per-model ModelSpec.Reasoning overrides this.
+	Reasoning        *bool    `json:"reasoning,omitempty"`
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 	// Headers are extra HTTP headers sent on every provider request, applied
 	// after the built-in auth headers so they may override them. Values (and
 	// api_key) support ${VAR} / $VAR environment-variable expansion.
@@ -91,6 +98,11 @@ type ModelSpec struct {
 	// recognized). An empty list means "unknown" — the reader then defaults to
 	// accepting every modality and lets the provider reject what it cannot eat.
 	InputTypes []string `json:"input_types,omitempty"`
+	// Reasoning declares this model's reasoning support. Tri-state: nil =
+	// undeclared and treated as SUPPORTED (backward compatible with configs that
+	// predate the field); explicit false disables; explicit true enables.
+	Reasoning        *bool    `json:"reasoning,omitempty"`
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 }
 
 // Models is the provider's model list. It accepts both a JSON array of strings
@@ -122,7 +134,7 @@ func (m *Models) UnmarshalJSON(data []byte) error {
 func (m Models) MarshalJSON() ([]byte, error) {
 	hasMeta := false
 	for _, s := range m {
-		if s.ContextWindow != 0 || s.MaxOutput != 0 || len(s.InputTypes) > 0 {
+		if s.ContextWindow != 0 || s.MaxOutput != 0 || len(s.InputTypes) > 0 || s.Reasoning != nil || len(s.ReasoningEfforts) > 0 {
 			hasMeta = true
 			break
 		}
@@ -272,6 +284,41 @@ func resolveValue(v string, resolve func(string) string) string {
 	return expandEnv(v)
 }
 
+// reasoningEnabled reports whether the selected model accepts a thinking effort,
+// so the Anthropic adapter knows whether to emit a thinking block. It honors a
+// per-model declaration first, then the provider-wide default. Models list is
+// matched by p.Model (BuildWithRefs sets it to the selected model).
+// thinkingEnabled is the Anthropic thinking-block switch. Thinking blocks are
+// riskier than a bare effort parameter: a compatible endpoint that does not
+// understand them rejects the request outright, so this is OPT-IN — only an
+// explicit reasoning:true turns it on, unlike the default-true reasoning gate.
+func (p Entry) thinkingEnabled() bool {
+	if len(p.Models) > 0 {
+		for _, ms := range p.Models {
+			if ms.Name == p.Model {
+				if ms.Reasoning != nil {
+					return *ms.Reasoning
+				}
+				break
+			}
+		}
+	}
+	return p.Reasoning != nil && *p.Reasoning
+}
+
+// resolveReasoning folds a model-level and a provider-level declaration into an
+// effective bool. Undeclared (nil) defaults to true: configs written before the
+// field existed must keep their prior behavior (effort always sent).
+func resolveReasoning(model, provider *bool) bool {
+	if model != nil {
+		return *model
+	}
+	if provider != nil {
+		return *provider
+	}
+	return true
+}
+
 // BuildWithRefs is Build for a host that owns a credential store: a value that is
 // a whole-string reference (`vault:NAME`, `env:NAME`, `file:PATH`) is resolved by
 // the provider first, and only a value it leaves unchanged falls back to the
@@ -301,10 +348,11 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			p.Model = "claude-sonnet-4-20250514"
 		}
 		return anthropic.New(anthropic.Config{
-			APIKey:  p.APIKey,
-			BaseURL: p.BaseURL,
-			Model:   p.Model,
-			Headers: headers,
+			APIKey:   p.APIKey,
+			BaseURL:  p.BaseURL,
+			Model:    p.Model,
+			Headers:  headers,
+			Thinking: p.thinkingEnabled(),
 		})
 	case "openai-responses", "responses", "deepseek-responses":
 		if p.APIKey == "" {

@@ -79,9 +79,11 @@ type Config struct {
 	// ProviderName / ProviderModel record the initially active provider for
 	// status reporting (provider.current carries the current choice). Empty
 	// when unknown.
-	ProviderName    string
-	ProviderModel   string
-	ReasoningEffort *string
+	ProviderName  string
+	ProviderModel string
+	// ReasoningEffort is the initial thinking intensity (canonical, see
+	// llm.ReasoningEffort). Nil means "use the default" (llm.DefaultReasoningEffort).
+	ReasoningEffort *llm.ReasoningEffort
 
 	// OnDurableChange, when set, is called after the worker changes state it
 	// must survive a restart (a runtime provider switch), so the embedding
@@ -196,7 +198,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		cfg.TailTokens = DefaultTailTokens
 	}
 	if cfg.ReasoningEffort == nil {
-		d := "medium"
+		d := llm.DefaultReasoningEffort
 		cfg.ReasoningEffort = &d
 	}
 
@@ -441,6 +443,11 @@ func (w *BaseReasonWorker) Stop() error {
 type reasonState struct {
 	Transcript json.RawMessage    `json:"transcript"`
 	Provider   *providerSelection `json:"provider,omitempty"`
+	// ReasoningEffort is the desired thinking intensity (canonical string). It is
+	// always persisted so a runtime provider.switch effort survives a restart and
+	// overrides the config seed — the same "runtime edits win over config" rule
+	// the self-description follows.
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 	// ProgramState is the worker's program attribute: the applied set (what the
 	// system prompt renders) plus the ledger of operations not applied yet. Both
 	// halves travel together so a restart owes exactly the same apply.
@@ -501,6 +508,11 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	// configured default stays on it (and picks up config changes to it).
 	if w.providerName != "" && w.providerModel != "" {
 		state.Provider = &providerSelection{Name: w.providerName, Model: w.providerModel}
+	}
+	// Thinking intensity is always persisted (see reasonState.ReasoningEffort).
+	if w.reasoningEffort != nil {
+		s := string(*w.reasoningEffort)
+		state.ReasoningEffort = &s
 	}
 	// Programs: a single attribute (config seeds it; runtime edits mutate it).
 	// Always persist the current value so restore unconditionally overrides
@@ -589,6 +601,16 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 	w.whoami = s.Whoami
 	w.focus = s.Focus
 	w.SetDescription(w.identityLine())
+	// Thinking intensity: a restored value overrides the config seed. A value
+	// written by an older build (or hand-edited) that is not canonical is ignored
+	// with a note, keeping the config seed in place.
+	if s.ReasoningEffort != nil {
+		if e, ok := llm.ParseReasoningEffort(*s.ReasoningEffort); ok {
+			w.reasoningEffort = &e
+		} else {
+			log.Printf("[reason %s] restore: unknown reasoning effort %q; keeping default", w.ID(), *s.ReasoningEffort)
+		}
+	}
 	// Re-applying the selection rebuilds the provider, so the worker really
 	// uses it rather than only reporting it. A stale selection (the provider or
 	// model is no longer configured) is not fatal: note it and stay on the
@@ -676,7 +698,7 @@ type BaseReasonWorker struct {
 
 	eventConverters []EventConverter
 
-	reasoningEffort *string
+	reasoningEffort *llm.ReasoningEffort
 
 	started                 bool
 	needReason              bool

@@ -3,9 +3,10 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import { isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type WatchEntry, type EventPayload } from '../types'
+import { isReasonFamilyType, REASONING_EFFORTS, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
 import { formatCompact } from '../components/talk-utils'
 import ContextUsageReport from '../components/ContextUsageReport'
+import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
 import SelectDropdown from '../components/SelectDropdown'
 import DetailRow from '../components/DetailRow'
@@ -50,8 +51,8 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
     ? (declStopped ? t('worker.stopped') : suspended ? t('worker.suspended') : t('worker.running'))
     : '\u2014'
   // Reason-family workers are the ones with context accounting and a
-  // switchable model, so they get the Context tab; other worker types keep the
-  // original four tabs.
+  // switchable model, so they get the Context and Model tabs; other worker
+  // types keep the original four tabs.
   const reasonFamily = isReasonFamilyType(worker.type)
   // A workspace's mounted directories are its read/write boundary, so they get
   // their own tab right after Info instead of living under Events.
@@ -61,18 +62,19 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
     ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
     { key: 'readme', label: t('wd.tab.readme') },
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
+    ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
   // Display metadata (label / tags / description) inline editing.
   const [editingMeta, setEditingMeta] = useState(false)
   const [metaNote, setMetaNote] = useState('')
-  // Tabs: Info / Readme / Context / Events / Permissions.
+  // Tabs: Info / Readme / Context / Model / Events / Permissions.
   // A deep link that names a tab this worker does not have (a stale bookmark,
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    (k === 'context' && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
+    ((k === 'context' || k === 'model') && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
   const [draftTags, setDraftTags] = useState('')
@@ -240,39 +242,24 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
           padding: '16px 16px 10px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {/* The id is the identity; the label is a human alias that trails it
-              in a quieter tone rather than competing for the headline. */}
-          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 24 }}>
+          {/* One centred line: the id is the identity, the type qualifies it.
+              The label is a human alias edited in the Info tab; it does not
+              compete for the headline. */}
+          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'center', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {worker.id}
+            {worker.type && (
+              <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
+            )}
           </span>
-          {worker.label && (
-            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.label}</span>
-          )}
-          {worker.type && (
-            <span
-              style={{
-                display: 'inline-block',
-                padding: '0 7px',
-                borderRadius: 4,
-                fontSize: fontSizes.xs,
-                lineHeight: '18px',
-                color: colors.textDim,
-                background: colors.bgChip,
-                border: '1px solid ' + colors.borderLight,
-              }}
-            >
-              {worker.type}
-            </span>
-          )}
           <span
             onClick={onClose}
             className="btn-hover"
             title={t('detail.close.tooltip')}
             style={{
+              position: 'absolute',
+              right: 0,
               cursor: 'pointer',
-              marginLeft: 'auto',
-              alignSelf: 'center',
               borderRadius: 4,
               padding: '2px 8px',
               color: colors.textDim,
@@ -284,9 +271,10 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
             {'\u2715'}
           </span>
         </div>
-        {/* Top tabs: Info / Readme / Context / Events / Permissions (the Context
-            tab only for reason-family workers). Each tab shows only its own
-            card(s); the rest are hidden via display. */}
+        {/* Top tabs: Info / Readme / Context / Model / Events / Permissions (the
+            last two of those only for reason-family workers). Each tab shows
+            only its own card(s); the rest are hidden via display, and the
+            reason-only tabs wrap onto a second line on a narrow dialog. */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {tabs.map(({ key: k, label }) => (
             <span
@@ -313,18 +301,17 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
           block with a gap of bare page background between them (no separators). */}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('wd.meta.label')}</span>
               {/* Edit toggles an inline editor for tags / description / params.
                   Opening it hydrates the drafts from the current values. */}
-              <span
+              <TextButton
                 onClick={() => { if (!editingMeta) { setDraftLabel(worker.label || ''); setDraftTags((worker.tags || []).join(', ')); setDraftDesc(worker.description || ''); setDraftParams(JSON.stringify(worker.params ?? {}, null, 2)); setMetaNote(''); setParamsSaved('') } setEditingMeta(v => !v) }}
-                className="btn-hover"
-                style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, marginLeft: 'auto', userSelect: 'none' }}
+                style={{ marginLeft: 'auto' }}
               >
                 {editingMeta ? t('wd.meta.cancel') : t('wd.meta.edit')}
-              </span>
+              </TextButton>
             </div>
             {editingMeta ? (
               <div style={{ maxWidth: 520 }}>
@@ -417,7 +404,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
             )}
           </div>
 
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, display: tab === 'perms' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'perms' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.publishAllow')}
               <span
@@ -455,7 +442,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
           </div>
 
           {/* Action area — its own card. */}
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, display: tab === 'info' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.actions')}
             </div>
@@ -628,20 +615,23 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
 
 					{/* Send the worker an event from its announced watch contract —
 						 drive its behaviour/state from the UI. */}
-					<div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, display: tab === 'events' ? undefined : 'none' }}>
+					<div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'events' ? undefined : 'none' }}>
 						<div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
 							{t('wd.sendEvent')}
 						</div>
 						<SendEventForm workerId={worker.id} watch={watch} />
 					</div>
 
-					{/* Model / Provider moved with the context report: this tab is the
-							 reason worker's "what am I running on, and how full is it" view. */}
+					{/* Context accounting alone: how full the window is and what fills it. */}
 					{reasonFamily && tab === 'context' && (
-						<>
-							<ContextSection key={worker.id + '-context'} workerId={worker.id} />
-							<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
-						</>
+						<ContextSection key={worker.id + '-context'} workerId={worker.id} />
+					)}
+
+					{/* Model / Provider: which model the worker runs on, and the switch.
+								Its own tab so the accounting above stays a read-only report
+								instead of carrying a form. */}
+					{reasonFamily && tab === 'model' && (
+						<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
 					)}
 
 					{/* Mounts — the workspace counterpart: the worker's mounted
@@ -714,7 +704,7 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
   }, [workerId, supported, nonce])
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           {t('wd.readme.label')}
@@ -787,7 +777,7 @@ function ContextSection({ workerId }: { workerId: string }) {
   const pct = (r: number) => Math.round(r * 100) + '%'
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           {t('wd.context.title')}
@@ -848,25 +838,28 @@ function ContextSection({ workerId }: { workerId: string }) {
 // worker itself for its selectable providers (the provider.list event) and
 // switches the active pair (the provider.switch event). A later pass will
 // generalise this from the worker's declared capabilities into a form.
+//
+// It fills its own tab, so there is no fold control: the card is the tab. The
+// current pair still rides in the header, as a readout of what the form is
+// about to change.
 function ProviderSection({ workerId }: { workerId: string }) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  // Default-expanded: this worker-specific section is the point of the reason
-  // worker's detail, so show it (and its current provider) without a click.
-  // Keyed by worker id in the parent, so opening a different worker remounts
-  // it fresh.
-  const [expanded, setExpanded] = useState(true)
   const [providers, setProviders] = useState<ProviderOption[]>([])
   const [current, setCurrent] = useState<ProviderSelection>({ provider: '', model: '' })
   const [selProvider, setSelProvider] = useState('')
   const [selModel, setSelModel] = useState('')
+  const [selEffort, setSelEffort] = useState('')
   const [loading, setLoading] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [doneNote, setDoneNote] = useState('')
   const [error, setError] = useState('')
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
+  // A quiet reload (after a switch) keeps the form on screen: flipping
+  // `loading` unmounts it, and the shrunken scroll content drags the drawer
+  // back toward the top.
+  const load = useCallback(async (signal?: AbortSignal, quiet = false) => {
+    if (!quiet) setLoading(true)
     setError('')
     try {
       const res = await fetchWorkerProviders(workerId, signal)
@@ -877,30 +870,48 @@ function ProviderSection({ workerId }: { workerId: string }) {
       // empty selection that also reads as "current" (and so stays disabled).
       const provider = cur.provider || list[0]?.name || ''
       const opt = list.find((p) => p.name === provider)
-      setProviders(list)
-      setCurrent(cur)
-      setSelProvider(provider)
-      setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
+    		  setProviders(list)
+    		  setCurrent(cur)
+    		  setSelProvider(provider)
+    		  setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
+    		  setSelEffort(cur.effort || 'medium')
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return
       setError((e as Error)?.message || 'failed to load providers')
     } finally {
-      setLoading(false)
+      if (!quiet) setLoading(false)
     }
   }, [workerId])
 
-  // Fetched lazily on first expand, not on mount: the answer comes from the
-  // worker over the bus and can take seconds, so it must not fire for every
-  // worker selection (the worker list also re-polls every few seconds).
+  // Fetched when the tab mounts, not on worker selection: the answer comes from
+  // the worker over the bus and can take seconds, so it must not fire for every
+  // row in the list (the worker list also re-polls every few seconds).
   useEffect(() => {
-    if (!expanded) return
     const ac = new AbortController()
     load(ac.signal)
     return () => ac.abort()
-  }, [expanded, load])
+  }, [load])
 
   const active = providers.find((p) => p.name === selProvider)
   const models = active?.models ?? []
+
+  // Capability of the model the form is currently pointing at: prefer the
+  // provider's per-model detail, else the worker's reported current detail (they
+  // are equal when the form still shows the current selection).
+  const detailFor = (provider: string, model: string): ModelCapability | undefined => {
+    const opt = providers.find((p) => p.name === provider)
+    const fromList = opt?.model_details?.find((d) => d.id === model)
+    if (fromList) return fromList
+    if (provider === current.provider && model === current.model) return current.model_detail
+    return undefined
+  }
+  const selDetail = detailFor(selProvider, selModel)
+  // Undeclared capability defaults to SUPPORTED (matches the backend default):
+  // only an explicit reasoning:false hides the control.
+  const reasoningSupported = !selDetail || selDetail.reasoning !== false
+  const effortOptions: string[] = reasoningSupported
+    ? REASONING_EFFORTS.filter((e) => !selDetail?.reasoning_efforts?.length || selDetail!.reasoning_efforts!.includes(e))
+    : []
 
   const pickProvider = (name: string) => {
     const opt = providers.find((p) => p.name === name)
@@ -914,13 +925,21 @@ function ProviderSection({ workerId }: { workerId: string }) {
     setError('')
     setDoneNote('')
     try {
-      const res = await switchWorkerProvider(workerId, selProvider, selModel)
+      // Send provider/model only when the selection actually changed; an
+      // effort-only change must not rebuild the provider unnecessarily.
+      const providerChanged = selProvider !== current.provider || selModel !== current.model
+      const res = await switchWorkerProvider(
+        workerId,
+        providerChanged ? selProvider : '',
+        providerChanged ? selModel : '',
+        reasoningSupported ? selEffort : undefined,
+      )
       if (!res.done) {
         setError(res.error || 'the worker refused the switch')
         return
       }
       setDoneNote(t('wd.switched'))
-      await load()
+      await load(undefined, true)
     } catch (e) {
       setError((e as Error)?.message || 'provider switch failed')
     } finally {
@@ -928,99 +947,115 @@ function ProviderSection({ workerId }: { workerId: string }) {
     }
   }
 
-  const unchanged = selProvider === current.provider && selModel === current.model
+  const providerUnchanged = selProvider === current.provider && selModel === current.model
+  const effortUnchanged = !reasoningSupported || selEffort === (current.effort || 'medium')
+  const unchanged = providerUnchanged && effortUnchanged
+
+  // When the model changes and it no longer supports the stored effort, snap the
+  // selector to the closest supported value so the control never shows an
+  // impossible choice.
+  useEffect(() => {
+    if (reasoningSupported && effortOptions.length > 0 && !effortOptions.includes(selEffort)) {
+      setSelEffort(effortOptions.includes('medium') ? 'medium' : effortOptions[0])
+    }
+  }, [reasoningSupported, effortOptions.join('|'), selEffort])
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
-      <div
-        onClick={() => setExpanded((v) => !v)}
-        style={{ cursor: 'pointer', display: 'flex', alignItems: 'baseline', gap: 8, userSelect: 'none' }}
-      >
-        <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-          {t('wd.modelProvider')}
-        </span>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{expanded ? '−' : '+'}</span>
-        {!expanded && current.provider && (
-          <span style={{ color: colors.detailValue, fontSize: fontSizes.sm, marginLeft: 'auto' }}>
-            {current.provider} · {current.model}
-          </span>
-        )}
+    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
+      {/* The selects below already show the current pair, so the card carries no
+          second copy of it — only the section title. */}
+      <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 12 }}>
+        {t('wd.modelProvider')}
       </div>
 
-      {expanded && (
-        <div style={{ marginTop: 12 }}>
-          {loading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
-              <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-              {t('wd.askingProviders')}
-            </div>
-          )}
-
-          {!loading && error && (
-            <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{error}</div>
-          )}
-
-          {!loading && !error && providers.length === 0 && (
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.noProviders')}</div>
-          )}
-
-          {!loading && !error && providers.length > 0 && (
-            <>
-              <div style={{ marginBottom: 10 }}>
-                <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.provider')}</div>
-                <div style={{ maxWidth: 260 }}>
-                  <SelectDropdown
-                    value={selProvider}
-                    options={providers.map((p) => p.name)}
-                    placeholder={t('wd.provider')}
-                    onChange={pickProvider}
-                    allowClear={false}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 10 }}>
-                <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.model')}</div>
-                <div style={{ maxWidth: 260 }}>
-                  <SelectDropdown
-                    value={selModel}
-                    options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
-                    placeholder={t('wd.model')}
-                    onChange={(v) => { setSelModel(v); setDoneNote('') }}
-                    allowClear={false}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span
-                  onClick={() => { if (!switching && !unchanged) apply() }}
-                  className="btn-hover"
-                  style={{
-                    cursor: switching || unchanged ? 'default' : 'pointer',
-                    display: 'inline-block',
-                    border: '1px solid ' + colors.border,
-                    borderRadius: 4,
-                    padding: '4px 12px',
-                    color: unchanged ? colors.textDimmed : colors.textDim,
-                    fontSize: fontSizes.md,
-                    opacity: switching ? 0.6 : 1,
-                    userSelect: 'none',
-                  }}
-                >
-                  {switching ? t('wd.updating') : unchanged ? t('wd.current') : t('wd.updateProvider')}
-                </span>
-                {switching && (
-                  <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-                )}
-              </div>
-
-              <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
-                {doneNote || t('wd.updateProvider.hint')}
-              </div>
-            </>
-          )}
+      {loading && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
+          <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+          {t('wd.askingProviders')}
         </div>
+      )}
+
+      {!loading && error && (
+        <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{error}</div>
+      )}
+
+      {!loading && !error && providers.length === 0 && (
+        <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('wd.noProviders')}</div>
+      )}
+
+      {!loading && !error && providers.length > 0 && (
+        <>
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.provider')}</div>
+            <div style={{ maxWidth: 260 }}>
+              <SelectDropdown
+                value={selProvider}
+                options={providers.map((p) => p.name)}
+                placeholder={t('wd.provider')}
+                onChange={pickProvider}
+                allowClear={false}
+              />
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.model')}</div>
+            <div style={{ maxWidth: 260 }}>
+              <SelectDropdown
+                value={selModel}
+                options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
+                placeholder={t('wd.model')}
+                onChange={(v) => { setSelModel(v); setDoneNote('') }}
+                allowClear={false}
+              />
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.effort')}</div>
+            {reasoningSupported ? (
+              <div style={{ maxWidth: 260 }}>
+                <SelectDropdown
+                  value={selEffort}
+                  options={effortOptions}
+                  placeholder={t('wd.effort')}
+                  onChange={(v) => { setSelEffort(v); setDoneNote('') }}
+                  allowClear={false}
+                />
+              </div>
+            ) : (
+              <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>
+                {t('wd.effortUnsupported')}
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span
+              onClick={() => { if (!switching && !unchanged) apply() }}
+              className="btn-hover"
+              style={{
+                cursor: switching || unchanged ? 'default' : 'pointer',
+                display: 'inline-block',
+                border: '1px solid ' + colors.border,
+                borderRadius: 4,
+                padding: '4px 12px',
+                color: unchanged ? colors.textDimmed : colors.textDim,
+                fontSize: fontSizes.md,
+                opacity: switching ? 0.6 : 1,
+                userSelect: 'none',
+              }}
+            >
+              {switching ? t('wd.updating') : unchanged ? t('wd.current') : t('wd.updateProvider')}
+            </span>
+            {switching && (
+              <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+            )}
+          </div>
+
+          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
+            {doneNote || t('wd.updateProvider.hint')}
+          </div>
+        </>
       )}
     </div>
   )
@@ -1101,7 +1136,7 @@ function MountsSection({ workerId }: { workerId: string }) {
   const inputStyle: React.CSSProperties = formStyles(colors).inlineInput
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 6 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
           {loading && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
               <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />

@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import { isValidMcpURL, parseHeaders, splitList } from '../components/mcp-utils'
 import { formStyles, buttonStyles } from '../components/Form'
+import Dropdown from '../components/Dropdown'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
@@ -55,11 +56,11 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     cursor: 'pointer',
     userSelect: 'none',
     border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 2,
+    borderRadius: 4,
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
-    background: active ? colors.bgChip : undefined,
+    background: active ? colors.bg : undefined,
   })
 
   const patchServer = (key: number, patch: Partial<DraftServer>) => {
@@ -235,7 +236,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
           {servers.map((s, i) => (
             <div
               key={s.key}
-              style={{ border: '1px solid ' + colors.border, borderRadius: 6, padding: 10, marginBottom: 8, background: colors.bg }}
+              style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: 10, marginBottom: 8, background: colors.bg }}
             >
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
                 <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.create.serverN', { n: i + 1 })}</span>
@@ -255,13 +256,17 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
                 </div>
                 <div style={{ width: 168, flexShrink: 0 }}>
                   <label style={label}>{t('mcp.server.protocol')}</label>
-                  <select style={input} value={s.protocol} onChange={(e) => patchServer(s.key, { protocol: e.target.value })}>
-                    <option value="streamable-http">streamable-http</option>
-                    {/* Local stdio MCP is not supported by the worker yet. */}
-                    <option value="local-stdio" disabled>
-                      {t('mcp.server.protocolLocal')}
-                    </option>
-                  </select>
+                  <Dropdown
+                    size="field"
+                    value={s.protocol}
+                    onChange={(v) => patchServer(s.key, { protocol: v })}
+                    style={input}
+                    options={[
+                      { value: 'streamable-http', label: 'streamable-http' },
+                      // Local stdio MCP is not supported by the worker yet.
+                      { value: 'local-stdio', label: t('mcp.server.protocolLocal'), disabled: true },
+                    ]}
+                  />
                 </div>
               </div>
 

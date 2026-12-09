@@ -136,6 +136,60 @@ func WriteProviderWithModels(t *testing.T, s *Sandbox, baseURL string, models ..
 `, baseURL, models[0], strings.Join(list, ",")))
 }
 
+// StubModelSpec is one model entry for WriteProviderSpecs, carrying the
+// capability fields a reasoning-effort test needs to declare.
+type StubModelSpec struct {
+	Name             string
+	ContextWindow    int
+	Reasoning        *bool
+	ReasoningEfforts []string
+	InputTypes       []string
+}
+
+// BoolPtr is a convenience for a tri-state reasoning declaration in StubModelSpec.
+func BoolPtr(b bool) *bool { return &b }
+
+// WriteProviderSpecs writes a stub provider whose model entries carry optional
+// capability metadata (reasoning support / allowed efforts / input modalities).
+// Omit Reasoning to leave it undeclared (the backend default is "supported").
+func WriteProviderSpecs(t *testing.T, s *Sandbox, baseURL string, specs []StubModelSpec) {
+	t.Helper()
+	rows := make([]string, 0, len(specs))
+	for _, sp := range specs {
+		cw := sp.ContextWindow
+		if cw == 0 {
+			cw = 8192
+		}
+		parts := []string{fmt.Sprintf(`"name": %q`, sp.Name), fmt.Sprintf(`"context_window": %d`, cw)}
+		if sp.Reasoning != nil {
+			parts = append(parts, fmt.Sprintf(`"reasoning": %v`, *sp.Reasoning))
+		}
+		if len(sp.ReasoningEfforts) > 0 {
+			es, _ := json.Marshal(sp.ReasoningEfforts)
+			parts = append(parts, fmt.Sprintf(`"reasoning_efforts": %s`, es))
+		}
+		if len(sp.InputTypes) > 0 {
+			its, _ := json.Marshal(sp.InputTypes)
+			parts = append(parts, fmt.Sprintf(`"input_types": %s`, its))
+		}
+		rows = append(rows, "{"+strings.Join(parts, ", ")+"}")
+	}
+	s.WriteFile("common/providers/provider.json", fmt.Sprintf(`{
+  "active": "stub",
+  "providers": [
+    {
+      "name": "stub",
+      "type": "deepseek",
+      "api_key": "sk-e2e-placeholder",
+      "base_url": %q,
+      "model": %q,
+      "models": [%s]
+    }
+  ]
+}
+`, baseURL, specs[0].Name, strings.Join(rows, ",")))
+}
+
 // ToolStub is an OpenAI-compatible model that emits one tool call on its first
 // request and a final text on the next. It finds the tool by suffix in the
 // request's tool list, so a test does not need to know a worker's generated id.

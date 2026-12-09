@@ -192,12 +192,14 @@ func (s *providerSources) modelsFor(p Entry) []llm.ModelInfo {
 		details := make([]llm.ModelInfo, 0, len(p.Models))
 		for _, ms := range p.Models {
 			details = append(details, llm.ModelInfo{
-				ID:            ms.Name,
-				Name:          ms.Name,
-				Provider:      p.Type,
-				ContextWindow: firstPositive(ms.ContextWindow, p.ContextWindow),
-				MaxOutput:     firstPositive(ms.MaxOutput, p.MaxOutput),
-				InputTypes:    firstNonEmpty(ms.InputTypes, p.InputTypes),
+				ID:               ms.Name,
+				Name:             ms.Name,
+				Provider:         p.Type,
+				ContextWindow:    firstPositive(ms.ContextWindow, p.ContextWindow),
+				MaxOutput:        firstPositive(ms.MaxOutput, p.MaxOutput),
+				InputTypes:       firstNonEmpty(ms.InputTypes, p.InputTypes),
+				Reasoning:        resolveReasoning(ms.Reasoning, p.Reasoning),
+				ReasoningEfforts: firstNonEmpty(ms.ReasoningEfforts, p.ReasoningEfforts),
 			})
 		}
 		return details
@@ -221,6 +223,11 @@ func (s *providerSources) modelsFor(p Entry) []llm.ModelInfo {
 		m.ContextWindow = firstPositive(m.ContextWindow, p.ContextWindow)
 		m.MaxOutput = firstPositive(m.MaxOutput, p.MaxOutput)
 		m.InputTypes = firstNonEmpty(m.InputTypes, p.InputTypes)
+		// A discovered model carries no reasoning metadata; the provider config
+		// can still declare it, and undeclared means "supported" (backward
+		// compatible with configs that predate the field).
+		m.Reasoning = resolveReasoning(nil, p.Reasoning)
+		m.ReasoningEfforts = firstNonEmpty(m.ReasoningEfforts, p.ReasoningEfforts)
 		m.Provider = p.Type
 		details = append(details, m)
 	}

@@ -285,7 +285,7 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: colors.text },
       '.cm-selectionBackground, ::selection': { backgroundColor: colors.accentBorder },
       '&.cm-focused .cm-selectionBackground': { backgroundColor: colors.accentBorder },
-      '.cm-panels, .cm-tooltip': { backgroundColor: colors.bgLight, color: colors.text },
+      '.cm-panels, .cm-tooltip': { backgroundColor: colors.panelBg, color: colors.text },
     }),
     syntaxHighlighting(markdownHighlight(colors)),
   ]
@@ -308,7 +308,7 @@ function markdownHighlight(colors: Palette): HighlightStyle {
       tag: tags.monospace,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
       backgroundColor: colors.bgChip,
-      borderRadius: 3,
+      borderRadius: 4,
     },
     { tag: tags.quote, color: colors.textDim, fontStyle: 'italic' },
     { tag: tags.list, color: colors.accentDim },

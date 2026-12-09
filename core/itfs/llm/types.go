@@ -134,8 +134,13 @@ type ModelInfo struct {
 	InputTypes    []string `json:"input_types"`
 	OutputTypes   []string `json:"output_types"`
 	Reasoning     bool     `json:"reasoning"`
-	ToolCalling   bool     `json:"tool_calling"`
-	Pricing       Pricing  `json:"pricing"`
+	// ReasoningEfforts, when non-empty, is the subset of canonical efforts this
+	// model actually accepts (e.g. ["low","high"]). Empty means "unrestricted /
+	// unknown": a stored preference is used as-is. It complements Reasoning (a
+	// coarse on/off) with the finer allowed set the UI can show.
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
+	ToolCalling      bool     `json:"tool_calling"`
+	Pricing          Pricing  `json:"pricing"`
 }
 
 // Pricing for a model.

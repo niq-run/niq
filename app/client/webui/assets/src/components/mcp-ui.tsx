@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { formStyles } from './Form'
+import Dropdown from './Dropdown'
 
 // Small presentational pieces shared by the MCP roster and its detail panel.
 // They live here so the two views agree on button/chip/section styling.
@@ -41,7 +42,7 @@ export function Pill({
         fontSize: small ? fontSizes.xs : fontSizes.sm,
         color: accent ? colors.accent : colors.textDim,
         border: '1px solid ' + (accent ? colors.accent : colors.border),
-        borderRadius: 2,
+        borderRadius: 4,
         padding: small ? '2px 8px' : '3px 10px',
         userSelect: 'none',
         whiteSpace: 'nowrap',
@@ -77,7 +78,7 @@ export function Action({
         fontSize: fontSizes.xs,
         color,
         border: '1px solid ' + border,
-        borderRadius: 3,
+        borderRadius: 4,
         padding: '0 8px',
         lineHeight: '18px',
         userSelect: 'none',
@@ -114,7 +115,7 @@ export function Chip({
         lineHeight: '18px',
         color: active ? colors.accent : colors.textDim,
         cursor: onClick ? 'pointer' : 'default',
-        background: active ? colors.bgChip : colors.bgLight,
+        background: active ? colors.bg : colors.bgLight,
         border: '1px solid ' + (active ? colors.accent : colors.detailBorder),
         whiteSpace: 'nowrap',
         userSelect: 'none',
@@ -138,7 +139,7 @@ export function Section({
   children: ReactNode
 }) {
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 6 }}>
+    <div style={{ padding: '12px 14px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 4 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{title}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>{right}</span>
@@ -167,12 +168,16 @@ export function Field({ label, hint, colors, children }: { label: string; hint?:
 export function ProtocolSelect({ colors, value, onChange }: { colors: Palette; value: string; onChange: (v: string) => void }) {
   const { t } = useI18n()
   return (
-    <select style={inputStyle(colors)} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="streamable-http">streamable-http</option>
-      <option value="local-stdio" disabled>
-        {t('mcp.server.protocolLocal')}
-      </option>
-    </select>
+    <Dropdown
+      size="field"
+      value={value}
+      onChange={onChange}
+      style={inputStyle(colors)}
+      options={[
+        { value: 'streamable-http', label: 'streamable-http' },
+        { value: 'local-stdio', label: t('mcp.server.protocolLocal'), disabled: true },
+      ]}
+    />
   )
 }
 

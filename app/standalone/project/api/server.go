@@ -32,6 +32,7 @@ import (
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/iface"
 	"github.com/niq-run/niq/core/runtime/eventbus"
@@ -1267,11 +1268,21 @@ type providerOption struct {
 	Name    string   `json:"name"`
 	Default string   `json:"default"`
 	Models  []string `json:"models"`
+	// ModelDetails carries per-model capability metadata (context window, max
+	// output, input modalities, reasoning support, ...) so the UI can render
+	// capability hints instead of guessing. Snake_case JSON matches
+	// llm.ModelInfo.
+	ModelDetails []llm.ModelInfo `json:"model_details,omitempty"`
 }
 
 type providerSelection struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
+	// Effort is the desired thinking intensity (canonical string); empty when
+	// unset.
+	Effort string `json:"effort,omitempty"`
+	// ModelDetail is the selected model's capability record, when known.
+	ModelDetail *llm.ModelInfo `json:"model_detail,omitempty"`
 }
 
 // handleWorkerProviders answers with a reason worker's selectable providers and
@@ -1364,13 +1375,19 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
+		Effort   string `json:"effort"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if body.Provider == "" || body.Model == "" {
-		http.Error(w, "provider and model are required", http.StatusBadRequest)
+	switching := body.Provider != "" || body.Model != ""
+	if switching && (body.Provider == "" || body.Model == "") {
+		http.Error(w, "provider and model are required together", http.StatusBadRequest)
+		return
+	}
+	if !switching && body.Effort == "" {
+		http.Error(w, "nothing to set: pass provider+model or effort", http.StatusBadRequest)
 		return
 	}
 
@@ -1384,18 +1401,36 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	reply, err := s.ask(r.Context(), id,
-		event.New(reason.TypeProviderSwitch, projbuiltin.DefaultWebUIID, map[string]any{
-			"provider": body.Provider,
-			"model":    body.Model,
-		}),
+	// A UI control action, not conversation content. The switch itself is
+	// durable — the worker snapshots its new selection/effort
+	// (NotifyDurableChange), and that is what a restart replays — but the request
+	// and its reply are only noise in the transcript: the panel already shows the
+	// result.
+	payload := map[string]any{}
+	if switching {
+		payload["provider"] = body.Provider
+		payload["model"] = body.Model
+	}
+	if body.Effort != "" {
+		payload["effort"] = body.Effort
+	}
+	req := event.New(reason.TypeProviderSwitch, projbuiltin.DefaultWebUIID, payload)
+	req.Transient = true
+	reply, err := s.ask(r.Context(), id, req,
 		event.TypeRequestCompleted, event.TypeRequestFailed)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusGatewayTimeout)
 		return
 	}
 
-	out := map[string]any{"done": reply.Type == event.TypeRequestCompleted, "provider": body.Provider, "model": body.Model}
+	out := map[string]any{"done": reply.Type == event.TypeRequestCompleted}
+	if switching {
+		out["provider"] = body.Provider
+		out["model"] = body.Model
+	}
+	if body.Effort != "" {
+		out["effort"] = body.Effort
+	}
 	if msg, _ := reply.Payload["error"].(string); msg != "" && msg != "<nil>" {
 		out["error"] = msg
 	}

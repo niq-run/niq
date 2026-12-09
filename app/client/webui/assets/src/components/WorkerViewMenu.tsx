@@ -92,7 +92,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
     color: active ? colors.accent : colors.textDim,
     border: '1px solid ' + (active ? colors.accent : colors.border),
     borderRadius: 4,
-    background: active ? colors.bgChip : undefined,
+    background: active ? colors.bg : undefined,
   })
 
   const sectionLabel: CSSProperties = {
@@ -117,9 +117,9 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         top: pos.top,
         width: pos.width,
         zIndex: 260,
-        background: colors.bgLight,
+        background: colors.panelBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 6,
+        borderRadius: 4,
         boxShadow: '0 6px 20px rgba(0,0,0,0.22)',
         padding: '12px 12px 10px',
       }}
@@ -145,7 +145,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
                 cursor: 'pointer', userSelect: 'none',
                 border: '1px solid ' + (on ? colors.accent : colors.border),
                 borderRadius: 4,
-                background: on ? colors.bgChip : undefined,
+                background: on ? colors.bg : undefined,
                 transition: 'border-color 0.12s, background 0.12s',
               }}
             >

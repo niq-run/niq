@@ -86,7 +86,7 @@ export default function PickerDropdown({
     return (
       <>
         {text.slice(0, idx)}
-        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 0, padding: '0 1px' }}>{text.slice(idx, end)}</span>
+        <span style={{ background: colors.accentDim, color: colors.accent, borderRadius: 4, padding: '0 1px' }}>{text.slice(idx, end)}</span>
         {text.slice(end)}
       </>
     )
@@ -97,7 +97,7 @@ export default function PickerDropdown({
   // would override the class :hover rule.
   //
   // The keyboard-active row (ctrl+n/p / arrow keys) uses the SAME subtle
-  // overlay as the CSS :hover rule (.picker-row:hover) so that navigating looks
+  // overlay as the CSS :hover rule (.dd-row:hover) so that navigating looks
   // exactly like hovering — the two states are visually identical. Using an
   // opaque chip color here would render the active row differently from hover
   // (darker than the panel in dark mode, ~invisible in light mode), which is
@@ -127,9 +127,9 @@ export default function PickerDropdown({
     transform: 'translate(-50%, -50%)',
     width: panelWidth,
     maxWidth: panelWidth + 20,
-    background: colors.bg,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 6,
+    borderRadius: 4,
     maxHeight: '70vh',
     minHeight: 60,
     // The header/search stay put and only the rows scroll (see the inner
@@ -142,9 +142,9 @@ export default function PickerDropdown({
   } : {
     width,
     maxWidth: width + 20,
-    background: colors.bg,
+    background: colors.panelBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 6,
+    borderRadius: 4,
     // A taller visible window than before so a long option list shows more at
     // once; a floor on the empty/very-short state keeps it from looking cramped.
     maxHeight: 320,
@@ -212,8 +212,8 @@ export default function PickerDropdown({
               spellCheck={false}
               style={{
                 width: '100%', boxSizing: 'border-box',
-                background: colors.bgLight, border: '1px solid ' + colors.border,
-                borderRadius: 0, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
+                background: colors.bg, border: '1px solid ' + colors.border,
+                borderRadius: 4, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
                 color: colors.text, fontSize: isMobile ? fontSizes.base : fontSizes.sm,
               }}
             />
@@ -232,7 +232,7 @@ export default function PickerDropdown({
         return (
           <div
             key={opt.id}
-            className="picker-row"
+            className="dd-row"
             data-picker-idx={i}
             title={opt.hint}
             onClick={() => onSelect(opt.id)}

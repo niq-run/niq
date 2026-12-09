@@ -6,6 +6,8 @@ import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
+import ChevronButton from '../components/ChevronButton'
+import ChoicePills from '../components/ChoicePills'
 import PinMark from '../components/PinMark'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
@@ -189,7 +191,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 }
 
 export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
-  const { dark, toggle, colors } = useTheme()
+  const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
@@ -348,7 +350,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // divider flips it in place on release. The header always shows the brand
   // mark; the pattern logo on the right is the hide control.
   // Bottom-left slot: plain text links, tinted to the accent on hover.
-  const [footerHover, setFooterHover] = useState(false)
   // The footer's theme / language / notification controls collapse into one
   // "⋯" menu; this is its open state and the anchor for outside-click close.
   const [footerMenuOpen, setFooterMenuOpen] = useState(false)
@@ -413,6 +414,25 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // reloads (see loadCollapsedSections).
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(loadCollapsedSections)
   const sectionOpen = (id: string) => !collapsedSections.has(id)
+  // Any view switch that did not come from this sidebar itself (a trace click
+  // lands on the events list, a deep link opens a panel) must not leave the
+  // project nav folded: the way back to the conversation is one of its rows.
+  // Reacting to the view alone means collapsing it by hand while staying on
+  // that view still sticks.
+  useEffect(() => {
+    if (view === 'talk') return
+    setCollapsedSections(prev => {
+      if (!prev.has('projectViews')) return prev
+      const next = new Set(prev)
+      next.delete('projectViews')
+      try {
+        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
+      } catch {
+        // ignore persistence failure (e.g. private mode)
+      }
+      return next
+    })
+  }, [view])
   const toggleSection = (id: string) => {
     setCollapsedSections(prev => {
       const next = new Set(prev)
@@ -435,6 +455,39 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     }
     window.addEventListener('click', close)
     return () => window.removeEventListener('click', close)
+  }, [footerMenuOpen])
+
+  // The footer menu is right-aligned to its "⋯" trigger, which sits near the
+  // window's left edge whenever the sidebar is narrow. Any menu wider than the
+  // distance from the trigger to that edge would then hang off-screen (the
+  // theme row's three pills made that easy to hit). Shift the panel right by
+  // just enough to clear the edge; measure against the unshifted box so the
+  // resize echo does not oscillate back.
+  const footerMenuPanelRef = useRef<HTMLDivElement>(null)
+  const footerMenuShiftRef = useRef(0)
+  const [footerMenuShift, setFooterMenuShift] = useState(0)
+  useLayoutEffect(() => {
+    if (!footerMenuOpen) {
+      footerMenuShiftRef.current = 0
+      setFooterMenuShift(0)
+      return
+    }
+    const el = footerMenuPanelRef.current
+    if (!el) return
+    const fit = () => {
+      // `right: -shift` moves the panel right by `shift`, so subtract it to
+      // recover the box the layout would have without the shift.
+      const left = el.getBoundingClientRect().left - footerMenuShiftRef.current
+      const shift = Math.max(0, Math.round(8 - left))
+      if (shift !== footerMenuShiftRef.current) {
+        footerMenuShiftRef.current = shift
+        setFooterMenuShift(shift)
+      }
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [footerMenuOpen])
 
   // One section title, shared by every collapsible block so the affordance
@@ -477,7 +530,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     // (larger inner padding) without any overlap.
     margin: '0 -' + contentPadX + 'px',
     padding: workerRowPadY + 'px ' + contentPadX + 'px',
-    borderRadius: 0,
+    borderRadius: 4,
     transition: 'background 0.12s',
   })
 
@@ -534,7 +587,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
-        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 2, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
+        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
       )}
     </div>
   )
@@ -555,7 +608,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // persists across reloads; double-clicking the handle resets it. Mobile
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
-  const [collapseHover, setCollapseHover] = useState(false)
   // Section order (worker selector above the project nav, or below it — the
   // divider between them swaps them) and the hover state of its grip.
   const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
@@ -1330,6 +1382,32 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         />
         <span style={{ flex: 1 }} />
         {g.detail && (
+          // A unit can be created straight from the workspace's row. The plus
+          // follows the same reveal as the dots: the row is a caption, and the
+          // controls stay out of the way until the pointer is on it. Its slot
+          // is kept either way, so the title does not shift on hover.
+          <span
+            onClick={(e) => {
+              e.stopPropagation()
+              setUnitMenu(null)
+              setCreateUnit({ type: 'reason', workspace: g.id })
+            }}
+            title={t('sidebar.createMenu.unit')}
+            aria-label={t('sidebar.createMenu.unit')}
+            className="btn-hover"
+            style={{
+              flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+              display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+              opacity: hovered ? 1 : 0,
+              pointerEvents: hovered ? 'auto' : 'none',
+              transition: 'opacity 0.12s',
+            }}
+          >
+            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+          </span>
+        )}
+        {g.detail && (
           <span
             onClick={(e) => {
               e.stopPropagation()
@@ -1379,23 +1457,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           />
           {onHideSidebar && (
             <div
-              onClick={onHideSidebar}
               onMouseDown={(e) => e.stopPropagation()}
-              onMouseEnter={() => setCollapseHover(true)}
-              onMouseLeave={() => setCollapseHover(false)}
-              title={t('sidebar.hide')}
-              style={{
-                position: 'absolute', top: '50%', right: -8.5, transform: 'translateY(-50%)',
-                // Swap grip's 26x16 turned vertical: 16 wide, 26 tall.
-                width: 16, height: 26, borderRadius: 4,
-                background: collapseHover ? colors.bgLighter : colors.bgLight,
-                border: '1px solid ' + (collapseHover ? colors.textDim : colors.border),
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                zIndex: 7, cursor: 'pointer', userSelect: 'none',
-                transition: 'background 0.15s, border-color 0.15s',
-              }}
+              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
             >
-              <span style={{ width: 0, height: 0, borderTop: '4px solid transparent', borderBottom: '4px solid transparent', borderRight: '5px solid ' + (collapseHover ? colors.textMuted : colors.textDim) }} />
+              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
             </div>
           )}
         </>
@@ -1712,25 +1777,24 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           splits the sidebar's two regions (see footerStyle). */}
       <div ref={footerRef} style={footerStyle}>
         {mode === 'project' && project ? (
-          // The whole footer-left slot is the hit area. A plain text link — no
-          // hover background, just a tint to the theme colour. The "⋯" menu is
-          // a separate sibling, so hovering it leaves this block idle.
+          // The link is only as wide as its text: the hover band of the
+          // sidebar's other controls, with no colour change and no fill across
+          // the empty part of the footer row. The "⋯" menu is a separate
+          // sibling, so hovering it leaves this block idle.
           <div
             onClick={onOpenResources}
-            onMouseEnter={() => setFooterHover(true)}
-            onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.resourceManagement')}
-            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+            className="btn-hover"
+            style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
             {t('sidebar.resourceManagement')}
           </div>
         ) : mode !== 'project' && fromProject ? (
           <div
             onClick={onReturnToProject}
-            onMouseEnter={() => setFooterHover(true)}
-            onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.backToProject', { name: fromProject })}
-            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+            className="btn-hover"
+            style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
             {t('sidebar.backToProject', { name: fromProject })}
           </div>
@@ -1755,13 +1819,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           </span>
           {footerMenuOpen && (
             <div
+              ref={footerMenuPanelRef}
               onClick={(e) => e.stopPropagation()}
               style={{
-                position: 'absolute', right: 0, bottom: '100%', marginBottom: 8, zIndex: 60,
+                position: 'absolute', right: -footerMenuShift, bottom: '100%', marginBottom: 8, zIndex: 60,
                 minWidth: 250, maxWidth: 360,
-                background: colors.bgLight,
+                background: colors.panelBg,
                 border: '1px solid ' + colors.border,
-                borderRadius: 6,
+                borderRadius: 4,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                 // No vertical padding: the first and last rows' hover bands
                 // reach the panel's own edges.
@@ -1799,14 +1864,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   </span>
                 </div>
               )}
-              <div
-                onClick={() => { toggle(); setFooterMenuOpen(false) }}
-                className="btn-hover"
-                style={footerMenuRow}
-              >
-                <span style={footerMenuLabel}>{t('theme.label')}{t('sidebar.menu.separator')}</span>
-                <span style={footerMenuState}>{dark ? t('theme.state.dark') : t('theme.state.light')}</span>
-                <span style={footerMenuHint}>{dark ? t('theme.hint.toLight') : t('theme.hint.toDark')}</span>
+              {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
+                  the other two pin a palette. Keeping the menu open lets the
+                  user compare the two themes without reopening it. */}
+              <div style={{ ...footerMenuRow, cursor: 'default', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <span style={footerMenuLabel}>{t('theme.label')}</span>
+                <ChoicePills
+                  value={themeMode}
+                  options={[
+                    { value: 'auto', label: t('theme.state.auto'), title: t('theme.hint.auto') },
+                    { value: 'dark', label: t('theme.state.dark') },
+                    { value: 'light', label: t('theme.state.light') },
+                  ]}
+                  onChange={setThemeMode}
+                />
               </div>
               <div
                 onClick={() => { setLang(lang === 'en' ? 'zh' : 'en'); setFooterMenuOpen(false) }}
@@ -1986,7 +2057,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
         alignItems: 'center',
         justifyContent: 'center',
         border: '1px solid ' + (active ? accent : border),
-        borderRadius: 0,
+        borderRadius: 4,
         background: active ? accent : 'transparent',
         ...style,
       }}

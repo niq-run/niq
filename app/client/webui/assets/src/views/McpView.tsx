@@ -97,7 +97,7 @@ export default function McpView({ workers, isMobile, onRefresh }: McpViewProps) 
                         color: colors.accent,
                         fontSize: fontSizes.sm,
                         border: '1px solid ' + colors.border,
-                        borderRadius: 3,
+                        borderRadius: 4,
                         padding: '3px 10px',
                         userSelect: 'none',
                       }}
@@ -198,7 +198,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   const { t } = useI18n()
   return (
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <div style={{ maxWidth: 560, padding: '20px 22px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 8 }}>
+      <div style={{ maxWidth: 560, padding: '20px 22px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 4 }}>
         <div style={{ color: colors.text, fontSize: fontSizes.lg, marginBottom: 8 }}>{t('mcp.empty.title')}</div>
         <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.7, marginBottom: 14 }}>{t('mcp.empty.desc')}</div>
         <Pill onClick={onCreate} colors={colors} label={t('mcp.empty.create')} accent />

@@ -30,7 +30,7 @@ export default function PinMark({ colors, color, style }: {
       }}
     >
       {/* top bar */}
-      <span style={{ width: 7, height: 1.5, background: ink, borderRadius: 1 }} />
+      <span style={{ width: 7, height: 1.5, background: ink, borderRadius: 4 }} />
       {/* upward arrow head */}
       <span
         style={{

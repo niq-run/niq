@@ -155,7 +155,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 2,
+        borderRadius: 4,
         border: '1px solid ' + (active ? colors.accent : colors.border),
         background: active ? colors.accent : 'transparent',
       }}
@@ -315,7 +315,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
                         style={{
                           display: 'flex', alignItems: 'flex-start', gap: 8,
                           padding: '7px 10px', cursor: 'pointer',
-                          background: on ? colors.bgChip : undefined,
+                          background: on ? colors.bg : undefined,
                         }}
                       >
                         <span style={{ marginTop: 2 }}>{check(on)}</span>
@@ -428,7 +428,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
                           onClick={() => toggleProgram(p.name)}
                           style={{
                             display: 'flex', alignItems: 'flex-start', gap: 8, padding: '7px 10px',
-                            cursor: 'pointer', background: on ? colors.bgChip : undefined,
+                            cursor: 'pointer', background: on ? colors.bg : undefined,
                           }}
                         >
                           <span style={{ marginTop: 2 }}>{check(on)}</span>

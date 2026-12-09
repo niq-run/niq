@@ -20,16 +20,19 @@ interface WorkerBadgeMenuProps {
   // Optional: add the worker to the watched/filtered set. Omitted by callers
   // that have no such action.
   onAddFilter?: () => void
+  // Optional: mention the worker into the composer. Offered only when the
+  // worker is a mentionable talk partner.
+  onMention?: () => void
   onClose: () => void
 }
 
 // Context menu on a talk worker label (sender badge, or the `@ recipient` of a
-// message): 查看详情 / 自述 / 加入筛选 / 只看该 worker.
+// message): 提及 / 查看详情 / 自述 / 加入筛选 / 只看该 worker.
 //
 // Responsive: on phone (long-press) it renders a full-width bottom sheet with
 // large tap targets and a dimmed backdrop; on desktop it is the small menu
 // anchored at the cursor. Closes on outside click / backdrop / Escape.
-export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onReadme, onContext, onAddFilter, onClose }: WorkerBadgeMenuProps) {
+export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onReadme, onContext, onAddFilter, onMention, onClose }: WorkerBadgeMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
@@ -63,13 +66,16 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
           onClick={(e) => e.stopPropagation()}
           style={{
             position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            background: colors.bgLight, borderTop: '1px solid ' + colors.border,
+            background: colors.panelBg, borderTop: '1px solid ' + colors.border,
             borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: '0 -4px 20px rgba(0,0,0,0.28)',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 2, margin: '10px auto 6px' }} />
+          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '10px auto 6px' }} />
           <div style={{ padding: '4px 8px 8px 20px', color: colors.textDim, fontSize: fontSizes.sm }}>{workerId}</div>
+          {onMention && (
+            <div className="btn-hover" style={{ ...item, color: colors.accent }} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
+          )}
           <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
           {onReadme && (
             <div className="btn-hover" style={{ ...item, borderTop: '1px solid ' + colors.border }} onClick={() => { onReadme(); onClose() }}>
@@ -106,11 +112,14 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
         // Five rows now (details / readme / context / filter / focus); keep the
         // panel's bottom inside the viewport when the click lands near the edge.
         top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 150),
-        zIndex: 300, background: colors.bgLight, border: '1px solid ' + colors.border,
-        borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+        zIndex: 300, background: colors.panelBg, border: '1px solid ' + colors.border,
+        borderRadius: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
         padding: 0, overflow: 'hidden',
       }}
     >
+      {onMention && (
+        <div className="btn-hover" style={{ ...itemDesktop, color: colors.accent }} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
+      )}
       <div className="btn-hover" style={itemDesktop} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
       {onReadme && (
         <div className="btn-hover" style={itemDesktop} onClick={() => { onReadme(); onClose() }}>{t('badge.menu.readme')}</div>

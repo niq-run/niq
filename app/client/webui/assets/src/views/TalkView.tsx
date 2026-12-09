@@ -40,6 +40,10 @@ interface TalkViewProps {
   onToggleViewSetting: (k: ViewSettingKey) => void
   // The conversation text-size choice (a multiplier; see ViewSettings.fontScale).
   onFontScale: (n: number) => void
+  // The full-screen reader's own multiplier (ViewSettings.fullscreenFontScale).
+  // Handed to the reader so its corner control can resize while reading; the
+  // conversation behind it keeps its own size.
+  onFullscreenFontScale: (n: number) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -69,7 +73,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -371,13 +375,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // affordance).
   const navBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    padding: '4px 10px', borderRadius: 3,
+    padding: '4px 10px', borderRadius: 4,
   }
   // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
   // view-settings control on the right (~20px line box) so they line up.
   const arrowBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    height: 20, padding: '0 8px', borderRadius: 3, background: colors.bgLight,
+    height: 20, padding: '0 8px', borderRadius: 4, background: colors.bgLight,
   }
   // Solid triangles for prev/next input jumps.
   const arrow = (up: boolean) => (
@@ -479,7 +483,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
                 style={{
                   cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
                   color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
-                  padding: '2px 10px', borderRadius: 3, border: '1px solid ' + colors.borderLight,
+                  padding: '2px 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
                 }}
               >
                 {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}
@@ -487,7 +491,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             </div>
           )}
           <FontScaleProvider scale={fontScale}>
-            <FullscreenFontScaleProvider scale={fullscreenFontScale}>
+            <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}

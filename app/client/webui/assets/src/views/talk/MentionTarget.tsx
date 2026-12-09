@@ -8,34 +8,39 @@
 // the `@` glyph itself is rendered by the row (the header reads "sender @ target").
 import { useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
-import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { RowCtx } from './RowCtx'
 
 export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) {
   const { colors } = useTheme()
-  const { t } = useI18n()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const { humanId, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName } = ctx
   // Only a mentionable partner answers a click with a mention; the human and
   // non-partner ids (e.g. a workspace target) are labels only.
   const mentionable = id !== humanId && isPartner(id) && !!onMention
-  const hasMenu = !!(onOpenDetail || onAddFilter || onFocusWorker)
+  const hasMenu = !!(onOpenDetail || onAddFilter || onFocusWorker || onMention)
   // The Context tab is a reason-family feature; other targets (e.g. a niq link)
   // do not have one, so their menu omits the entry.
   const hasContextTab = ctx.isReason(id)
   const contextMenu = useContextMenu((pos) => { if (hasMenu) setMenu(pos) })
+  // Same mapping as the sender badge: click opens details, ⌘/Ctrl+click
+  // mentions, right-click opens the menu (which also offers mention).
+  const onClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
+    if (onOpenDetail) { onOpenDetail(id); return }
+    if (mentionable) onMention?.(id)
+  }
 
   return (
     <span
-      onClick={(e) => { e.stopPropagation(); if (mentionable) onMention?.(id) }}
+      onClick={onClick}
       onContextMenu={(e) => { e.stopPropagation(); contextMenu.onContextMenu(e) }}
       onTouchStart={contextMenu.onTouchStart}
       onTouchMove={contextMenu.onTouchMove}
       onTouchEnd={contextMenu.onTouchEnd}
       onTouchCancel={contextMenu.onTouchCancel}
-      title={mentionable ? t('badge.mention.tip') : undefined}
       className={mentionable ? 'badge-mention' : undefined}
       style={{
         display: 'inline-flex',
@@ -43,7 +48,7 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
         gap: 1,
         fontSize: fontSizes.sm,
         color: colors.accent,
-        cursor: mentionable ? 'pointer' : (hasMenu ? 'context-menu' : 'default'),
+        cursor: mentionable || onOpenDetail ? 'pointer' : (hasMenu ? 'context-menu' : 'default'),
         whiteSpace: 'nowrap',
         ...contextMenuElementStyle,
       }}
@@ -60,6 +65,7 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
           onDetail={onOpenDetail ? () => onOpenDetail(id) : () => {}}
           onReadme={onOpenDetail ? () => onOpenDetail(id, 'readme') : undefined}
           onContext={onOpenDetail && hasContextTab ? () => onOpenDetail(id, 'context') : undefined}
+          onMention={mentionable ? () => onMention?.(id) : undefined}
           onFocus={onFocusWorker ? () => onFocusWorker(id) : () => {}}
           onAddFilter={onAddFilter ? () => onAddFilter(id) : undefined}
           onClose={() => setMenu(null)}

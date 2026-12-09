@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { createWorker, busURL } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/PermissionPanel'
+import Dropdown from '../components/Dropdown'
 import Modal from '../components/Modal'
 import { formStyles, buttonStyles } from '../components/Form'
 import TagInput from '../components/TagInput'
@@ -144,7 +145,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
-    background: active ? colors.bgChip : undefined,
+    background: active ? colors.bg : undefined,
   })
 
   // buildBody assembles the worker declaration from the form fields — the
@@ -415,9 +416,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
           {isExternal || isRemote ? (
             <input style={input} value={extType} onChange={e => { setExtType(e.target.value); setNote('') }} placeholder={t('workers.create.typePlaceholder')} />
           ) : (
-            <select style={input} value={type} onChange={e => setType(e.target.value)}>
-              {MANAGED_TYPES.map(x => <option key={x} value={x}>{x}</option>)}
-            </select>
+            <Dropdown size="field" value={type} onChange={setType} style={input} options={MANAGED_TYPES} />
           )}
           {isRemote && (
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
@@ -552,10 +551,16 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             </div>
             <div style={field}>
               <label style={label}>Expose</label>
-              <select style={input} value={mcpExpose} onChange={e => setMcpExpose(e.target.value)}>
-                <option value="agentic">agentic (list/call on demand)</option>
-                <option value="ready">ready (flat tool exposure)</option>
-              </select>
+              <Dropdown
+                size="field"
+                value={mcpExpose}
+                onChange={setMcpExpose}
+                style={input}
+                options={[
+                  { value: 'agentic', label: 'agentic (list/call on demand)' },
+                  { value: 'ready', label: 'ready (flat tool exposure)' },
+                ]}
+              />
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
                 agentic: mcp.server.list / mcp.tool.list / mcp.tool.call · ready: each remote tool as its own tool
               </div>
@@ -667,16 +672,16 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             downloadable). The form fields are replaced by this block once
             created. */}
         {result && (
-          <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.detailBg, borderRadius: 6 }}>
+          <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.detailBg, borderRadius: 4 }}>
             <div style={{ fontSize: fontSizes.sm, color: colors.textDim, marginBottom: 8, lineHeight: 1.5 }}>
               {t('workers.create.remoteConfig.desc')}
             </div>
             {/* Copyable worker id + credential. */}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('wd.id')}:</span>
-              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 3, padding: '2px 6px' }}>{result.id}</code>
+              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 6px' }}>{result.id}</code>
               <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('wd.credential')}:</span>
-              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 3, padding: '2px 6px', wordBreak: 'break-all' }}>{result.credential}</code>
+              <code style={{ fontSize: fontSizes.xs, color: colors.text, background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 6px', wordBreak: 'break-all' }}>{result.credential}</code>
               <span
                 onClick={copyCredential}
                 className="btn-hover"

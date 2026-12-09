@@ -115,7 +115,7 @@ export default function EventDetail({ evt, deliveries, onClose, canGoBack, onBac
             style={{
               marginBottom: 10,
               padding: "8px 12px",
-              borderRadius: 6,
+              borderRadius: 4,
               fontSize: fontSizes.md,
               lineHeight: 1.6,
               ...inputBlockStyle,
@@ -125,7 +125,7 @@ export default function EventDetail({ evt, deliveries, onClose, canGoBack, onBac
           </div>
         )}
 
-        <div style={{ padding: "10px 12px", background: colors.detailBg, borderRadius: 6, fontSize: fontSizes.base }}>
+        <div style={{ padding: "10px 12px", background: colors.detailBg, borderRadius: 4, fontSize: fontSizes.base }}>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <DetailRow label={t('detail.id')} value={evt.id} colors={colors} />
             <DetailRow

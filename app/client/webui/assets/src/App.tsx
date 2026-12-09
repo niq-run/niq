@@ -25,6 +25,7 @@ import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
+import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
@@ -1655,9 +1656,9 @@ export default function App() {
               {/* Three drawn bars — the ☰ glyph is not vertically centered in
                   the monospace font, so draw it with real lines instead. */}
               <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
-                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 1 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
               </span>
             </button>
             <strong style={{ fontSize: fontSizes.md, color: colors.text }}>
@@ -1691,7 +1692,7 @@ export default function App() {
             <span
               onClick={startCurrentProject}
               className="btn-hover"
-              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + colors.accent, borderRadius: 2, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {startingProj && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />}
               {startingProj ? t('projects.starting') : t('projects.start')}
@@ -1770,6 +1771,7 @@ export default function App() {
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
+              onFullscreenFontScale={setFullscreenFontScale}
               isMobile={isMobile}
               sidebarHidden={sidebarHidden}
               onShowSidebar={() => setSidebarHidden(false)}
@@ -1927,7 +1929,7 @@ export default function App() {
               {/* Floating jump-to-bottom: shown while the list isn't pinned to
                   the bottom. Clicking re-pins so live updates follow again. */}
               {!eventsAtBottom && (
-                <button
+                <ScrollToBottomButton
                   onClick={() => {
                     autoScrollRef.current = true
                     setEventsAtBottom(true)
@@ -1935,19 +1937,9 @@ export default function App() {
                     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
                   }}
                   title={t('app.scrollToBottom')}
-                  style={{
-                    position: 'absolute', bottom: 16, left: '50%', transform: 'translateX(-50%)',
-                    width: 36, height: 36, borderRadius: '50%', padding: 0,
-                    border: '1px solid ' + colors.border, background: colors.bg, color: colors.textDim,
-                    cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
-                  }}
-                >
-                  {/* Drawn arrow — glyph baselines sit off-center in the mono font. */}
-                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                    <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
+                  colors={colors}
+                  bottom={16}
+                />
               )}
             </div>
             {/* Detail panel anchored to the page-level column, so it spans the
@@ -1976,7 +1968,12 @@ export default function App() {
           <Modal
             onClose={() => setDetailOverlayId(null)}
             width={780}
-            height="min(86vh, 660px)"
+            // Tall enough for the Info tab's whole card column: at 660px the
+            // page opened already scrolled, which hid the fields below the
+            // fold for no reason. maxHeight has to rise with it, or the Modal
+            // clamps the height back to its 80vh default.
+            height="min(92vh, 780px)"
+            maxHeight="92vh"
             zIndex={300}
             bare
           >

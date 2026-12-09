@@ -259,6 +259,17 @@ type chatFnCall struct {
 	Arguments string `json:"arguments"`
 }
 
+// openAIReasoningEffort maps niq's canonical effort to the OpenAI
+// reasoning_effort vocabulary. The two share spelling (minimal/low/medium/high),
+// so this is an identity mapping that also rejects anything outside the set —
+// an unknown value must not be forwarded verbatim and rejected upstream.
+func openAIReasoningEffort(e llm.ReasoningEffort) (string, bool) {
+	if !e.Valid() {
+		return "", false
+	}
+	return string(e), true
+}
+
 func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]byte, error) {
 	model := p.model
 	if req.Model != "" {
@@ -287,7 +298,9 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 	}
 
 	if ctx.ReasoningEffort != nil {
-		cr.ReasoningEffort = ctx.ReasoningEffort
+		if s, ok := openAIReasoningEffort(*ctx.ReasoningEffort); ok {
+			cr.ReasoningEffort = &s
+		}
 	}
 
 	if len(ctx.Tools) > 0 {

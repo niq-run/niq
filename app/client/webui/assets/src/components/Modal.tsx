@@ -6,7 +6,7 @@ import { pushEscape } from './escapeStack'
 // The one corner radius every dialog surface uses. Keep it here rather than at
 // each call site: the panels are all the same object at different widths, and a
 // stray 8 next to a 6 is exactly the sort of drift this component exists to stop.
-export const MODAL_RADIUS = 6
+export const MODAL_RADIUS = 4
 
 export interface ModalProps {
   onClose: () => void
@@ -88,7 +88,7 @@ export default function Modal({
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          background: colors.bgLight,
+          background: colors.panelBg,
           border: '1px solid ' + colors.border,
           borderRadius: MODAL_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.22)',

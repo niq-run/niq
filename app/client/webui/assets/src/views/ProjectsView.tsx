@@ -198,7 +198,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
       {/* Provider gate notice: shown when a create was attempted without a
           usable provider (api_key empty everywhere). */}
       {provNotice && (
-        <div style={{ border: '1px solid ' + colors.accent, borderRadius: 6, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ border: '1px solid ' + colors.accent, borderRadius: 4, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <span style={{ color: colors.text, fontSize: fontSizes.sm, flex: 1, minWidth: 200 }}>{t('projects.noProvider')}</span>
           <span
             onClick={() => onGoToProviders?.()}
@@ -222,7 +222,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
       <div
         style={{
           border: '1px solid ' + colors.border,
-          borderRadius: 6,
+          borderRadius: 4,
           padding: '14px 16px',
           marginBottom: 20,
           display: 'flex',
@@ -327,7 +327,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
             } : undefined}
             style={{
               border: '1px solid ' + colors.border,
-              borderRadius: 6,
+              borderRadius: 4,
               padding: '12px 16px',
               marginBottom: 10,
               display: 'flex',

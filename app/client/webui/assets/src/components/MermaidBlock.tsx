@@ -247,7 +247,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
-    background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 3,
+    background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 4,
     padding: '1px 8px', lineHeight: '18px',
   }
   const pctText: CSSProperties = {
@@ -328,7 +328,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             style={{
               position: 'fixed', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
-              background: colors.bg, padding: '4px 6px', borderRadius: 6,
+              background: colors.bg, padding: '4px 6px', borderRadius: 4,
             }}
           >
             {zoomControls}
@@ -338,7 +338,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               title={t('mermaid.exitFullscreen')}
               style={{
                 cursor: 'pointer', userSelect: 'none',
-                border: '1px solid ' + colors.border, borderRadius: 3,
+                border: '1px solid ' + colors.border, borderRadius: 4,
                 padding: '1px 8px', lineHeight: '20px',
                 fontSize: fontSizes.sm, color: colors.textDim, background: colors.bg,
               }}
