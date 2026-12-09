@@ -242,39 +242,24 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
           padding: '16px 16px 10px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {/* The id is the identity; the label is a human alias that trails it
-              in a quieter tone rather than competing for the headline. */}
-          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 24 }}>
+          {/* One centred line: the id is the identity, the type qualifies it.
+              The label is a human alias edited in the Info tab; it does not
+              compete for the headline. */}
+          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'center', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {worker.id}
+            {worker.type && (
+              <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
+            )}
           </span>
-          {worker.label && (
-            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{worker.label}</span>
-          )}
-          {worker.type && (
-            <span
-              style={{
-                display: 'inline-block',
-                padding: '0 7px',
-                borderRadius: 4,
-                fontSize: fontSizes.xs,
-                lineHeight: '18px',
-                color: colors.textDim,
-                background: colors.bgChip,
-                border: '1px solid ' + colors.borderLight,
-              }}
-            >
-              {worker.type}
-            </span>
-          )}
           <span
             onClick={onClose}
             className="btn-hover"
             title={t('detail.close.tooltip')}
             style={{
+              position: 'absolute',
+              right: 0,
               cursor: 'pointer',
-              marginLeft: 'auto',
-              alignSelf: 'center',
               borderRadius: 4,
               padding: '2px 8px',
               color: colors.textDim,
