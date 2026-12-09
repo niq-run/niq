@@ -153,8 +153,12 @@ html, body {
 }
 
 /* ── Shared option dropdown rows ── */
-.picker-row { transition: background 0.12s; }
-.picker-row:hover { background: rgba(128,128,128,0.15); }
+/* Every dropdown option row (the shared Dropdown, and the picker lists that
+   render their own rows): one hover band, in both themes. An inline background
+   on a row would override this, so rows never paint one. */
+.dd-row { transition: background 0.12s; }
+.dd-row:hover { background: rgba(128,128,128,0.15); }
+.dd-row[aria-disabled="true"]:hover { background: transparent; }
 
 /* ── Collapsible content blocks (thinking, tool cards, request results): subtle
    background on hover so their click-to-toggle affordance is visible */
@@ -219,6 +223,9 @@ html, body {
    clickable rows and collapsible blocks, which are containers, not buttons. */
 input, textarea, select { border-radius: 4px !important; }
 button { border-radius: 4px !important; }
+/* A control that is a circle by design (the floating jump-to-bottom arrows):
+   the global button rule above must not square it off. */
+button.btn-round { border-radius: 50% !important; }
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }

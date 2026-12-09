@@ -3,6 +3,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
+import ChevronButton from './ChevronButton'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile } from '../services/api'
 import { isTalkPartnerType, CENTERED_COLUMN_PX, type StagedAttachment, type WorkerInfo } from '../types'
@@ -908,32 +909,15 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             reserves a matching right inset so the first line never runs under
             it (see MarkdownComposer's rightInset). */}
         {showExpand && (
-          <button
+          <ChevronButton
+            direction={boxState.expanded ? 'down' : 'up'}
             onClick={toggleExpand}
             title={boxState.expanded ? t('talk.input.collapse.tooltip') : t('talk.input.expand.tooltip')}
-            style={{
-              position: 'absolute', top: 6, right: 0, zIndex: 3,
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              width: isMobile ? 30 : 24, height: isMobile ? 22 : 18,
-              padding: 0,
-              // Opaque: the button sits over the editor's scrollbar, so a
-              // transparent face lets the thumb show through the control. The
-              // halo masks the scrollbar around the rounded corners too.
-              background: colors.inputBg,
-              boxShadow: '0 0 0 3px ' + colors.inputBg,
-              border: '1px solid ' + colors.border, borderRadius: 4,
-              color: boxState.expanded ? colors.accent : colors.textDimmed,
-              cursor: 'pointer', flexShrink: 0,
-            }}
-          >
-            {/* Drawn chevron — glyph baselines sit off-center in the mono font. */}
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path
-                d={boxState.expanded ? 'M2.5 4.5 6 8l3.5-3.5' : 'M2.5 7.5 6 4l3.5 3.5'}
-                stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+            width={isMobile ? 30 : 26}
+            height={isMobile ? 22 : 16}
+            halo={colors.inputBg}
+            style={{ position: 'absolute', top: 6, right: 0, zIndex: 3 }}
+          />
         )}
       </div>
 

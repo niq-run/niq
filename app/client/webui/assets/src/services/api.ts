@@ -489,13 +489,20 @@ export async function fetchWorkerContext(id: string, signal?: AbortSignal): Prom
 }
 
 // switchWorkerProvider asks a reason worker to change its active provider and
-// model. Both are required — the worker rejects an empty model rather than
-// silently falling back to a default.
-export async function switchWorkerProvider(id: string, provider: string, model: string): Promise<ProviderSwitchResult> {
+// model (and optionally its thinking effort). Provider+model are required
+// together; effort alone is a valid change too. The backend accepts either or
+// both under the single provider.switch event.
+export async function switchWorkerProvider(id: string, provider: string, model: string, effort?: string): Promise<ProviderSwitchResult> {
+  const body: Record<string, string> = {}
+  if (provider && model) {
+    body.provider = provider
+    body.model = model
+  }
+  if (effort) body.effort = effort
   const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/provider`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider, model }),
+    body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error((await res.text()).trim() || 'provider switch failed: ' + res.status)
   return res.json()

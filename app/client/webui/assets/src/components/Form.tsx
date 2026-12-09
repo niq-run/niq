@@ -16,10 +16,10 @@ import {
   type CSSProperties,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
 import { fontSizes, useTheme, type Palette } from '../theme'
+import Dropdown from './Dropdown'
 
 export interface FormStyles {
   // Standard field surface: the page/dialog background.
@@ -151,25 +151,36 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
   )
 })
 
-export interface SelectInputProps extends SelectHTMLAttributes<HTMLSelectElement> {
+export interface SelectInputProps {
+  value: string
+  options: Array<string | { value: string; label: ReactNode; disabled?: boolean }>
+  onChange: (v: string) => void
+  placeholder?: string
   variant?: FieldVariant
+  disabled?: boolean
+  title?: string
+  style?: CSSProperties
 }
 
-export const SelectInput = forwardRef<HTMLSelectElement, SelectInputProps>(function SelectInput(
-  { style, className, variant = 'page', children, ...rest }, ref,
-) {
+// SelectInput is a form-sized dropdown: the shared Dropdown wearing the same box
+// as TextInput, so a form row of inputs and selects lines up and every list in
+// the app opens the same panel with the same row hover.
+export function SelectInput({ value, options, onChange, placeholder, variant = 'page', disabled, title, style }: SelectInputProps) {
   const { colors } = useTheme()
+  const fs = formStyles(colors)
   return (
-    <select
-      ref={ref}
-      {...rest}
-      className={className}
-      style={{ ...controlStyle(formStyles(colors), variant), ...style }}
-    >
-      {children}
-    </select>
+    <Dropdown
+      size="field"
+      options={options}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      disabled={disabled}
+      title={title}
+      style={{ ...(variant === 'card' ? fs.inputOnCard : fs.input), ...style }}
+    />
   )
-})
+}
 
 // The two outline buttons every dialog footer ends with: the accent "commit"
 // action and the neutral "cancel/close" one.

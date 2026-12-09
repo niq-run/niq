@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { formStyles } from './Form'
+import Dropdown from './Dropdown'
 
 // Small presentational pieces shared by the MCP roster and its detail panel.
 // They live here so the two views agree on button/chip/section styling.
@@ -167,12 +168,16 @@ export function Field({ label, hint, colors, children }: { label: string; hint?:
 export function ProtocolSelect({ colors, value, onChange }: { colors: Palette; value: string; onChange: (v: string) => void }) {
   const { t } = useI18n()
   return (
-    <select style={inputStyle(colors)} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="streamable-http">streamable-http</option>
-      <option value="local-stdio" disabled>
-        {t('mcp.server.protocolLocal')}
-      </option>
-    </select>
+    <Dropdown
+      size="field"
+      value={value}
+      onChange={onChange}
+      style={inputStyle(colors)}
+      options={[
+        { value: 'streamable-http', label: 'streamable-http' },
+        { value: 'local-stdio', label: t('mcp.server.protocolLocal'), disabled: true },
+      ]}
+    />
   )
 }
 

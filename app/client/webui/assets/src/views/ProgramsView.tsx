@@ -5,6 +5,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
+import Dropdown from '../components/Dropdown'
 import ResizablePanel from '../components/ResizablePanel'
 import { formStyles } from '../components/Form'
 import { makeMdComponents } from '../components/MarkdownComponents'
@@ -411,15 +412,18 @@ function EditFields({ draft, setDraft, colors, t }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
         <label style={fieldLabel}>{t('programs.field.contentType')}</label>
-        <select
+        <Dropdown
+          size="field"
           value={draft.contentType}
-          onChange={(e) => setDraft({ ...draft, contentType: e.target.value })}
+          onChange={(v) => setDraft({ ...draft, contentType: v })}
+          allowClear
+          clearLabel="—"
+          options={[
+            { value: 'instruction', label: t('programs.contentType.instruction') },
+            { value: 'playbook', label: t('programs.contentType.playbook') },
+          ]}
           style={{ ...inputStyle(colors), width: '100%', boxSizing: 'border-box' }}
-        >
-          <option value="">—</option>
-          <option value="instruction">{t('programs.contentType.instruction')}</option>
-          <option value="playbook">{t('programs.contentType.playbook')}</option>
-        </select>
+        />
       </div>
       <div>
         <label style={fieldLabel}>{t('programs.field.description')}</label>

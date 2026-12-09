@@ -296,6 +296,10 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 selected={selectedTags}
                 onToggle={toggleTag}
                 onClear={() => setSelectedTags([])}
+                // Same 30px line box as the search box beside it and the
+                // group-by chip after it; the shared trigger keeps its border,
+                // radius and chevron.
+                triggerStyle={{ padding: '4px 9px', lineHeight: '20px' }}
               />
             </div>
             <span

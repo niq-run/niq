@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import { isValidMcpURL, parseHeaders, splitList } from '../components/mcp-utils'
 import { formStyles, buttonStyles } from '../components/Form'
+import Dropdown from '../components/Dropdown'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
@@ -255,13 +256,17 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
                 </div>
                 <div style={{ width: 168, flexShrink: 0 }}>
                   <label style={label}>{t('mcp.server.protocol')}</label>
-                  <select style={input} value={s.protocol} onChange={(e) => patchServer(s.key, { protocol: e.target.value })}>
-                    <option value="streamable-http">streamable-http</option>
-                    {/* Local stdio MCP is not supported by the worker yet. */}
-                    <option value="local-stdio" disabled>
-                      {t('mcp.server.protocolLocal')}
-                    </option>
-                  </select>
+                  <Dropdown
+                    size="field"
+                    value={s.protocol}
+                    onChange={(v) => patchServer(s.key, { protocol: v })}
+                    style={input}
+                    options={[
+                      { value: 'streamable-http', label: 'streamable-http' },
+                      // Local stdio MCP is not supported by the worker yet.
+                      { value: 'local-stdio', label: t('mcp.server.protocolLocal'), disabled: true },
+                    ]}
+                  />
                 </div>
               </div>
 

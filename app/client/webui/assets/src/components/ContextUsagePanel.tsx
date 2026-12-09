@@ -9,7 +9,9 @@ import { MODAL_RADIUS } from './Modal'
 import { useI18n } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
 import type { UsageMeta } from './talk-utils'
+import type { WorkerDetailTab } from '../types'
 import ContextUsageReport from './ContextUsageReport'
+import TextButton from './TextButton'
 
 // Anchor is the clicked label's viewport rect: the panel opens above it on
 // desktop (the label sits at the end of a message) and is clamped to the
@@ -25,9 +27,14 @@ interface ContextUsagePanelProps {
   meta: UsageMeta
   anchor: UsageAnchor
   onClose: () => void
+  // The worker that produced the round. With an opener, the panel ends with a
+  // jump into that worker's model tab: the breakdown explains what filled the
+  // window, and the next question is which model is filling it.
+  workerId?: string
+  onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function ContextUsagePanel({ meta, anchor, onClose }: ContextUsagePanelProps) {
+export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onOpenDetail }: ContextUsagePanelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
@@ -67,7 +74,21 @@ export default function ContextUsagePanel({ meta, anchor, onClose }: ContextUsag
       {/* Header: title + producing model + close */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: fontSizes.base, color: colors.text, flexShrink: 0 }}>{t('talk.usage.title')}</span>
-        {meta.model && (
+        {/* The producing model is the panel's own link into that worker's model
+            tab: the breakdown explains what filled the window, and the model
+            name is the thing you would reach for next. Plain text when the
+            label has no worker behind it (a tool header's usage). */}
+        {meta.model && (workerId && onOpenDetail ? (
+          <TextButton
+            size="xs"
+            tone="dim"
+            title={t('talk.usage.openModel')}
+            onClick={() => { onOpenDetail(workerId, 'model'); onClose() }}
+            style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', display: 'inline-block' }}
+          >
+            {meta.model}
+          </TextButton>
+        ) : (
           <span
             title={meta.model}
             style={{
@@ -77,7 +98,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose }: ContextUsag
           >
             {meta.model}
           </span>
-        )}
+        ))}
         <button
           onClick={onClose}
           aria-label={t('talk.usage.close')}

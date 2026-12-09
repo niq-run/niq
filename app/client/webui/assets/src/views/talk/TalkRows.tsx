@@ -74,7 +74,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
   const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
-      {usage && <UsageLabel usage={usage} isMobile={isMobile} />}
+      {usage && <UsageLabel usage={usage} isMobile={isMobile} workerId={workerId} onOpenDetail={onOpenDetail} />}
       <WorkerBadge
         id={workerId}
         show={true}

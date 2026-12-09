@@ -6,6 +6,7 @@ import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
+import ChevronButton from '../components/ChevronButton'
 import ChoicePills from '../components/ChoicePills'
 import PinMark from '../components/PinMark'
 import PopupMenu from '../components/PopupMenu'
@@ -349,7 +350,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // divider flips it in place on release. The header always shows the brand
   // mark; the pattern logo on the right is the hide control.
   // Bottom-left slot: plain text links, tinted to the accent on hover.
-  const [footerHover, setFooterHover] = useState(false)
   // The footer's theme / language / notification controls collapse into one
   // "⋯" menu; this is its open state and the anchor for outside-click close.
   const [footerMenuOpen, setFooterMenuOpen] = useState(false)
@@ -608,7 +608,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // persists across reloads; double-clicking the handle resets it. Mobile
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
-  const [collapseHover, setCollapseHover] = useState(false)
   // Section order (worker selector above the project nav, or below it — the
   // divider between them swaps them) and the hover state of its grip.
   const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
@@ -1458,23 +1457,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           />
           {onHideSidebar && (
             <div
-              onClick={onHideSidebar}
               onMouseDown={(e) => e.stopPropagation()}
-              onMouseEnter={() => setCollapseHover(true)}
-              onMouseLeave={() => setCollapseHover(false)}
-              title={t('sidebar.hide')}
-              style={{
-                position: 'absolute', top: '50%', right: -8.5, transform: 'translateY(-50%)',
-                // Swap grip's 26x16 turned vertical: 16 wide, 26 tall.
-                width: 16, height: 26, borderRadius: 4,
-                background: collapseHover ? colors.bgLighter : colors.bgLight,
-                border: '1px solid ' + (collapseHover ? colors.textDim : colors.border),
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                zIndex: 7, cursor: 'pointer', userSelect: 'none',
-                transition: 'background 0.15s, border-color 0.15s',
-              }}
+              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
             >
-              <span style={{ width: 0, height: 0, borderTop: '4px solid transparent', borderBottom: '4px solid transparent', borderRight: '5px solid ' + (collapseHover ? colors.textMuted : colors.textDim) }} />
+              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
             </div>
           )}
         </>
@@ -1791,25 +1777,24 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           splits the sidebar's two regions (see footerStyle). */}
       <div ref={footerRef} style={footerStyle}>
         {mode === 'project' && project ? (
-          // The whole footer-left slot is the hit area. A plain text link — no
-          // hover background, just a tint to the theme colour. The "⋯" menu is
-          // a separate sibling, so hovering it leaves this block idle.
+          // The link is only as wide as its text: the hover band of the
+          // sidebar's other controls, with no colour change and no fill across
+          // the empty part of the footer row. The "⋯" menu is a separate
+          // sibling, so hovering it leaves this block idle.
           <div
             onClick={onOpenResources}
-            onMouseEnter={() => setFooterHover(true)}
-            onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.resourceManagement')}
-            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+            className="btn-hover"
+            style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
             {t('sidebar.resourceManagement')}
           </div>
         ) : mode !== 'project' && fromProject ? (
           <div
             onClick={onReturnToProject}
-            onMouseEnter={() => setFooterHover(true)}
-            onMouseLeave={() => setFooterHover(false)}
             title={t('sidebar.backToProject', { name: fromProject })}
-            style={{ flex: 1, minWidth: 0, height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: footerHover ? colors.accent : colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', transition: 'color 0.12s' }}
+            className="btn-hover"
+            style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, marginLeft: -8, padding: '2px 8px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', color: colors.textMuted, fontSize: fontSizes.sm + 1, lineHeight: '20px', cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderRadius: 4 }}
           >
             {t('sidebar.backToProject', { name: fromProject })}
           </div>

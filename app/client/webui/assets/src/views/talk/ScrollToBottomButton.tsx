@@ -2,17 +2,21 @@
 // bottom. Clicking re-pins so live updates follow again.
 import type { Palette } from '../../theme'
 
-export default function ScrollToBottomButton({ onClick, title, colors }: {
+export default function ScrollToBottomButton({ onClick, title, colors, bottom = 12 }: {
   onClick: () => void
   title: string
   colors: Palette
+  // Distance from the bottom edge: the talk composer and the events list sit
+  // at slightly different heights.
+  bottom?: number
 }) {
   return (
     <button
       onClick={onClick}
       title={title}
+      className="btn-round"
       style={{
-        position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)',
+        position: 'absolute', bottom, left: '50%', transform: 'translateX(-50%)',
         width: 36, height: 36, borderRadius: '50%', padding: 0,
         border: '1px solid ' + colors.border, background: colors.bg, color: colors.textDim,
         cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',

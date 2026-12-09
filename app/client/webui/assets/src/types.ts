@@ -154,13 +154,35 @@ export interface ProviderOption {
   name: string
   default: string
   models: string[]
+  // model_details carries per-model capability metadata (context window, input
+  // modalities, reasoning support, ...). Snake_case keys mirror llm.ModelInfo.
+  model_details?: ModelCapability[]
 }
 
+// ModelCapability is the capability record of a single model.
+export interface ModelCapability {
+  id: string
+  name?: string
+  context_window?: number
+  max_output?: number
+  input_types?: string[]
+  reasoning?: boolean
+  reasoning_efforts?: string[]
+}
+
+// ReasoningEffort is the canonical thinking-intensity vocabulary; the backend
+// defines the same set (llm.ReasoningEffort).
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high'
+export const REASONING_EFFORTS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high']
+
 // ProviderSelection is a provider/model pair — both the worker's current
-// choice and the target of a switch.
+// choice and the target of a switch. effort + model_detail are present on the
+// worker's current choice (the detailed provider.current / provider.list answer).
 export interface ProviderSelection {
   provider: string
   model: string
+  effort?: string
+  model_detail?: ModelCapability
 }
 
 // ProviderListResult is what GET /api/workers/{id}/providers returns.
@@ -374,6 +396,7 @@ export interface ProjectStartResult {
 
 // WorkerDetailTab names one tab of the worker detail panel. Deep links (e.g.
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
-// 'context' holds a reason worker's context accounting and its model/provider
-// configuration; it is only offered for reason-family workers.
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'events' | 'perms'
+// 'context' holds a reason worker's context accounting and 'model' its
+// model/provider configuration; both are only offered for reason-family
+// workers.
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'model' | 'events' | 'perms'

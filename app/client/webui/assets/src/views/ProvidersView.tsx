@@ -5,6 +5,7 @@ import { fetchProviders, updateProviders } from '../services/api'
 import JsonEditor from '../components/JsonEditor'
 import { formStyles } from '../components/Form'
 import ViewHeader from '../components/ViewHeader'
+import Dropdown from '../components/Dropdown'
 import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
 
 // ProvidersView manages the provider config (provider.json from the common
@@ -98,10 +99,10 @@ export default function ProvidersView() {
   // Model rows keep per-model metadata (context window, max output, input
   // modalities) as objects; the backend re-marshals the list back to plain
   // names when no entry carries metadata, so the stored file stays compact.
-  type ModelFields = { name: string; context_window?: number; max_output?: number; input_types?: string[] }
+  type ModelFields = { name: string; context_window?: number; max_output?: number; input_types?: string[]; reasoning?: boolean; reasoning_efforts?: string[] }
   const modelFields = (m: any): ModelFields => (typeof m === 'string'
     ? { name: m }
-    : { name: m.name || '', context_window: m.context_window, max_output: m.max_output, input_types: m.input_types })
+    : { name: m.name || '', context_window: m.context_window, max_output: m.max_output, input_types: m.input_types, reasoning: m.reasoning, reasoning_efforts: m.reasoning_efforts })
   const setModel = (pi: number, mi: number, patch: Partial<ModelFields>) => {
     if (!cfg || jsonError) return
     const models = [...(cfg.providers[pi].models || [])]
@@ -110,6 +111,9 @@ export default function ProvidersView() {
     if (next.context_window) row.context_window = next.context_window
     if (next.max_output) row.max_output = next.max_output
     if (next.input_types && next.input_types.length > 0) row.input_types = next.input_types
+    if (next.reasoning === true) row.reasoning = true
+    else if (next.reasoning === false) row.reasoning = false
+    if (next.reasoning_efforts && next.reasoning_efforts.length > 0) row.reasoning_efforts = next.reasoning_efforts
     models[mi] = row
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
   }
@@ -120,6 +124,13 @@ export default function ProvidersView() {
     const has = cur.includes(modality) || cur.includes('multimodal')
     const next = has ? cur.filter((t) => t !== modality) : [...new Set([...cur, 'text', modality])]
     setModel(pi, mi, { input_types: next })
+  }
+
+  // toggleEffort adds/removes one canonical effort from a model's allowed set.
+  const toggleEffort = (pi: number, mi: number, m: any, effort: string) => {
+    const cur = modelFields(m).reasoning_efforts ?? []
+    const next = cur.includes(effort) ? cur.filter((e) => e !== effort) : [...cur, effort].sort((a, b) => ['minimal', 'low', 'medium', 'high'].indexOf(a) - ['minimal', 'low', 'medium', 'high'].indexOf(b))
+    setModel(pi, mi, { reasoning_efforts: next })
   }
   const removeModel = (pi: number, mi: number) => {
     if (!cfg || jsonError) return
@@ -216,16 +227,19 @@ export default function ProvidersView() {
           <>
             {/* Active provider: names the default the workers start on. */}
             {field(t('providers.field.active'), (
-              <select
+              <Dropdown
+                size="field"
                 value={cfg.active || ''}
-                onChange={(e) => applyConfig({ ...cfg, active: e.target.value })}
-                style={{ width: 280, ...cardInput }}
-              >
-                <option value="">{t('providers.field.activeNone')}</option>
-                {(cfg.providers || []).map((p: any, i: number) => (
-                  <option key={i} value={p.name}>{p.name || `#${i + 1}`}</option>
-                ))}
-              </select>
+                onChange={(v) => applyConfig({ ...cfg, active: v })}
+                allowClear
+                clearLabel={t('providers.field.activeNone')}
+                options={(cfg.providers || []).map((p: any, i: number) => ({
+                  value: p.name,
+                  label: p.name || `#${i + 1}`,
+                }))}
+                style={cardInput}
+                containerStyle={{ width: 280 }}
+              />
             ))}
             {(cfg.providers || []).length === 0 && (
               <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.noProviders')}</div>
@@ -338,6 +352,27 @@ export default function ProvidersView() {
                             )
                           })}
                           <span style={{ color: colors.textDimmed }}>{t('providers.field.inputsHint')}</span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
+                            <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
+                            {t('providers.field.reasoning')}
+                          </label>
+                          {f.reasoning !== false && (
+                            <>
+                              <span style={{ color: colors.textDimmed }}>{t('providers.field.efforts')}</span>
+                              {(['minimal', 'low', 'medium', 'high'] as const).map((eff) => {
+                                const on = (f.reasoning_efforts ?? []).includes(eff)
+                                return (
+                                  <label key={eff} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
+                                    <input type="checkbox" checked={on} onChange={() => toggleEffort(i, j, m, eff)} />
+                                    {eff}
+                                  </label>
+                                )
+                              })}
+                            </>
+                          )}
+                          <span style={{ color: colors.textDimmed }}>{t('providers.field.effortsHint')}</span>
                         </div>
                       </div>
                       )

@@ -97,7 +97,7 @@ export default function PickerDropdown({
   // would override the class :hover rule.
   //
   // The keyboard-active row (ctrl+n/p / arrow keys) uses the SAME subtle
-  // overlay as the CSS :hover rule (.picker-row:hover) so that navigating looks
+  // overlay as the CSS :hover rule (.dd-row:hover) so that navigating looks
   // exactly like hovering — the two states are visually identical. Using an
   // opaque chip color here would render the active row differently from hover
   // (darker than the panel in dark mode, ~invisible in light mode), which is
@@ -232,7 +232,7 @@ export default function PickerDropdown({
         return (
           <div
             key={opt.id}
-            className="picker-row"
+            className="dd-row"
             data-picker-idx={i}
             title={opt.hint}
             onClick={() => onSelect(opt.id)}

@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { createWorker, busURL } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/PermissionPanel'
+import Dropdown from '../components/Dropdown'
 import Modal from '../components/Modal'
 import { formStyles, buttonStyles } from '../components/Form'
 import TagInput from '../components/TagInput'
@@ -415,9 +416,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
           {isExternal || isRemote ? (
             <input style={input} value={extType} onChange={e => { setExtType(e.target.value); setNote('') }} placeholder={t('workers.create.typePlaceholder')} />
           ) : (
-            <select style={input} value={type} onChange={e => setType(e.target.value)}>
-              {MANAGED_TYPES.map(x => <option key={x} value={x}>{x}</option>)}
-            </select>
+            <Dropdown size="field" value={type} onChange={setType} style={input} options={MANAGED_TYPES} />
           )}
           {isRemote && (
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
@@ -552,10 +551,16 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             </div>
             <div style={field}>
               <label style={label}>Expose</label>
-              <select style={input} value={mcpExpose} onChange={e => setMcpExpose(e.target.value)}>
-                <option value="agentic">agentic (list/call on demand)</option>
-                <option value="ready">ready (flat tool exposure)</option>
-              </select>
+              <Dropdown
+                size="field"
+                value={mcpExpose}
+                onChange={setMcpExpose}
+                style={input}
+                options={[
+                  { value: 'agentic', label: 'agentic (list/call on demand)' },
+                  { value: 'ready', label: 'ready (flat tool exposure)' },
+                ]}
+              />
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
                 agentic: mcp.server.list / mcp.tool.list / mcp.tool.call · ready: each remote tool as its own tool
               </div>

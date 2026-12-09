@@ -8,6 +8,7 @@ import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import FontSizeChoices from './FontSizeChoices'
+import TextButton from './TextButton'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
@@ -352,28 +353,23 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
       {/* Footer: copy + fullscreen on the left, when the reply landed on the right. */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
-          <span
+          <TextButton
+            size="xs"
+            tone="dim"
             onClick={copy}
-            className="btn-hover"
             title={t('response.copy.tooltip')}
-            style={{
-              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-              color: copied ? colors.toolCompleted : colors.textDimmed,
-            }}
+            style={copied ? { color: colors.toolCompleted } : undefined}
           >
             {copied ? t('response.copied') : t('response.copy')}
-          </span>
-          <span
+          </TextButton>
+          <TextButton
+            size="xs"
+            tone="dim"
             onClick={() => setFull(true)}
-            className="btn-hover"
             title={t('response.fullscreen.tooltip')}
-            style={{
-              cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
-              color: colors.textDimmed, padding: '0 3px', borderRadius: 4,
-            }}
           >
             {t('response.fullscreen')}
-          </span>
+          </TextButton>
         </span>
         {timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>

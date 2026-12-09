@@ -10,6 +10,7 @@ import { fontSizes, useTheme } from '../theme'
 import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
+import type { WorkerDetailTab } from '../types'
 
 interface UsageLabelProps {
   usage: UsageParts
@@ -17,9 +18,14 @@ interface UsageLabelProps {
   // tap away in the panel); the compact form is a single short link either way.
   isMobile: boolean
   compact?: boolean
+  // The worker this round belongs to, and the detail opener. Both are needed for
+  // the panel's jump into the worker's model tab; a label rendered outside a
+  // conversation (a tool header) simply omits them.
+  workerId?: string
+  onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function UsageLabel({ usage, isMobile, compact = false }: UsageLabelProps) {
+export default function UsageLabel({ usage, isMobile, compact = false, workerId, onOpenDetail }: UsageLabelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const meta = usage.meta
@@ -86,7 +92,13 @@ export default function UsageLabel({ usage, isMobile, compact = false }: UsageLa
         )}
       </span>
       {anchor && meta && (
-        <ContextUsagePanel meta={meta} anchor={anchor} onClose={() => setAnchor(null)} />
+        <ContextUsagePanel
+          meta={meta}
+          anchor={anchor}
+          onClose={() => setAnchor(null)}
+          workerId={workerId}
+          onOpenDetail={onOpenDetail}
+        />
       )}
     </>
   )
