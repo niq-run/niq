@@ -1384,8 +1384,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         <span style={{ flex: 1 }} />
         {g.detail && (
           // A unit can be created straight from the workspace's row. The plus
-          // sits here permanently (unlike the menu dots): it is the row's one
-          // create affordance, so it must be visible without a hover.
+          // follows the same reveal as the dots: the row is a caption, and the
+          // controls stay out of the way until the pointer is on it. Its slot
+          // is kept either way, so the title does not shift on hover.
           <span
             onClick={(e) => {
               e.stopPropagation()
@@ -1398,6 +1399,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             style={{
               flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
               display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+              opacity: hovered ? 1 : 0,
+              pointerEvents: hovered ? 'auto' : 'none',
+              transition: 'opacity 0.12s',
             }}
           >
             <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
