@@ -142,6 +142,7 @@ export const zh: Record<StringKey, string> = {
   'view.toggle.responseOnly': '仅回复',
   'view.toggle.centered': '消息居中',
   'view.fontSize': '字体大小',
+  'view.fontSize.hint': '⌘ + 滚轮快速调整（会话内和全屏阅读都生效）',
   'view.fontSize.small': '小',
   'view.fontSize.standard': '标准',
   'view.fontSize.large': '大',

@@ -82,6 +82,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
+  fullscreenFontScale: 1,
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
@@ -91,6 +92,11 @@ function loadViewSettings(): ViewSettings {
   } catch { /* fall through to defaults */ }
   return DEFAULT_VIEW_SETTINGS
 }
+
+// The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
+// (which stay the quick choices) but small enough that every step still reads.
+const FONT_SCALE_MIN = 0.7
+const FONT_SCALE_MAX = 2
 
 // Right-hand event detail panel: default 40% of the viewport, resizable by
 // dragging its left edge, never narrower than this.
@@ -415,6 +421,67 @@ export default function App() {
       return next
     })
   }
+  // The full-screen reader has its own multiplier, stored beside the
+  // conversation's so the two never move each other.
+  const setFullscreenFontScale = (fullscreenFontScale: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fullscreenFontScale }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Cmd/Ctrl + wheel over the conversation (or the full-screen reader, which
+  // portals out of the view but keeps this state) scales the reading text the
+  // same way the view-settings popover does, only continuously — and each
+  // surface has its own size. A trackpad emits a burst of small deltas, so they
+  // are accumulated and committed once a frame, which keeps a single gesture
+  // from racing through the whole range. Diagrams own their own Cmd+wheel zoom
+  // and are left alone.
+  const fontScaleRef = useRef(viewSettings.fontScale || 1)
+  fontScaleRef.current = viewSettings.fontScale || 1
+  const fullscreenFontScaleRef = useRef(viewSettings.fullscreenFontScale || 1)
+  fullscreenFontScaleRef.current = viewSettings.fullscreenFontScale || 1
+  useEffect(() => {
+    let acc = 0
+    let raf = 0
+    // Which size this gesture is changing: the reader that received the wheel.
+    let fullscreen = false
+    const flush = () => {
+      raf = 0
+      const delta = acc
+      acc = 0
+      if (!delta) return
+      const current = fullscreen ? fullscreenFontScaleRef.current : fontScaleRef.current
+      const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
+      if (Math.abs(next - current) < 0.005) return
+      if (fullscreen) {
+        fullscreenFontScaleRef.current = next
+        setFullscreenFontScale(next)
+      } else {
+        fontScaleRef.current = next
+        setFontScale(next)
+      }
+    }
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return
+      const target = e.target as Element | null
+      if (target?.closest?.('.niq-mermaid-zone')) return
+      const zone = target?.closest?.('[data-font-zoom]')
+      if (!zone) return
+      fullscreen = zone.getAttribute('data-font-zoom') === 'fullscreen'
+      // Also stops the browser's own page zoom, which Cmd+wheel would trigger.
+      e.preventDefault()
+      acc += e.deltaY
+      if (!raf) raf = requestAnimationFrame(flush)
+    }
+    document.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    return () => {
+      document.removeEventListener('wheel', onWheel, true)
+      if (raf) cancelAnimationFrame(raf)
+    }
+    // setFontScale is a stable closure over the state setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // The talk input's default panel height, reported by the sidebar from its
   // fixed bottom band. The composer sizes itself to this line; the sidebar
   // never stretches to the composer, so a memory of a manually resized box

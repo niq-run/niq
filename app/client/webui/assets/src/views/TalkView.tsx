@@ -1,7 +1,7 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
-import { useTheme, fontSizes, FontScaleProvider } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
@@ -251,6 +251,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // Message bodies (a response, and a human's own input on either side) follow
   // the view's text size. Handed to the rows as a multiplier.
   const fontScale = viewSettings.fontScale || 1
+  // The full-screen reader's own size; independent of the list's.
+  const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -435,6 +437,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
         <div
           ref={scrollRef}
           className={TALK_SCROLL_CLASS + ' fade-in'}
+          data-font-zoom=""
           onScroll={handleScroll}
           onWheel={(e) => {
             markManual()
@@ -484,6 +487,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             </div>
           )}
           <FontScaleProvider scale={fontScale}>
+            <FullscreenFontScaleProvider scale={fullscreenFontScale}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}
@@ -496,6 +500,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+            </FullscreenFontScaleProvider>
           </FontScaleProvider>
         </div>
         {/* Empty state, drawn over the scroller rather than replacing it: the

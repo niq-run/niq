@@ -222,6 +222,20 @@ export function useFontScale(): number {
   return useContext(FontScaleContext)
 }
 
+// The full-screen reader keeps its own multiplier: it is a separate reading
+// surface (long-form, one column), so its size is edited — Cmd+wheel included —
+// without touching the conversation behind it. Defaults to the conversation's
+// scale so an untouched reader still opens at the size the list was read at.
+const FullscreenFontScaleContext = createContext<number | null>(null)
+
+export function FullscreenFontScaleProvider({ scale, children }: { scale: number; children: ReactNode }) {
+  return <FullscreenFontScaleContext.Provider value={scale}>{children}</FullscreenFontScaleContext.Provider>
+}
+
+export function useFullscreenFontScale(): number {
+  return useContext(FullscreenFontScaleContext) ?? useContext(FontScaleContext)
+}
+
 interface ThemeCtx {
   dark: boolean
   toggle: () => void

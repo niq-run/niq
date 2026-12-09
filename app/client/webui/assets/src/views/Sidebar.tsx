@@ -979,16 +979,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // A row in the footer's "⋯" menu: the same rhythm as the input actions menu.
   const footerMenuRow: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'baseline', gap: 0,
-    padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim,
+    padding: '8px 12px', fontSize: fontSizes.sm, color: colors.text,
     lineHeight: 1.4, whiteSpace: 'normal',
   }
   // Each row reads "label: state" — the label stays quiet, the state carries
   // the emphasis (accent when on, muted when off or blocked).
   const footerMenuLabel: CSSProperties = {
-    color: colors.textDimmed, flexShrink: 0,
+    color: colors.textMuted, flexShrink: 0,
   }
   const footerMenuState: CSSProperties = {
-    color: colors.textDim, minWidth: 0, overflow: 'hidden',
+    color: colors.text, minWidth: 0, overflow: 'hidden',
     textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   }
   // The action hint that closes each row: always visible, in a dimmer and
@@ -1786,7 +1786,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   <span style={footerMenuLabel}>{t('sidebar.notify.label')}{t('sidebar.menu.separator')}</span>
                   <span style={{
                     ...footerMenuState,
-                    color: notifyPermission === 'denied' ? colors.textDimmed : notifyOn ? colors.accent : colors.textDim,
+                    color: notifyPermission === 'denied' ? colors.textMuted : notifyOn ? colors.accent : colors.text,
                   }}>
                     {notifyPermission === 'denied'
                       ? t('sidebar.notify.state.denied')

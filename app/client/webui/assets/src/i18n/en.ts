@@ -142,6 +142,7 @@ export const en = {
   'view.toggle.responseOnly': 'Response Only',
   'view.toggle.centered': 'Centered Layout',
   'view.fontSize': 'Text Size',
+  'view.fontSize.hint': '⌘ + scroll to adjust (applies in the conversation and full screen)',
   'view.fontSize.small': 'Small',
   'view.fontSize.standard': 'Standard',
   'view.fontSize.large': 'Large',

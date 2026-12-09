@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes, useFontScale } from '../theme'
+import { useTheme, fontSizes, useFontScale, useFullscreenFontScale } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
@@ -139,7 +139,9 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
   t: (k: any) => string
   onClose: () => void
 }) {
-  const fontScale = useFontScale()
+  // The reader's own size, not the conversation's: the two are independent, so
+  // Cmd+wheel in one leaves the other where it was.
+  const fontScale = useFullscreenFontScale()
 
   // Push the Escape handler ONCE on mount (through a ref), so a later re-render
   // (onClose is an inline arrow) cannot re-order it above a diagram's own full
@@ -154,6 +156,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
         role="dialog"
         aria-modal="true"
         className="fade-in"
+        data-font-zoom="fullscreen"
         style={{
           position: 'fixed', inset: 0, zIndex: 600,
           // The page canvas, not a dim scrim: this is a place to read, so the

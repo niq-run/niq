@@ -295,6 +295,10 @@ export interface ViewSettings {
   // message someone sent) and nothing else: tool cards, thinking, code and the
   // chrome keep their designed size.
   fontScale: number
+  // The same multiplier for the full-screen reading view, kept separate: the
+  // reader is a different task (long-form, one column), so resizing it must not
+  // also resize the conversation behind it, or the other way round.
+  fullscreenFontScale: number
   // centered puts both sides in ONE centered column of the same width, so a
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.
