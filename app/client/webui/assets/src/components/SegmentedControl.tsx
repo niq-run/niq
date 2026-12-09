@@ -83,7 +83,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               textOverflow: 'ellipsis',
               fontSize: m.fontSize,
               color: on ? (tone === 'solid' ? '#fff' : colors.accent) : colors.textDim,
-              background: on ? (tone === 'solid' ? colors.accent : colors.bg) : 'transparent',
+              background: on ? (tone === 'solid' ? colors.accent : colors.sunkenBg) : 'transparent',
               transition: 'background 0.12s, color 0.12s',
             }}
           >
