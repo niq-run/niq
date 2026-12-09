@@ -387,7 +387,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // the header (drawn icon: a panel with a left rail).
   const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
     <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
-      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 4, background: colors.textDimmed }}>
+      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
         <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
       </span>
     </span>

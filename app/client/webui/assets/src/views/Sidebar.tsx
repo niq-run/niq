@@ -414,6 +414,25 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // reloads (see loadCollapsedSections).
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(loadCollapsedSections)
   const sectionOpen = (id: string) => !collapsedSections.has(id)
+  // Any view switch that did not come from this sidebar itself (a trace click
+  // lands on the events list, a deep link opens a panel) must not leave the
+  // project nav folded: the way back to the conversation is one of its rows.
+  // Reacting to the view alone means collapsing it by hand while staying on
+  // that view still sticks.
+  useEffect(() => {
+    if (view === 'talk') return
+    setCollapsedSections(prev => {
+      if (!prev.has('projectViews')) return prev
+      const next = new Set(prev)
+      next.delete('projectViews')
+      try {
+        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
+      } catch {
+        // ignore persistence failure (e.g. private mode)
+      }
+      return next
+    })
+  }, [view])
   const toggleSection = (id: string) => {
     setCollapsedSections(prev => {
       const next = new Set(prev)
