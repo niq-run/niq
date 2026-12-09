@@ -12,8 +12,11 @@ type Context struct {
 	TopP         *float32
 	Stop         []string
 
-	// ReasoningEffort controls reasoning depth for o-series models: "low", "medium", "high".
-	ReasoningEffort *string
+	// ReasoningEffort is the canonical thinking intensity (see effort.go). Nil
+	// means "send nothing" — the request carries no reasoning hint at all, which
+	// is how a model that does not support reasoning is handled. A non-nil value
+	// is mapped by each adapter to the provider's own parameter.
+	ReasoningEffort *ReasoningEffort
 
 	// JSONMode enables structured JSON output where supported.
 	JSONMode bool
@@ -64,7 +67,7 @@ func (c *Context) SetSeed(seed int) *Context {
 }
 
 // SetReasoningEffort is a convenience wrapper for reasoning effort.
-func (c *Context) SetReasoningEffort(effort string) *Context {
+func (c *Context) SetReasoningEffort(effort ReasoningEffort) *Context {
 	c.ReasoningEffort = &effort
 	return c
 }

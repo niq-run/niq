@@ -1251,3 +1251,53 @@ func TestProviderEndpointsStayOutOfHistory(t *testing.T) {
 		}
 	}
 }
+
+// TestProviderSetEffortOnly verifies the unified provider.switch accepts an
+// effort-only change (no provider/model) and forwards it to the worker.
+func TestProviderSetEffortOnly(t *testing.T) {
+	addr, _, seen := newProviderRig(t)
+
+	resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+		strings.NewReader(`{"effort":"high"}`))
+	if err != nil {
+		t.Fatalf("POST effort: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST effort status = %d, want 200", resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out["done"] != true || out["effort"] != "high" {
+		t.Fatalf("reply = %+v, want done/effort=high", out)
+	}
+
+	select {
+	case evt := <-seen:
+		if got, _ := evt.Payload["effort"].(string); got != "high" {
+			t.Fatalf("worker saw effort = %q, want high (%+v)", got, evt.Payload)
+		}
+		if _, ok := evt.Payload["provider"]; ok {
+			t.Fatalf("effort-only switch must not carry a provider: %+v", evt.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never saw the switch")
+	}
+}
+
+// TestProviderSwitchRequiresSomething verifies an empty request is rejected
+// rather than sent as a no-op.
+func TestProviderSwitchRequiresSomething(t *testing.T) {
+	addr, _, _ := newProviderRig(t)
+	resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+		strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("POST empty: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty switch status = %d, want 400", resp.StatusCode)
+	}
+}

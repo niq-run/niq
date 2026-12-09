@@ -223,3 +223,56 @@ data: {"type":"message_stop"}
 func stringPtr(s string) *string {
 	return &s
 }
+
+// TestThinkingMapping verifies the effort→thinking-budget mapping is applied only
+// when the provider opts in, and that Anthropic's constraints are honored
+// (max_tokens > budget, temperature dropped).
+func TestThinkingMapping(t *testing.T) {
+	high := llm.ReasoningEffortHigh
+
+	t.Run("enabled", func(t *testing.T) {
+		p := &Provider{model: "claude", anthropicVersion: "2023-06-01", thinking: true}
+		temp := float32(0.2)
+		req := &llm.CompletionRequest{Context: &llm.Context{
+			Messages:        []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}}},
+			ReasoningEffort: &high,
+			Temperature:     &temp,
+		}}
+		body, err := p.buildRequestBody(req, false)
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		var mr messagesRequest
+		if err := json.Unmarshal(body, &mr); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if mr.Thinking == nil || mr.Thinking.Type != "enabled" || mr.Thinking.BudgetTokens != 16384 {
+			t.Fatalf("thinking = %+v, want enabled/16384", mr.Thinking)
+		}
+		if mr.MaxTokens <= mr.Thinking.BudgetTokens {
+			t.Fatalf("max_tokens %d must exceed budget %d", mr.MaxTokens, mr.Thinking.BudgetTokens)
+		}
+		if mr.Temperature != nil {
+			t.Fatalf("temperature must be dropped when thinking is enabled")
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		p := &Provider{model: "claude", anthropicVersion: "2023-06-01", thinking: false}
+		req := &llm.CompletionRequest{Context: &llm.Context{
+			Messages:        []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}}}},
+			ReasoningEffort: &high,
+		}}
+		body, err := p.buildRequestBody(req, false)
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		var mr messagesRequest
+		if err := json.Unmarshal(body, &mr); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if mr.Thinking != nil {
+			t.Fatalf("thinking = %+v, want nil when provider does not opt in", mr.Thinking)
+		}
+	})
+}

@@ -35,7 +35,7 @@ type Config struct {
 	ProviderModel   string
 	Programs        []program.Program
 	Bus             corebus.WorkerSideChannel
-	ReasoningEffort *string
+	ReasoningEffort *llm.ReasoningEffort
 
 	OnDurableChange func()
 	// OnActive is the cheap last-active persistence hook (see

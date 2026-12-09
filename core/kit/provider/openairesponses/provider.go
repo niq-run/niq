@@ -240,6 +240,16 @@ type responsesReasoning struct {
 	Effort string `json:"effort,omitempty"`
 }
 
+// responsesReasoningEffort maps niq's canonical effort to the Responses API
+// reasoning.effort vocabulary (an identity mapping; see effort.go). Unknown
+// values are rejected rather than forwarded.
+func responsesReasoningEffort(e llm.ReasoningEffort) (string, bool) {
+	if !e.Valid() {
+		return "", false
+	}
+	return string(e), true
+}
+
 func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]byte, error) {
 	model := p.model
 	if req.Model != "" {
@@ -263,7 +273,9 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 	}
 
 	if ctx.ReasoningEffort != nil {
-		cr.Reasoning = &responsesReasoning{Effort: *ctx.ReasoningEffort}
+		if s, ok := responsesReasoningEffort(*ctx.ReasoningEffort); ok {
+			cr.Reasoning = &responsesReasoning{Effort: s}
+		}
 	}
 
 	// Responses API only returns encrypted reasoning when asked for it, and

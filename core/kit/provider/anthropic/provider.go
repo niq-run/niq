@@ -34,6 +34,14 @@ type Config struct {
 	// built-in auth headers so they may override them.
 	Headers map[string]string
 
+	// Thinking enables extended-thinking emission. When true and the request
+	// carries a canonical reasoning effort, the adapter maps it to a
+	// thinking-token budget (see anthropicThinkingBudget) and raises max_tokens
+	// to cover it. When false the effort is ignored (today's behavior), which is
+	// how an Anthropic-compatible endpoint that does not support thinking — e.g.
+	// DeepSeek's — stays safe by default.
+	Thinking bool
+
 	// Client is an optional *http.Client. Uses http.DefaultClient if nil.
 	Client *http.Client
 }
@@ -65,6 +73,7 @@ type Provider struct {
 	anthropicVersion string
 	headers          map[string]string
 	client           *http.Client
+	thinking         bool
 }
 
 // New creates a Provider from Config.
@@ -77,6 +86,7 @@ func New(cfg Config) *Provider {
 		anthropicVersion: cfg.AnthropicVersion,
 		headers:          cfg.Headers,
 		client:           cfg.Client,
+		thinking:         cfg.Thinking,
 	}
 }
 
@@ -211,6 +221,31 @@ type messagesRequest struct {
 	Stream        bool               `json:"stream,omitempty"`
 	Tools         []anthropicTool    `json:"tools,omitempty"`
 	ToolChoice    any                `json:"tool_choice,omitempty"`
+	Thinking      *anthropicThinking `json:"thinking,omitempty"`
+}
+
+// anthropicThinking is the extended-thinking request block.
+type anthropicThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens"`
+}
+
+// anthropicThinkingBudget maps niq's canonical effort to a thinking token
+// budget. Anthropic requires budget_tokens >= 1024 and strictly less than
+// max_tokens. The exact numbers are a reasonable, documented spread rather than
+// an official mapping — the point is a monotonic low→high ladder.
+func anthropicThinkingBudget(e llm.ReasoningEffort) int {
+	switch e {
+	case llm.ReasoningEffortMinimal:
+		return 1024
+	case llm.ReasoningEffortLow:
+		return 2048
+	case llm.ReasoningEffortMedium:
+		return 8192
+	case llm.ReasoningEffortHigh:
+		return 16384
+	}
+	return 0
 }
 
 type anthropicMessage struct {
@@ -249,6 +284,23 @@ func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]
 		TopP:          ctx.TopP,
 		StopSequences: ctx.Stop,
 		Stream:        stream,
+	}
+
+	// Extended thinking. Only when the provider opted in AND the request carries
+	// an effort: mapping it to a budget and enforcing Anthropic's constraints
+	// (max_tokens > budget; temperature/top_p must not be pinned when thinking is
+	// on) here keeps the rest of the request code untouched.
+	if p.thinking && ctx.ReasoningEffort != nil {
+		if budget := anthropicThinkingBudget(*ctx.ReasoningEffort); budget > 0 {
+			cr.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
+			if cr.MaxTokens < budget+1024 {
+				cr.MaxTokens = budget + 1024
+			}
+			// Anthropic requires temperature=1 (the default) with thinking; drop a
+			// caller-pinned value rather than send an invalid request.
+			cr.Temperature = nil
+			cr.TopP = nil
+		}
 	}
 
 	if len(ctx.Tools) > 0 {

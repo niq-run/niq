@@ -3,10 +3,12 @@ package workers
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/reason"
@@ -32,6 +34,8 @@ type reasonFamilyIn struct {
 	compactDirective string
 	whoami           string
 	focus            string
+	// reasoningEffort is the declared thinking intensity (nil = default medium).
+	reasoningEffort  *llm.ReasoningEffort
 	allowLabelUpdate bool
 	patchConfig      func(map[string]any) error
 	// collaborators is the reason-worker collaboration whitelist; nil means
@@ -94,6 +98,16 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	compactDirective, _ := p["compact_directive"].(string)
 	whoami, _ := p["whoami"].(string)
 	focus, _ := p["focus"].(string)
+	// reasoning_effort is optional; when present it must be one of the canonical
+	// values, so a typo in a declaration fails fast rather than being ignored.
+	var reasoningEffort *llm.ReasoningEffort
+	if raw, ok := p["reasoning_effort"].(string); ok && strings.TrimSpace(raw) != "" {
+		e, ok := llm.ParseReasoningEffort(raw)
+		if !ok {
+			return nil, fmt.Errorf("%s: reasoning_effort %q is not one of minimal|low|medium|high", typ, raw)
+		}
+		reasoningEffort = &e
+	}
 	allowLabelUpdate, _ := p["allow_label_update"].(bool)
 	// collaborators: absent = unrestricted; present (even []) = whitelist.
 	collaborators := pStrings(p, "collaborators")
@@ -129,6 +143,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		compactDirective: compactDirective,
 		whoami:           whoami,
 		focus:            focus,
+		reasoningEffort:  reasoningEffort,
 		allowLabelUpdate: allowLabelUpdate,
 		patchConfig:      patchConfig,
 		collaborators:    collaborators,

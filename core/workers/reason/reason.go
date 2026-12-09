@@ -113,7 +113,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		SystemPrompt:    w.buildInstruction(),
 		Messages:        msgs,
 		Tools:           tools,
-		ReasoningEffort: w.reasoningEffort,
+		ReasoningEffort: w.effectiveReasoningEffort(),
 	}
 	// Ask for the model's declared output cap. Without it every round falls
 	// back to the adapter's own default (Anthropic hardcodes 4096), which

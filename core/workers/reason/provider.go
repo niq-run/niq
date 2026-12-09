@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
@@ -76,11 +77,12 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderSwitch,
-		Response:    baseworker.StringSchema("confirmation naming the provider and model now in effect"),
-		Description: "Switch active LLM provider/model.",
+		Response:    baseworker.StringSchema("confirmation naming the provider/model and/or thinking effort now in effect"),
+		Description: "Switch the active LLM provider/model and/or set the thinking intensity. Pass provider+model to switch models, effort (minimal|low|medium|high) to change thinking depth, or both.",
 		Parameters: obj(map[string]any{
-			"provider": map[string]any{"type": "string", "description": "Provider name"},
-			"model":    map[string]any{"type": "string", "description": "Model name"},
+			"provider": map[string]any{"type": "string", "description": "Provider name (required together with model when switching)"},
+			"model":    map[string]any{"type": "string", "description": "Model name (required together with provider when switching)"},
+			"effort":   map[string]any{"type": "string", "description": "Thinking intensity: minimal, low, medium, high"},
 		}),
 	}, func(evt event.Event) {
 		w.handleSetLLMProvider(evt)
@@ -88,16 +90,16 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderList,
-		Response:    baseworker.ObjectSchema(map[string]any{"providers": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "default": map[string]any{"type": "string"}, "models": baseworker.ArraySchema(map[string]any{"type": "string"})})), "current": baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}})}),
-		Description: "List available providers and the current selection.",
+		Response:    baseworker.ObjectSchema(map[string]any{"providers": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "default": map[string]any{"type": "string"}, "models": baseworker.ArraySchema(map[string]any{"type": "string"}), "model_details": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})}))})), "current": baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "model_detail": baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})})})}),
+		Description: "List available providers, their models (with capability detail) and the current provider/model/thinking effort.",
 	}, func(evt event.Event) {
 		w.handleStatusQuery(evt)
 	})
 
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderCurrent,
-		Response:    baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}}),
-		Description: "Current provider/model.",
+		Response:    baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "model_detail": baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})})}),
+		Description: "Current provider/model and thinking effort.",
 	}, func(evt event.Event) {
 		w.handleStatusQuery(evt)
 	})
@@ -217,42 +219,93 @@ func (w *BaseReasonWorker) activeModel() string {
 	return w.providerModel
 }
 
-// handleSetLLMProvider applies a provider.switch request: it builds the named
-// provider with an explicit model from the configured sources and atomically
-// rebinds this worker's active provider under the lock. Both provider and
-// model are required — an empty model is rejected rather than silently
-// defaulting. The switch takes effect from the next reasoning round. Answers
-// with request.completed / request.failed echoing the request's id.
+// handleSetLLMProvider applies a provider.switch request. It unifies two
+// independent changes under one event:
 //
-// A successful switch is a durable change: it must outlive this process, so
-// the worker notifies its persistence callback. A failed one changes nothing
-// and stays silent — the request.failed reply already reports it.
+//   - provider+model switch: both required together (an empty model is rejected
+//     rather than silently defaulting to the provider's default); takes effect
+//     from the next reasoning round.
+//   - thinking effort: a canonical llm.ReasoningEffort; changing it alone does
+//     not touch the provider.
+//
+// At least one of the two must be present. A successful change is durable — the
+// worker notifies its persistence callback — and answers with
+// request.completed; a rejected change changes nothing and replies
+// request.failed.
 func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
-	name, _ := evt.Payload["provider"].(string)
-	model, _ := evt.Payload["model"].(string)
+	providerArg, _ := evt.Payload["provider"].(string)
+	modelArg, _ := evt.Payload["model"].(string)
+	effortArg, hasEffort := evt.Payload["effort"].(string)
 
-	var err error
-	switch {
-	case name == "":
-		err = errors.New("provider is required")
-	case model == "":
-		err = errors.New("model is required (explicit model, no default fallback)")
-	default:
-		err = w.setActiveProvider(name, model)
-	}
-	log.Printf("[reason %s] set provider=%s model=%s err=%v", w.ID(), name, model, err)
-
-	if err != nil {
-		w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+	switchingProvider := providerArg != "" || modelArg != ""
+	if !switchingProvider && !hasEffort {
+		w.ReplyFailed(evt.WorkerId, evt.RequestId,
+			"provider.switch needs provider+model or effort", evt.TraceID)
 		return
 	}
-	// A switch starts on a fresh provider, whose prompt cache is cold anyway: the
-	// cheapest moment to settle the program ledger (the same reasoning that makes
-	// a compaction a reset boundary).
-	w.applyProgramsLocked()
+
+	var providerChanged bool
+	if switchingProvider {
+		if providerArg == "" || modelArg == "" {
+			w.ReplyFailed(evt.WorkerId, evt.RequestId,
+				"provider and model are required together", evt.TraceID)
+			return
+		}
+		if err := w.setActiveProvider(providerArg, modelArg); err != nil {
+			log.Printf("[reason %s] set provider=%s model=%s err=%v", w.ID(), providerArg, modelArg, err)
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+			return
+		}
+		providerChanged = true
+	}
+
+	if hasEffort {
+		e, ok := llm.ParseReasoningEffort(effortArg)
+		if !ok {
+			w.ReplyFailed(evt.WorkerId, evt.RequestId,
+				fmt.Sprintf("unknown reasoning effort %q (want minimal|low|medium|high)", effortArg), evt.TraceID)
+			return
+		}
+		w.reasoningEffort = &e
+	}
+
+	log.Printf("[reason %s] provider.switch provider=%s model=%s effort=%v",
+		w.ID(), w.providerName, w.providerModel, w.reasoningEffortValue())
+
+	// A provider switch starts on a fresh provider, whose prompt cache is cold
+	// anyway: the cheapest moment to settle the program ledger. An effort-only
+	// change leaves the prompt prefix intact, so it needs no ledger work.
+	if providerChanged {
+		w.applyProgramsLocked()
+	}
+	// Both kinds of change are durable state (the selection / the effort ride in
+	// the snapshot).
 	w.NotifyDurableChange()
-	w.ReplyCompleted(evt.WorkerId, evt.RequestId,
-		fmt.Sprintf("switched to provider %s model %s", name, model), evt.TraceID)
+
+	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.selectionSummary(providerChanged, hasEffort), evt.TraceID)
+}
+
+// reasoningEffortValue returns the desired effort as a string, or "" when unset.
+func (w *BaseReasonWorker) reasoningEffortValue() string {
+	if w.reasoningEffort == nil {
+		return ""
+	}
+	return string(*w.reasoningEffort)
+}
+
+// selectionSummary builds the human-readable confirmation for a switch.
+func (w *BaseReasonWorker) selectionSummary(providerChanged, effortChanged bool) string {
+	var parts []string
+	if providerChanged {
+		parts = append(parts, fmt.Sprintf("provider %s model %s", w.providerName, w.providerModel))
+	}
+	if effortChanged {
+		parts = append(parts, fmt.Sprintf("thinking effort %s", w.reasoningEffortValue()))
+	}
+	if len(parts) == 0 {
+		return "nothing changed"
+	}
+	return "switched to " + strings.Join(parts, "; ")
 }
 
 // handleStatusQuery serves a provider.list / provider.current request: the
@@ -266,16 +319,10 @@ func (w *BaseReasonWorker) handleStatusQuery(evt event.Event) {
 	case TypeProviderList:
 		snapshot = map[string]any{
 			"providers": w.availableProviders(),
-			"current": map[string]any{
-				"provider": w.providerName,
-				"model":    w.providerModel,
-			},
+			"current":   w.currentSnapshot(),
 		}
 	case TypeProviderCurrent:
-		snapshot = map[string]any{
-			"provider": w.providerName,
-			"model":    w.providerModel,
-		}
+		snapshot = w.currentSnapshot()
 	default:
 		w.ReplyFailed(evt.WorkerId, evt.RequestId,
 			fmt.Sprintf("unknown provider query event: %q", evt.Type), evt.TraceID)
@@ -284,6 +331,78 @@ func (w *BaseReasonWorker) handleStatusQuery(evt event.Event) {
 	// Read-only query: its result is transient, not durable history.
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, snapshot, evt.TraceID)
 	log.Printf("[reason %s] provider query %s", w.ID(), evt.Type)
+}
+
+// currentSnapshot is the detailed description of the current selection: the
+// provider/model, the desired thinking effort, and (when the model is known)
+// its full capability record. This is the shape provider.current and the
+// "current" half of provider.list return, so the UI can render the effort
+// control and any capability hints from one object.
+func (w *BaseReasonWorker) currentSnapshot() map[string]any {
+	m := map[string]any{
+		"provider": w.providerName,
+		"model":    w.providerModel,
+	}
+	if w.reasoningEffort != nil {
+		m["effort"] = string(*w.reasoningEffort)
+	}
+	if info, ok := w.activeModelInfo(); ok {
+		m["model_detail"] = info
+	}
+	return m
+}
+
+// activeModelInfo returns the capability record of the currently selected
+// provider/model, mirroring resolveContextWindow's exact-model lookup. ok is
+// false when no provider sources are configured or the selected model is not
+// listed (then capabilities are simply unknown).
+func (w *BaseReasonWorker) activeModelInfo() (llm.ModelInfo, bool) {
+	if w.providerSources == nil {
+		return llm.ModelInfo{}, false
+	}
+	for _, info := range w.providerSources.List() {
+		if info.Name != w.providerName {
+			continue
+		}
+		model := w.providerModel
+		if model == "" {
+			model = info.Default
+		}
+		for _, m := range info.ModelDetails {
+			if m.ID == model {
+				return m, true
+			}
+		}
+	}
+	return llm.ModelInfo{}, false
+}
+
+// effectiveReasoningEffort is the effort actually put on the next request:
+// nil only when the worker has no preference or the model is EXPLICITLY declared
+// as not supporting reasoning (ModelInfo.Reasoning false). Undeclared / unknown
+// models are treated as supporting, preserving the pre-existing behavior of
+// always sending an effort.
+//
+// The desired effort is reconciled with the model's declared support subset
+// (ClampReasoningEffort), so a stored preference never sends an impossible value
+// and is not lost across a switch.
+//
+// It does a single capability lookup, because ProviderSources.List may hit a
+// provider's model-list API when models are discovered rather than declared.
+func (w *BaseReasonWorker) effectiveReasoningEffort() *llm.ReasoningEffort {
+	if w.reasoningEffort == nil {
+		return nil
+	}
+	if info, ok := w.activeModelInfo(); ok {
+		if !info.Reasoning {
+			return nil
+		}
+		e := llm.ClampReasoningEffort(*w.reasoningEffort, info.ReasoningEfforts)
+		return &e
+	}
+	// No capability record (e.g. embedded single provider): default to sending.
+	e := *w.reasoningEffort
+	return &e
 }
 
 // availableProviders returns the configured LLM providers and their models

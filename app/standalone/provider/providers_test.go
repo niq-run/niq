@@ -188,3 +188,56 @@ func TestModelsForCarriesModelLimits(t *testing.T) {
 		t.Fatalf("declared model limits = %+v", got[1])
 	}
 }
+
+// TestModelsForPropagatesReasoning verifies per-model reasoning declarations
+// flow into ModelInfo.Reasoning / ReasoningEfforts — the signal the reason
+// worker's effort gate reads — and that an undeclared model inherits the
+// provider-wide default.
+func TestModelsForPropagatesReasoning(t *testing.T) {
+	s := &providerSources{}
+	p := Entry{
+		Name: "acme",
+		Type: "openai-compatible",
+		Models: Models{
+			{Name: "thinker", Reasoning: boolPtr(true), ReasoningEfforts: []string{"low", "high"}},
+			{Name: "inherits"},
+		},
+		Reasoning:        boolPtr(true),
+		ReasoningEfforts: []string{"medium"},
+	}
+	details := s.modelsFor(p)
+	if len(details) != 2 {
+		t.Fatalf("details = %d, want 2", len(details))
+	}
+	if !details[0].Reasoning || len(details[0].ReasoningEfforts) != 2 || details[0].ReasoningEfforts[0] != "low" {
+		t.Fatalf("thinker reasoning = %+v, want true with [low high]", details[0])
+	}
+	// inherits: no per-model declaration, so the provider-wide default applies.
+	if !details[1].Reasoning || len(details[1].ReasoningEfforts) != 1 || details[1].ReasoningEfforts[0] != "medium" {
+		t.Fatalf("inherits reasoning = %+v, want true with [medium]", details[1])
+	}
+}
+
+// TestModelsForReasoningDefaultsTrue verifies that, with no declaration at all,
+// a model reports reasoning SUPPORTED — this is what keeps configs written
+// before the field existed working (the reason worker keeps sending an effort).
+// An explicit false is the only way to turn it off.
+func TestModelsForReasoningDefaultsTrue(t *testing.T) {
+	s := &providerSources{}
+	p := Entry{Name: "acme", Type: "openai-compatible", Models: Models{
+		{Name: "plain"},
+		{Name: "off", Reasoning: boolPtr(false)},
+	}}
+	details := s.modelsFor(p)
+	if len(details) != 2 {
+		t.Fatalf("details = %d, want 2", len(details))
+	}
+	if !details[0].Reasoning {
+		t.Fatalf("plain reasoning = false, want default true")
+	}
+	if details[1].Reasoning {
+		t.Fatalf("off reasoning = true, want explicit false honored")
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }
