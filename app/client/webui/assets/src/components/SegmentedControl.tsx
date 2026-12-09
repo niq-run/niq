@@ -47,16 +47,17 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         width: fill ? '100%' : undefined,
         height: m.height,
         // A track of its own, not a frame on the page: the group reads as one
-        // inset control and the chosen segment as the raised part of it.
-        background: colors.inputBg,
-        border: '1px solid ' + colors.border,
+        // inset control, and the chosen segment recedes into it (a step darker
+        // than the track, with the accent label).
+        background: colors.bgChip,
+        border: '1px solid ' + colors.borderLight,
         borderRadius: 4,
         overflow: 'hidden',
         boxSizing: 'border-box',
         ...style,
       }}
     >
-      {options.map((o, i) => {
+      {options.map((o) => {
         const on = o.value === value
         return (
           <span
@@ -79,10 +80,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               textOverflow: 'ellipsis',
               fontSize: m.fontSize,
               color: on ? (tone === 'solid' ? '#fff' : colors.accent) : colors.textDim,
-              background: on ? (tone === 'solid' ? colors.accent : colors.accentBg) : 'transparent',
-              // A divider before every segment but the first: the group reads as
-              // one bar rather than as neighbouring pills.
-              borderLeft: i === 0 ? undefined : '1px solid ' + colors.border,
+              background: on ? (tone === 'solid' ? colors.accent : colors.bg) : 'transparent',
               transition: 'background 0.12s, color 0.12s',
             }}
           >
