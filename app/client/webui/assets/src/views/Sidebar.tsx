@@ -1383,6 +1383,28 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         />
         <span style={{ flex: 1 }} />
         {g.detail && (
+          // A unit can be created straight from the workspace's row. The plus
+          // sits here permanently (unlike the menu dots): it is the row's one
+          // create affordance, so it must be visible without a hover.
+          <span
+            onClick={(e) => {
+              e.stopPropagation()
+              setUnitMenu(null)
+              setCreateUnit({ type: 'reason', workspace: g.id })
+            }}
+            title={t('sidebar.createMenu.unit')}
+            aria-label={t('sidebar.createMenu.unit')}
+            className="btn-hover"
+            style={{
+              flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+              display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+            }}
+          >
+            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+            <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
+          </span>
+        )}
+        {g.detail && (
           <span
             onClick={(e) => {
               e.stopPropagation()

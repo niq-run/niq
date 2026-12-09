@@ -179,19 +179,21 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
           <FontSizeChoices value={scale} onChange={setScale} />
         </div>
       )}
+      {/* The same trigger the conversation's view settings use: a quiet text
+          control that paints the shared hover band, with no frame of its own.
+          The percentage rides along so the size reads without opening it. */}
       <span
         onClick={() => setOpen(v => !v)}
         title={t('view.fontSize.hint')}
         className="btn-hover"
         style={{
-          cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', gap: 6,
-          border: '1px solid ' + colors.border, borderRadius: 4, padding: '1px 8px', lineHeight: '20px',
-          fontSize: fontSizes.sm, color: colors.textDim, background: colors.bg,
+          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
+          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
+          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
         }}
       >
         {t('view.fontSize')}
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{open ? '\u25B4' : '\u25BE'}</span>
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
       </span>
     </div>
   )
