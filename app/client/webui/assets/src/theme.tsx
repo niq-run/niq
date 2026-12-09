@@ -38,11 +38,9 @@ export interface Palette {
   // The fill of the chosen item in that switch: one more step deeper than the
   // track, so a selection always reads as pressed into the control.
   sunkenBg: string
-  // Menus, dropdown panels and popovers: one step away from panelBg, in the
-  // direction each theme's depth runs — lighter in dark mode, deeper in light
-  // mode. A layer that matches the surface it covers reads as a hole in it (a
-  // select opened inside a dialog looked sunk into the card), and a light-mode
-  // popover painted whiter than the page reads as a second, unrelated surface.
+  // Menus, dropdown panels and popovers: the same material as the sidebar and
+  // every dialog (one surface for the whole chrome). A floating layer is told
+  // apart by its own border and shadow, never by a second shade of grey.
   overlayBg: string
   border: string
   borderLight: string
@@ -125,9 +123,9 @@ const darkPalette: Palette = {
   bgChip: '#303030',
   inputBg: '#2a2a2a',
   panelBg: '#2a2a2a',
-  trackBg: '#303030',
-  sunkenBg: '#1f1f1f',
-  overlayBg: '#383838',
+  trackBg: '#242424',
+  sunkenBg: '#1c1c1c',
+  overlayBg: '#2a2a2a',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
@@ -179,9 +177,9 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
-  trackBg: '#d5d5d5',
-  sunkenBg: '#cbcbcb',
-  overlayBg: '#dedede',
+  trackBg: '#dedede',
+  sunkenBg: '#d2d2d2',
+  overlayBg: '#ebebeb',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
   text: '#1a1a1a',
