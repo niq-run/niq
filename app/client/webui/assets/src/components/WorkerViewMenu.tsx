@@ -98,6 +98,9 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   return createPortal(
     <div
       ref={panelRef}
+      // Marks this panel as a floating layer, so a dropdown opened inside it
+      // (the tag filter) anchors to the panel instead of the whole window.
+      data-popover=""
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
@@ -133,7 +136,10 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
                 cursor: 'pointer', userSelect: 'none',
                 border: '1px solid ' + (on ? colors.accent : colors.border),
                 borderRadius: 4,
-                background: on ? colors.bg : undefined,
+                // The same two surfaces as the segmented rows below: an
+                // unselected card is the chip track, the chosen one steps down
+                // to the page tone.
+                background: on ? colors.bg : colors.bgChip,
                 transition: 'border-color 0.12s, background 0.12s',
               }}
             >

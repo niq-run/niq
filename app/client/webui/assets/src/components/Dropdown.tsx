@@ -61,8 +61,9 @@ interface DropdownProps<T extends string = string> {
 // before it prefers opening upward instead.
 const PANEL_MAX_H = 220
 const PANEL_MIN_H = 80
-// Gap between the trigger and the panel.
-const PANEL_GAP = 4
+// The panel sits flush against its trigger: a gap reads as two separate boxes,
+// and the two together are one control once it is open.
+const PANEL_GAP = 0
 
 interface PanelPos {
   left: number
@@ -136,7 +137,9 @@ export default function Dropdown<T extends string = string>({
     const el = trigRef.current ?? wrapRef.current
     if (!el) return
     const r = el.getBoundingClientRect()
-    const dialog = el.closest('[role="dialog"]') as HTMLElement | null
+    // A dialog or another floating panel is the boundary when there is one: a
+    // menu opened inside a popover belongs to that popover, not to the window.
+    const dialog = el.closest('[role="dialog"],[data-popover]') as HTMLElement | null
     const card = dialog?.getBoundingClientRect()
     const limitTop = card ? Math.max(8, card.top) : 8
     const limitBottom = card ? Math.min(window.innerHeight, card.bottom) : window.innerHeight
@@ -230,7 +233,13 @@ export default function Dropdown<T extends string = string>({
         overflowY: 'auto',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
+        // Open, the trigger and the panel are one box: the shared edge is
+        // square and its border is dropped, so no line splits them.
+        borderRadius: pos.up ? '4px 4px 0 0' : '0 0 4px 4px',
+        // The panel sits above the trigger when `up`: its bottom edge is the
+        // shared one, so that is the border that goes away.
+        borderBottomColor: pos.up ? 'transparent' : undefined,
+        borderTopColor: pos.up ? undefined : 'transparent',
         boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         zIndex: pos.z,
       }}
@@ -341,7 +350,8 @@ export default function Dropdown<T extends string = string>({
           // (see Form.tsx's CONTROL_H / COMPACT_CONTROL_H).
           height: field ? CONTROL_H : COMPACT_CONTROL_H,
           padding: field ? '0 12px' : '0 9px',
-          borderRadius: 4,
+          // The edge that meets the panel goes square, so the two halves join.
+          borderRadius: open && pos ? (pos.up ? '0 0 4px 4px' : '4px 4px 0 0') : 4,
           color: triggerColor,
           border: '1px solid ' + triggerBorder,
           background: field ? colors.bg : (active ? colors.bg : undefined),

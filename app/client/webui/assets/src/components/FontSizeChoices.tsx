@@ -28,7 +28,6 @@ export default function FontSizeChoices({ value, onChange }: {
     <SegmentedControl
       ariaLabel={t('view.fontSize.hint')}
       size="xs"
-      tone="solid"
       value={matched ? String(matched.value) : ''}
       onChange={(v) => onChange(Number(v))}
       options={FONT_SCALES.map((o) => ({ value: String(o.value), label: t(o.label) }))}
