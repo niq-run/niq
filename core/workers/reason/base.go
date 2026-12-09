@@ -407,7 +407,23 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 		return
 	}
 
-	if !w.needReason || w.isReasoning {
+	if w.isReasoning {
+		return
+	}
+
+	// A late tool result that arrived mid-round could not start a round then;
+	// launch the queued follow-up now if we are genuinely idle (nothing still
+	// awaited and nothing else already scheduled). Otherwise drop the queue entry —
+	// the pending tools' resolution or the already-set needReason carries the
+	// (already appended) late result into that next round.
+	if w.scheduled {
+		w.scheduled = false
+		if !w.needReason && w.requestTracker.Resolved() {
+			w.needReason = true
+		}
+	}
+
+	if !w.needReason {
 		return
 	}
 
@@ -700,9 +716,17 @@ type BaseReasonWorker struct {
 
 	reasoningEffort *llm.ReasoningEffort
 
-	started                 bool
-	needReason              bool
-	isReasoning             bool
+	started     bool
+	needReason  bool
+	isReasoning bool
+	// scheduled records that a follow-up reasoning round has been queued because a
+	// late tool result arrived while a round was in flight (it could not start one
+	// then). tryReason launches that queued round at the next genuine idle point
+	// (no reasoning in flight and no tool still awaited); if the current round
+	// instead left tools pending or already set needReason, the queue entry is
+	// dropped and that resolution / needReason supersedes it — either way the late
+	// result is carried into a round. Guarded by mu.
+	scheduled               bool
 	activeTimeout           string                      // current round's timeout call_id, "" if none
 	activeTimeoutProvider   string                      // worker that set the active timeout (set time), "" if none
 	interruptReason         requesttracker.PreemptCause // why the current reasoning round was interrupted
