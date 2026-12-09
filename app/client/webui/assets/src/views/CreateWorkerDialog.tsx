@@ -144,7 +144,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
-    background: active ? colors.selectedBg : undefined,
+    background: active ? colors.bg : undefined,
   })
 
   // buildBody assembles the worker declaration from the form fields — the

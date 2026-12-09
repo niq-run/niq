@@ -135,7 +135,7 @@ function EventTypeField({ value, onChange, options, placeholder, disabled }: {
                 fontSize: fontSizes.sm,
                 whiteSpace: 'nowrap',
                 color: o === value ? colors.accent : colors.text,
-                background: o === value ? colors.selectedBg : undefined,
+                background: o === value ? colors.bg : undefined,
               }}
             >
               {o}
@@ -201,7 +201,7 @@ function EventSelect({ value, options, onChange, placeholder, disabled }: {
                 fontSize: fontSizes.sm,
                 whiteSpace: 'nowrap',
                 color: o === value ? colors.accent : colors.text,
-                background: o === value ? colors.selectedBg : undefined,
+                background: o === value ? colors.bg : undefined,
               }}
             >
               {o}

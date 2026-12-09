@@ -59,7 +59,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     padding: '3px 12px',
     fontSize: fontSizes.sm,
     color: active ? colors.accent : colors.textDim,
-    background: active ? colors.selectedBg : undefined,
+    background: active ? colors.bg : undefined,
   })
 
   const patchServer = (key: number, patch: Partial<DraftServer>) => {

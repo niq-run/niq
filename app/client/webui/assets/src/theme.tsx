@@ -24,11 +24,6 @@ export interface Palette {
   bgLight: string
   bgLighter: string
   bgChip: string
-  // Selected state for one-of-many controls (pills, segmented tabs, filter
-  // toggles): stepped away from the surface in the theme's direction — lighter
-  // on the light theme, darker on the dark one. Distinct from bgChip, which is
-  // a decorative fill for tags, code and static chips.
-  selectedBg: string
   // The calm counterpart to the main content: sidebar, composer and the
   // right-side (user input) messages. Currently the neutral surface while the
   // main content carries the stronger one — the two are deliberately swappable.
@@ -118,7 +113,6 @@ const dark: Palette = {
   bgLight: '#383838',
   bgLighter: '#404040',
   bgChip: '#303030',
-  selectedBg: '#303030',
   inputBg: '#2a2a2a',
   panelBg: '#383838',
   border: '#525252',
@@ -170,7 +164,6 @@ const light: Palette = {
   bgLight: '#dbdbdb',
   bgLighter: '#d1d1d1',
   bgChip: '#e0e0e0',
-  selectedBg: '#ffffff',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
   border: '#c3c3c3',

@@ -59,7 +59,7 @@ export default function TagFilterDropdown({ tags, selected, onToggle, onClear }:
           borderRadius: 4,
           color: active ? colors.accent : colors.textDim,
           border: '1px solid ' + (active ? colors.accent : colors.border),
-          background: active ? colors.selectedBg : undefined,
+          background: active ? colors.bg : undefined,
         }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

@@ -310,7 +310,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 fontSize: fontSizes.sm,
                 borderRadius: 4,
                 border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
-                background: groupByTag ? colors.selectedBg : undefined,
+                background: groupByTag ? colors.bg : undefined,
                 color: groupByTag ? colors.accent : colors.textDim,
               }}
             >
@@ -343,7 +343,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                     color: on ? colors.accent : colors.textDim,
                     border: '1px solid ' + (on ? colors.accent : colors.border),
                     borderRadius: 4,
-                    background: on ? colors.selectedBg : undefined,
+                    background: on ? colors.bg : undefined,
                   }}
                 >
                   {label}
@@ -443,7 +443,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   // The dialog sits on bgLight, so the hover band steps one
                   // shade further out (bgLighter) to stay visible under it; a
                   // selected row keeps its chip colour.
-                  background: isActive ? colors.selectedBg : hoverKey === row.key ? colors.bgLighter : undefined,
+                  background: isActive ? colors.bg : hoverKey === row.key ? colors.bgLighter : undefined,
                   opacity: isSlept ? 0.5 : 1,
                   transition: 'background 0.12s',
                 }}
