@@ -1384,11 +1384,16 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	reply, err := s.ask(r.Context(), id,
-		event.New(reason.TypeProviderSwitch, projbuiltin.DefaultWebUIID, map[string]any{
-			"provider": body.Provider,
-			"model":    body.Model,
-		}),
+	// A UI control action, not conversation content. The switch itself is
+	// durable — the worker snapshots its new selection (NotifyDurableChange), and
+	// that is what a restart replays — but the request and its reply are only
+	// noise in the transcript: the panel already shows the result.
+	req := event.New(reason.TypeProviderSwitch, projbuiltin.DefaultWebUIID, map[string]any{
+		"provider": body.Provider,
+		"model":    body.Model,
+	})
+	req.Transient = true
+	reply, err := s.ask(r.Context(), id, req,
 		event.TypeRequestCompleted, event.TypeRequestFailed)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusGatewayTimeout)

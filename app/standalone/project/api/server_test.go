@@ -25,6 +25,7 @@ import (
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
+	"github.com/niq-run/niq/core/workers/reason"
 )
 
 // New only dereferences its dependencies inside route handlers, so a bare
@@ -1082,3 +1083,171 @@ func TestHandleWorkersOrdersByLastActive(t *testing.T) {
 	}
 }
 
+// fakeProviderWorker is a minimal reason worker: it answers the provider
+// management events the WebUI sends and hands every request it saw to seen, so
+// a test can correlate the reply it produced.
+type fakeProviderWorker struct {
+	baseworker.BaseWorker
+	seen chan event.Event
+}
+
+// newProviderRig stands up the pieces the provider endpoints need: a bus with
+// the WebUI interface worker (which serves the API and publishes the asks) and
+// one reason worker answering provider.switch / provider.list. The in-memory
+// event store is returned so a test can inspect what became history.
+func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore, seen chan event.Event) {
+	t.Helper()
+	dir := t.TempDir()
+	registry, err := eventbus.NewFileIdentityRegistry(filepath.Join(dir, "identities.json"))
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	bus := busctl.New(newMemStore(), registry)
+	for _, id := range []corebus.Identity{
+		{WorkerID: "webui", Type: "interface", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
+		{WorkerID: "w1", Type: "reason", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
+	} {
+		if err := bus.Register(id); err != nil {
+			t.Fatalf("register %s: %v", id.WorkerID, err)
+		}
+	}
+
+	store = eventbus.NewMemoryEventStore()
+	engine := eventbus.NewEngine(registry, store)
+	log := eventbusapi.NewEventLog(engine, store)
+	engine.OnEvent(log.Hook())
+
+	listener := inprocess.NewInProcListener()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		for {
+			ch, err := listener.Accept(ctx)
+			if err != nil {
+				return
+			}
+			eventbus.Attach(ctx, engine, ch.WorkerID(), ch)
+		}
+	}()
+
+	// The app-hosted interface worker receives the bus handler through
+	// SetHandler, exactly as in production.
+	s := New(log, engine, &stubCatalog{}, registry, ":0", false)
+	s.SetBusControl(bus)
+	uiCh := inprocess.NewWorkerSide("webui", listener)
+	if err := uiCh.Connect(ctx, "inproc://test"); err != nil {
+		t.Fatalf("connect webui: %v", err)
+	}
+	uiWorker := iface.New(iface.Config{ID: "webui", Type: "interface", Bus: uiCh, Backends: []iface.Backend{s}})
+	if err := uiWorker.Start(ctx); err != nil {
+		t.Fatalf("start webui worker: %v", err)
+	}
+	t.Cleanup(func() { _ = uiWorker.Stop() })
+
+	wCh := inprocess.NewWorkerSide("w1", listener)
+	if err := wCh.Connect(ctx, "inproc://test"); err != nil {
+		t.Fatalf("connect w1: %v", err)
+	}
+	w := &fakeProviderWorker{BaseWorker: baseworker.NewBaseWorker("w1", wCh), seen: make(chan event.Event, 8)}
+	for _, typ := range []event.EventType{reason.TypeProviderSwitch, reason.TypeProviderList} {
+		typ := typ
+		w.Register(baseworker.Extension{Event: typ}, func(evt event.Event) {
+			w.seen <- evt
+			// One shape serves both queries: provider.list reads the current
+			// selection out of the same snapshot.
+			w.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{
+				"providers": []any{map[string]any{"name": "p", "default": "m", "models": []string{"m"}}},
+				"current":   map[string]any{"provider": "p", "model": "m"},
+			}, evt.TraceID)
+		})
+	}
+	busCh, err := wCh.Receive(ctx)
+	if err != nil {
+		t.Fatalf("w1 receive: %v", err)
+	}
+	go func() {
+		for {
+			select {
+			case evt := <-busCh:
+				w.DispatchExtension(evt)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	addr, err = s.Bind()
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Start(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return addr, store, w.seen
+}
+
+// TestProviderEndpointsStayOutOfHistory pins the promise the provider panel
+// relies on: asking for the current model and switching it are UI control
+// actions, delivered live but never appended to the transcript. The switch is
+// still durable through the worker's own snapshot, which this test does not
+// exercise (see the reason worker's NotifyDurableChange).
+func TestProviderEndpointsStayOutOfHistory(t *testing.T) {
+	addr, store, seen := newProviderRig(t)
+
+	resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+		strings.NewReader(`{"provider":"p","model":"m"}`))
+	if err != nil {
+		t.Fatalf("POST provider: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST provider status = %d, want 200", resp.StatusCode)
+	}
+	var switched map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&switched); err != nil {
+		t.Fatalf("decode switch: %v", err)
+	}
+	if switched["done"] != true {
+		t.Fatalf("switch not applied: %+v", switched)
+	}
+
+	resp2, err := http.Get("http://" + addr + "/api/workers/w1/providers")
+	if err != nil {
+		t.Fatalf("GET providers: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("GET providers status = %d, want 200", resp2.StatusCode)
+	}
+	var listed providerListResult
+	if err := json.NewDecoder(resp2.Body).Decode(&listed); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listed.Providers) != 1 || listed.Current.Provider != "p" {
+		t.Fatalf("provider list = %+v, want one provider p", listed)
+	}
+
+	// The two requests the fakes answered, by id: neither they nor their
+	// request.completed replies may be in the store.
+	reqIDs := map[string]bool{}
+	for i := 0; i < 2; i++ {
+		select {
+		case evt := <-seen:
+			if !evt.Transient {
+				t.Fatalf("%s request reached the worker without Transient", evt.Type)
+			}
+			reqIDs[evt.RequestId] = true
+		case <-time.After(5 * time.Second):
+			t.Fatalf("worker saw %d of 2 provider requests", i)
+		}
+	}
+	evts, err := store.List(context.Background(), "*", event.QueryOpts{})
+	if err != nil {
+		t.Fatalf("store list: %v", err)
+	}
+	for _, evt := range evts {
+		if reqIDs[evt.RequestId] {
+			t.Fatalf("UI provider exchange persisted: %s request=%s", evt.Type, evt.RequestId)
+		}
+	}
+}
