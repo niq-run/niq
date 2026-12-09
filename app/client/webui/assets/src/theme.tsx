@@ -32,9 +32,10 @@ export interface Palette {
   // (inputBg) in both themes: a modal then reads as the same material as the
   // rail it covers, and the page behind stays the one brighter/darker slab.
   panelBg: string
-  // Menus, dropdown panels and popovers. Same tone as panelBg: the app has one
-  // panel material, and a floating layer is told apart by its border and
-  // shadow, not by a second shade of grey.
+  // Menus, dropdown panels and popovers: one step *above* panelBg. A layer that
+  // paints the same tone as the surface it covers reads as a hole in it (a
+  // select opened inside a dialog looked sunk into the card), so a floating
+  // layer is always the lighter one in dark mode and the whiter one in light.
   overlayBg: string
   border: string
   borderLight: string
@@ -117,7 +118,7 @@ const darkPalette: Palette = {
   bgChip: '#303030',
   inputBg: '#2a2a2a',
   panelBg: '#2a2a2a',
-  overlayBg: '#2a2a2a',
+  overlayBg: '#383838',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
@@ -169,7 +170,7 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
-  overlayBg: '#ebebeb',
+  overlayBg: '#ffffff',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
   text: '#1a1a1a',

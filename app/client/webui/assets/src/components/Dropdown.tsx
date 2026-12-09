@@ -354,7 +354,9 @@ export default function Dropdown<T extends string = string>({
           borderRadius: open && pos ? (pos.up ? '0 0 4px 4px' : '4px 4px 0 0') : 4,
           color: triggerColor,
           border: '1px solid ' + triggerBorder,
-          background: field ? colors.bg : (active ? colors.bg : undefined),
+          // Open, the trigger joins the panel's raised surface, so field and
+          // list read as one control rather than a field with a hole over it.
+          background: open ? colors.overlayBg : (field ? colors.bg : (active ? colors.bg : undefined)),
           opacity: disabled ? 0.55 : 1,
           transition: 'border-color 0.12s',
           ...style,
