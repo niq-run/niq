@@ -68,7 +68,7 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // Trailing avatar stamped at the end of every left-side speaker run: a small
 // avatar on the block's right edge — plus the context-usage label when the run
 // ended on a reason.response carrying usage. Reuses WorkerBadge so the marker
-// has the same left-click (mention) and right-click (detail / focus)
+// has the same click (details), ⌘-click (mention) and right-click (menu)
 // affordances as the top badge.
 function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
   const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx

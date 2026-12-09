@@ -297,7 +297,7 @@ export const en = {
   'talk.code.expand.tooltip': 'show full content',
   'talk.code.collapse': 'collapse',
   'talk.code.collapse.tooltip': 'fold content',
-  'badge.mention.tip': 'click to mention',
+  'badge.menu.mention': 'Mention',
   'badge.menu.detail': 'View details',
   'badge.menu.readme': 'View readme',
   'badge.menu.context': 'Context usage',

@@ -293,7 +293,7 @@ export const zh: Record<StringKey, string> = {
   'talk.code.expand.tooltip': '展开全部内容',
   'talk.code.collapse': '收起',
   'talk.code.collapse.tooltip': '折叠内容',
-  'badge.mention.tip': '点击提及',
+  'badge.menu.mention': '提及',
   'badge.menu.detail': '查看详情',
   'badge.menu.readme': '查看自述',
   'badge.menu.context': '查看上下文用量',
