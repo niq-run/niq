@@ -11,6 +11,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
@@ -1001,5 +1002,78 @@ func TestRoundStampsModel(t *testing.T) {
 	endUsage, _ := endMeta["usage"].(map[string]any)
 	if endUsage["model"] != "m" || endUsage["input_tokens"] != 10 {
 		t.Fatalf("reason.end usage = %v, want the round's (model m, input 10)", endMeta["usage"])
+	}
+}
+
+// TestLateResultDuringReasoningHonoredWhenIdle verifies the deferred-wake fix:
+// a late tool result that arrives while a round is in flight is remembered, and
+// once that round ends with nothing to wait on (text-only), a follow-up round is
+// started so the late result is not silently skipped.
+func TestLateResultDuringReasoningHonoredWhenIdle(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(prov.release) })
+	ch := newTestChannel()
+	w := newTestWorker(prov, ch)
+
+	// A parked call whose real result comes back late.
+	w.requestTracker.Add("workspace", []llm.ContentBlock{{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"}})
+	w.requestTracker.Park("c1", requesttracker.PreemptCauseInput)
+
+	// The result lands while a round is in flight: it cannot schedule a round
+	// then, so it must be remembered (not dropped like the old wakeIfIdle did).
+	evt := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "done"})
+	evt.RequestId = "c1"
+	w.mu.Lock()
+	w.isReasoning = true
+	w.handleToolResult(evt)
+	w.isReasoning = false // the in-flight round ends text-only here
+	w.mu.Unlock()
+
+	// The round-terminal gate must turn the remembered result into a fresh round.
+	w.tryReason(context.Background())
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "follow-up round after a late result deferred mid-round")
+}
+
+// TestLateResultWhileToolAwaitedDoesNotPark verifies the other half of the fix:
+// if the late result arrives while another tool is still awaited, the mark is
+// dropped rather than forced — no round is started, so the awaited tool is not
+// parked (no cascade). The tool's own resolution will carry the late result in.
+func TestLateResultWhileToolAwaitedDoesNotPark(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(prov.release) })
+	ch := newTestChannel()
+	w := newTestWorker(prov, ch)
+
+	// c1 is parked and returns late; c2 is still being awaited.
+	w.requestTracker.Add("workspace", []llm.ContentBlock{{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"}})
+	w.requestTracker.Park("c1", requesttracker.PreemptCauseInput)
+	w.requestTracker.Add("workspace", []llm.ContentBlock{{Type: llm.ContentToolCall, ToolCallID: "c2", ToolName: "bash"}})
+
+	evt := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "done"})
+	evt.RequestId = "c1"
+	w.mu.Lock()
+	w.handleToolResult(evt)
+	w.mu.Unlock()
+
+	w.tryReason(context.Background())
+
+	// c2 is still Pending, so the mark must be dropped: no round, no park.
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
+		t.Fatal("no round should start while another tool is still awaited")
+	}
+	select {
+	case <-prov.started:
+		t.Fatal("a round started (would park the awaited tool) — cascade not prevented")
+	default:
 	}
 }
