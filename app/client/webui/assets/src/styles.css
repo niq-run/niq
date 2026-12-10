@@ -40,7 +40,8 @@ html, body {
   background: #c3c3c3; color: #a1455c;
 }
 .md-content code:not(pre code):not(div code) {
-  padding: 1px 5px; border-radius: 4px; font-size: 12px;
+  /* Same reasoning as tables: relative to the body, so it scales with it. */
+  padding: 1px 5px; border-radius: 4px; font-size: 0.86em;
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in
@@ -101,7 +102,10 @@ html, body {
   border-left: 3px solid #c3c3c3; color: #666;
 }
 .md-content blockquote { margin: 8px 0; padding: 4px 12px; }
-.md-content table { border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+/* Relative, so the table follows the reader's text-size choice instead of
+   staying at a fixed 12px while the prose around it grows. 0.86em is that same
+   12px at the default 14px body. */
+.md-content table { border-collapse: collapse; margin: 8px 0; font-size: 0.86em; }
 [data-theme="dark"] .md-content th, [data-theme="dark"] .md-content td {
   border: 1px solid #525252;
 }
@@ -129,7 +133,7 @@ html, body {
 [data-theme="light"] .md-fullscreen pre { background: #e3e3e3; }
 /* Tables are set at 12px inside a bubble to fit the narrow column; here the
    column is wide, so they can grow with the body text. */
-.md-fullscreen table { font-size: 13px; }
+.md-fullscreen table { font-size: 0.93em; }
 
 /* ── Decision option hover ── */
 .decision-opt {
