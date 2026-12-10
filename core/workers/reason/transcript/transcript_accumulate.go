@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -30,6 +29,10 @@ type AccumulateTranscript struct {
 	messages     []llm.Message
 	editing      bool          // an edit is in progress
 	pendingInput []llm.Message // Apply inputs buffered during the edit
+
+	// generation increments whenever the message sequence is rewritten
+	// (Commit/Restore), invalidating any insertion cursor recorded before it.
+	generation uint64
 
 	maxPayloadBytes int // per-message text cap; <= 0 means no truncation
 }
@@ -95,20 +98,22 @@ func (b *AccumulateTranscript) applyLocked(input TranscriptPatch) {
 		}
 		b.messages = append(b.messages, msgs...)
 	case AssistantOutputPatch:
-		b.messages = append(b.messages, in.Message)
+		b.messages = insertMessages(b.messages, in.Before, in.Message)
 	case PartialOutputPatch:
-		b.messages = append(b.messages, in.Message)
+		b.messages = insertMessages(b.messages, in.Before, in.Message)
 	case ToolPlaceholdersPatch:
+		placeholders := make([]llm.Message, 0, len(in.Calls))
 		for _, call := range in.Calls {
-			b.messages = append(b.messages, placeholderMessage(call))
+			placeholders = append(placeholders, placeholderMessage(call))
 		}
+		b.messages = insertMessages(b.messages, in.Before, placeholders...)
 	case ToolResultPatch:
 		b.messages = replacePlaceholder(b.messages, in.CallID,
 			b.limitMessageText(toolResultMessage(in.CallID, in.Name, in.Content, in.IsErr)))
 	case ToolParkedPatch:
 		b.messages = replacePlaceholder(b.messages, in.CallID,
 			b.limitMessageText(toolResultMessage(in.CallID, in.Name,
-				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause, in.Triggers)}}, false)))
+				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause)}}, false)))
 	case LateResultPatch:
 		if len(in.Content) > 0 {
 			b.messages = append(b.messages,
@@ -187,6 +192,22 @@ func (b *AccumulateTranscript) Render() []llm.Message {
 	return b.messages
 }
 
+// Snapshot returns the transcript together with the cursor and generation of
+// exactly that view, so a round can anchor its output to it.
+func (b *AccumulateTranscript) Snapshot() ([]llm.Message, int, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.messages, len(b.messages), b.generation
+}
+
+// Mark returns the current message count and generation. Both come from one
+// locked read so an insertion anchor cannot straddle a rewrite.
+func (b *AccumulateTranscript) Mark() (int, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.messages), b.generation
+}
+
 // EstimatedTokens returns a rough estimate of the current transcript's token
 // size (messages only). See the package-level estimateMessageTokens heuristic.
 func (b *AccumulateTranscript) EstimatedTokens() int {
@@ -234,6 +255,7 @@ func (b *AccumulateTranscript) Commit(head []llm.Message, tail []llm.Message) bo
 	}
 	sanitizeDanglingToolCalls(msgs)
 	b.messages = msgs
+	b.generation++
 	return true
 }
 
@@ -356,6 +378,7 @@ func (b *AccumulateTranscript) Restore(state []byte) error {
 		return fmt.Errorf("transcript restore: %w", err)
 	}
 	b.messages = s.Messages
+	b.generation++
 	return nil
 }
 
@@ -364,29 +387,22 @@ func (b *AccumulateTranscript) Restore(state []byte) error {
 // The wording is deliberate: only "input" (and "reminder") attributes the stop
 // to the user. "nodispatch" / "superseded" are neutral — the wait was dropped by
 // the reasoner's own round scheduling, not by anything the user did.
-func parkReason(cause string, triggers []string) string {
-	// triggers names the urgent update(s) that preempted the wait. Only the
-	// input cause carries them: a reminder/timeout is already identified by its
-	// cause, while superseded/nodispatch keep the names for older snapshots.
-	detail := ""
-	if len(triggers) > 0 && (cause == "input" || cause == "superseded" || cause == "nodispatch") {
-		detail = " (" + strings.Join(triggers, "; ") + ")"
-	}
+func parkReason(cause string) string {
 	switch cause {
 	case "timeout":
 		return "Tool call timed out; reasoner proceeded without waiting"
 	case "input":
-		return "Tool call interrupted by new input" + detail + "; reasoner proceeded without waiting"
+		return "Tool call interrupted by new input; reasoner proceeded without waiting"
 	case "abort":
 		return "Tool call aborted"
 	case "reminder":
-		return "Tool call interrupted by a reminder; reasoner proceeded without waiting"
+		return "Tool call interrupted by reminder; reasoner proceeded without waiting"
 	case "restart":
 		return "Tool call did not survive the restart; reasoner is no longer waiting"
 	case "nodispatch":
-		return "Tool call superseded by a follow-up round" + detail + "; reasoner proceeded without waiting"
+		return "Tool call superseded by a follow-up round; reasoner proceeded without waiting"
 	case "superseded":
-		return "Tool call superseded by the next round" + detail + "; reasoner proceeded without waiting"
+		return "Tool call superseded by the next round; reasoner proceeded without waiting"
 	case "async":
 		return "Tool call parked: async execution chosen; reasoner proceeded without waiting"
 	default:
@@ -466,4 +482,22 @@ func replacePlaceholder(msgs []llm.Message, callID string, msg llm.Message) []ll
 		}
 	}
 	return msgs
+}
+
+// insertMessages inserts add at before, or appends when before is nil or out
+// of range. It never mutates the input slice in place: the caller may be
+// holding a rendered view (the transcript's read-only contract).
+func insertMessages(msgs []llm.Message, before *int, add ...llm.Message) []llm.Message {
+	if len(add) == 0 {
+		return msgs
+	}
+	if before == nil || *before < 0 || *before > len(msgs) {
+		return append(msgs, add...)
+	}
+	at := *before
+	out := make([]llm.Message, 0, len(msgs)+len(add))
+	out = append(out, msgs[:at]...)
+	out = append(out, add...)
+	out = append(out, msgs[at:]...)
+	return out
 }

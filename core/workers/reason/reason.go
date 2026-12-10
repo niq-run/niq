@@ -76,11 +76,6 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	w.mu.Lock()
 	w.isReasoning = true
 
-	// Name the urgent work this round is preempting the wait for, so a parked
-	// call explains why and which update caused the park. Gentle queued items
-	// did not cause it and are deliberately not named.
-	triggers := w.urgentLabels()
-
 	// Park any pending tools from the previous reasoning before taking the
 	// snapshot, so the LLM sees the parked context. The cause is taken from
 	// immediateReasoningCause if set; otherwise it is the NEUTRAL superseded
@@ -90,7 +85,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		cause = requesttracker.PreemptCauseSuperseded
 	}
 	w.immediateReasoningCause = ""
-	w.parkPending(cause, triggers)
+	w.parkPending(cause)
 
 	// Program ledger settlement. Applied is the only input of the system prompt,
 	// so it may only change at a moment whose cache cost is already being paid:
@@ -107,7 +102,15 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 
 	traceID = w.currentTraceID
 	tools := w.LLMToolDefs()
-	msgs := w.transcript.Render()
+	// Snapshot the exact view this request is built from. The cursor anchors
+	// the round's output: when it finishes, the output is placed here, before
+	// any events that arrived while the request was in flight. That keeps the
+	// transcript from implying the output was based on content the model never
+	// saw.
+	msgs, cursor, gen := w.transcript.Snapshot()
+	w.roundCursor = cursor
+	w.roundGen = gen
+	w.roundAnchor = true
 	// The request now carries every queued update: this is the consumption
 	// point. The lock is held throughout, so anything arriving after the render
 	// is queued for the next gate evaluation rather than being lost.
@@ -369,11 +372,16 @@ func (w *BaseReasonWorker) consumeStream(reasonCtx context.Context, stream *llm.
 					blocks = append(blocks, llm.ContentBlock{Type: llm.ContentText, Text: partialText})
 				}
 				w.mu.Lock()
-				w.transcript.Apply(transcript.PartialOutputPatch{Message: llm.Message{
-					Role:       llm.RoleAssistant,
-					Content:    blocks,
-					StopReason: "interrupted",
-				}})
+				// The partial output was produced from the round's snapshot;
+				// anchor it before anything that arrived while it streamed.
+				w.transcript.Apply(transcript.PartialOutputPatch{
+					Message: llm.Message{
+						Role:       llm.RoleAssistant,
+						Content:    blocks,
+						StopReason: "interrupted",
+					},
+					Before: w.roundInsertAt(),
+				})
 				w.mu.Unlock()
 			}
 			streamDone = true
@@ -514,12 +522,17 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	// the guarantee provider-agnostic and ensures the matching tool_result
 	// reuses the same id via the tracker.
 	w.ensureToolCallIDs(finalMsg)
+	// Anchor the output to the request's snapshot: events that arrived while
+	// the round was in flight were appended after that cursor, and the output
+	// must come before them. nil means append (no anchor, or the transcript was
+	// rewritten by a compaction since).
+	insertAt := w.roundInsertAt()
 	// Persist the round when it carries any content. An empty message is worse
 	// than skipping it: json:"content,omitempty" drops the empty slice, it
 	// restores as nil, and every later request built from this snapshot is
 	// rejected upstream with a 400 (the worker is wedged until state is wiped).
 	if len(appliedMsg.Content) > 0 {
-		w.transcript.Apply(transcript.AssistantOutputPatch{Message: appliedMsg})
+		w.transcript.Apply(transcript.AssistantOutputPatch{Message: appliedMsg, Before: insertAt})
 	}
 
 	// Collect tool calls and thinking blocks from the response first, so the
@@ -539,7 +552,14 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 		}
 	}
 	if len(toolCalls) > 0 {
-		w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: toolCalls})
+		// The placeholders pair with the assistant message: insert them right
+		// after it, still before anything that arrived mid-round.
+		phAt := insertAt
+		if phAt != nil && len(appliedMsg.Content) > 0 {
+			n := *phAt + 1
+			phAt = &n
+		}
+		w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: toolCalls, Before: phAt})
 	}
 
 	// Budget check: record the round's usage and act on thresholds
@@ -650,7 +670,7 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		// The reminder is a gentle insert: queue it so the model actually gets a
 		// round to act on it (a text-only round would otherwise end right here
 		// with the reminder unseen).
-		w.enqueue("budget reminder")
+		w.enqueue()
 	case ratio < w.budgetSoft:
 		w.budgetReminded = false
 	}
@@ -683,7 +703,7 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
 		IsErr:   true,
 	})
-	w.enqueue("tool result (" + tc.ToolName + " " + tc.ToolCallID + ")")
+	w.enqueue()
 }
 
 func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.ContentBlock, traceID string) {
@@ -768,7 +788,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				// The model chose not to wait, so this call contributes no Pending
 				// work. Queue it as unhandled so an async-only round still gets a
 				// follow-up (otherwise there would be nothing left to wake it).
-				w.enqueue("async call (" + tc.ToolName + " " + tc.ToolCallID + ")")
+				w.enqueue()
 				// An async timeout must not arm the round timer: we are not waiting.
 				w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 				continue

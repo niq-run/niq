@@ -2,7 +2,6 @@ package reason
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -12,54 +11,24 @@ import (
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
-// TestUnhandledQueueAccumulates verifies the queue holds one entry per arrival
-// (not a single boolean), that only urgent items are offered to a park
-// explanation, and that consuming it clears both.
-func TestUnhandledQueueAccumulates(t *testing.T) {
+// TestUnhandledQueueCounts verifies the queue counts arrivals (not a single
+// boolean), urgency is a subset, and consuming it clears both.
+func TestUnhandledQueueCounts(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
-	w.enqueue("late result (bash c1)")
-	w.enqueueUrgent(`user input "hello"`)
-	labels := w.urgentLabels()
+	w.enqueue()
+	w.enqueueUrgent()
 	queued := w.hasUnhandled()
 	urgent := w.hasUrgent()
 	w.clearUnhandled()
 	cleared := w.hasUnhandled() || w.hasUrgent()
 	w.mu.Unlock()
 
-	if len(labels) != 1 || labels[0] != `user input "hello"` {
-		t.Fatalf("urgent labels = %v, want only the input", labels)
-	}
 	if !queued || !urgent {
 		t.Fatalf("queued=%v urgent=%v, want both true", queued, urgent)
 	}
 	if cleared {
 		t.Fatal("clearUnhandled must empty the queue and its urgency")
-	}
-}
-
-// TestUnhandledQueueCapsDetail verifies the label list is bounded while the
-// queue and urgency still read as non-empty beyond the cap.
-func TestUnhandledQueueCapsDetail(t *testing.T) {
-	w := newTestWorker(nil, nil)
-	w.mu.Lock()
-	for i := 0; i < maxUnhandledDetail+2; i++ {
-		w.enqueueUrgent(fmt.Sprintf("urgent %d", i))
-	}
-	labels := w.urgentLabels()
-	queued := w.hasUnhandled()
-	urgent := w.hasUrgent()
-	w.clearUnhandled()
-	w.mu.Unlock()
-
-	if len(labels) != maxUnhandledDetail+1 {
-		t.Fatalf("labels = %d, want %d + overflow entry", len(labels), maxUnhandledDetail)
-	}
-	if !strings.Contains(labels[len(labels)-1], "2 more") {
-		t.Fatalf("last label = %q, want the overflow count", labels[len(labels)-1])
-	}
-	if !queued || !urgent {
-		t.Fatalf("overflowed queue: queued=%v urgent=%v, want both true", queued, urgent)
 	}
 }
 
@@ -69,15 +38,15 @@ func TestUnhandledQueueCapsDetail(t *testing.T) {
 func TestPrepareReasoningConsumesQueue(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
-	w.enqueue("late result (bash c1)")
-	w.enqueueUrgent(`user input "hello"`)
+	w.enqueue()
+	w.enqueueUrgent()
 	w.mu.Unlock()
 
 	w.prepareReasoning()
 
 	w.mu.Lock()
 	left := w.hasUnhandled() || w.hasUrgent()
-	w.enqueue("late result (bash c2)")
+	w.enqueue()
 	after := w.hasUnhandled()
 	w.mu.Unlock()
 
@@ -86,6 +55,111 @@ func TestPrepareReasoningConsumesQueue(t *testing.T) {
 	}
 	if !after {
 		t.Fatal("work arriving after the snapshot must stay queued")
+	}
+}
+
+// TestRoundOutputAnchoredBeforeMidRoundInput verifies a round's output is
+// inserted at the cursor its request was built from, so an input that arrived
+// while the round was in flight stays after it. The model must not read the
+// output as having been based on content it never saw.
+func TestRoundOutputAnchoredBeforeMidRoundInput(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+
+	w.prepareReasoning() // cursor = 1 (the request was built from "first")
+
+	w.mu.Lock()
+	w.scheduleInput([]llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "mid"}},
+	}})
+	at := w.roundInsertAt()
+	w.mu.Unlock()
+	if at == nil {
+		t.Fatal("the round should have a valid insertion anchor")
+	}
+
+	// Mirror finishReasoning: the assistant output is placed at the anchor.
+	w.transcript.Apply(transcript.AssistantOutputPatch{
+		Message: llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}},
+		},
+		Before: at,
+	})
+
+	got := w.transcript.Render()
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
+	}
+	if got[1].Content[0].Text != "answer" || got[2].Content[0].Text != "mid" {
+		t.Fatalf("order = %q, %q, %q; want first, answer, mid",
+			got[0].Content[0].Text, got[1].Content[0].Text, got[2].Content[0].Text)
+	}
+}
+
+// TestFinishReasoningInsertsBeforeMidRoundInput verifies the round's assistant
+// message is actually placed at the anchor by finishReasoning, not appended
+// after the input that arrived mid-round.
+func TestFinishReasoningInsertsBeforeMidRoundInput(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, newTestChannel())
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning()
+
+	// Simulate a transcript write from an event that arrived mid-round. It is
+	// applied directly (not through scheduleInput) so no follow-up round is
+	// queued: this test is about ordering, not scheduling.
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "mid"}},
+	}}})
+
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}},
+	}, roundTiming{})
+	// finishReasoning unlocks w.mu internally.
+
+	got := w.transcript.Render()
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
+	}
+	if got[1].Content[0].Text != "answer" || got[2].Content[0].Text != "mid" {
+		t.Fatalf("order = %q, %q, %q; want first, answer, mid",
+			got[0].Content[0].Text, got[1].Content[0].Text, got[2].Content[0].Text)
+	}
+}
+
+// TestRoundAnchorInvalidatedByRewrite verifies a compaction rewrite during a
+// round invalidates the cursor: the output falls back to append instead of
+// being inserted at a position that now means something else.
+func TestRoundAnchorInvalidatedByRewrite(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning()
+
+	w.transcript.BeginEdit()
+	w.transcript.Commit([]llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "digest"}},
+	}}, nil)
+
+	w.mu.Lock()
+	at := w.roundInsertAt()
+	w.mu.Unlock()
+	if at != nil {
+		t.Fatal("a rewritten transcript must invalidate the round anchor")
 	}
 }
 
@@ -177,7 +251,7 @@ func TestRestartLateResultQueuesFollowup(t *testing.T) {
 func TestAbortDropsUnhandledQueue(t *testing.T) {
 	w := newTestWorker(&staticProvider{}, newTestChannel())
 	w.mu.Lock()
-	w.enqueueUrgent(`user input "stop"`)
+	w.enqueueUrgent()
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -220,41 +294,6 @@ func TestScheduleInputQueuesWithoutUrgent(t *testing.T) {
 
 	if !queued || urgent {
 		t.Fatalf("schedule input: queued=%v urgent=%v, want queued and not urgent", queued, urgent)
-	}
-}
-
-// TestParkNoteNamesOnlyUrgentTriggers verifies a parked call explains the
-// urgent update that preempted the wait — and does not blame gentle items that
-// merely shared the queue.
-func TestParkNoteNamesOnlyUrgentTriggers(t *testing.T) {
-	w := newTestWorker(nil, nil)
-	w.mu.Lock()
-	w.currentTraceID = "trace1"
-	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"}
-	w.requestTracker.Add("workspace", []llm.ContentBlock{call})
-	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
-	// A gentle late result is queued alongside the urgent input, but it did not
-	// cause the park and must not be named as the reason.
-	w.enqueue("late result (bash c2)")
-	w.appendInput([]llm.Message{{
-		Role:    llm.RoleUser,
-		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "please stop and review the build"}},
-	}}, requesttracker.PreemptCauseInput)
-	w.mu.Unlock()
-
-	w.prepareReasoning()
-
-	var parked string
-	for _, m := range w.transcript.Render() {
-		if m.ToolCallID == "c1" && len(m.Content) > 0 {
-			parked = m.Content[0].Text
-		}
-	}
-	if !strings.Contains(parked, "please stop and review the build") {
-		t.Fatalf("park note = %q, want the urgent input named", parked)
-	}
-	if strings.Contains(parked, "late result") {
-		t.Fatalf("park note = %q, gentle item must not be blamed for the park", parked)
 	}
 }
 

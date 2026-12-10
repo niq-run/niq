@@ -92,7 +92,7 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	}
 
 	// Park and recall tool calls
-	tcs := w.parkPending(requesttracker.PreemptCauseAbort, nil)
+	tcs := w.parkPending(requesttracker.PreemptCauseAbort)
 	w.recallToolCalls(tcs)
 
 	// Record the abort in the working transcript so the LLM
@@ -143,7 +143,7 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 		}
 		// The result is model-unseen content: queue it. The gate opens once the
 		// last Pending call settles (Resolved), so no explicit wake is needed.
-		w.enqueue("tool result (" + tr.Name + " " + callID + ")")
+		w.enqueue()
 		if w.requestTracker.Resolved() {
 			w.cancelTimeout()
 		}
@@ -177,7 +177,7 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 		// restart — is handled. Content is still appended for the quiet case; it
 		// is simply not what wakes the worker.
 		if parked.ParkCause != requesttracker.PreemptCauseAbort {
-			w.enqueue("late result (" + parked.Name + " " + callID + ")")
+			w.enqueue()
 		}
 	}
 }
@@ -236,52 +236,13 @@ func (w *BaseReasonWorker) recallToolCalls(tcs []*requesttracker.TrackedRequest)
 	}
 }
 
-// inputLabel names an input for the park explanation. A user input carries a
-// short excerpt so the model can tell which message preempted its wait; machine
-// notices are identified by their kind.
-func inputLabel(cause requesttracker.PreemptCause, msgs []llm.Message) string {
-	switch cause {
-	case requesttracker.PreemptCauseReminder:
-		return "reminder"
-	case requesttracker.PreemptCauseTimeout:
-		return "timeout notice"
-	}
-	if text := firstMessageText(msgs); text != "" {
-		return "user input " + quoteExcerpt(text, 60)
-	}
-	return "user input"
-}
-
-// firstMessageText returns the first non-empty text block across msgs.
-func firstMessageText(msgs []llm.Message) string {
-	for _, m := range msgs {
-		for _, b := range m.Content {
-			if b.Type == llm.ContentText && strings.TrimSpace(b.Text) != "" {
-				return b.Text
-			}
-		}
-	}
-	return ""
-}
-
-// quoteExcerpt collapses whitespace, truncates to max runes and quotes the
-// result, so a label stays a short single-line identifier.
-func quoteExcerpt(text string, max int) string {
-	text = strings.Join(strings.Fields(text), " ")
-	runes := []rune(text)
-	if len(runes) > max {
-		text = string(runes[:max]) + "…"
-	}
-	return fmt.Sprintf("%q", text)
-}
-
 // scheduleInput appends messages and queues them as unhandled work, but does
 // not mark them urgent: the gate waits until the system is idle (no in-flight
 // reasoning, no pending tool calls). Does not interrupt or park anything.
 // This is the least intrusive input mode (level 1).
 func (w *BaseReasonWorker) scheduleInput(msgs []llm.Message) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueue(inputLabel(requesttracker.PreemptCauseInput, msgs))
+	w.enqueue()
 }
 
 // appendInput appends messages, records the cause, and marks the round urgent.
@@ -290,7 +251,7 @@ func (w *BaseReasonWorker) scheduleInput(msgs []llm.Message) {
 // it responds promptly. This is the moderate input mode (level 2).
 func (w *BaseReasonWorker) appendInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueueUrgent(inputLabel(cause, msgs))
+	w.enqueueUrgent()
 	w.immediateReasoningCause = cause
 }
 
@@ -300,7 +261,7 @@ func (w *BaseReasonWorker) appendInput(msgs []llm.Message, cause requesttracker.
 // call so the new input is handled immediately.
 func (w *BaseReasonWorker) interruptInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueueUrgent(inputLabel(cause, msgs))
+	w.enqueueUrgent()
 	w.interruptReason = cause
 	if w.cancelReason != nil {
 		w.cancelReason()
@@ -319,18 +280,15 @@ func (w *BaseReasonWorker) captureTraceID(evt event.Event) {
 }
 
 // parkRequests parks all pending tool calls with the given cause and rewrites
-// each one's transcript placeholder with the explanation. triggers names the
-// unhandled updates the park is making room for (empty when the cause itself
-// is the whole story, e.g. abort or async). Returns the parked calls for
-// callers that need to recall them (e.g., handleAbort).
-func (w *BaseReasonWorker) parkRequests(cause requesttracker.PreemptCause, triggers []string) []*requesttracker.TrackedRequest {
+// each one's transcript placeholder with the explanation. Returns the parked
+// calls for callers that need to recall them (e.g., handleAbort).
+func (w *BaseReasonWorker) parkRequests(cause requesttracker.PreemptCause) []*requesttracker.TrackedRequest {
 	tcs := w.requestTracker.ParkAll(cause)
 	for _, rc := range tcs {
 		w.transcript.Apply(transcript.ToolParkedPatch{
-			CallID:   rc.CallID,
-			Name:     rc.Name,
-			Cause:    string(cause),
-			Triggers: triggers,
+			CallID: rc.CallID,
+			Name:   rc.Name,
+			Cause:  string(cause),
 		})
 	}
 	return tcs
@@ -339,8 +297,8 @@ func (w *BaseReasonWorker) parkRequests(cause requesttracker.PreemptCause, trigg
 // parkPending is parkRequests plus the current round's timeout: once nothing is
 // awaited, the round's timer is no longer needed. Restore does not use it —
 // there is no round (and no timer) to cancel on a worker that has not started.
-func (w *BaseReasonWorker) parkPending(cause requesttracker.PreemptCause, triggers []string) []*requesttracker.TrackedRequest {
-	tcs := w.parkRequests(cause, triggers)
+func (w *BaseReasonWorker) parkPending(cause requesttracker.PreemptCause) []*requesttracker.TrackedRequest {
+	tcs := w.parkRequests(cause)
 	w.cancelTimeout()
 	return tcs
 }

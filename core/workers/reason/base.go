@@ -338,7 +338,7 @@ func (w *BaseReasonWorker) TailTokens() int { return w.tailTokens }
 // it is queued as unhandled work; the gate decides when a round can start.
 func (w *BaseReasonWorker) TryReason(ctx context.Context) {
 	w.mu.Lock()
-	w.enqueue("context edit")
+	w.enqueue()
 	w.mu.Unlock()
 	w.tryReason(ctx)
 }
@@ -426,6 +426,22 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 
 	w.isReasoning = true
 	go w.reason(ctx)
+}
+
+// roundInsertAt returns the transcript position the in-flight round's output
+// belongs at: the cursor its request was built from. nil means append — no
+// anchor, or the transcript was rewritten since (compaction), where appending
+// is the safe fallback. Caller holds w.mu.
+func (w *BaseReasonWorker) roundInsertAt() *int {
+	if !w.roundAnchor {
+		return nil
+	}
+	n, gen := w.transcript.Mark()
+	if gen != w.roundGen || w.roundCursor > n {
+		return nil
+	}
+	at := w.roundCursor
+	return &at
 }
 
 // Stop cancels the worker's event watch.
@@ -588,7 +604,7 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 	// Park after the transcript is restored — the patches rewrite placeholders
 	// that Restore just brought back. No request.cancel here (unlike
 	// parkPending): nothing has been sent on this instance's channel yet.
-	w.parkRequests(requesttracker.PreemptCauseRestart, nil)
+	w.parkRequests(requesttracker.PreemptCauseRestart)
 	// Programs override config whenever the snapshot actually carries them.
 	// ProgramState is the current form (applied set + pending ledger); a
 	// ProgramState-less snapshot with Programs present predates the ledger, and
@@ -713,21 +729,22 @@ type BaseReasonWorker struct {
 
 	started     bool
 	isReasoning bool
-	// unhandled is the queue of transcript changes the model has not handled
-	// yet: external input, tool results, late results, async dispatches, budget
-	// reminders and context edits. A round consumes the snapshot present when
-	// its request is built (prepareReasoning), so arrivals during a round stay
-	// queued and are re-evaluated at the round-terminal gate. Guarded by mu.
-	unhandled []unhandledItem
-	// unhandledExtra counts items beyond the detail cap, so the queue still
-	// reads as non-empty when the label list is truncated. Guarded by mu.
-	unhandledExtra int
-	// urgentCount counts the queued items that asked to preempt the current
-	// wait (append/interrupt input, reminders, timeouts). The gate opens a
-	// round for them even with tools Pending; that round parks them. It is not
-	// the same as the queue being non-empty: gentle items wait for Resolved.
-	// Guarded by mu.
-	urgentCount             int
+	// unhandledCount is the number of transcript changes the model has not
+	// handled yet; a round consumes the snapshot present when its request is
+	// built (prepareReasoning), so arrivals during a round stay queued and are
+	// re-evaluated at the round-terminal gate. urgentCount is the subset that
+	// asked to preempt the current wait (append/interrupt input, reminders,
+	// timeouts) and opens a round even with tools Pending. Guarded by mu.
+	unhandledCount int
+	urgentCount    int
+	// roundCursor/roundGen anchor the in-flight round's output: the transcript
+	// position its request was built from. The output is inserted there so it
+	// lands before events that arrived while the round was in flight, keeping
+	// the transcript's causal order honest. roundAnchor is false until a round
+	// records one. Guarded by mu.
+	roundCursor             int
+	roundGen                uint64
+	roundAnchor             bool
 	activeTimeout           string                      // current round's timeout call_id, "" if none
 	activeTimeoutProvider   string                      // worker that set the active timeout (set time), "" if none
 	interruptReason         requesttracker.PreemptCause // why the current reasoning round was interrupted

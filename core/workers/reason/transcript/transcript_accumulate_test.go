@@ -31,7 +31,7 @@ func resultContent(text string) []llm.ContentBlock {
 // to a user input, or the model wrongly believes the user typed.
 func TestParkReasonNeutralCauses(t *testing.T) {
 	for _, c := range []string{"nodispatch", "superseded"} {
-		got := parkReason(c, nil)
+		got := parkReason(c)
 		if strings.Contains(got, "new input") || strings.Contains(got, "user") {
 			t.Fatalf("parkReason(%q) = %q leaks input/user attribution", c, got)
 		}
@@ -40,8 +40,8 @@ func TestParkReasonNeutralCauses(t *testing.T) {
 		}
 	}
 	// The genuine input cause still says input, so the distinction is real.
-	if !strings.Contains(parkReason("input", nil), "new input") {
-		t.Fatalf("parkReason(\"input\") = %q, want the input wording", parkReason("input", nil))
+	if !strings.Contains(parkReason("input"), "new input") {
+		t.Fatalf("parkReason(\"input\") = %q, want the input wording", parkReason("input"))
 	}
 }
 
@@ -83,7 +83,7 @@ func TestApplyLifecycle(t *testing.T) {
 	// Park c2: in-place replacement with the cause explanation.
 	b.Apply(ToolParkedPatch{CallID: "c2", Name: "read", Cause: "timeout"})
 	got = b.Render()
-	if got[3].Content[0].Text != parkReason("timeout", nil) {
+	if got[3].Content[0].Text != parkReason("timeout") {
 		t.Fatalf("c2 park text: %q", got[3].Content[0].Text)
 	}
 
@@ -525,5 +525,55 @@ func TestPayloadTruncationDuringEdit(t *testing.T) {
 	text := got[1].Content[0].Text
 	if !strings.Contains(text, "[truncated, kept") || len(text) > 64 {
 		t.Fatalf("buffered input during edit must be truncated: %q (%d bytes)", text, len(text))
+	}
+}
+
+// TestAnchoredOutputLandsBeforeMidRoundInput verifies a round's output can be
+// inserted at the cursor it was built from: the assistant message and its tool
+// placeholders land before an input that arrived while the round was in
+// flight, keeping the transcript's causal order honest.
+func TestAnchoredOutputLandsBeforeMidRoundInput(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("first")}})
+	cursor := 1
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("mid")}})
+
+	b.Apply(AssistantOutputPatch{Message: assistantMsg("answer"), Before: &cursor})
+	ph := cursor + 1
+	b.Apply(ToolPlaceholdersPatch{
+		Calls:  []llm.ContentBlock{toolCall("c1", "bash")},
+		Before: &ph,
+	})
+
+	got := b.Render()
+	if len(got) != 4 {
+		t.Fatalf("got %d messages, want 4: %+v", len(got), got)
+	}
+	if got[0].Content[0].Text != "first" || got[1].Content[0].Text != "answer" {
+		t.Fatalf("leading order = %q, %q; want first, answer",
+			got[0].Content[0].Text, got[1].Content[0].Text)
+	}
+	if got[2].Role != llm.RoleToolResult || got[2].ToolCallID != "c1" {
+		t.Fatalf("placeholder should follow the assistant output: %+v", got[2])
+	}
+	if got[3].Content[0].Text != "mid" {
+		t.Fatalf("mid-round input must stay after the output, got %q", got[3].Content[0].Text)
+	}
+}
+
+// TestMarkGenerationChangesOnRewrite verifies an edit commit bumps the
+// generation, so a cursor recorded before it cannot be used for insertion.
+func TestMarkGenerationChangesOnRewrite(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("first")}})
+	cursor, gen := b.Mark()
+	if cursor != 1 {
+		t.Fatalf("mark cursor = %d, want 1", cursor)
+	}
+
+	b.BeginEdit()
+	b.Commit(digestHead("digest"), nil)
+	if _, after := b.Mark(); after == gen {
+		t.Fatal("a rewrite must change the transcript generation")
 	}
 }
