@@ -665,7 +665,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const COMPOSER_CHROME_H = 43
   const editorDefaultH = defaultPanelHeight === undefined
     ? 79 + (isMobile ? 30 : 26)
-    : Math.max(MIN_BOX_H, Math.round(defaultPanelHeight - COMPOSER_CHROME_H))
+    // Clamped to the window: an expanded sidebar can report a band taller than
+    // the screen, and the reset must still leave the conversation usable.
+    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), Math.round(defaultPanelHeight - COMPOSER_CHROME_H)))
   // The sidebar line is also the drag floor: the box may grow above the
   // default but never be pulled below it.
   const minEditorH = defaultPanelHeight === undefined
