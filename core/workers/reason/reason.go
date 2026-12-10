@@ -76,9 +76,10 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	w.mu.Lock()
 	w.isReasoning = true
 
-	// Name the work this round is about to handle, so a call parked to make
-	// room for it explains why and which updates caused the park.
-	triggers := w.unhandledLabels()
+	// Name the urgent work this round is preempting the wait for, so a parked
+	// call explains why and which update caused the park. Gentle queued items
+	// did not cause it and are deliberately not named.
+	triggers := w.urgentLabels()
 
 	// Park any pending tools from the previous reasoning before taking the
 	// snapshot, so the LLM sees the parked context. The cause is taken from
@@ -111,7 +112,6 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// point. The lock is held throughout, so anything arriving after the render
 	// is queued for the next gate evaluation rather than being lost.
 	w.clearUnhandled()
-	w.urgent = false
 	if !w.modelSupportsImages() {
 		// A text-only model cannot ingest image content blocks; downgrade them to
 		// a textual hint before handing the messages to the provider (the

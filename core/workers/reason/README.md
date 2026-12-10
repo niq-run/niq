@@ -37,6 +37,9 @@ even with Pending tools, and that round parks them. The queue is consumed when
 the request is built (`prepareReasoning`), so anything arriving during a round
 is queued for the next gate evaluation rather than lost. An abort drops the
 queue without queueing its own note: the model stays quiet until new input.
+When an urgent round parks in-flight tools, the park note names only the urgent
+item(s) that preempted them (a user input carries a short excerpt), never the
+gentle items that merely shared the queue.
 
 Division between the loop and dispatch:
 

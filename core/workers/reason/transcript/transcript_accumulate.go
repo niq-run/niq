@@ -365,9 +365,12 @@ func (b *AccumulateTranscript) Restore(state []byte) error {
 // to the user. "nodispatch" / "superseded" are neutral — the wait was dropped by
 // the reasoner's own round scheduling, not by anything the user did.
 func parkReason(cause string, triggers []string) string {
+	// triggers names the urgent update(s) that preempted the wait. Only the
+	// input cause carries them: a reminder/timeout is already identified by its
+	// cause, while superseded/nodispatch keep the names for older snapshots.
 	detail := ""
-	if len(triggers) > 0 {
-		detail = " while handling unhandled update(s): " + strings.Join(triggers, "; ")
+	if len(triggers) > 0 && (cause == "input" || cause == "superseded" || cause == "nodispatch") {
+		detail = " (" + strings.Join(triggers, "; ") + ")"
 	}
 	switch cause {
 	case "timeout":
@@ -377,7 +380,7 @@ func parkReason(cause string, triggers []string) string {
 	case "abort":
 		return "Tool call aborted"
 	case "reminder":
-		return "Tool call interrupted by a reminder" + detail + "; reasoner proceeded without waiting"
+		return "Tool call interrupted by a reminder; reasoner proceeded without waiting"
 	case "restart":
 		return "Tool call did not survive the restart; reasoner is no longer waiting"
 	case "nodispatch":

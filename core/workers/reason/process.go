@@ -104,7 +104,6 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	}}})
 
 	w.clearUnhandled()
-	w.urgent = false
 	w.immediateReasoningCause = ""
 }
 
@@ -237,17 +236,43 @@ func (w *BaseReasonWorker) recallToolCalls(tcs []*requesttracker.TrackedRequest)
 	}
 }
 
-// inputLabel names an input for the park explanation: only a reminder or a
-// timeout notice is machine work; everything else is user input.
-func inputLabel(cause requesttracker.PreemptCause) string {
+// inputLabel names an input for the park explanation. A user input carries a
+// short excerpt so the model can tell which message preempted its wait; machine
+// notices are identified by their kind.
+func inputLabel(cause requesttracker.PreemptCause, msgs []llm.Message) string {
 	switch cause {
 	case requesttracker.PreemptCauseReminder:
 		return "reminder"
 	case requesttracker.PreemptCauseTimeout:
 		return "timeout notice"
-	default:
-		return "user input"
 	}
+	if text := firstMessageText(msgs); text != "" {
+		return "user input " + quoteExcerpt(text, 60)
+	}
+	return "user input"
+}
+
+// firstMessageText returns the first non-empty text block across msgs.
+func firstMessageText(msgs []llm.Message) string {
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type == llm.ContentText && strings.TrimSpace(b.Text) != "" {
+				return b.Text
+			}
+		}
+	}
+	return ""
+}
+
+// quoteExcerpt collapses whitespace, truncates to max runes and quotes the
+// result, so a label stays a short single-line identifier.
+func quoteExcerpt(text string, max int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) > max {
+		text = string(runes[:max]) + "…"
+	}
+	return fmt.Sprintf("%q", text)
 }
 
 // scheduleInput appends messages and queues them as unhandled work, but does
@@ -256,7 +281,7 @@ func inputLabel(cause requesttracker.PreemptCause) string {
 // This is the least intrusive input mode (level 1).
 func (w *BaseReasonWorker) scheduleInput(msgs []llm.Message) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueue(inputLabel(requesttracker.PreemptCauseInput))
+	w.enqueue(inputLabel(requesttracker.PreemptCauseInput, msgs))
 }
 
 // appendInput appends messages, records the cause, and marks the round urgent.
@@ -265,9 +290,8 @@ func (w *BaseReasonWorker) scheduleInput(msgs []llm.Message) {
 // it responds promptly. This is the moderate input mode (level 2).
 func (w *BaseReasonWorker) appendInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueue(inputLabel(cause))
+	w.enqueueUrgent(inputLabel(cause, msgs))
 	w.immediateReasoningCause = cause
-	w.urgent = true
 }
 
 // interruptInput cancels the in-flight reasoning call, records the cause, and
@@ -276,14 +300,13 @@ func (w *BaseReasonWorker) appendInput(msgs []llm.Message, cause requesttracker.
 // call so the new input is handled immediately.
 func (w *BaseReasonWorker) interruptInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.enqueue(inputLabel(cause))
+	w.enqueueUrgent(inputLabel(cause, msgs))
 	w.interruptReason = cause
 	if w.cancelReason != nil {
 		w.cancelReason()
 		w.cancelReason = nil
 	}
 	w.immediateReasoningCause = cause
-	w.urgent = true
 }
 
 // captureTraceID propagates the trace_id from an incoming event into the

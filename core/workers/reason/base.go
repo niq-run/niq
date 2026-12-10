@@ -413,14 +413,14 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 		return
 	}
 
-	if !w.hasUnhandled() && !w.urgent {
+	if !w.hasUnhandled() && !w.hasUrgent() {
 		return
 	}
 	// urgent overrides only the "nothing awaited" half: the round will park the
 	// pending tools. A gentle item (a late result, schedule-mode input, a tool
 	// result) waits until every Pending call settles, so it never parks work
 	// that is still in flight.
-	if !w.urgent && !w.requestTracker.Resolved() {
+	if !w.hasUrgent() && !w.requestTracker.Resolved() {
 		return
 	}
 
@@ -722,10 +722,12 @@ type BaseReasonWorker struct {
 	// unhandledExtra counts items beyond the detail cap, so the queue still
 	// reads as non-empty when the label list is truncated. Guarded by mu.
 	unhandledExtra int
-	// urgent asks the gate to open a round even while tools are still Pending;
-	// the round parks them. Set by input that must preempt the current wait
-	// (append/interrupt input, reminders, timeouts). Guarded by mu.
-	urgent                  bool
+	// urgentCount counts the queued items that asked to preempt the current
+	// wait (append/interrupt input, reminders, timeouts). The gate opens a
+	// round for them even with tools Pending; that round parks them. It is not
+	// the same as the queue being non-empty: gentle items wait for Resolved.
+	// Guarded by mu.
+	urgentCount             int
 	activeTimeout           string                      // current round's timeout call_id, "" if none
 	activeTimeoutProvider   string                      // worker that set the active timeout (set time), "" if none
 	interruptReason         requesttracker.PreemptCause // why the current reasoning round was interrupted

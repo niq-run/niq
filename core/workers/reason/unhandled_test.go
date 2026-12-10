@@ -2,6 +2,7 @@ package reason
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,36 +13,42 @@ import (
 )
 
 // TestUnhandledQueueAccumulates verifies the queue holds one entry per arrival
-// (not a single boolean) and that consuming it clears the whole snapshot.
+// (not a single boolean), that only urgent items are offered to a park
+// explanation, and that consuming it clears both.
 func TestUnhandledQueueAccumulates(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
-	w.enqueue("user input")
 	w.enqueue("late result (bash c1)")
-	labels := w.unhandledLabels()
+	w.enqueueUrgent(`user input "hello"`)
+	labels := w.urgentLabels()
 	queued := w.hasUnhandled()
+	urgent := w.hasUrgent()
 	w.clearUnhandled()
-	cleared := w.hasUnhandled()
+	cleared := w.hasUnhandled() || w.hasUrgent()
 	w.mu.Unlock()
 
-	if len(labels) != 2 || !queued {
-		t.Fatalf("labels=%v queued=%v, want two entries", labels, queued)
+	if len(labels) != 1 || labels[0] != `user input "hello"` {
+		t.Fatalf("urgent labels = %v, want only the input", labels)
+	}
+	if !queued || !urgent {
+		t.Fatalf("queued=%v urgent=%v, want both true", queued, urgent)
 	}
 	if cleared {
-		t.Fatal("clearUnhandled must empty the queue")
+		t.Fatal("clearUnhandled must empty the queue and its urgency")
 	}
 }
 
 // TestUnhandledQueueCapsDetail verifies the label list is bounded while the
-// queue still reads as non-empty beyond the cap.
+// queue and urgency still read as non-empty beyond the cap.
 func TestUnhandledQueueCapsDetail(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
 	for i := 0; i < maxUnhandledDetail+2; i++ {
-		w.enqueue("item")
+		w.enqueueUrgent(fmt.Sprintf("urgent %d", i))
 	}
-	labels := w.unhandledLabels()
+	labels := w.urgentLabels()
 	queued := w.hasUnhandled()
+	urgent := w.hasUrgent()
 	w.clearUnhandled()
 	w.mu.Unlock()
 
@@ -51,8 +58,8 @@ func TestUnhandledQueueCapsDetail(t *testing.T) {
 	if !strings.Contains(labels[len(labels)-1], "2 more") {
 		t.Fatalf("last label = %q, want the overflow count", labels[len(labels)-1])
 	}
-	if !queued {
-		t.Fatal("overflowed queue must still read as non-empty")
+	if !queued || !urgent {
+		t.Fatalf("overflowed queue: queued=%v urgent=%v, want both true", queued, urgent)
 	}
 }
 
@@ -62,19 +69,20 @@ func TestUnhandledQueueCapsDetail(t *testing.T) {
 func TestPrepareReasoningConsumesQueue(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
-	w.enqueue("user input")
+	w.enqueue("late result (bash c1)")
+	w.enqueueUrgent(`user input "hello"`)
 	w.mu.Unlock()
 
 	w.prepareReasoning()
 
 	w.mu.Lock()
-	left := w.hasUnhandled()
-	w.enqueue("late result (bash c1)")
+	left := w.hasUnhandled() || w.hasUrgent()
+	w.enqueue("late result (bash c2)")
 	after := w.hasUnhandled()
 	w.mu.Unlock()
 
 	if left {
-		t.Fatal("the rendered request should have consumed the queued work")
+		t.Fatal("the rendered request should have consumed the queued work and its urgency")
 	}
 	if !after {
 		t.Fatal("work arriving after the snapshot must stay queued")
@@ -169,8 +177,7 @@ func TestRestartLateResultQueuesFollowup(t *testing.T) {
 func TestAbortDropsUnhandledQueue(t *testing.T) {
 	w := newTestWorker(&staticProvider{}, newTestChannel())
 	w.mu.Lock()
-	w.enqueue("user input")
-	w.urgent = true
+	w.enqueueUrgent(`user input "stop"`)
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -179,7 +186,7 @@ func TestAbortDropsUnhandledQueue(t *testing.T) {
 	w.mu.Lock()
 	w.handleAbort(event.New(event.TypeWorkerAbort, "swarm", map[string]any{}))
 	queued := w.hasUnhandled()
-	urgent := w.urgent
+	urgent := w.hasUrgent()
 	w.mu.Unlock()
 
 	if queued || urgent {
@@ -208,7 +215,7 @@ func TestScheduleInputQueuesWithoutUrgent(t *testing.T) {
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "later"}},
 	}})
 	queued := w.hasUnhandled()
-	urgent := w.urgent
+	urgent := w.hasUrgent()
 	w.mu.Unlock()
 
 	if !queued || urgent {
@@ -216,17 +223,23 @@ func TestScheduleInputQueuesWithoutUrgent(t *testing.T) {
 	}
 }
 
-// TestParkNoteNamesUnhandledTriggers verifies a parked call explains which
-// unhandled update the new round is making room for.
-func TestParkNoteNamesUnhandledTriggers(t *testing.T) {
+// TestParkNoteNamesOnlyUrgentTriggers verifies a parked call explains the
+// urgent update that preempted the wait — and does not blame gentle items that
+// merely shared the queue.
+func TestParkNoteNamesOnlyUrgentTriggers(t *testing.T) {
 	w := newTestWorker(nil, nil)
 	w.mu.Lock()
 	w.currentTraceID = "trace1"
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"}
 	w.requestTracker.Add("workspace", []llm.ContentBlock{call})
 	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
-	w.enqueue("user input")
-	w.immediateReasoningCause = requesttracker.PreemptCauseInput
+	// A gentle late result is queued alongside the urgent input, but it did not
+	// cause the park and must not be named as the reason.
+	w.enqueue("late result (bash c2)")
+	w.appendInput([]llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "please stop and review the build"}},
+	}}, requesttracker.PreemptCauseInput)
 	w.mu.Unlock()
 
 	w.prepareReasoning()
@@ -237,8 +250,11 @@ func TestParkNoteNamesUnhandledTriggers(t *testing.T) {
 			parked = m.Content[0].Text
 		}
 	}
-	if !strings.Contains(parked, "while handling unhandled update(s): user input") {
-		t.Fatalf("park note = %q, want the triggering update named", parked)
+	if !strings.Contains(parked, "please stop and review the build") {
+		t.Fatalf("park note = %q, want the urgent input named", parked)
+	}
+	if strings.Contains(parked, "late result") {
+		t.Fatalf("park note = %q, gentle item must not be blamed for the park", parked)
 	}
 }
 
