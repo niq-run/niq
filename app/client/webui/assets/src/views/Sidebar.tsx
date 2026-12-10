@@ -15,7 +15,7 @@ import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, moveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 import pinSvg from '../assets/pin.svg'
@@ -26,9 +26,6 @@ import pinwSvg from '../assets/pinw.svg'
 // mode's catch-all cannot move the workspace mode's.
 const UNBOUND_GROUP_ID = '__unbound__'
 const UNTAGGED_GROUP_ID = '__untagged__'
-// Drop sentinel for the empty space below the last group (a UI-only id, never
-// persisted): releasing there moves the dragged group to the end.
-const GROUP_END = '__group_end__'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
@@ -395,11 +392,101 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // The user's drag order for those groups; empty until the first drag, which
   // keeps the derived order as the baseline.
   const [groupOrder, setGroupOrder] = useState<string[]>(loadGroupOrder)
-  // Group drag-and-drop: which header is being dragged, and which edge it would
-  // land on (the rows use their own pair, so a row drag can never be mistaken
-  // for a group drag).
+  // Group drag-and-drop: which header is being dragged. Rows use their own
+  // pair, so a row drag can never be mistaken for a group drag. The list
+  // reorders LIVE while dragging (below), so there is no separate drop target.
   const [dragGroupId, setDragGroupId] = useState<string | null>(null)
-  const [dropGroup, setDropGroup] = useState<string | null>(null)
+  // A group drag folds every group for the duration (a compact list is what
+  // makes the live reorder legible), then puts the reader's own fold state back.
+  const dragFoldRef = useRef<Set<string> | null>(null)
+  const endGroupDrag = () => {
+    if (dragGroupId) {
+      const wrap = document.querySelector(`[data-group-id="${CSS.escape(dragGroupId)}"]`)?.parentElement as HTMLElement | null
+      if (wrap) {
+        wrap.style.transition = ''
+        wrap.style.transform = ''
+        wrap.style.zIndex = ''
+      }
+    }
+    dragGrabRef.current = null
+    setDragGroupId(null)
+    const prev = dragFoldRef.current
+    if (prev) {
+      dragFoldRef.current = null
+      setCollapsedWorkspaceGroups(prev)
+    }
+  }
+  // FLIP bookkeeping for that live reorder: group tops captured just before a
+  // reorder, reconciled in the layout effect once React has moved the rows.
+  const groupFlipRef = useRef<Map<string, number> | null>(null)
+  const captureGroupTops = () => {
+    const tops = new Map<string, number>()
+    document.querySelectorAll('[data-group-id]').forEach((el) => {
+      const id = el.getAttribute('data-group-id')
+      const wrap = el.parentElement
+      if (id && wrap) tops.set(id, wrap.getBoundingClientRect().top)
+    })
+    groupFlipRef.current = tops
+  }
+  // The dragged group is not part of the FLIP: it must track the pointer
+  // continuously instead of hopping one slot per threshold. Its transform is
+  // always "where the pointer is minus where the layout put it", recomputed
+  // after every reorder and on every dragover.
+  const dragGrabRef = useRef<{ offsetY: number } | null>(null)
+  const dragPointerYRef = useRef(0)
+  const translateYOf = (el: HTMLElement) => {
+    const m = /translateY\((-?[\d.]+)px\)/.exec(el.style.transform)
+    return m ? parseFloat(m[1]) : 0
+  }
+  const followDragged = (pointerY: number) => {
+    if (!dragGroupId) return
+    const wrap = document.querySelector(`[data-group-id="${CSS.escape(dragGroupId)}"]`)?.parentElement as HTMLElement | null
+    const grab = dragGrabRef.current
+    if (!wrap || !grab) return
+    const layoutTop = wrap.getBoundingClientRect().top - translateYOf(wrap)
+    const dy = pointerY - grab.offsetY - layoutTop
+    wrap.style.transition = 'none'
+    wrap.style.transform = `translateY(${dy}px)`
+    wrap.style.zIndex = '3'
+  }
+  useLayoutEffect(() => {
+    const prev = groupFlipRef.current
+    if (!prev) return
+    groupFlipRef.current = null
+    document.querySelectorAll('[data-group-id]').forEach((el) => {
+      const id = el.getAttribute('data-group-id')
+      const wrap = el.parentElement as HTMLElement | null
+      if (!id || !wrap) return
+      if (id === dragGroupId) {
+        // Its slot moved; keep the element under the pointer at the new spot.
+        followDragged(dragPointerYRef.current)
+        return
+      }
+      const before = prev.get(id)
+      if (before === undefined) return
+      const dy = before - wrap.getBoundingClientRect().top
+      if (Math.abs(dy) < 1) return
+      // Invert: put the row back where it was, then play it home.
+      wrap.style.transition = 'none'
+      wrap.style.transform = `translateY(${dy}px)`
+      void wrap.offsetHeight
+      requestAnimationFrame(() => {
+        wrap.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)'
+        wrap.style.transform = ''
+      })
+    })
+  }, [groupOrder])
+  // Untransformed midpoint of a group's header: the sticky header is the row
+  // the reader actually drags and sees, and subtracting the FLIP transform keeps
+  // the hit test on the final layout while the rows are still animating (a
+  // transformed rect would make the decision flip back and forth).
+  const groupHeaderMid = (id: string): number | null => {
+    const header = document.querySelector(`[data-group-id="${CSS.escape(id)}"]`) as HTMLElement | null
+    if (!header) return null
+    const r = header.getBoundingClientRect()
+    const wrap = header.parentElement
+    return r.top - (wrap ? translateYOf(wrap) : 0) + r.height / 2
+  }
   const toggleWorkspaceGroup = (id: string) => setCollapsedWorkspaceGroups(prev => {
     const next = new Set(prev)
     if (next.has(id)) next.delete(id)
@@ -1332,10 +1419,26 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         draggable
         onDragStart={(e) => {
           setDragGroupId(g.id)
+          // Remember where inside the row the pointer grabbed, so the moved
+          // group can be pinned under the cursor exactly.
+          const r = e.currentTarget.parentElement?.getBoundingClientRect()
+          dragGrabRef.current = { offsetY: r ? e.clientY - r.top : 0 }
+          dragPointerYRef.current = e.clientY
+          // Fold everything for the drag: with the groups compact the insertion
+          // order is readable at a glance, and the pointer is never chasing a
+          // 4000px group. Restored on drag end.
+          dragFoldRef.current = collapsedWorkspaceGroups
+          if (selectorGroups) setCollapsedWorkspaceGroups(new Set(selectorGroups.map((x) => x.id)))
           e.dataTransfer.effectAllowed = 'move'
+          // No drag image: it hovered over the rows below the pointer and hid
+          // exactly the content the reorder is trying to show. A transparent
+          // 1x1 pixel is the only cross-browser way to suppress it.
+          const blank = new Image()
+          blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+          try { e.dataTransfer.setDragImage(blank, 0, 0) } catch { /* noop */ }
           try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
         }}
-        onDragEnd={() => { setDragGroupId(null); setDropGroup(null) }}
+        onDragEnd={endGroupDrag}
         onClick={() => toggleWorkspaceGroup(g.id)}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
@@ -1691,76 +1794,62 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               padding. */}
           <div
             style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}
-            // The empty stretch below the last group is the "move to the end"
-            // slot. Without it, dragging past the last row kept the last group's
-            // line on screen (no dragover updated it) but a release did nothing:
-            // there was no drop handler under the pointer.
+            // Live reorder, one neighbour step per event. The dragged group
+            // swaps with its next/previous neighbour only after the pointer is
+            // past that neighbour's header midpoint. After a swap the neighbour
+            // lands on the other side of the pointer by the dragged height, so
+            // the same midpoint cannot ask for the swap back: no oscillation.
+            // The empty stretch below the last group walks the dragged group
+            // down to the end through the same rule.
             onDragOver={(e) => {
-              if (!dragGroupId) return
-              if ((e.target as Element).closest?.('[data-group-id]')) return
+              if (!dragGroupId || !selectorGroups) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
-              setDropGroup(GROUP_END)
+              dragPointerYRef.current = e.clientY
+              // The dragged group tracks the pointer between reorders too, not
+              // only when a threshold is crossed.
+              followDragged(e.clientY)
+              const visible = selectorGroups.map((x) => x.id)
+              const idx = visible.indexOf(dragGroupId)
+              if (idx < 0) return
+              const y = e.clientY
+              let next: string[] | null = null
+              if (idx < visible.length - 1) {
+                const mid = groupHeaderMid(visible[idx + 1])
+                if (mid !== null && y > mid) {
+                  next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
+                }
+              }
+              if (!next && idx > 0) {
+                const mid = groupHeaderMid(visible[idx - 1])
+                if (mid !== null && y < mid) {
+                  next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
+                }
+              }
+              if (!next) return
+              captureGroupTops()
+              setGroupOrder(next)
+              saveGroupOrder(next)
             }}
             onDrop={(e) => {
-              if (!dragGroupId || !selectorGroups) return
-              if ((e.target as Element).closest?.('[data-group-id]')) return
+              if (!dragGroupId) return
               e.preventDefault()
-              const from = dragGroupId
-              const last = selectorGroups[selectorGroups.length - 1]
-              setDragGroupId(null)
-              setDropGroup(null)
-              if (last && from !== last.id) {
-                setGroupOrder(moveGroupOrder(from, last.id, false, selectorGroups.map((x) => x.id)))
-              }
+              endGroupDrag()
             }}
           >
           {selectorGroups === null
             ? selectorList.map((w, rowIdx) => selectorRowNode(w, rowIdx === selectorList.length - 1))
             : selectorGroups.map((g, gi) => (
-              // The whole group is the drop surface for a dragged GROUP: the
-              // only meaningful slot is its end, so the line sits on the
-              // wrapper's bottom edge (after every row), and the last group has
-              // one too. Worker-row drags are handled by the rows themselves
-              // and excluded by the `dragGroupId` guards.
-              <div
-                key={'grp:' + g.id}
-                onDragOver={(e) => {
-                  if (!dragGroupId || dragGroupId === g.id) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  setDropGroup(g.id)
-                }}
-                onDrop={(e) => {
-                  if (!dragGroupId) return
-                  e.preventDefault()
-                  const from = dragGroupId
-                  setDragGroupId(null)
-                  setDropGroup(null)
-                  if (from !== g.id && selectorGroups) {
-                    setGroupOrder(moveGroupOrder(from, g.id, false, selectorGroups.map((x) => x.id)))
-                  }
-                }}
-                style={{ position: 'relative' }}
-              >
+              // Grouped rows. Reordering is handled once on the scroller above;
+              // the wrapper only exists to key the group and host the FLIP
+              // transform.
+              <div key={'grp:' + g.id} style={{ position: 'relative' }}>
                 {workspaceGroupHeader(g)}
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
                   gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
                   false,
                 ))}
-                {/* The drop line is an overlay, not an inset shadow: a collapsed
-                    group is nothing but its opaque sticky header, which used to
-                    paint over the shadow and hide the slot entirely. */}
-                {(dropGroup === g.id || (dropGroup === GROUP_END && gi === selectorGroups.length - 1)) && (
-                  <div
-                    aria-hidden
-                    style={{
-                      position: 'absolute', left: 0, right: 0, bottom: 0, height: 2,
-                      background: colors.accent, pointerEvents: 'none', zIndex: 2,
-                    }}
-                  />
-                )}
               </div>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
