@@ -74,13 +74,15 @@ function buildGroups(breakdown: UsageSection[]): UsageGroup[] {
       key: 'tools',
       label: 'talk.usage.tools',
       color: 'tools',
-      keys: ['tools.builtin', 'tools.program', 'tools.mcp', 'tools.workers', 'tools.other'],
+      keys: ['tools.builtin', 'tools.program', 'tools.mcp', 'tools.workers', 'tools.other', 'tools.preloaded', 'tools.discovered'],
       children: [
         { label: 'talk.usage.tools.builtin', keys: ['tools.builtin'] },
         { label: 'talk.usage.tools.program', keys: ['tools.program'] },
         { label: 'talk.usage.tools.mcp', keys: ['tools.mcp'] },
         { label: 'talk.usage.tools.workers', keys: ['tools.workers'] },
         { label: 'talk.usage.tools.other', keys: ['tools.other'] },
+        { label: 'talk.usage.tools.preloaded', keys: ['tools.preloaded'] },
+        { label: 'talk.usage.tools.discovered', keys: ['tools.discovered'] },
       ],
     },
     {

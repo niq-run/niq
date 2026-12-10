@@ -304,6 +304,8 @@ export const en = {
   'talk.usage.tools.mcp': 'MCP / connectors',
   'talk.usage.tools.workers': 'Other workers',
   'talk.usage.tools.other': 'Unattributed tools',
+  'talk.usage.tools.preloaded': 'Preloaded schemas',
+  'talk.usage.tools.discovered': 'Discovered schemas',
   'talk.usage.messages': 'Conversation',
   'talk.usage.messages.user': 'User & system input',
   'talk.usage.messages.assistant': 'Assistant text',

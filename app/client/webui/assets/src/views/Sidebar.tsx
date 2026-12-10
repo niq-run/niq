@@ -1357,7 +1357,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           padding: `${workerItemPadY}px ${contentPadX}px`,
-          background: hovered ? colors.bgLight : 'transparent',
+          // Sticks to the top of the worker list while its group scrolls, then
+          // is pushed out by the next group's header (the group wrapper bounds
+          // it) — the same behaviour as a folded run's chip. Opaque: rows pass
+          // underneath it.
+          position: 'sticky', top: 0, zIndex: 1,
+          background: hovered ? colors.bgLight : colors.inputBg,
           transition: 'background 0.12s',
           // A caption, not a row label: smaller and dimmer than the items it
           // introduces, while the shared padding keeps the row height identical.
