@@ -333,13 +333,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           flexShrink: 1, minWidth: 0, transition: 'color 0.12s',
         }}
       >
-        {/* The label truncates; the id never does (it is the identity an event
-            or an @mention uses, so it must stay readable). */}
-        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+        {/* The remark name keeps its room; the id yields first. The id is a
+            reference (@mention, event trace) that can still be looked up,
+            while the label is what the reader recognizes. */}
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '100%' }}>
           {label || w.id}
         </span>
         {label && (
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>{w.id}</span>
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.id}</span>
         )}
       </span>
     )
@@ -589,12 +590,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
   // to the rows under the title, which the block that opens the sidebar widens
   // so it matches its own top inset.
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean }) => (
     <SectionHeader
       label={label}
       sectionId={id}
-      collapsed={!sectionOpen(id)}
-      onToggle={() => toggleSection(id)}
+      collapsed={overrides?.collapsed ?? !sectionOpen(id)}
+      onToggle={overrides?.onToggle ?? (() => toggleSection(id))}
+      disabled={overrides?.disabled}
       colors={colors}
       size={headerSize}
       marginTop={marginTop}
@@ -1078,6 +1080,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const optSize = isMobile ? fontSizes.xl + 1 : fontSizes.lg
   // Section titles sit one step below the content they label.
   const headerSize = isMobile ? fontSizes.xl : fontSizes.md + 1
+  // The worker title folds the groups, not the whole section: with grouped rows
+  // on screen a click closes every group or opens every one. Without groups
+  // there is nothing to fold, so the title stays inert (the section itself is
+  // never hidden this way).
+  const groupIds = selectorGroups?.map(g => g.id) ?? []
+  const allGroupsCollapsed = groupIds.length > 0 && !searchActive && groupIds.every(id => collapsedWorkspaceGroups.has(id))
+  const toggleAllGroups = () => {
+    if (groupIds.length === 0) return
+    setCollapsedWorkspaceGroups(prev => (groupIds.every(id => prev.has(id)) ? new Set() : new Set(groupIds)))
+  }
   const optLineNum = isMobile ? 40 : 20
   const optLine = optLineNum + 'px'
   // Shared row metrics for the nav/panel rows: the vertical padding that gives
@@ -1670,7 +1682,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         <div style={{
           // Fill the remaining sidebar height: the list is the flexible part,
           // so it grows into the space instead of stopping at a fixed row cap.
-          flex: sectionOpen('workerSelector') ? 1 : '0 0 auto',
+          flex: 1,
           minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
@@ -1766,10 +1778,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           // Opening the sidebar, the title's top inset doubles as the frame's
           // top padding. Mirror it below the title: the list starts flush, so
           // the default 8px reads as a lopsided header.
-          swapped ? 16 : 8)}
+          swapped ? 16 : 8,
+          { collapsed: allGroupsCollapsed, onToggle: toggleAllGroups, disabled: groupIds.length === 0 })}
           {/* Free-text filter: one full-width line under the title. Closing it
               (the magnifier again, or Escape) clears the query. */}
-          {searchOpen && sectionOpen('workerSelector') && selectorIsPicker && (
+          {searchOpen && selectorIsPicker && (
             <div style={{ flexShrink: 0, padding: '0 0 8px' }}>
               <input
                 ref={searchRef}
@@ -1786,7 +1799,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               />
             </div>
           )}
-          {sectionOpen('workerSelector') && (selectorIsPicker ? (<>
+          {selectorIsPicker ? (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -1885,7 +1898,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             >
               {t('sidebar.backToTalk')}
             </div>
-          ))}
+          )}
 
         </div>
       )}
@@ -2245,15 +2258,15 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
+function SectionHeader({ label, collapsed, onToggle, disabled, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
   return (
     <strong
-      role="button"
+      role={disabled ? undefined : 'button'}
       data-section={sectionId}
-      aria-expanded={!collapsed}
-      title={collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
-      onClick={onToggle}
+      aria-expanded={disabled ? undefined : !collapsed}
+      title={disabled ? undefined : collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
+      onClick={disabled ? undefined : onToggle}
       className="section-header"
       style={{
         '--section-arrow': colors.textDim,
@@ -2266,7 +2279,7 @@ function SectionHeader({ label, collapsed, onToggle, colors, size, marginTop, ma
         // so an unpinned line height makes every section a few pixels taller in
         // one language than the other (and the sidebar's bottom line move).
         lineHeight: '20px',
-        cursor: 'pointer', userSelect: 'none',
+        cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
       } as CSSProperties}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
