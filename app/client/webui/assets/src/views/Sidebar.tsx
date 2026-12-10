@@ -1741,9 +1741,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                     setGroupOrder(moveGroupOrder(from, g.id, false, selectorGroups.map((x) => x.id)))
                   }
                 }}
-                style={dropGroup === g.id || (dropGroup === GROUP_END && gi === selectorGroups.length - 1)
-                  ? { boxShadow: 'inset 0 -2px 0 ' + colors.accent }
-                  : undefined}
+                style={{ position: 'relative' }}
               >
                 {workspaceGroupHeader(g)}
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
@@ -1751,6 +1749,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
                   false,
                 ))}
+                {/* The drop line is an overlay, not an inset shadow: a collapsed
+                    group is nothing but its opaque sticky header, which used to
+                    paint over the shadow and hide the slot entirely. */}
+                {(dropGroup === g.id || (dropGroup === GROUP_END && gi === selectorGroups.length - 1)) && (
+                  <div
+                    aria-hidden
+                    style={{
+                      position: 'absolute', left: 0, right: 0, bottom: 0, height: 2,
+                      background: colors.accent, pointerEvents: 'none', zIndex: 2,
+                    }}
+                  />
+                )}
               </div>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
