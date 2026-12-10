@@ -16,6 +16,8 @@ niq grows not by adding new abstractions, but by adding more participants that c
 
 > **Status: early, fast-moving development.** The design is still evolving; APIs and behavior may change without notice.
 
+![The niq WebUI: a reasoning worker exploring the bus and reporting back](doc/webui.png)
+
 ## Get started
 
 `niq` has one entry point: install it, then run it.
