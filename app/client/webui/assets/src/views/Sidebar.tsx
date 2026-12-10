@@ -444,7 +444,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     const grab = dragGrabRef.current
     if (!wrap || !grab) return
     const layoutTop = wrap.getBoundingClientRect().top - translateYOf(wrap)
-    const dy = pointerY - grab.offsetY - layoutTop
+    // Never above the top of the list: the dragged row would hang over the
+    // header (or out of the scroller) and half-cover the first group.
+    const topBound = wrap.parentElement?.getBoundingClientRect().top ?? -Infinity
+    const desired = Math.max(topBound, pointerY - grab.offsetY)
+    const dy = desired - layoutTop
     wrap.style.transition = 'none'
     wrap.style.transform = `translateY(${dy}px)`
     wrap.style.zIndex = '3'
