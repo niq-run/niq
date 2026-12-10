@@ -18,6 +18,11 @@ interface TalkViewProps {
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
   onLoadMore?: () => void | Promise<boolean>
+  // False once the store has nothing older for the current paging scope. The
+  // "load earlier" control hides and the top-of-list wheel stops asking, so an
+  // exhausted history cannot keep re-triggering a page (which flickered the
+  // button and jittered the scroll position).
+  hasOlder?: boolean
   onMention?: (workerId: string) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
@@ -73,7 +78,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -244,7 +249,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   ), [events, talkWorkers, deliveries, streamingMode])
 
   const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
   })
 
   // Shared box metrics for tool-style blocks (also read by the row components).
@@ -447,7 +452,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             markManual()
             // A folded timeline can be one row tall; there is no scrollbar to
             // reach the prefetch zone, so an upward wheel at the top pages it.
-            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1) loadEarlier()
+            // Stop once the store is exhausted (and while a page is in flight):
+            // otherwise every wheel tick re-entered the loader, flickering the
+            // control and jittering the anchor for a page that cannot arrive.
+            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1 && hasOlder && !loadingEarlier) loadEarlier()
           }}
           onPointerDown={markManual}
           onTouchStart={markManual}
@@ -472,7 +480,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               offsets the sticky run chip's top edge from the header rule (a
               gap when it sticks), while a spacer just scrolls away above it. */}
           <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
-          {manualLoad && hasBlocks && onLoadMore && (
+          {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.

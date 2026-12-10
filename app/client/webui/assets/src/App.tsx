@@ -527,6 +527,16 @@ export default function App() {
   // It exists only to guard the live-window trim below: a trim must never run
   // while the reader is scrolled up, or it would shift their viewport.
   const activeFollowingRef = useRef(true)
+  // "No older history" latch for the current paging scope. The ref answers the
+  // synchronous checks inside loadMore; the state mirrors it so the talk view
+  // can hide its "load earlier" control and stop the wheel from asking again.
+  const noMoreRef = useRef(false)
+  const [noMore, setNoMore] = useState(false)
+  const markNoMore = useCallback((v: boolean) => {
+    noMoreRef.current = v
+    setNoMore((prev) => (prev === v ? prev : v))
+  }, [])
+
   // Bound the live list's memory/DOM as new events stream in. Applied inline in
   // the append commit (so growth and trim are one render, never a flash of an
   // oversized list). Runs only while following (new content is at the bottom, so
@@ -540,9 +550,9 @@ export default function App() {
     let start = list.length - TRIM_LOW
     while (start > 0 && !isVisibleRow(list[start])) start--
     if (start <= 0) return list
-    noMoreRef.current = false
+    markNoMore(false)
     return list.slice(start)
-  }, [])
+  }, [markNoMore])
   const setActiveFollowing = useCallback((v: boolean) => { activeFollowingRef.current = v }, [])
   // Switching the visible view mounts a fresh scroller, which starts pinned to
   // the bottom until it reports its first scroll.
@@ -803,7 +813,7 @@ export default function App() {
     const myKey = streamKey
     const loadInitialHistory = async (watermark: string) => {
     	  if (!watermark) return
-      noMoreRef.current = false
+      markNoMore(false)
       const limit = HISTORY_PAGE
       const isTalk = view === 'talk'
       const workers = view === 'events' ? [...filterWorkers] : isTalk ? talkScope : []
@@ -1393,7 +1403,6 @@ export default function App() {
   // exhausted flag (the store returned fewer than a full page — nothing older
   // matches the current filter, so stop asking).
   const loadingMoreRef = useRef(false)
-  const noMoreRef = useRef(false)
   // Viewport anchor for the prepend: the first visible row, captured before the
   // fetch and reconciled by the layout effect below so the visible frame doesn't
   // jump and the sentinel moves out of view instead of staying pinned at the
@@ -1419,9 +1428,15 @@ export default function App() {
       const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
       if (streamKeyRef.current !== myKey) return false
       // Fewer than a full page means the store has nothing older that matches.
-      if (older.length < HISTORY_PAGE) noMoreRef.current = true
+      if (older.length < HISTORY_PAGE) markNoMore(true)
       const filtered = older.filter((e) => e.type !== 'event.delivered')
-      if (filtered.length === 0) return false
+      if (filtered.length === 0) {
+        // Nothing visible merged, so `oldest` will not advance and the next
+        // call would fetch this same page forever. For this scope that is
+        // effectively the end of the history.
+        markNoMore(true)
+        return false
+      }
       // Hold the visible row across every chunk, not just the first commit.
       pendingAnchorRef.current = anchor
       for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
@@ -1444,7 +1459,7 @@ export default function App() {
     }
     // events is read through eventsRef, not the (re-created-every-event) prop, so
     // this callback (and the paging refs that hold it) stays stable.
-  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts, markNoMore])
 
   // Side-channel paging for the talk view's turn-usage backfill. The page is
   // returned to the caller and never merged into `events`, so the rendered
@@ -1480,8 +1495,8 @@ export default function App() {
   // view pages by its selection scope, so switching the selected worker must
   // re-open its own history.
   useEffect(() => {
-    noMoreRef.current = false
-  }, [view, filterWorkers, filterRoles, traceFilter, talkScope])
+    markNoMore(false)
+  }, [view, filterWorkers, filterRoles, traceFilter, talkScope, markNoMore])
 
   // Auto-load more events when scrolling to top.
   useEffect(() => {
@@ -1756,6 +1771,7 @@ export default function App() {
               talkWorkers={talkWorkers}
               onTraceClick={handleTraceClick}
               onLoadMore={loadMore}
+              hasOlder={!noMore}
               onMention={handleMention}
               onOpenDetail={openWorkerDetail}
               onAddFilter={addFilterWorker}
