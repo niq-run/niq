@@ -387,15 +387,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     padding: '4px 10px', borderRadius: 4,
   }
-  // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
-  // view-settings control on the right (~20px line box) so they line up.
+  // Prev/next input jumps: the same hover-only text button as the view settings
+  // control beside them (and the sidebar's own text buttons) — one height, one
+  // horizontal inset, no surface until hovered.
   const arrowBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    height: 20, padding: '0 8px', borderRadius: 4, background: colors.bgLight,
+    height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
   }
-  // Solid triangles for prev/next input jumps.
+  // A drawn chevron, matching the sidebar's row marks, instead of a filled
+  // triangle.
   const arrow = (up: boolean) => (
-    <span style={{ width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', ...(up ? { borderBottom: '6px solid ' + colors.textDimmed } : { borderTop: '6px solid ' + colors.textDimmed }) }} />
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d={up ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'}
+        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
   )
   // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
   // the header (drawn icon: a panel with a left rail).
