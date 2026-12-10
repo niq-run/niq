@@ -79,11 +79,9 @@ func (w *BaseReasonWorker) beginPreloadLocked(ctx context.Context) {
 func (w *BaseReasonWorker) finishPreloadTimeout() {
 	w.mu.Lock()
 	w.finishPreloadLocked()
-	need := w.needReason
 	w.mu.Unlock()
-	if need {
-		w.tryReason(context.Background())
-	}
+	// The gate decides: it no-ops when nothing was queued while preloading.
+	w.tryReason(context.Background())
 }
 
 // dispatchPreloadReply handles a discover reply for a preload target. Caller

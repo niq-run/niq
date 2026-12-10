@@ -50,7 +50,7 @@ const (
 	PreemptCauseAbort      PreemptCause = "abort"      // an abort signal ended the call
 	PreemptCauseRestart    PreemptCause = "restart"    // the worker restarted; the wait did not survive it
 	PreemptCauseReminder   PreemptCause = "reminder"   // a reminder preempted the wait
-	PreemptCauseNoDispatch PreemptCause = "nodispatch" // the round dispatched nothing; a follow-up round was scheduled
+	PreemptCauseNoDispatch PreemptCause = "nodispatch" // legacy: an all-unavailable round used to force a follow-up; kept so old snapshots still render
 	// PreemptCauseSuperseded is the neutral fallback: a new reasoning round
 	// started for a reason other than a user input (a scheduled follow-up, a
 	// concurrent wake, ...) and parked a leftover wait. It must NOT be confused

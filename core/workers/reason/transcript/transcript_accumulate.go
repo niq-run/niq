@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -107,7 +108,7 @@ func (b *AccumulateTranscript) applyLocked(input TranscriptPatch) {
 	case ToolParkedPatch:
 		b.messages = replacePlaceholder(b.messages, in.CallID,
 			b.limitMessageText(toolResultMessage(in.CallID, in.Name,
-				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause)}}, false)))
+				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause, in.Triggers)}}, false)))
 	case LateResultPatch:
 		if len(in.Content) > 0 {
 			b.messages = append(b.messages,
@@ -363,22 +364,26 @@ func (b *AccumulateTranscript) Restore(state []byte) error {
 // The wording is deliberate: only "input" (and "reminder") attributes the stop
 // to the user. "nodispatch" / "superseded" are neutral — the wait was dropped by
 // the reasoner's own round scheduling, not by anything the user did.
-func parkReason(cause string) string {
+func parkReason(cause string, triggers []string) string {
+	detail := ""
+	if len(triggers) > 0 {
+		detail = " while handling unhandled update(s): " + strings.Join(triggers, "; ")
+	}
 	switch cause {
 	case "timeout":
 		return "Tool call timed out; reasoner proceeded without waiting"
 	case "input":
-		return "Tool call interrupted by new input; reasoner proceeded without waiting"
+		return "Tool call interrupted by new input" + detail + "; reasoner proceeded without waiting"
 	case "abort":
 		return "Tool call aborted"
 	case "reminder":
-		return "Tool call interrupted by reminder; reasoner proceeded without waiting"
+		return "Tool call interrupted by a reminder" + detail + "; reasoner proceeded without waiting"
 	case "restart":
 		return "Tool call did not survive the restart; reasoner is no longer waiting"
 	case "nodispatch":
-		return "Tool call superseded by a follow-up round; reasoner proceeded without waiting"
+		return "Tool call superseded by a follow-up round" + detail + "; reasoner proceeded without waiting"
 	case "superseded":
-		return "Tool call superseded by the next round; reasoner proceeded without waiting"
+		return "Tool call superseded by the next round" + detail + "; reasoner proceeded without waiting"
 	case "async":
 		return "Tool call parked: async execution chosen; reasoner proceeded without waiting"
 	default:

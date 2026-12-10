@@ -224,7 +224,7 @@ func handleSendMessage(w *BaseReasonWorker, callID, toolName, callerID, traceID 
 // so the handler
 // replies with a self-directed request.completed echoing that id. That resolves
 // the tracked request through the ordinary tool-result pairing (filling the
-// placeholder and setting needReason), scheduling the next round naturally.
+// placeholder and queuing the result), scheduling the next round naturally.
 // When the request has no tool call id (the mechanism auto-fired
 // context.compress under hard budget pressure), it does not go through the tool
 // machinery at all: it compacts and broadcasts request.completed only for
@@ -258,7 +258,7 @@ func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective str
 		if callID != "" {
 			// Model-invoked: resolve the already-tracked request via the normal
 			// pairing (fills the placeholder that survived the edit); the
-			// resolution's needReason schedules the next round.
+			// resolution queues the tool result and schedules the next round.
 			if err != nil {
 				w.ReplyFailed(w.ID(), callID, err.Error(), traceID)
 				return

@@ -212,7 +212,6 @@ func TestAbortParksTools(t *testing.T) {
 func TestLateToolResult(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -224,7 +223,9 @@ func TestLateToolResult(t *testing.T) {
 	})
 	late.RequestId = "c1"
 	before := len(w.transcript.Render())
+	w.mu.Lock()
 	w.handleToolResult(late)
+	w.mu.Unlock()
 
 	msgs := w.transcript.Render()
 	if len(msgs) != before+1 {
@@ -273,7 +274,6 @@ func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 func TestLateToolResultWakesReason(t *testing.T) {
 	w, ch, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -286,7 +286,7 @@ func TestLateToolResultWakesReason(t *testing.T) {
 	before := len(ch.eventsOf(TypeReasonResponse))
 	w.mu.Lock()
 	w.handleToolResult(late) // under the event loop this is always followed by tryReason
-	queued := w.scheduled
+	queued := w.hasUnhandled()
 	w.mu.Unlock()
 
 	// The handler only *queues* the follow-up; the round-terminal gate must
@@ -305,12 +305,11 @@ func TestLateToolResultWakesReason(t *testing.T) {
 // would park that in-flight call (prepareReasoning parks all pending tools),
 // interrupting it too — and its own late result would then wake another round,
 // so a cascade of interrupting rounds would follow. Instead the late result is
-// appended to the transcript and the wake is deferred until the in-flight call
-// settles (its own resolution path sets needReason once Resolved).
+// appended to the transcript and queued; the gate opens once the in-flight call
+// settles (its own result is queued too, and Resolved then turns true).
 func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	// c1 is parked (input-preempted), c2 is still in flight (Pending).
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
@@ -326,9 +325,17 @@ func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 	// c1's result arrives late while c2 is still pending.
 	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
 	late.RequestId = "c1"
+	w.mu.Lock()
 	w.handleToolResult(late)
+	w.mu.Unlock()
 
-	if w.needReason {
+	// It is queued (it is new information), but the gate must not open a round
+	// while c2 is still awaited.
+	w.tryReason(context.Background())
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
 		t.Fatal("late result must NOT wake a round while another tool is still in flight")
 	}
 }
@@ -339,7 +346,6 @@ func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 func TestLateToolResultAbortStaysQuiet(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -348,9 +354,19 @@ func TestLateToolResultAbortStaysQuiet(t *testing.T) {
 
 	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
 	late.RequestId = "c1"
+	w.mu.Lock()
 	w.handleToolResult(late)
+	queued := w.hasUnhandled()
+	w.mu.Unlock()
 
-	if w.needReason {
+	if queued {
+		t.Fatal("late result of an abort-parked call must NOT be queued")
+	}
+	w.tryReason(context.Background())
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
 		t.Fatal("late result of an abort-parked call must NOT wake a reason round")
 	}
 }

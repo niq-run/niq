@@ -24,7 +24,7 @@ import (
 //
 // On the old code (late results routed through wakeIfIdle) the result was dropped
 // in that window and, because the round ends text-only, no further round ran: the
-// model was called twice. With the `scheduled` queue mark, the text-only end
+// model was called twice. With the unhandled-work queue, the text-only end
 // launches one more round that carries the late result in its transcript.
 type lateResultModel struct {
 	srv    *httptest.Server

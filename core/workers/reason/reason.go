@@ -76,6 +76,10 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	w.mu.Lock()
 	w.isReasoning = true
 
+	// Name the work this round is about to handle, so a call parked to make
+	// room for it explains why and which updates caused the park.
+	triggers := w.unhandledLabels()
+
 	// Park any pending tools from the previous reasoning before taking the
 	// snapshot, so the LLM sees the parked context. The cause is taken from
 	// immediateReasoningCause if set; otherwise it is the NEUTRAL superseded
@@ -85,7 +89,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		cause = requesttracker.PreemptCauseSuperseded
 	}
 	w.immediateReasoningCause = ""
-	w.parkPending(cause)
+	w.parkPending(cause, triggers)
 
 	// Program ledger settlement. Applied is the only input of the system prompt,
 	// so it may only change at a moment whose cache cost is already being paid:
@@ -103,6 +107,11 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	traceID = w.currentTraceID
 	tools := w.LLMToolDefs()
 	msgs := w.transcript.Render()
+	// The request now carries every queued update: this is the consumption
+	// point. The lock is held throughout, so anything arriving after the render
+	// is queued for the next gate evaluation rather than being lost.
+	w.clearUnhandled()
+	w.urgent = false
 	if !w.modelSupportsImages() {
 		// A text-only model cannot ingest image content blocks; downgrade them to
 		// a textual hint before handing the messages to the provider (the
@@ -638,6 +647,10 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 					"Consider calling the context_compress tool to summarize older history before continuing.",
 					int(ratio*100), w.lastUsageTokens, w.contextWindow)}},
 		}}})
+		// The reminder is a gentle insert: queue it so the model actually gets a
+		// round to act on it (a text-only round would otherwise end right here
+		// with the reminder unseen).
+		w.enqueue("budget reminder")
 	case ratio < w.budgetSoft:
 		w.budgetReminded = false
 	}
@@ -656,6 +669,21 @@ func (w *BaseReasonWorker) ensureToolCallIDs(msg llm.Message) {
 			msg.Content[i].ToolCallID = fmt.Sprintf("call_%d", atomic.AddUint64(&w.toolCallSeq, 1))
 		}
 	}
+}
+
+// failToolCall records an error tool_result for a call that could not be
+// dispatched and queues it as unhandled work, so the model gets a chance to
+// correct or report the failure. It replaces the call's placeholder in place,
+// exactly like a real tool failure — no separate assistant-visible notice.
+// Caller holds w.mu.
+func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
+	w.transcript.Apply(transcript.ToolResultPatch{
+		CallID:  tc.ToolCallID,
+		Name:    tc.ToolName,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}},
+		IsErr:   true,
+	})
+	w.enqueue("tool result (" + tc.ToolName + " " + tc.ToolCallID + ")")
 }
 
 func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.ContentBlock, traceID string) {
@@ -679,20 +707,12 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// always pairs back. Unknown tools (not discovered, e.g. hallucinated by the
 	// LLM) are failed immediately instead of broadcast — broadcasting confuses
 	// other workers that subscribe to those events.
-	var unavailable []string
 	dispatched := 0
 	for _, tc := range busCalls {
 		cap, ok := w.capabilityByToolName(tc.ToolName)
 		if !ok {
 			log.Printf("[reason %s] unavailable tool %s - not dispatched", w.ID(), tc.ToolName)
-			unavailable = append(unavailable, tc.ToolName)
-			w.transcript.Apply(transcript.ToolResultPatch{
-				CallID: tc.ToolCallID,
-				Name:   tc.ToolName,
-				Content: []llm.ContentBlock{{Type: llm.ContentText,
-					Text: "Unknown tool '" + tc.ToolName + "': tool not available - not dispatched."}},
-				IsErr: true,
-			})
+			w.failToolCall(tc, "Unknown tool '"+tc.ToolName+"': tool not available - not dispatched.")
 			continue
 		}
 		// The worker's own "request" escape hatch: the model named a peer
@@ -705,11 +725,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			reqArgs := map[string]any{}
 			if tc.ToolArguments != "" {
 				if err := json.Unmarshal([]byte(tc.ToolArguments), &reqArgs); err != nil {
-					w.transcript.Apply(transcript.ToolResultPatch{
-						CallID: tc.ToolCallID, Name: tc.ToolName,
-						Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "request: bad arguments: " + err.Error()}},
-						IsErr:   true,
-					})
+					w.failToolCall(tc, "request: bad arguments: "+err.Error())
 					continue
 				}
 			}
@@ -726,24 +742,12 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// whitelist is not a valid target, however its id was learned.
 			if target == "" || eventType == "" {
 				log.Printf("[reason %s] request: missing target or event", w.ID())
-				unavailable = append(unavailable, fmt.Sprintf("%s(%s/%s)", tc.ToolName, target, eventType))
-				w.transcript.Apply(transcript.ToolResultPatch{
-					CallID: tc.ToolCallID, Name: tc.ToolName,
-					Content: []llm.ContentBlock{{Type: llm.ContentText,
-						Text: "request needs a non-empty target and event."}},
-					IsErr: true,
-				})
+				w.failToolCall(tc, "request needs a non-empty target and event.")
 				continue
 			}
 			if !w.MayAddress(target) {
 				log.Printf("[reason %s] request to %s refused: outside collaboration scope", w.ID(), target)
-				unavailable = append(unavailable, target)
-				w.transcript.Apply(transcript.ToolResultPatch{
-					CallID: tc.ToolCallID, Name: tc.ToolName,
-					Content: []llm.ContentBlock{{Type: llm.ContentText,
-						Text: "request: " + target + " is outside this worker's collaboration scope."}},
-					IsErr: true,
-				})
+				w.failToolCall(tc, "request: "+target+" is outside this worker's collaboration scope.")
 				continue
 			}
 			// Async (fire-and-forget): the model chose not to wait for this call.
@@ -761,6 +765,10 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.transcript.Apply(transcript.ToolParkedPatch{
 					CallID: tc.ToolCallID, Name: tc.ToolName, Cause: string(requesttracker.PreemptCauseAsync),
 				})
+				// The model chose not to wait, so this call contributes no Pending
+				// work. Queue it as unhandled so an async-only round still gets a
+				// follow-up (otherwise there would be nothing left to wake it).
+				w.enqueue("async call (" + tc.ToolName + " " + tc.ToolCallID + ")")
 				// An async timeout must not arm the round timer: we are not waiting.
 				w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 				continue
@@ -791,24 +799,13 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			provider := w.programWorkerID
 			if provider == "" {
 				log.Printf("[reason %s] run: no program worker configured", w.ID())
-				unavailable = append(unavailable, tc.ToolName)
-				w.transcript.Apply(transcript.ToolResultPatch{
-					CallID: tc.ToolCallID, Name: tc.ToolName,
-					Content: []llm.ContentBlock{{Type: llm.ContentText,
-						Text: "run: no program worker is configured."}},
-					IsErr: true,
-				})
+				w.failToolCall(tc, "run: no program worker is configured.")
 				continue
 			}
 			args := map[string]any{}
 			if tc.ToolArguments != "" {
 				if err := json.Unmarshal([]byte(tc.ToolArguments), &args); err != nil {
-					w.transcript.Apply(transcript.ToolResultPatch{
-						CallID: tc.ToolCallID, Name: tc.ToolName,
-						Content: []llm.ContentBlock{{Type: llm.ContentText,
-							Text: "run: bad arguments: " + err.Error()}},
-						IsErr: true,
-					})
+					w.failToolCall(tc, "run: bad arguments: "+err.Error())
 					continue
 				}
 			}
@@ -836,31 +833,12 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		w.armRoundWatchdog(traceID)
 	}
 
-	if len(unavailable) > 0 {
-		// Surface the fact that some tool calls could not be dispatched, so
-		// the user sees it in the stream instead of a silent stall.
-		log.Printf("[reason %s] unavailable tool call(s): %s", w.ID(), strings.Join(unavailable, ", "))
-		evt := event.New(TypeReasonResponse, w.ID(), map[string]any{
-			"content":     []any{fmt.Sprintf("tool call unavailable: %s", strings.Join(unavailable, ", "))},
-			"stop_reason": "tool_unavailable",
-		})
-		evt.TraceID = traceID
-		_ = w.Channel.Broadcast(context.Background(), evt)
-	}
-	// If no tool call was actually dispatched (every call in the round was
-	// unavailable), none was added to the requestTracker, so no result event
-	// will ever arrive to schedule the next round — the worker would stall
-	// right after surfacing the "tool unavailable" error. Request a follow-up
-	// round here so the LLM can react (reach for a real tool or tell the user
-	// it cannot). When anything WAS dispatched — including a request-routed
-	// call — the peer's result resolves the tracker and sets needReason on its
-	// own; forcing one here would interrupt those in-flight tools. The forced
-	// round carries its own cause so a leftover wait it parks is framed
-	// neutrally, never as a user input.
-	if dispatched == 0 {
-		w.immediateReasoningCause = requesttracker.PreemptCauseNoDispatch
-		w.needReason = true
-	}
+	// No explicit follow-up is scheduled here. A call that could not be routed
+	// already wrote an error tool_result and queued it (failToolCall), and an
+	// async call queued itself; so if nothing was dispatched the queue is
+	// non-empty with Resolved() true and the gate opens. When something WAS
+	// dispatched, Resolved() is false and the peer's result queues itself and
+	// opens the next round — no in-flight call is parked.
 	w.isReasoning = false
 	w.mu.Unlock()
 	w.tryReason(ctx)

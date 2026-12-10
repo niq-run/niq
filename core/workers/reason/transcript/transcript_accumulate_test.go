@@ -31,7 +31,7 @@ func resultContent(text string) []llm.ContentBlock {
 // to a user input, or the model wrongly believes the user typed.
 func TestParkReasonNeutralCauses(t *testing.T) {
 	for _, c := range []string{"nodispatch", "superseded"} {
-		got := parkReason(c)
+		got := parkReason(c, nil)
 		if strings.Contains(got, "new input") || strings.Contains(got, "user") {
 			t.Fatalf("parkReason(%q) = %q leaks input/user attribution", c, got)
 		}
@@ -40,8 +40,8 @@ func TestParkReasonNeutralCauses(t *testing.T) {
 		}
 	}
 	// The genuine input cause still says input, so the distinction is real.
-	if !strings.Contains(parkReason("input"), "new input") {
-		t.Fatalf("parkReason(\"input\") = %q, want the input wording", parkReason("input"))
+	if !strings.Contains(parkReason("input", nil), "new input") {
+		t.Fatalf("parkReason(\"input\") = %q, want the input wording", parkReason("input", nil))
 	}
 }
 
@@ -83,7 +83,7 @@ func TestApplyLifecycle(t *testing.T) {
 	// Park c2: in-place replacement with the cause explanation.
 	b.Apply(ToolParkedPatch{CallID: "c2", Name: "read", Cause: "timeout"})
 	got = b.Render()
-	if got[3].Content[0].Text != parkReason("timeout") {
+	if got[3].Content[0].Text != parkReason("timeout", nil) {
 		t.Fatalf("c2 park text: %q", got[3].Content[0].Text)
 	}
 

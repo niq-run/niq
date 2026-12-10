@@ -21,13 +21,22 @@ watch() — the event-fetch goroutine
   ├─ process(evt) — dispatch a single event (see process.go)
   │     each handler translates the event into a transcript input + scheduling
   └─ tryReason() — the decision gate
-        └─ needReason && !isReasoning → go reason() (own goroutine)
+        └─ (unhandled && Resolved) || urgent → go reason() (own goroutine)
               │
               ├─ LLM call (seconds, does not block the event loop)
               ├─ tool calls → insert placeholders → dispatch to target → return
               └─ text response → publish → return
                     └─ tryReason() — pick up overlapping events
 ```
+
+`unhandled` is a queue of transcript changes the model has not handled yet:
+input, tool results, late results, async dispatches, budget reminders and
+context edits. A round opens when the queue is non-empty and no tool call is
+still Pending; `urgent` (append/interrupt input, reminders, timeouts) opens one
+even with Pending tools, and that round parks them. The queue is consumed when
+the request is built (`prepareReasoning`), so anything arriving during a round
+is queued for the next gate evaluation rather than lost. An abort drops the
+queue without queueing its own note: the model stays quiet until new input.
 
 Division between the loop and dispatch:
 
@@ -115,23 +124,23 @@ inputs are never lost or torn.
 All events go through `process()`. The three input levels (`input_mode`) are a
 spectrum of increasing intrusion, not a "default vs non-default":
 
-| level | behavior | sets needReason? |
-|---|---|---|
-| schedule (level 1) | leave a message; only trigger a round when idle | when idle |
-| append (level 2) | record cause + schedule next round, don't interrupt in-flight | yes |
-| interrupt (level 3) | interrupt in-flight + schedule + park (hiw usually takes this) | yes |
+| level | behavior | queues unhandled? | urgent? |
+|---|---|---|---|
+| schedule (level 1) | leave a message; only trigger a round when idle | yes | no |
+| append (level 2) | record cause + schedule next round, don't interrupt in-flight | yes | yes |
+| interrupt (level 3) | interrupt in-flight + schedule + park (hiw usually takes this) | yes | yes |
 
 Other events are dispatched by `process`:
 
-| event | effect | sets needReason? |
-|---|---|---|
-| worker.discover | reply request.completed + contract | no |
-| worker.abort | park + recall + record | no |
-| timer.timeout | park leftover tools (cause=timeout) + schedule | yes |
-| worker.ready/gone | record/forget the peer's type (presence only) | no |
-| request.completed/failed/rejected | resolve or park-late + update transcript | when resolved |
-| capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); an async meta op schedules a round when done | no (meta op: when done) |
-| worker.input | handle per the three input_mode levels (a reminder timer's fire is delivered here too) | depends on level |
+| event | effect | queues unhandled? | urgent? |
+|---|---|---|---|
+| worker.discover | reply request.completed + contract | no | no |
+| worker.abort | park + recall + record; drop the queue | no | no |
+| timer.timeout | park leftover tools (cause=timeout) + schedule | yes | yes |
+| worker.ready/gone | record/forget the peer's type (presence only) | no | no |
+| request.completed/failed/rejected | resolve or park-late + update transcript + queue the result | yes | no (the gate opens when the last Pending settles) |
+| capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); an async meta op queues a context edit when done | meta op: yes | no |
+| worker.input | handle per the three input_mode levels (a reminder timer's fire is delivered here too) | yes | depends on level |
 
 ### Tools, extensions and the request-response convention
 
@@ -322,8 +331,8 @@ surfaced to the LLM as a late-result message carrying its cause.
 1. **process does not call the LLM.** Event handling is microsecond-level: it
    only routes and updates state; reasoning is started from tryReason.
 2. **Event side and reasoning side are decoupled.** Events only change state
-   and set needReason; the reasoning side consumes needReason and never
-   reverse-infers a cause.
+   and queue what must be handled; the reasoning side consumes the queue when
+   it builds a request and never reverse-infers a cause.
 3. **reason is async.** reason() runs on its own goroutine so the watch loop
    stays responsive; `cancelReason()` can genuinely interrupt in-flight
    reasoning.

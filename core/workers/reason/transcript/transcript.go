@@ -120,6 +120,10 @@ type ToolParkedPatch struct {
 	CallID string
 	Name   string
 	Cause  string // why the call was parked (timeout / input / abort / reminder)
+	// Triggers names the unhandled updates this park was making room for. It is
+	// empty when the cause itself is the whole story (abort, timeout, async) or
+	// when no round is starting (restore).
+	Triggers []string
 }
 
 // LateResultPatch appends a contextualized user message for a late-arriving
