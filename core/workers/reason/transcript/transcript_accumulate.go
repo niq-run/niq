@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -85,7 +86,7 @@ func (b *AccumulateTranscript) applyLocked(input TranscriptPatch) {
 		case LateResultPatch:
 			if len(in.Content) > 0 {
 				b.pendingInput = append(b.pendingInput,
-					b.limitMessageText(lateResultMessage(in.CallID, in.Name, in.Content, in.Cause)))
+					b.limitMessageText(lateResultMessage(in.CallID, in.Name, in.Content, in.Cause, in.Duration)))
 			}
 		}
 		return
@@ -109,15 +110,15 @@ func (b *AccumulateTranscript) applyLocked(input TranscriptPatch) {
 		b.messages = insertMessages(b.messages, in.Before, placeholders...)
 	case ToolResultPatch:
 		b.messages = replacePlaceholder(b.messages, in.CallID,
-			b.limitMessageText(toolResultMessage(in.CallID, in.Name, in.Content, in.IsErr)))
+			b.limitMessageText(toolResultMessage(in.CallID, in.Name, in.Content, in.IsErr, in.Duration)))
 	case ToolParkedPatch:
 		b.messages = replacePlaceholder(b.messages, in.CallID,
 			b.limitMessageText(toolResultMessage(in.CallID, in.Name,
-				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause)}}, false)))
+				[]llm.ContentBlock{{Type: llm.ContentText, Text: parkReason(in.Cause)}}, false, 0)))
 	case LateResultPatch:
 		if len(in.Content) > 0 {
 			b.messages = append(b.messages,
-				b.limitMessageText(lateResultMessage(in.CallID, in.Name, in.Content, in.Cause)))
+				b.limitMessageText(lateResultMessage(in.CallID, in.Name, in.Content, in.Cause, in.Duration)))
 		}
 	default:
 		// Unknown variants are ignored: the sealed algebra grows at the
@@ -413,11 +414,13 @@ func parkReason(cause string) string {
 // toolResultMessage builds a tool_result message for a tool call with the
 // given outcome content blocks and error flag. Content may be multi-modal; an
 // empty content list is represented as a plain empty-text block so the
-// tool_result always has a body.
-func toolResultMessage(callID, name string, content []llm.ContentBlock, isError bool) llm.Message {
+// tool_result always has a body. A measured duration is appended as its own
+// trailing text block; zero adds nothing.
+func toolResultMessage(callID, name string, content []llm.ContentBlock, isError bool, dur time.Duration) llm.Message {
 	if len(content) == 0 {
 		content = []llm.ContentBlock{{Type: llm.ContentText, Text: ""}}
 	}
+	content = append(content[:len(content):len(content)], elapsedBlocks(dur, "")...)
 	return llm.Message{
 		Role:       llm.RoleToolResult,
 		ToolCallID: callID,
@@ -441,8 +444,9 @@ func placeholderMessage(call llm.ContentBlock) llm.Message {
 // result on a parked call. Adding a RoleToolResult message would create a
 // duplicate [tool] entry for the same call_id, which LLM APIs reject.
 // A leading text block labels the late result; the outcome's content blocks
-// (which may be multi-modal) follow.
-func lateResultMessage(callID, name string, content []llm.ContentBlock, cause string) llm.Message {
+// (which may be multi-modal) follow. A measured duration is appended last,
+// worded "since dispatch" because the wait may include parked time.
+func lateResultMessage(callID, name string, content []llm.ContentBlock, cause string, dur time.Duration) llm.Message {
 	if len(content) == 0 {
 		content = []llm.ContentBlock{{Type: llm.ContentText, Text: ""}}
 	}
@@ -469,7 +473,41 @@ func lateResultMessage(callID, name string, content []llm.ContentBlock, cause st
 			Text: fmt.Sprintf("[%s %s (%s) returned late]:", label, callID, name)}},
 	}
 	msg.Content = append(msg.Content, content...)
+	msg.Content = append(msg.Content, elapsedBlocks(dur, " since dispatch")...)
 	return msg
+}
+
+// elapsedBlocks renders a measured call span as a trailing text block, or nil
+// when the duration is unknown (zero). It is a separate block, not folded into
+// the result text: providers concatenate text blocks with no separator (so the
+// leading blank line keeps it off the result's last line), and the transcript's
+// payload truncation only trims oversized blocks, so a huge result loses its
+// head but never its timing footer.
+func elapsedBlocks(d time.Duration, suffix string) []llm.ContentBlock {
+	if d <= 0 {
+		return nil
+	}
+	return []llm.ContentBlock{{Type: llm.ContentText,
+		Text: "\n\n[elapsed " + formatDuration(d) + suffix + "]"}}
+}
+
+// formatDuration renders a span compactly for the model: milliseconds under a
+// second, one-decimal seconds under a minute, then m/s (and h/m beyond an
+// hour). Precision is bounded on purpose — the footer is context, not data.
+func formatDuration(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		if ms := d.Milliseconds(); ms > 0 {
+			return fmt.Sprintf("%dms", ms)
+		}
+		return "<1ms"
+	case d < time.Minute:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
+	default:
+		return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+	}
 }
 
 // replacePlaceholder replaces the tool_result placeholder for callID, if any.

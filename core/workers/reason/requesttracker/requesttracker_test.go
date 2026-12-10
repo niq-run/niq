@@ -2,6 +2,7 @@ package requesttracker
 
 import (
 	"testing"
+	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -238,5 +239,82 @@ func TestRequestTrackerRestoreCorrupt(t *testing.T) {
 	m := NewRequestTracker()
 	if err := m.Restore([]byte("not json")); err == nil {
 		t.Fatal("corrupt blob should fail restore")
+	}
+}
+
+// TestTrackedRequestIssuedAt verifies Add stamps the dispatch time, and
+// Elapsed measures from it (zero when the stamp is absent).
+func TestTrackedRequestIssuedAt(t *testing.T) {
+	m := NewRequestTracker()
+	m.Add("workspace", []llm.ContentBlock{tcBlock("a", "bash")})
+	m.mu.Lock()
+	issued := m.pending["a"].IssuedAt
+	m.pending["a"].IssuedAt = issued.Add(-1500 * time.Millisecond)
+	m.mu.Unlock()
+	if issued.IsZero() {
+		t.Fatal("Add should stamp IssuedAt")
+	}
+
+	tr := m.HandleResponse(resultEvent(event.TypeRequestCompleted, "a"))
+	if tr == nil {
+		t.Fatal("call a should match")
+	}
+	if el := tr.Elapsed(); el < 1500*time.Millisecond {
+		t.Fatalf("Elapsed = %s, want >= 1.5s", el)
+	}
+
+	zero := &TrackedRequest{}
+	if zero.Elapsed() != 0 {
+		t.Fatal("unknown IssuedAt yields no duration")
+	}
+}
+
+// TestRequestTrackerStateCarriesIssuedAt verifies the dispatch time survives a
+// snapshot round trip: a call resolved after a restart still reports its full
+// span (the interesting case is a slow tool whose late result outlives the
+// process; a fast one's reply is unrecoverable anyway).
+func TestRequestTrackerStateCarriesIssuedAt(t *testing.T) {
+	m := NewRequestTracker()
+	m.Add("workspace", []llm.ContentBlock{tcBlock("a", "bash")})
+	issued := time.Now().Add(-2 * time.Minute).Truncate(time.Millisecond)
+	m.mu.Lock()
+	m.pending["a"].IssuedAt = issued
+	m.mu.Unlock()
+
+	blob, err := m.State()
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	fresh := NewRequestTracker()
+	if err := fresh.Restore(blob); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+
+	tr := fresh.HandleResponse(resultEvent(event.TypeRequestCompleted, "a"))
+	if tr == nil {
+		t.Fatal("restored call should match")
+	}
+	if !tr.IssuedAt.Equal(issued) {
+		t.Fatalf("IssuedAt = %v, want %v", tr.IssuedAt, issued)
+	}
+	if el := tr.Elapsed(); el < 2*time.Minute {
+		t.Fatalf("Elapsed after restore = %s, want >= 2m", el)
+	}
+}
+
+// TestRequestTrackerRestoreLegacyNoIssuedAt verifies a snapshot written before
+// the field existed restores with an unknown dispatch time instead of a bogus
+// zero-era duration.
+func TestRequestTrackerRestoreLegacyNoIssuedAt(t *testing.T) {
+	m := NewRequestTracker()
+	if err := m.Restore([]byte(`[{"call_id":"a","name":"bash","status":"pending"}]`)); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	tr := m.HandleResponse(resultEvent(event.TypeRequestCompleted, "a"))
+	if tr == nil {
+		t.Fatal("legacy call should match")
+	}
+	if !tr.IssuedAt.IsZero() || tr.Elapsed() != 0 {
+		t.Fatalf("legacy call should have unknown IssuedAt, got %v (%s)", tr.IssuedAt, tr.Elapsed())
 	}
 }

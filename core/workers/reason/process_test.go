@@ -11,6 +11,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
+	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
 // Tests for process.go's event-to-input translation: DefaultConverter,
@@ -458,4 +459,66 @@ func TestInterruptInputStillInterrupts(t *testing.T) {
 	// An explicit interrupt input must cancel the in-flight call.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "stop", "input_mode": "interrupt"})
 	waitCond(t, testTimeout, ch.hasInterrupted, "reason.end(interrupted)")
+}
+
+// elapsedFooter returns the trailing elapsed footer text of a message, or "".
+func elapsedFooter(m llm.Message) string {
+	for _, b := range m.Content {
+		if strings.Contains(b.Text, "[elapsed ") {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+// TestToolResultCarriesElapsed verifies the reasoner measures a call's span
+// (dispatch -> result) and hands it to the transcript on both paths: the
+// normal resolution gets a plain footer, the late result a "since dispatch"
+// one (its span may include parked time). Persistence of the dispatch stamp
+// across a restart is covered in the requesttracker package.
+func TestToolResultCarriesElapsed(t *testing.T) {
+	w, _, _ := startBaseWorker(t, &staticProvider{})
+	calls := []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "c2", ToolName: "read"},
+	}
+	w.mu.Lock()
+	w.requestTracker.Add("workspace", calls)
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
+	w.mu.Unlock()
+
+	time.Sleep(5 * time.Millisecond)
+
+	done := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "ok"})
+	done.RequestId = "c1"
+	w.mu.Lock()
+	w.handleToolResult(done)
+	w.mu.Unlock()
+
+	msgs := w.transcript.Render()
+	var normal llm.Message
+	for _, m := range msgs {
+		if m.ToolCallID == "c1" {
+			normal = m
+		}
+	}
+	if f := elapsedFooter(normal); f == "" || strings.Contains(f, "since dispatch") {
+		t.Fatalf("normal result footer = %q, want a plain elapsed footer", f)
+	}
+
+	// Park c2, then let its result land late.
+	w.mu.Lock()
+	w.requestTracker.ParkAll(requesttracker.PreemptCauseTimeout)
+	w.mu.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "late"})
+	late.RequestId = "c2"
+	w.mu.Lock()
+	w.handleToolResult(late)
+	w.mu.Unlock()
+
+	msgs = w.transcript.Render()
+	if f := elapsedFooter(msgs[len(msgs)-1]); !strings.Contains(f, "since dispatch") {
+		t.Fatalf("late result footer = %q, want the since-dispatch wording", f)
+	}
 }

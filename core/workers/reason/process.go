@@ -139,7 +139,7 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 		callID := evt.RequestId
 		if callID != "" {
 			content, isErr := resultOutcome(evt)
-			w.transcript.Apply(transcript.ToolResultPatch{CallID: callID, Name: tr.Name, Content: content, IsErr: isErr})
+			w.transcript.Apply(transcript.ToolResultPatch{CallID: callID, Name: tr.Name, Content: content, IsErr: isErr, Duration: tr.Elapsed()})
 		}
 		// The result is model-unseen content: queue it. The gate opens once the
 		// last Pending call settles (Resolved), so no explicit wake is needed.
@@ -157,6 +157,7 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 			if content, _ := resultOutcome(evt); len(content) > 0 {
 				w.transcript.Apply(transcript.LateResultPatch{
 					CallID: callID, Name: parked.Name, Content: content, Cause: string(parked.ParkCause),
+					Duration: parked.Elapsed(),
 				})
 			}
 		}

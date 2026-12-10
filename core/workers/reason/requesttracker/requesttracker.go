@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -80,6 +81,23 @@ type TrackedRequest struct {
 	TargetID  string // worker the invocation was sent to (used for recall)
 	Status    RequestStatus
 	ParkCause PreemptCause // meaningful when Status == RequestParked
+
+	// IssuedAt is when the invocation was sent. It survives State/Restore, so
+	// a call resolved after a restart still reports its full span: a fast tool
+	// answered before the restart is unrecoverable anyway (its reply cannot be
+	// matched), while a slow one's late result is exactly the case worth
+	// timing. Zero means unknown (restored from a snapshot written before the
+	// field existed) and yields no duration.
+	IssuedAt time.Time
+}
+
+// Elapsed is the call's span from dispatch to now (or to its resolution, if
+// the caller reads it right after matching). Zero when IssuedAt is unknown.
+func (r *TrackedRequest) Elapsed() time.Duration {
+	if r == nil || r.IssuedAt.IsZero() {
+		return 0
+	}
+	return time.Since(r.IssuedAt)
 }
 
 // RequestTracker manages the lifecycle of the requests this worker has
@@ -115,6 +133,7 @@ func (m *RequestTracker) Add(targetID string, toolCalls []llm.ContentBlock) {
 			Name:     tc.ToolName,
 			TargetID: targetID,
 			Status:   RequestPending,
+			IssuedAt: time.Now(),
 		}
 	}
 }
@@ -208,6 +227,8 @@ type trackedRequestState struct {
 	TargetID  string        `json:"target_id"`
 	Status    RequestStatus `json:"status"`
 	ParkCause PreemptCause  `json:"park_cause,omitempty"`
+	// IssuedAt is Unix milliseconds; 0 (absent in older blobs) means unknown.
+	IssuedAt int64 `json:"issued_at,omitempty"`
 }
 
 // State serializes every request still in the map. An empty tracker yields a
@@ -222,12 +243,17 @@ func (m *RequestTracker) State() ([]byte, error) {
 	}
 	reqs := make([]trackedRequestState, 0, len(m.pending))
 	for _, call := range m.pending {
+		var issuedAt int64
+		if !call.IssuedAt.IsZero() {
+			issuedAt = call.IssuedAt.UnixMilli()
+		}
 		reqs = append(reqs, trackedRequestState{
 			CallID:    call.CallID,
 			Name:      call.Name,
 			TargetID:  call.TargetID,
 			Status:    call.Status,
 			ParkCause: call.ParkCause,
+			IssuedAt:  issuedAt,
 		})
 	}
 	return json.Marshal(reqs)
@@ -255,12 +281,17 @@ func (m *RequestTracker) Restore(state []byte) error {
 		if r.CallID == "" || (r.Status != RequestPending && r.Status != RequestParked) {
 			continue
 		}
+		var issuedAt time.Time
+		if r.IssuedAt > 0 {
+			issuedAt = time.UnixMilli(r.IssuedAt)
+		}
 		m.pending[r.CallID] = &TrackedRequest{
 			CallID:    r.CallID,
 			Name:      r.Name,
 			TargetID:  r.TargetID,
 			Status:    r.Status,
 			ParkCause: r.ParkCause,
+			IssuedAt:  issuedAt,
 		}
 	}
 	return nil

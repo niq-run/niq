@@ -5,7 +5,11 @@
 // and the tool-pairing invariant that constrains them.
 package transcript
 
-import "github.com/niq-run/niq/core/itfs/llm"
+import (
+	"time"
+
+	"github.com/niq-run/niq/core/itfs/llm"
+)
 
 // Transcript is the working "notes" of a reasoning worker: a self-synchronized
 // data structure that folds lifecycle facts (TranscriptPatch) into a working
@@ -125,12 +129,14 @@ type ToolPlaceholdersPatch struct {
 
 // ToolResultPatch replaces the placeholder for a resolved tool call. Content
 // carries the outcome's llm content blocks (which may be multi-modal, e.g. an
-// image), plus the error flag.
+// image), plus the error flag. Duration is the call's span (dispatch →
+// result); zero means unknown and adds no footer.
 type ToolResultPatch struct {
-	CallID  string
-	Name    string
-	Content []llm.ContentBlock
-	IsErr   bool
+	CallID   string
+	Name     string
+	Content  []llm.ContentBlock
+	IsErr    bool
+	Duration time.Duration
 }
 
 // ToolParkedPatch replaces the placeholder for a parked (no longer awaited) call.
@@ -143,12 +149,14 @@ type ToolParkedPatch struct {
 // LateResultPatch appends a contextualized user message for a late-arriving
 // result on a parked call (a second tool_result for the same call_id would
 // violate the pairing invariant). Content carries the outcome's llm content
-// blocks (which may be multi-modal).
+// blocks (which may be multi-modal). Duration is the span since dispatch; zero
+// means unknown and adds no footer.
 type LateResultPatch struct {
-	CallID  string
-	Name    string
-	Content []llm.ContentBlock
-	Cause   string
+	CallID   string
+	Name     string
+	Content  []llm.ContentBlock
+	Cause    string
+	Duration time.Duration
 }
 
 func (InputPatch) isTranscriptPatch()            {}
