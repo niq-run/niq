@@ -6,7 +6,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, computeTurnUsage, formatElapsed, type TurnUsage, type UsageParts,
+  getUsageParts, computeTurnUsage, formatElapsed, inputContent,
+  type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
@@ -23,7 +24,7 @@ import {
 export interface TalkRowsProps {
   // Events already scoped to the current talk filter (TalkView's memo).
   relevantEvents: EventPayload[]
-  // The full event list — needed for response quotes (findReferencedInput).
+  // The full event list — response quotes are resolved from it.
   allEvents: EventPayload[]
   responseOnly: boolean
   talkWorkers: Set<string>
@@ -204,6 +205,25 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // computeTurnUsage). Computed once per render over the scoped list; a turn
   // whose trigger is above the window comes from the backfill instead.
   const turnUsage = { ...computeTurnUsage(relevantEvents), ...turnUsageExtra }
+  // The quoted trigger for each response, resolved in one forward pass: at the
+  // moment a response is reached, the map holds the last input of its trace.
+  // Rows are memoized by this quote's identity, so a trigger that only arrives
+  // with an older page makes the response re-render and finally show it — the
+  // quote used to be computed once, on first render, and stayed missing.
+  const quoteByResponse = new Map<string, { text: string; workerId: string; evtId: string }>()
+  {
+    const lastInput = new Map<string, { text: string; workerId: string; evtId: string }>()
+    for (const evt of allEvents) {
+      if (!evt.trace_id) continue
+      if (evt.type === 'worker.input') {
+        const text = inputContent(evt).text
+        if (text) lastInput.set(evt.trace_id, { text, workerId: evt.worker_id, evtId: evt.id })
+      } else if (evt.type === 'reason.response') {
+        const q = lastInput.get(evt.trace_id)
+        if (q) quoteByResponse.set(evt.id, q)
+      }
+    }
+  }
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
@@ -326,7 +346,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response':
-        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} allEvents={allEvents} turnUsage={turnUsage[evt.id]} />
+        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quoteByResponse.get(evt.id)} turnUsage={turnUsage[evt.id]} />
       case 'approval.request': {
         const decision = decisionByRequestId[toolCallId(evt)]
         return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />

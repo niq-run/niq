@@ -785,19 +785,6 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
  * response's own row guarantees we only look at inputs that precede it (and
  * stays correct even when timestamps tie).
  */
-export function findReferencedInput(events: EventPayload[], responseEvt: EventPayload): { text: string; workerId: string; evtId: string } | null {
-  if (!responseEvt.trace_id) return null
-  let ref: { text: string; workerId: string; evtId: string } | null = null
-  for (const evt of events) {
-    if (evt.id === responseEvt.id) break // passed this response's timeline position
-    if (evt.type !== 'worker.input' || evt.trace_id !== responseEvt.trace_id) continue
-    // Quote the message text only — media blocks (images/files) render as chips.
-    const text = inputContent(evt).text
-    if (text) ref = { text, workerId: evt.worker_id, evtId: evt.id }
-  }
-  return ref
-}
-
 // ── Time formatting ──
 
 const pad2 = (n: number) => String(n).padStart(2, "0")
