@@ -6,7 +6,7 @@ import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton from './ChevronButton'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile } from '../services/api'
-import { isTalkPartnerType, CENTERED_COLUMN_PX, type StagedAttachment, type WorkerInfo } from '../types'
+import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -119,16 +119,16 @@ interface TalkInputProps {
   // Called when the input box gains focus — App trims the list so typing is
   // crisp even if it had grown large while following.
   onFocus?: () => void
-  // Centred talk layout: keep the composer's text and controls inside the
-  // same column as the messages above, like Zed's centred composer.
-  centered?: boolean
+  // Keep the composer's text and controls inside the same column as the
+  // messages above (the talk view's column cap, centred mode included).
+  contentWidth?: string
   // The panel height that puts the composer's top border on the sidebar's
   // divider, reported by the sidebar. Used as the default box height (and the
   // height a double-click resets to); undefined when there is no such divider.
   defaultPanelHeight?: number
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, centered = false, defaultPanelHeight }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, defaultPanelHeight }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -903,9 +903,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         }}
       />
 
-      {/* In centred mode the composer's contents share the messages' column;
-          otherwise they keep the full width they have today. */}
-      <div style={centered ? { width: '100%', maxWidth: CENTERED_COLUMN_PX, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+      {/* The composer's contents share the messages' column edges, whatever
+          width the talk view is set to. */}
+      <div style={contentWidth ? { width: '100%', maxWidth: contentWidth, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
       <div style={{ position: 'relative', height: 0 }}>
         {/* Input-size toggle: at the panel's top-right, as before. The editor
             reserves a matching right inset so the first line never runs under

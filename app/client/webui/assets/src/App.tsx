@@ -27,6 +27,7 @@ import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
+import { talkColumnMax } from './views/talk/column'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
@@ -1838,7 +1839,7 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
-              centered={viewSettings.centered}
+              contentWidth={talkColumnMax(viewSettings, isMobile)}
               defaultPanelHeight={composerDefaultHeight}
             />
           </div>

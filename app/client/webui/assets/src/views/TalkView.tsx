@@ -4,13 +4,14 @@ import ViewSettingsControl from '../components/ViewSettingsControl'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
+import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
 
 interface TalkViewProps {
@@ -86,20 +87,11 @@ interface TalkViewProps {
 export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
-  // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
-  // side padding left barely two thirds of the screen for text, which wrapped
-  // every few words. Desktop keeps the conversation width from the view settings.
-  const talkWidth = Math.min(100, Math.max(30, viewSettings.talkWidth ?? 70))
-  const bubbleMax = isMobile ? '100%' : talkWidth + '%'
-  // Centered layout: both sides share one centered column; the avatar's side is
-  // what tells them apart.
+  // The conversation column's cap, shared with the header and the composer.
+  // Centered layout puts both sides in one centered column; the avatar's side
+  // is what tells them apart, and the cap still follows the width setting.
   const centered = !!viewSettings.centered
-  // A centred column is a FIXED width, not a percentage: a percentage would keep
-  // shrinking as the window grows (a wide monitor would show the column narrower
-  // than a laptop's). `width: 100%` plus this cap lets it follow the window down
-  // once the window is narrower than the column. The width setting still caps it,
-  // so the control is not dead while centred.
-  const columnMax = centered ? `min(${CENTERED_COLUMN_PX}px, ${talkWidth}%)` : bubbleMax
+  const columnMax = talkColumnMax(viewSettings, isMobile)
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
@@ -422,7 +414,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       title={t('nav.talk')}
       after={approvalPill}
       leading={headerLeading}
-      contentWidth={centered ? columnMax : undefined}
+      contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
