@@ -290,7 +290,7 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, quote, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; turnUsage?: TurnUsage }) {
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage }) {
   // The quote is resolved by TalkRows against the full list; it is absent while
   // the trigger sits outside the loaded window.
   const ref = quote
@@ -308,6 +308,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, turnUsage }: { evt: Even
         quotedText={quoteIt ? ref?.text : undefined}
         quotedWorker={quoteIt ? ref?.workerId : undefined}
         quotedEvtId={quoteIt ? ref?.evtId : undefined}
+        quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
         turnUsage={turnUsage}
       />
@@ -328,6 +329,7 @@ function turnSig(u?: TurnUsage): string {
 const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
   prev.quote?.evtId === next.quote?.evtId &&
+  prev.quotePending === next.quotePending &&
   turnSig(prev.turnUsage) === turnSig(next.turnUsage),
 )
 

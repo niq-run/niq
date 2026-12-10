@@ -40,6 +40,10 @@ interface ResponseBlockProps {
   quotedWorker?: string | null
   // When set, the quoted box is clickable and jumps to the original event.
   quotedEvtId?: string
+  // The trigger has not loaded yet but older history may still bring it in:
+  // reserve the quote box (same height) with a loading line instead of leaving
+  // it out and shifting every row below when it finally arrives.
+  quotePending?: boolean
   onQuoteClick?: (evtId: string) => void
   // The trigger's accumulated cost, shown on the round that closed the turn
   // (tool_calls == 0). See computeTurnUsage.
@@ -475,7 +479,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -483,7 +487,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
 
-  if (!quotedText) {
+  if (!quotedText && !quotePending) {
     return (
       <div style={{ marginBottom: 12 }}>
         {/* No quote (a timer- or peer-triggered turn): the totals still belong
@@ -531,7 +535,9 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 			      not reach into a flex child, so putting it on the box
 			      only clipped the quote mid-glyph with no "…". */}
 			  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-			    {quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText ?? '', 200)}
+			    {quotedText
+			      ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
+			      : t('response.quote.loading')}
 			  </span>
 			  {/* What this message ended up costing, per round accounting. */}
 			  {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}

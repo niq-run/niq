@@ -328,6 +328,7 @@ export const en = {
 
   // ── Response block ──
   'response.jump.tooltip': 'jump to original message',
+  'response.quote.loading': 'loading quoted input…',
   'response.copy': 'copy',
   'response.copied': 'copied',
   'response.copy.tooltip': 'copy this response to the clipboard',

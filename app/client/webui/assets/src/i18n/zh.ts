@@ -321,6 +321,7 @@ export const zh: Record<StringKey, string> = {
   'thinking.chars': '{n} 字',
 
   'response.jump.tooltip': '跳转到原消息',
+  'response.quote.loading': '引用内容加载中…',
   'response.copy': '复制',
   'response.copied': '已复制',
   'response.copy.tooltip': '复制这条回复到剪贴板',

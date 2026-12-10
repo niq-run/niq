@@ -509,6 +509,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               decisionByRequestId={decisionByRequestId}
               toolPartials={toolPartials}
               turnUsageExtra={turnUsageExtra}
+              mayHaveOlder={hasOlder}
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
