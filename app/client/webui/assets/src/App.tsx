@@ -90,11 +90,21 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
+  // A phone starts at the full width, which is what it always had; the width
+  // control can still narrow it, and a stored choice always wins.
+  const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   try {
     const raw = localStorage.getItem(VIEW_SETTINGS_KEY)
-    if (raw) return { ...DEFAULT_VIEW_SETTINGS, ...JSON.parse(raw) }
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<ViewSettings>
+      return {
+        ...DEFAULT_VIEW_SETTINGS,
+        ...(phone && saved.talkWidth === undefined ? { talkWidth: 100 } : null),
+        ...saved,
+      }
+    }
   } catch { /* fall through to defaults */ }
-  return DEFAULT_VIEW_SETTINGS
+  return phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: 100 } : DEFAULT_VIEW_SETTINGS
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
@@ -1839,7 +1849,7 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
-              contentWidth={talkColumnMax(viewSettings, isMobile)}
+              contentWidth={talkColumnMax(viewSettings)}
               defaultPanelHeight={composerDefaultHeight}
             />
           </div>

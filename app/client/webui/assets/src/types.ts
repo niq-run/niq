@@ -258,10 +258,6 @@ export interface ApprovalListResult {
 
 export type ViewMode = 'talk' | 'events' | 'approvals' | 'workers' | 'mcp' | 'programs'
 
-// The centred talk column's fixed maximum width. Shared by the message rows
-// and the composer so the input box lines up with the conversation above it.
-export const CENTERED_COLUMN_PX = 880
-
 // McpServerInfo is one remote MCP server as mcp.server.list reports it. An mcp
 // worker is an ordinary worker; a single one can front several servers.
 export interface McpServerInfo {

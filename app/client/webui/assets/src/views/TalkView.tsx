@@ -91,7 +91,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // Centered layout puts both sides in one centered column; the avatar's side
   // is what tells them apart, and the cap still follows the width setting.
   const centered = !!viewSettings.centered
-  const columnMax = talkColumnMax(viewSettings, isMobile)
+  const columnMax = talkColumnMax(viewSettings)
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
