@@ -26,6 +26,9 @@ import pinwSvg from '../assets/pinw.svg'
 // mode's catch-all cannot move the workspace mode's.
 const UNBOUND_GROUP_ID = '__unbound__'
 const UNTAGGED_GROUP_ID = '__untagged__'
+// Drop sentinel for the empty space below the last group (a UI-only id, never
+// persisted): releasing there moves the dragged group to the end.
+const GROUP_END = '__group_end__'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
@@ -1686,7 +1689,32 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               the rows themselves, see workerRowStyle) run edge-to-edge like
               the view rows above instead of stopping at the scroll container's
               padding. */}
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}>
+          <div
+            style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}
+            // The empty stretch below the last group is the "move to the end"
+            // slot. Without it, dragging past the last row kept the last group's
+            // line on screen (no dragover updated it) but a release did nothing:
+            // there was no drop handler under the pointer.
+            onDragOver={(e) => {
+              if (!dragGroupId) return
+              if ((e.target as Element).closest?.('[data-group-id]')) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+              setDropGroup(GROUP_END)
+            }}
+            onDrop={(e) => {
+              if (!dragGroupId || !selectorGroups) return
+              if ((e.target as Element).closest?.('[data-group-id]')) return
+              e.preventDefault()
+              const from = dragGroupId
+              const last = selectorGroups[selectorGroups.length - 1]
+              setDragGroupId(null)
+              setDropGroup(null)
+              if (last && from !== last.id) {
+                setGroupOrder(moveGroupOrder(from, last.id, false, selectorGroups.map((x) => x.id)))
+              }
+            }}
+          >
           {selectorGroups === null
             ? selectorList.map((w, rowIdx) => selectorRowNode(w, rowIdx === selectorList.length - 1))
             : selectorGroups.map((g, gi) => (
@@ -1713,7 +1741,9 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                     setGroupOrder(moveGroupOrder(from, g.id, false, selectorGroups.map((x) => x.id)))
                   }
                 }}
-                style={dropGroup === g.id ? { boxShadow: 'inset 0 -2px 0 ' + colors.accent } : undefined}
+                style={dropGroup === g.id || (dropGroup === GROUP_END && gi === selectorGroups.length - 1)
+                  ? { boxShadow: 'inset 0 -2px 0 ' + colors.accent }
+                  : undefined}
               >
                 {workspaceGroupHeader(g)}
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(

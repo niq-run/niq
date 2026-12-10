@@ -126,8 +126,9 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
           </div>
           {/* Column width, the other half of readability. Same picker as the
               full-screen reader, but with the conversation's own steps (its
-              shipped measure is 70%). */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+              shipped measure is 70%). No divider: it reads as one block with
+              the text size above it. */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span
               title={t('view.width.hint.talk')}
               style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
