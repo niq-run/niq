@@ -94,7 +94,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
       {open && (
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
-          minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          minWidth: 288, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>

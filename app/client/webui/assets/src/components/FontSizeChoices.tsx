@@ -28,8 +28,8 @@ export default function FontSizeChoices({ value, onChange }: {
     <SegmentedControl
       ariaLabel={t('view.fontSize.hint')}
       size="sm"
-      fill
-      pad="0 6px"
+      // Content-sized, not filled: four English labels (Small / Standard /
+      // Large / Larger) cannot share a narrow popover's width without clipping.
       value={matched ? String(matched.value) : ''}
       onChange={(v) => onChange(Number(v))}
       options={FONT_SCALES.map((o) => ({ value: String(o.value), label: t(o.label) }))}
