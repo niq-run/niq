@@ -313,9 +313,10 @@ export interface ViewSettings {
   // message someone sent) and nothing else: tool cards, thinking, code and the
   // chrome keep their designed size.
   fontScale: number
-  // The conversation column's width as a percentage of the talk pane (the
-  // bubbles' measure cap). Separate from the reader's width: the two surfaces
-  // are read at different lengths.
+  // The conversation column's width (the bubbles' measure cap): a fixed pixel
+  // measure, with 100 meaning the full talk pane. Fixed rather than a share of
+  // the pane so folding the sidebar does not re-flow the text. Separate from
+  // the reader's width: the two surfaces are read at different lengths.
   talkWidth: number
   // The same multiplier for the full-screen reading view, kept separate: the
   // reader is a different task (long-form, one column), so resizing it must not

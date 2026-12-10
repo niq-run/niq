@@ -14,19 +14,10 @@ export const FULLSCREEN_WIDTHS: WidthStep[] = [
   { value: 100, label: 'view.width.full' },
 ]
 
-// The same picker for the conversation column, whose shipped measure is 70%:
-// its steps straddle that default so the current value is always one of them.
-export const TALK_WIDTHS: WidthStep[] = [
-  { value: 55, label: 'view.width.narrow' },
-  { value: 70, label: 'view.width.standard' },
-  { value: 85, label: 'view.width.wide' },
-  { value: 100, label: 'view.width.full' },
-]
-
 // WidthChoices is the width picker shared by the full-screen reader's corner
-// control and the conversation's view settings. A stored width that is between
-// steps (or a pixel value from an older build) matches nothing and leaves every
-// segment unfilled, exactly like the size control.
+// control and the conversation's view settings (the talk steps live in
+// views/talk/column.ts). A stored width that is between steps matches nothing
+// and leaves every segment unfilled, exactly like the size control.
 export default function WidthChoices({ value, onChange, steps = FULLSCREEN_WIDTHS }: {
   value: number
   onChange: (n: number) => void

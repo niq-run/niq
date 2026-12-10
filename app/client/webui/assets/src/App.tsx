@@ -27,7 +27,7 @@ import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
-import { talkColumnMax } from './views/talk/column'
+import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
@@ -84,7 +84,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
-  talkWidth: 70,
+  talkWidth: TALK_WIDTH_STANDARD,
   fullscreenFontScale: 1,
   fullscreenWidth: 65,
   centered: false,
@@ -97,14 +97,19 @@ function loadViewSettings(): ViewSettings {
     const raw = localStorage.getItem(VIEW_SETTINGS_KEY)
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ViewSettings>
+      // An older build stored the width as a percentage; normalizeTalkWidth
+      // maps it onto a fixed step (100 stays "full").
+      const talkWidth = saved.talkWidth === undefined
+        ? (phone ? TALK_WIDTH_FULL : undefined)
+        : normalizeTalkWidth(saved.talkWidth)
       return {
         ...DEFAULT_VIEW_SETTINGS,
-        ...(phone && saved.talkWidth === undefined ? { talkWidth: 100 } : null),
         ...saved,
+        ...(talkWidth !== undefined ? { talkWidth } : null),
       }
     }
   } catch { /* fall through to defaults */ }
-  return phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: 100 } : DEFAULT_VIEW_SETTINGS
+  return phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: TALK_WIDTH_FULL } : DEFAULT_VIEW_SETTINGS
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets

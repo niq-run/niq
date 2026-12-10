@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
-import WidthChoices, { TALK_WIDTHS } from './WidthChoices'
+import WidthChoices from './WidthChoices'
+import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../views/talk/column'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -125,9 +126,9 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
             <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />
           </div>
           {/* Column width, the other half of readability. Same picker as the
-              full-screen reader, but with the conversation's own steps (its
-              shipped measure is 70%). No divider: it reads as one block with
-              the text size above it. */}
+              full-screen reader, but with the conversation's own steps: fixed
+              measures, so folding the sidebar does not re-flow the text. No
+              divider: it reads as one block with the text size above it. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span
               title={t('view.width.hint.talk')}
@@ -135,10 +136,10 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
             >
               {t('view.width')}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
-                {Math.round(settings.talkWidth ?? 70)}%
+                {talkWidthLabel(settings.talkWidth)}
               </span>
             </span>
-            <WidthChoices value={settings.talkWidth ?? 70} onChange={onWidth} steps={TALK_WIDTHS} />
+            <WidthChoices value={settings.talkWidth ?? TALK_WIDTH_STANDARD} onChange={onWidth} steps={TALK_WIDTHS} />
           </div>
         </div>
       )}
