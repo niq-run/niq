@@ -160,6 +160,8 @@ export const zh: Record<StringKey, string> = {
   'view.fontSize.large': '大',
   'view.fontSize.xlarge': '特大',
   'view.width.hint': '阅读区宽度（全屏）',
+  'view.width': '内容宽度',
+  'view.width.hint.talk': '会话内容区的宽度',
   'view.width.narrow': '窄',
   'view.width.standard': '标准',
   'view.width.wide': '宽',

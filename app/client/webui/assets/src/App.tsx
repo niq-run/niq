@@ -424,6 +424,14 @@ export default function App() {
       return next
     })
   }
+  // The conversation column's width, a choice like the text size.
+  const setTalkWidth = (talkWidth: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, talkWidth }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
   // The full-screen reader has its own multiplier, stored beside the
   // conversation's so the two never move each other.
   const setFullscreenFontScale = (fullscreenFontScale: number) => {
@@ -1703,7 +1711,7 @@ export default function App() {
             </strong>
             {mode === 'project' && !panel && view === 'talk' && (
               <span style={{ marginLeft: 'auto' }}>
-                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} />
+                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} onWidth={setTalkWidth} />
               </span>
             )}
           </div>
@@ -1800,6 +1808,7 @@ export default function App() {
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
+              onTalkWidth={setTalkWidth}
               onFullscreenFontScale={setFullscreenFontScale}
               onFullscreenWidth={setFullscreenWidth}
               isMobile={isMobile}

@@ -160,6 +160,8 @@ export const en = {
   'view.fontSize.large': 'Large',
   'view.fontSize.xlarge': 'Larger',
   'view.width.hint': 'reading column width (full screen)',
+  'view.width': 'Column Width',
+  'view.width.hint.talk': 'width of the conversation column',
   'view.width.narrow': 'Narrow',
   'view.width.standard': 'Standard',
   'view.width.wide': 'Wide',

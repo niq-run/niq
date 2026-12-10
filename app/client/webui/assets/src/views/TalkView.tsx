@@ -45,6 +45,8 @@ interface TalkViewProps {
   onToggleViewSetting: (k: ViewSettingKey) => void
   // The conversation text-size choice (a multiplier; see ViewSettings.fontScale).
   onFontScale: (n: number) => void
+  // The conversation column width (a percentage; see ViewSettings.talkWidth).
+  onTalkWidth: (n: number) => void
   // The full-screen reader's own multiplier (ViewSettings.fullscreenFontScale).
   // Handed to the reader so its corner control can resize while reading; the
   // conversation behind it keeps its own size.
@@ -81,21 +83,23 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
   // side padding left barely two thirds of the screen for text, which wrapped
-  // every few words. Desktop keeps the original 70%.
-  const bubbleMax = isMobile ? '100%' : '70%'
+  // every few words. Desktop keeps the conversation width from the view settings.
+  const talkWidth = Math.min(100, Math.max(30, viewSettings.talkWidth ?? 70))
+  const bubbleMax = isMobile ? '100%' : talkWidth + '%'
   // Centered layout: both sides share one centered column; the avatar's side is
   // what tells them apart.
   const centered = !!viewSettings.centered
   // A centred column is a FIXED width, not a percentage: a percentage would keep
   // shrinking as the window grows (a wide monitor would show the column narrower
   // than a laptop's). `width: 100%` plus this cap lets it follow the window down
-  // once the window is narrower than the column.
-  const columnMax = centered ? CENTERED_COLUMN_PX + 'px' : bubbleMax
+  // once the window is narrower than the column. The width setting still caps it,
+  // so the control is not dead while centred.
+  const columnMax = centered ? `min(${CENTERED_COLUMN_PX}px, ${talkWidth}%)` : bubbleMax
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
@@ -427,7 +431,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
             {arrow(false)}
           </span>
-          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
         </div>
       }
     />

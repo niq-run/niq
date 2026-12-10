@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
+import WidthChoices, { TALK_WIDTHS } from './WidthChoices'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -41,10 +42,11 @@ function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
 // The talk view's settings, moved here from the sidebar: a plain text trigger
 // with a small popover. Reused on desktop (the view header) and in the mobile
 // top bar, where there is no in-view header.
-export default function ViewSettingsControl({ settings, onToggle, onFontScale }: {
+export default function ViewSettingsControl({ settings, onToggle, onFontScale, onWidth }: {
   settings: ViewSettings
   onToggle: (k: ViewSettingKey) => void
   onFontScale: (n: number) => void
+  onWidth: (n: number) => void
 }) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -121,6 +123,21 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
               </span>
             </span>
             <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />
+          </div>
+          {/* Column width, the other half of readability. Same picker as the
+              full-screen reader, but with the conversation's own steps (its
+              shipped measure is 70%). */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+            <span
+              title={t('view.width.hint.talk')}
+              style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
+            >
+              {t('view.width')}
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                {Math.round(settings.talkWidth ?? 70)}%
+              </span>
+            </span>
+            <WidthChoices value={settings.talkWidth ?? 70} onChange={onWidth} steps={TALK_WIDTHS} />
           </div>
         </div>
       )}
