@@ -1465,6 +1465,9 @@ export default function App() {
   // returned to the caller and never merged into `events`, so the rendered
   // timeline, its pagination state and the scroll anchor stay untouched.
   const fetchTalkOlder = useCallback(async (beforeId: string) => {
+    // Same scope as the rendered timeline's paging: once it is exhausted there
+    // is no older trigger to find, so the turn-usage walk must not keep asking.
+    if (noMoreRef.current) return []
     const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
     return page.filter((e) => e.type !== 'event.delivered')
   }, [talkLoadOpts])
