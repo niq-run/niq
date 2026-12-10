@@ -380,16 +380,25 @@ export default function ProvidersView() {
                     >
                       {t('templates.delete')}
                     </span>
+                    {/* A boxed chevron: the rotated square keeps its own centre,
+                        so the mark sits on the header's line without a nudge. */}
                     <span
                       aria-hidden
                       style={{
-                        width: 6, height: 6, flexShrink: 0, margin: '0 4px 4px 2px',
-                        borderRight: '1.5px solid ' + colors.textDimmed,
-                        borderBottom: '1.5px solid ' + colors.textDimmed,
-                        transform: collapsed ? 'rotate(45deg)' : 'rotate(-135deg)',
-                        transition: 'transform 0.12s',
+                        width: 16, height: 16, flexShrink: 0,
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                       }}
-                    />
+                    >
+                      <span
+                        style={{
+                          width: 6, height: 6,
+                          borderRight: '1.5px solid ' + colors.textDimmed,
+                          borderBottom: '1.5px solid ' + colors.textDimmed,
+                          transform: collapsed ? 'rotate(45deg)' : 'rotate(-135deg)',
+                          transition: 'transform 0.12s',
+                        }}
+                      />
+                    </span>
                   </div>
 
                   {!collapsed && (

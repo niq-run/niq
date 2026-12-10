@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useTheme, fontSizes, type Palette } from '../theme'
+import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
 import type { ViewSettings, ViewSettingKey } from '../types'
@@ -95,7 +95,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
           minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
-          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>
           {rows.map(r => (

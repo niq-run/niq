@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
@@ -233,7 +233,7 @@ export default function Dropdown<T extends string = string>({
         overflowY: 'auto',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
+        borderRadius: POPUP_RADIUS,
         boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
         zIndex: pos.z,
       }}

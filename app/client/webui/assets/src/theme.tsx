@@ -3,6 +3,12 @@ import { createContext, useContext, useState, useCallback, useEffect, type React
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
 // the sidebar's logo band: the two bottom borders must stay on one line.
+// The corner radius of every dialog, menu, dropdown panel and popover: one
+// value for the whole set of floating surfaces, so a popover opened from a
+// dialog never has a different corner from the dialog itself. Controls
+// (fields, buttons, switches) stay at 4.
+export const POPUP_RADIUS = 8
+
 export const VIEW_HEADER_HEIGHT = 56
 
 export const fontSizes = {

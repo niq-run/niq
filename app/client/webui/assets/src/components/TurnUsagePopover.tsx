@@ -8,7 +8,7 @@
 // anchored to the chip, a bottom sheet on phones.
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { fontSizes, useTheme } from '../theme'
+import {fontSizes, useTheme, POPUP_RADIUS } from '../theme'
 import { MODAL_RADIUS } from './Modal'
 import { useI18n, type StringKey } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -146,7 +146,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
   }
 
   if (isMobile) {

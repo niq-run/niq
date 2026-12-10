@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette } from '../theme'
+import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
@@ -1369,17 +1369,25 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             while folded. A folded group keeps its arrow on screen — it is the
             only remaining sign that rows are hidden there — while an open one
             reveals it on hover, matching the dots at the far right. */}
+        {/* Boxed, so the rotated square keeps its centre and needs no nudge. */}
         <span
           style={{
-            width: 6, height: 6, flexShrink: 0,
-            borderRight: '1.5px solid ' + colors.textDimmed,
-            borderBottom: '1.5px solid ' + colors.textDimmed,
-            transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
-            marginTop: collapsed ? 0 : -3,
+            width: 16, height: 16, flexShrink: 0,
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             opacity: hovered || collapsed ? 1 : 0,
-            transition: 'opacity 0.12s, transform 0.12s',
+            transition: 'opacity 0.12s',
           }}
-        />
+        >
+          <span
+            style={{
+              width: 6, height: 6,
+              borderRight: '1.5px solid ' + colors.textDimmed,
+              borderBottom: '1.5px solid ' + colors.textDimmed,
+              transform: collapsed ? 'rotate(-45deg)' : 'rotate(45deg)',
+              transition: 'transform 0.12s',
+            }}
+          />
+        </span>
         <span style={{ flex: 1 }} />
         {g.detail && (
           // A unit can be created straight from the workspace's row. The plus
@@ -1826,7 +1834,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 minWidth: 250, maxWidth: 360,
                 background: colors.overlayBg,
                 border: '1px solid ' + colors.border,
-                borderRadius: 4,
+                borderRadius: POPUP_RADIUS,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                 // No vertical padding: the first and last rows' hover bands
                 // reach the panel's own edges.

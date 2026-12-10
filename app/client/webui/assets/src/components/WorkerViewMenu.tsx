@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 import TagFilterDropdown from './TagFilterDropdown'
@@ -110,7 +110,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         zIndex: 400,
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
+        borderRadius: POPUP_RADIUS,
         boxShadow: '0 8px 28px rgba(0,0,0,0.42)',
         padding: '12px 12px 10px',
       }}

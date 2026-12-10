@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale } from '../theme'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
@@ -172,7 +172,7 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
     >
       {open && (
         <div style={{
-          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: 4,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
           display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
         }}>
@@ -452,7 +452,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
       style={{
         position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
         zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+        borderRadius: POPUP_RADIUS, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         padding: 0, overflow: 'hidden',
       }}
     >

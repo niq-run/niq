@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useTheme, fontSizes, type Palette } from '../theme'
+import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerInfo } from '../types'
 import { formStyles } from './Form'
@@ -68,7 +68,7 @@ function optionPanelStyle(colors: Palette): React.CSSProperties {
     overflowY: 'auto',
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
     boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
     zIndex: 30,
   }

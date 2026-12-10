@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 
 interface WorkerRowMenuProps {
@@ -89,7 +89,7 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
         // Not painted until measured, so it never flashes at the raw point.
         visibility: pos ? 'visible' : 'hidden',
         zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+        borderRadius: POPUP_RADIUS, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
         // No vertical padding: the first and last rows sit flush with the panel.
         padding: 0, overflow: 'hidden',
       }}

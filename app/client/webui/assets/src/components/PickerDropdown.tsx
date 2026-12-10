@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useIsMobile } from '../hooks/useIsMobile'
 
 export interface PickerOption {
@@ -129,7 +129,7 @@ export default function PickerDropdown({
     maxWidth: panelWidth + 20,
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
     maxHeight: '70vh',
     minHeight: 60,
     // The header/search stay put and only the rows scroll (see the inner
@@ -144,7 +144,7 @@ export default function PickerDropdown({
     maxWidth: width + 20,
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
     // A taller visible window than before so a long option list shows more at
     // once; a floor on the empty/very-short state keeps it from looking cramped.
     maxHeight: 320,

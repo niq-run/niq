@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 
 export interface PopupMenuItem {
   label: string
@@ -81,7 +81,7 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
         maxWidth: 'calc(100vw - 16px)',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
+        borderRadius: POPUP_RADIUS,
         // No vertical padding: the first and last rows' hover bands reach the
         // panel's own edges (the rounding clips them, so no square corner).
         padding: 0,

@@ -4,7 +4,7 @@
 // ContextUsageReport, shared with the worker detail page's Context tab.
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { fontSizes, useTheme } from '../theme'
+import {fontSizes, useTheme, POPUP_RADIUS } from '../theme'
 import { MODAL_RADIUS } from './Modal'
 import { useI18n } from '../i18n'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -61,7 +61,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
     background: colors.panelBg,
     border: '1px solid ' + colors.border,
     boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
   }
 
   const body = (
