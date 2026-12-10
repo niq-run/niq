@@ -62,8 +62,8 @@ type input struct {
 	pastes map[rune]*pasteChip
 	next   rune
 	attach []attachment
-	// mode is the reason worker's input_mode: "" leaves it to the server's
-	// default (append), otherwise "interrupt", "append" or "schedule".
+	// mode is the reason worker's input_mode: "interrupt", "append" or
+	// "schedule" (shown as "queue"). It starts at append, matching the WebUI.
 	mode string
 	// kill is the last text a kill command removed, for ctrl+y (yank).
 	kill string
@@ -71,17 +71,21 @@ type input struct {
 }
 
 func newInput() *input {
-	in := &input{pastes: map[rune]*pasteChip{}, next: tokenBase}
+	in := &input{pastes: map[rune]*pasteChip{}, next: tokenBase, mode: "append"}
 	in.ed.norm()
 	return in
 }
 
-// modeLabel is how the mode reads in the dock.
+// modeLabel is how the mode reads in the dock, matching the WebUI labels.
 func (in *input) modeLabel() string {
-	if in.mode == "" {
-		return "default"
+	switch in.mode {
+	case "", "append":
+		return "append"
+	case "schedule":
+		return "queue"
+	default:
+		return in.mode
 	}
-	return in.mode
 }
 
 // ── Editing ──

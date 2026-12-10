@@ -70,14 +70,13 @@ func (c *chat) viewItems() []menuItem {
 }
 
 // modeMenuItems is the delivery-mode picker's rows: the three server-side levels
-// the WebUI offers (append / interrupt / schedule), then the unset default that
-// lets the worker decide.
+// the WebUI offers, in the same order and with the same wording. The wire value
+// stays "schedule"; the label reads "queue" everywhere the human sees it.
 func modeMenuItems() []menuItem {
 	return []menuItem{
-		{label: "default", value: "", note: "the worker's own mode (append)"},
-		{label: "append", value: "append", note: "no interrupt; respond next round"},
-		{label: "interrupt", value: "interrupt", note: "cancel in-flight reasoning, handle now"},
-		{label: "schedule", value: "schedule", note: "only when idle; least intrusive"},
+		{label: "interrupt", value: "interrupt", note: "cancel the current reasoning, handle now"},
+		{label: "append", value: "append", note: "handle as soon as the current reasoning finishes"},
+		{label: "queue", value: "schedule", note: "wait until idle; never parks a tool"},
 	}
 }
 
