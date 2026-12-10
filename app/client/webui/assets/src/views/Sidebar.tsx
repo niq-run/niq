@@ -411,15 +411,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           flexShrink: 1, minWidth: 0, transition: 'color 0.12s',
         }}
       >
-        {/* The remark name keeps its room; the id yields first. The id is a
-            reference (@mention, event trace) that can still be looked up,
-            while the label is what the reader recognizes. */}
-        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0, maxWidth: '100%' }}>
+        {/* One identity per row: the remark name when it has one, otherwise
+            the id. The tooltip still carries both. */}
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
           {label || w.id}
         </span>
-        {label && (
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.id}</span>
-        )}
       </span>
     )
   }
