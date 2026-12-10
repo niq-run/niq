@@ -8,13 +8,12 @@ import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
 import ChevronButton from '../components/ChevronButton'
 import ChoicePills from '../components/ChoicePills'
-import PinMark from '../components/PinMark'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
-import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker, orderWithPinned, moveWorkerOrder } from '../pinnedWorkers'
+import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
 import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
@@ -100,7 +99,7 @@ interface SidebarProps {
 }
 
 // Sidebar resize: the draggable width range, persisted in localStorage.
-const DEFAULT_SIDEBAR_WIDTH = 230
+const DEFAULT_SIDEBAR_WIDTH = 258
 const MIN_SIDEBAR_WIDTH = 180
 function loadSidebarWidth(): number {
   const v = parseInt(globalThis.localStorage?.getItem('niq-sidebar-width') ?? '', 10)
@@ -197,13 +196,16 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
-  // Per-worker preferences (pinned / slept) persisted to localStorage via
+  // Per-worker preferences (slept) persisted to localStorage via
   // ../pinnedWorkers. The tick forces a re-render when the sets change.
   const [prefTick, setPrefTick] = useState(0)
-  const pinnedIds = getPinnedWorkers()
   const sleptIds = getSleptWorkers()
-  const togglePinned = (id: string) => {
-    setPinnedWorker(id, !pinnedIds.includes(id))
+  // "Pin to top" is now just a shortcut for the drag: move the row to the head
+  // of the list. There is no pinned section or marker any more.
+  const moveWorkerToTop = (id: string) => {
+    const visible = selectorList.map((w) => w.id)
+    if (visible[0] === id) return
+    moveWorkerOrder(id, visible[0], true, visible)
     setPrefTick(x => x + 1)
   }
   const toggleSlept = (id: string) => {
@@ -221,6 +223,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   const workerPointerYRef = useRef(0)
   const workerSavedStyleRef = useRef<{ el: HTMLElement; transition: string; transform: string; zIndex: string; position: string } | null>(null)
   const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
+  // Viewport top of a row's LAYOUT position (transforms ignored).
+  const layoutTopOf = (el: HTMLElement) => {
+    const op = el.offsetParent as HTMLElement | null
+    return (op?.getBoundingClientRect().top ?? 0) + el.offsetTop
+  }
   const captureWorkerTops = () => {
     const tops = new Map<string, number>()
     document.querySelectorAll('[data-worker-list] [data-worker-row]').forEach((el) => {
@@ -237,23 +244,19 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     if (!workerSavedStyleRef.current || workerSavedStyleRef.current.el !== row) {
       workerSavedStyleRef.current = { el: row, transition: row.style.transition, transform: row.style.transform, zIndex: row.style.zIndex, position: row.style.position }
     }
-    const layoutTop = row.getBoundingClientRect().top - translateYOf(row)
+    // offsetTop, not a rect: a row mid-FLIP has an interpolated rect but a
+    // stable layout offset, and hit tests must not chase the animation.
+    const layoutTop = layoutTopOf(row)
     const list = row.closest('[data-worker-list]')
     const rows = list ? [...list.querySelectorAll('[data-worker-row]')] as HTMLElement[] : []
-    // The pinned block and the rest are two sections (orderWithPinned renders
-    // them one after the other). Keep the dragged row inside its own section:
-    // crossing the boundary would reorder the flat list, then the pinned-first
-    // sort would put it right back, flipping on every event.
-    const pinned = pinnedIds.includes(dragPinId)
-    const inSection = rows.filter((r) => pinnedIds.includes(r.getAttribute('data-worker-row') || '') === pinned)
-    const firstRow = inSection[0]
-    const lastRow = inSection[inSection.length - 1]
-    const topBound = firstRow
-      ? firstRow.getBoundingClientRect().top - translateYOf(firstRow)
-      : list?.getBoundingClientRect().top ?? -Infinity
-    const bottomBound = lastRow
-      ? lastRow.getBoundingClientRect().top - translateYOf(lastRow)
-      : Infinity
+    // The row's own group is its box: dragging reorders inside it, it never
+    // crosses a workspace boundary (that would be a different action).
+    const groupEl = row.closest('[data-group-wrapper]')
+    const groupRows = rows.filter((r) => r.closest('[data-group-wrapper]') === groupEl)
+    const firstRow = groupRows[0]
+    const lastRow = groupRows[groupRows.length - 1]
+    const topBound = firstRow ? layoutTopOf(firstRow) : list?.getBoundingClientRect().top ?? -Infinity
+    const bottomBound = lastRow ? layoutTopOf(lastRow) : Infinity
     const desired = Math.min(Math.max(topBound, pointerY - grab.offsetY), Math.max(topBound, bottomBound))
     row.style.position = 'relative'
     row.style.transition = 'none'
@@ -994,7 +997,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // so its members must be visible at a glance without scrolling. A stable sort
   // keeps the pinned order within each group.
   const selectorList = (() => {
-    const ordered = orderWithPinned(
+    const ordered = orderBySaved(
       shownSelectorWorkers.filter(w => !sleptIds.includes(w.id)),
       w => w.id,
     )
@@ -1452,7 +1455,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         {view === 'talk' ? (
           <>
             {nameNode(w, isActive)}
-            {renaming?.id !== w.id && rowTrailing(w.id, pinnedIds.includes(w.id), isActive ? colors.accent : colors.textDimmed)}
+            {renaming?.id !== w.id && rowTrailing(w.id)}
           </>
         ) : (
           <>
@@ -1462,7 +1465,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               </span>
               {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
             </span>
-            {renaming?.id !== w.id && rowTrailing(w.id, pinnedIds.includes(w.id), isActive ? colors.accent : colors.textDimmed)}
+            {renaming?.id !== w.id && rowTrailing(w.id)}
           </>
         )}
       </ContextMenuSurface>
@@ -1470,19 +1473,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   }
 
   // The row's trailing slot. It is reserved on every row so the name never
-  // re-flows, and it holds exactly one thing: the pin mark while the row is at
-  // rest, the dots while it is live. The pin disappears the moment the dots
-  // take the slot — same box, no sideways jump.
-  const rowTrailing = (id: string, pinned: boolean, pinColor: string) => (
+  // re-flows, and it holds the dots while the row is live.
+  const rowTrailing = (id: string) => (
     <span
       style={{
         flexShrink: 0, marginLeft: 'auto', width: 18, height: 18,
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      {rowLive('worker:' + id)
-        ? rowDots(id)
-        : pinned ? <PinMark colors={colors} color={pinColor} style={{ marginLeft: 0, paddingLeft: 0 }} /> : null}
+      {rowLive('worker:' + id) ? rowDots(id) : null}
     </span>
   )
 
@@ -1929,24 +1928,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
               const idx = rows.findIndex((r) => r.getAttribute('data-worker-row') === dragPinId)
               if (idx < 0) return
-              const rowMid = (el: HTMLElement) => {
-                const r = el.getBoundingClientRect()
-                return r.top - translateYOf(el) + r.height / 2
-              }
-              const groupOf = (el: HTMLElement) => el.closest('[data-group-id]')?.getAttribute('data-group-id') ?? ''
-              // Same section only: the pinned block is re-sorted to the top on
-              // every render, so swapping across its boundary would undo itself.
-              const sameLane = (a: string | null, b: string | null) =>
-                !!a && !!b && pinnedIds.includes(a) === pinnedIds.includes(b)
+              const rowMid = (el: HTMLElement) => layoutTopOf(el) + el.offsetHeight / 2
+              const groupOf = (el: HTMLElement) => el.closest('[data-group-wrapper]')?.getAttribute('data-group-wrapper') ?? ''
               const y = e.clientY
               let target: string | null = null
               let before = false
               const nextId = idx < rows.length - 1 ? rows[idx + 1].getAttribute('data-worker-row') : null
               const prevId = idx > 0 ? rows[idx - 1].getAttribute('data-worker-row') : null
-              if (nextId && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && sameLane(nextId, dragPinId) && y > rowMid(rows[idx + 1])) {
+              if (nextId && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && y > rowMid(rows[idx + 1])) {
                 target = nextId
                 before = false
-              } else if (prevId && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && sameLane(prevId, dragPinId) && y < rowMid(rows[idx - 1])) {
+              } else if (prevId && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && y < rowMid(rows[idx - 1])) {
                 target = prevId
                 before = true
               }
@@ -1972,7 +1964,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               // Grouped rows. Reordering is handled once on the scroller above;
               // the wrapper only exists to key the group and host the FLIP
               // transform.
-              <div key={'grp:' + g.id} style={{ position: 'relative' }}>
+              <div key={'grp:' + g.id} data-group-wrapper={g.id} style={{ position: 'relative' }}>
                 {workspaceGroupHeader(g)}
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
@@ -2291,7 +2283,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           x={rowMenu.x}
           y={rowMenu.y}
           anchor={rowMenu.viaDots ? 'center' : 'point'}
-          pinned={pinnedIds.includes(rowMenu.id)}
           slept={sleptIds.includes(rowMenu.id)}
           mentionable={rowMenuMentionable}
           onMention={() => onMention?.(rowMenu.id)}
@@ -2299,7 +2290,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
           onRename={() => startRename(rowMenu.id)}
-          onTogglePin={() => togglePinned(rowMenu.id)}
+          onMoveTop={() => moveWorkerToTop(rowMenu.id)}
           onToggleSleep={() => toggleSlept(rowMenu.id)}
           onClose={() => setRowMenu(null)}
         />
