@@ -212,37 +212,101 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   }
   // Right-click menu position for the worker under the cursor, or null.
   const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number; viaDots?: boolean } | null>(null)
-  // Drag-and-drop reordering of ANY worker row. dragPinId is the row being
-  // dragged; dropTarget is where it would land (before/after that row).
+  // Drag-and-drop reordering of ANY worker row. Like the group drag, the list
+  // reorders live under the pointer, the dragged row tracks the cursor and the
+  // rows that make room animate with FLIP.
   const [dragPinId, setDragPinId] = useState<string | null>(null)
-  const [dropTarget, setDropTarget] = useState<{ id: string; before: boolean } | null>(null)
+  const workerFlipRef = useRef<Map<string, number> | null>(null)
+  const workerGrabRef = useRef<{ offsetY: number } | null>(null)
+  const workerPointerYRef = useRef(0)
+  const workerSavedStyleRef = useRef<{ el: HTMLElement; transition: string; transform: string; zIndex: string; position: string } | null>(null)
+  const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
+  const captureWorkerTops = () => {
+    const tops = new Map<string, number>()
+    document.querySelectorAll('[data-worker-list] [data-worker-row]').forEach((el) => {
+      const id = el.getAttribute('data-worker-row')
+      if (id) tops.set(id, el.getBoundingClientRect().top)
+    })
+    workerFlipRef.current = tops
+  }
+  const followDraggedWorker = (pointerY: number) => {
+    if (!dragPinId) return
+    const row = workerRowEl(dragPinId)
+    const grab = workerGrabRef.current
+    if (!row || !grab) return
+    if (!workerSavedStyleRef.current || workerSavedStyleRef.current.el !== row) {
+      workerSavedStyleRef.current = { el: row, transition: row.style.transition, transform: row.style.transform, zIndex: row.style.zIndex, position: row.style.position }
+    }
+    const layoutTop = row.getBoundingClientRect().top - translateYOf(row)
+    const list = row.closest('[data-worker-list]')
+    const topBound = list?.getBoundingClientRect().top ?? -Infinity
+    const rows = list ? [...list.querySelectorAll('[data-worker-row]')] as HTMLElement[] : []
+    const lastRow = rows[rows.length - 1]
+    const bottomBound = lastRow ? lastRow.getBoundingClientRect().top - translateYOf(lastRow) : Infinity
+    const desired = Math.min(Math.max(topBound, pointerY - grab.offsetY), Math.max(topBound, bottomBound))
+    row.style.position = 'relative'
+    row.style.transition = 'none'
+    row.style.transform = `translateY(${desired - layoutTop}px)`
+    row.style.zIndex = '3'
+  }
+  const endWorkerDrag = () => {
+    const saved = workerSavedStyleRef.current
+    if (saved) {
+      saved.el.style.transition = saved.transition
+      saved.el.style.transform = saved.transform
+      saved.el.style.zIndex = saved.zIndex
+      saved.el.style.position = saved.position
+    }
+    workerSavedStyleRef.current = null
+    workerGrabRef.current = null
+    setDragPinId(null)
+  }
+  // Reconcile the FLIP after the reorder render (prefTick). Runs every render
+  // and no-ops unless a capture is pending.
+  useLayoutEffect(() => {
+    const prev = workerFlipRef.current
+    if (!prev) return
+    workerFlipRef.current = null
+    document.querySelectorAll('[data-worker-list] [data-worker-row]').forEach((el) => {
+      const id = el.getAttribute('data-worker-row')
+      const row = el as HTMLElement
+      if (!id) return
+      if (id === dragPinId) {
+        followDraggedWorker(workerPointerYRef.current)
+        return
+      }
+      const before = prev.get(id)
+      if (before === undefined) return
+      const dy = before - row.getBoundingClientRect().top
+      if (Math.abs(dy) < 1) return
+      row.style.transition = 'none'
+      row.style.transform = `translateY(${dy}px)`
+      void row.offsetHeight
+      requestAnimationFrame(() => {
+        row.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)'
+        row.style.transform = ''
+        row.addEventListener('transitionend', () => {
+          row.style.transition = ''
+          row.style.transform = ''
+        }, { once: true })
+      })
+    })
+  })
   const dragPropsFor = (id: string) => {
     return {
       draggable: true,
       onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
         setDragPinId(id)
+        const r = e.currentTarget.getBoundingClientRect()
+        workerGrabRef.current = { offsetY: e.clientY - r.top }
+        workerPointerYRef.current = e.clientY
         e.dataTransfer.effectAllowed = 'move'
+        const blank = new Image()
+        blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+        try { e.dataTransfer.setDragImage(blank, 0, 0) } catch { /* noop */ }
         try { e.dataTransfer.setData('text/plain', id) } catch { /* noop */ }
       },
-      onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
-        if (!dragPinId || dragPinId === id) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = 'move'
-        const r = e.currentTarget.getBoundingClientRect()
-        setDropTarget({ id, before: e.clientY < r.top + r.height / 2 })
-      },
-      onDragEnd: () => { setDragPinId(null); setDropTarget(null) },
-      onDrop: (e: React.DragEvent<HTMLDivElement>) => {
-        e.preventDefault()
-        const from = dragPinId
-        const target = dropTarget?.id === id ? dropTarget : { id, before: true }
-        setDragPinId(null)
-        setDropTarget(null)
-        if (from && from !== target.id) {
-          moveWorkerOrder(from, target.id, target.before, selectorList.map((x) => x.id))
-          setPrefTick((x) => x + 1)
-        }
-      },
+      onDragEnd: endWorkerDrag,
     }
   }
   const openRowMenu = (pos: { x: number; y: number }, id: string, viaDots = false) => {
@@ -445,10 +509,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     const grab = dragGrabRef.current
     if (!wrap || !grab) return
     const layoutTop = wrap.getBoundingClientRect().top - translateYOf(wrap)
-    // Never above the top of the list: the dragged row would hang over the
-    // header (or out of the scroller) and half-cover the first group.
+    // Never above the top of the list (the row would hang over the header) and
+    // never below the last group's slot: the drag is a reorder, not a free float.
     const topBound = wrap.parentElement?.getBoundingClientRect().top ?? -Infinity
-    const desired = Math.max(topBound, pointerY - grab.offsetY)
+    const wraps = [...document.querySelectorAll('[data-group-id]')].map((el) => el.parentElement as HTMLElement)
+    const lastWrap = wraps[wraps.length - 1]
+    const bottomBound = lastWrap ? lastWrap.getBoundingClientRect().top - translateYOf(lastWrap) : Infinity
+    const desired = Math.min(Math.max(topBound, pointerY - grab.offsetY), Math.max(topBound, bottomBound))
     const dy = desired - layoutTop
     wrap.style.transition = 'none'
     wrap.style.transform = `translateY(${dy}px)`
@@ -1283,15 +1350,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // its own horizontal padding instead of a negative margin — the list wrapper
   // below is already bled full-width, so the band, the text inset and the
   // list's scrollbar all line up with the rest of the sidebar.
-  // rowStyleWithDrop overlays the drag drop-indicator (a 2px accent line above
-  // or below the hovered row) on a row's base style.
-  const rowStyleWithDrop = (base: CSSProperties, id: string): CSSProperties => {
-    if (dropTarget?.id !== id) return base
-    return dropTarget.before
-      ? { ...base, boxShadow: 'inset 0 2px 0 ' + colors.accent }
-      : { ...base, boxShadow: 'inset 0 -2px 0 ' + colors.accent }
-  }
-
   // A row stays "live" while its own menu is open: the pointer has left the row
   // for the panel, but the row (and the dots that opened it) must keep looking
   // active until the menu closes.
@@ -1321,8 +1379,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // One selector row, shared by the flat list and the workspace groups so the
   // two modes cannot drift apart. The talk view lists talk partners only (all
   // reason-family when grouped), so the type is redundant; the events view
-  // adds it in brackets. Grouped rows are not drag-reorderable — the group
-  // defines the order.
+  // adds it in brackets. Grouped rows drag-reorder within their group too.
   // One "more" control everywhere in the sidebar: the worker rows, the
   // workspace group header and the footer menu all draw the same three dots in
   // the same 24×24 hover band — the footprint of the worker header's "+".
@@ -1374,7 +1431,8 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
         {...(draggable ? dragPropsFor(w.id) : {})}
-        style={rowStyleWithDrop(workerRowStyle('worker:' + w.id, last, isActive), w.id)}
+        rowId={w.id}
+        style={workerRowStyle('worker:' + w.id, last, isActive)}
       >
         {workerSelectMode !== 'single' && (
           <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
@@ -1810,48 +1868,84 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               the view rows above instead of stopping at the scroll container's
               padding. */}
           <div
+            data-worker-list=""
             style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}
-            // Live reorder, one neighbour step per event. The dragged group
-            // swaps with its next/previous neighbour only after the pointer is
-            // past that neighbour's header midpoint. After a swap the neighbour
-            // lands on the other side of the pointer by the dragged height, so
-            // the same midpoint cannot ask for the swap back: no oscillation.
-            // The empty stretch below the last group walks the dragged group
-            // down to the end through the same rule.
+            // Live reorder, one neighbour step per event, for both the group
+            // headers and the worker rows. The dragged item swaps with its
+            // next/previous neighbour only after the pointer is past that
+            // neighbour's midpoint. After a swap the neighbour lands on the
+            // other side of the pointer by the dragged height, so the same
+            // midpoint cannot ask for the swap back: no oscillation.
             onDragOver={(e) => {
-              if (!dragGroupId || !selectorGroups) return
+              if (dragGroupId) {
+                if (!selectorGroups) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                dragPointerYRef.current = e.clientY
+                // The dragged group tracks the pointer between reorders too,
+                // not only when a threshold is crossed.
+                followDragged(e.clientY)
+                const visible = selectorGroups.map((x) => x.id)
+                const idx = visible.indexOf(dragGroupId)
+                if (idx < 0) return
+                const y = e.clientY
+                let next: string[] | null = null
+                if (idx < visible.length - 1) {
+                  const mid = groupHeaderMid(visible[idx + 1])
+                  if (mid !== null && y > mid) {
+                    next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
+                  }
+                }
+                if (!next && idx > 0) {
+                  const mid = groupHeaderMid(visible[idx - 1])
+                  if (mid !== null && y < mid) {
+                    next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
+                  }
+                }
+                if (!next) return
+                captureGroupTops()
+                setGroupOrder(next)
+                saveGroupOrder(next)
+                return
+              }
+              if (!dragPinId) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
-              dragPointerYRef.current = e.clientY
-              // The dragged group tracks the pointer between reorders too, not
-              // only when a threshold is crossed.
-              followDragged(e.clientY)
-              const visible = selectorGroups.map((x) => x.id)
-              const idx = visible.indexOf(dragGroupId)
+              workerPointerYRef.current = e.clientY
+              followDraggedWorker(e.clientY)
+              const sc = e.currentTarget as HTMLElement
+              const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
+              const idx = rows.findIndex((r) => r.getAttribute('data-worker-row') === dragPinId)
               if (idx < 0) return
+              const rowMid = (el: HTMLElement) => {
+                const r = el.getBoundingClientRect()
+                return r.top - translateYOf(el) + r.height / 2
+              }
+              const groupOf = (el: HTMLElement) => el.closest('[data-group-id]')?.getAttribute('data-group-id') ?? ''
               const y = e.clientY
-              let next: string[] | null = null
-              if (idx < visible.length - 1) {
-                const mid = groupHeaderMid(visible[idx + 1])
-                if (mid !== null && y > mid) {
-                  next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
-                }
+              let target: string | null = null
+              let before = false
+              if (idx < rows.length - 1 && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && y > rowMid(rows[idx + 1])) {
+                target = rows[idx + 1].getAttribute('data-worker-row')
+                before = false
+              } else if (idx > 0 && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && y < rowMid(rows[idx - 1])) {
+                target = rows[idx - 1].getAttribute('data-worker-row')
+                before = true
               }
-              if (!next && idx > 0) {
-                const mid = groupHeaderMid(visible[idx - 1])
-                if (mid !== null && y < mid) {
-                  next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
-                }
-              }
-              if (!next) return
-              captureGroupTops()
-              setGroupOrder(next)
-              saveGroupOrder(next)
+              if (!target) return
+              const visible = rows.map((r) => r.getAttribute('data-worker-row')!).filter(Boolean)
+              captureWorkerTops()
+              moveWorkerOrder(dragPinId, target, before, visible)
+              setPrefTick((x) => x + 1)
             }}
             onDrop={(e) => {
-              if (!dragGroupId) return
-              e.preventDefault()
-              endGroupDrag()
+              if (dragGroupId) {
+                e.preventDefault()
+                endGroupDrag()
+              } else if (dragPinId) {
+                e.preventDefault()
+                endWorkerDrag()
+              }
             }}
           >
           {selectorGroups === null
@@ -1865,7 +1959,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
                   gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
-                  false,
                 ))}
               </div>
             ))}
