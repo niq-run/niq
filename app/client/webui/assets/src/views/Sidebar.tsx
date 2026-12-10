@@ -1896,6 +1896,21 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 overflow: 'hidden',
               }}
             >
+              {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
+                  the other two pin a palette. Keeping the menu open lets the
+                  user compare the two themes without reopening it. */}
+              <div style={{ ...footerMenuRow, cursor: 'default', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <span style={footerMenuLabel}>{t('theme.label')}</span>
+                <ChoicePills
+                  value={themeMode}
+                  options={[
+                    { value: 'auto', label: t('theme.state.auto'), title: t('theme.hint.auto') },
+                    { value: 'dark', label: t('theme.state.dark') },
+                    { value: 'light', label: t('theme.state.light') },
+                  ]}
+                  onChange={setThemeMode}
+                />
+              </div>
               {notifyPermission !== 'unsupported' && (
                 <div
                   onClick={() => {
@@ -1926,21 +1941,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                   </span>
                 </div>
               )}
-              {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
-                  the other two pin a palette. Keeping the menu open lets the
-                  user compare the two themes without reopening it. */}
-              <div style={{ ...footerMenuRow, cursor: 'default', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <span style={footerMenuLabel}>{t('theme.label')}</span>
-                <ChoicePills
-                  value={themeMode}
-                  options={[
-                    { value: 'auto', label: t('theme.state.auto'), title: t('theme.hint.auto') },
-                    { value: 'dark', label: t('theme.state.dark') },
-                    { value: 'light', label: t('theme.state.light') },
-                  ]}
-                  onChange={setThemeMode}
-                />
-              </div>
               <div
                 onClick={() => { setLang(lang === 'en' ? 'zh' : 'en'); setFooterMenuOpen(false) }}
                 className="btn-hover"

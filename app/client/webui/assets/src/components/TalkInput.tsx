@@ -1046,7 +1046,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               cursor: 'pointer', userSelect: 'none',
             }}
           >
-            {isMobile ? t('talk.input.mode') : `${t('talk.input.mode')}: ${currentModeLabel}`}
+            {isMobile ? t('talk.input.mode') : (
+              <>
+                <span style={{ color: colors.textDim }}>{t('talk.input.mode')}:</span>
+                {/* Bright only while the picker is open: a permanently lit
+                    label pulled the eye away from the message being typed. */}
+                <span style={{ color: modeOpen ? colors.text : colors.textDim }}>{currentModeLabel}</span>
+              </>
+            )}
           </span>
           {modeOpen && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
@@ -1056,6 +1063,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 selectedId={inputMode}
                 onSelect={(id) => { onModeChange(id); setModeOpen(false) }}
                 width={modePickerWidth}
+                fitContent
               />
             </div>
           )}

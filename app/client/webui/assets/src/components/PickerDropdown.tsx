@@ -38,6 +38,11 @@ interface PickerDropdownProps {
   // one, so the pinned row reads like the sidebar's worker selector.
   onExpand?: () => void
   expandLabel?: string
+  // Size the desktop panel to its content instead of a fixed width: short
+  // option sets (the input-mode selector) read better in a panel that hugs
+  // their longest row. `width` then acts as the cap. Mobile ignores this: it
+  // always becomes a centered dialog.
+  fitContent?: boolean
 }
 
 // Reusable option dropdown (used for the talk target picker, the @mention
@@ -59,6 +64,7 @@ export default function PickerDropdown({
   searchPlaceholder,
   onExpand,
   expandLabel,
+  fitContent,
 }: PickerDropdownProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
@@ -140,8 +146,11 @@ export default function PickerDropdown({
     boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
     zIndex: 91,
   } : {
-    width,
-    maxWidth: width + 20,
+    // Hug the rows when asked (a short option set), capped by the caller's
+    // width; otherwise the fixed width keeps long lists from jittering.
+    ...(fitContent
+      ? { width: 'max-content', minWidth: 180, maxWidth: width }
+      : { width, maxWidth: width + 20 }),
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS,
@@ -246,7 +255,10 @@ export default function PickerDropdown({
               alignItems: 'center',
               gap: isMobile ? 10 : 8,
               fontSize: fontSizes.base,
-              color: selected ? colors.accent : colors.textDim,
+              // The main line reads at the sidebar item's brightness; the
+              // description below stays a step dimmer so it supports rather
+              // than competes.
+              color: selected ? colors.accent : colors.text,
               background: active ? highlightBg : undefined,
             }}
           >
@@ -280,7 +292,7 @@ export default function PickerDropdown({
                 <span
                   style={{
                     fontSize: fontSizes.sm,
-                    color: selected ? colors.accentDim : colors.textDim,
+                    color: colors.textDimmed,
                     lineHeight: 1.4,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
