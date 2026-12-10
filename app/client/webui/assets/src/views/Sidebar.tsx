@@ -396,7 +396,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // land on (the rows use their own pair, so a row drag can never be mistaken
   // for a group drag).
   const [dragGroupId, setDragGroupId] = useState<string | null>(null)
-  const [dropGroup, setDropGroup] = useState<{ id: string; before: boolean } | null>(null)
+  const [dropGroup, setDropGroup] = useState<string | null>(null)
   const toggleWorkspaceGroup = (id: string) => setCollapsedWorkspaceGroups(prev => {
     const next = new Set(prev)
     if (next.has(id)) next.delete(id)
@@ -1332,24 +1332,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           e.dataTransfer.effectAllowed = 'move'
           try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
         }}
-        onDragOver={(e) => {
-          if (!dragGroupId || dragGroupId === g.id) return
-          e.preventDefault()
-          e.dataTransfer.dropEffect = 'move'
-          const r = e.currentTarget.getBoundingClientRect()
-          setDropGroup({ id: g.id, before: e.clientY < r.top + r.height / 2 })
-        }}
         onDragEnd={() => { setDragGroupId(null); setDropGroup(null) }}
-        onDrop={(e) => {
-          e.preventDefault()
-          const from = dragGroupId
-          const target = dropGroup?.id === g.id ? dropGroup : { id: g.id, before: true }
-          setDragGroupId(null)
-          setDropGroup(null)
-          if (from && from !== target.id && selectorGroups) {
-            setGroupOrder(moveGroupOrder(from, target.id, target.before, selectorGroups.map((x) => x.id)))
-          }
-        }}
         onClick={() => toggleWorkspaceGroup(g.id)}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
@@ -1369,11 +1352,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           color: colors.textDimmed,
           fontSize: fontSizes.sm, lineHeight: optLine,
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
-          // The drop indicator shares the rows' idiom: a 2px accent line on the
-          // edge the group would land on.
-          ...(dropGroup?.id === g.id
-            ? { boxShadow: dropGroup.before ? 'inset 0 2px 0 ' + colors.accent : 'inset 0 -2px 0 ' + colors.accent }
-            : null),
         }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
@@ -1712,7 +1690,31 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           {selectorGroups === null
             ? selectorList.map((w, rowIdx) => selectorRowNode(w, rowIdx === selectorList.length - 1))
             : selectorGroups.map((g, gi) => (
-              <div key={'grp:' + g.id}>
+              // The whole group is the drop surface for a dragged GROUP: the
+              // only meaningful slot is its end, so the line sits on the
+              // wrapper's bottom edge (after every row), and the last group has
+              // one too. Worker-row drags are handled by the rows themselves
+              // and excluded by the `dragGroupId` guards.
+              <div
+                key={'grp:' + g.id}
+                onDragOver={(e) => {
+                  if (!dragGroupId || dragGroupId === g.id) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  setDropGroup(g.id)
+                }}
+                onDrop={(e) => {
+                  if (!dragGroupId) return
+                  e.preventDefault()
+                  const from = dragGroupId
+                  setDragGroupId(null)
+                  setDropGroup(null)
+                  if (from !== g.id && selectorGroups) {
+                    setGroupOrder(moveGroupOrder(from, g.id, false, selectorGroups.map((x) => x.id)))
+                  }
+                }}
+                style={dropGroup === g.id ? { boxShadow: 'inset 0 -2px 0 ' + colors.accent } : undefined}
+              >
                 {workspaceGroupHeader(g)}
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
