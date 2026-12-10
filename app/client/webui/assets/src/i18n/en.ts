@@ -401,13 +401,13 @@ export const en = {
   'mode.append.short': 'Append',
   'mode.schedule.short': 'Queue',
   'mode.interrupt.desc': 'cancel the current reasoning, handle now',
-  'mode.interrupt.hint': 'cancel the current reasoning and handle it immediately — in-flight tools are parked',
+  'mode.interrupt.hint': 'cancel the current reasoning and handle it immediately',
   'mode.schedule': 'queue mode',
-  'mode.schedule.desc': 'wait until idle; never parks a tool',
-  'mode.schedule.hint': 'add now; handle once no reasoning or tool call is in flight (does not park anything)',
+  'mode.schedule.desc': 'wait until idle',
+  'mode.schedule.hint': 'add now; handle once no reasoning or tool call is in flight',
   'mode.append': 'append mode',
   'mode.append.desc': 'handle as soon as the current reasoning finishes',
-  'mode.append.hint': 'add now; handle immediately if idle, otherwise as soon as the current reasoning finishes — in-flight tools are parked',
+  'mode.append.hint': 'add now; handle immediately if idle, otherwise as soon as the current reasoning finishes',
 
   // ── Workers view ──
   'workers.title': 'Workers',

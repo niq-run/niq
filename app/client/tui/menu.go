@@ -76,7 +76,7 @@ func modeMenuItems() []menuItem {
 	return []menuItem{
 		{label: "interrupt", value: "interrupt", note: "cancel the current reasoning, handle now"},
 		{label: "append", value: "append", note: "handle as soon as the current reasoning finishes"},
-		{label: "queue", value: "schedule", note: "wait until idle; never parks a tool"},
+		{label: "queue", value: "schedule", note: "wait until idle"},
 	}
 }
 
