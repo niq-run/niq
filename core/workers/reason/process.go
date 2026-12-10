@@ -103,6 +103,7 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	}}})
 
 	w.needReason = false
+	w.scheduled = false
 }
 
 // handleTimeout processes a timer.timeout event (from timeout).
@@ -157,24 +158,25 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 				})
 			}
 		}
-		// A parked call resolved late — this is new information the model should
-		// incorporate, so wake a follow-up reason round. The case that surfaces
+		// A parked call resolved late — new information the model should
+		// incorporate, so mark a follow-up reason round. The case that surfaces
 		// this: an append/interrupt session parked a tool, the prompt round
-		// answered *without* its result (it was told the call was interrupted),
-		// and then the real result landed. Without waking, that stale
-		// "interrupted" answer is never corrected. We route the wake through the
-		// same idle gate as schedule-mode input (wakeIfIdle): never park an
-		// in-flight tool to surface this. If another call is still being awaited,
-		// waking would park it (prepareReasoning parks all pending tools),
-		// interrupting that tool too — and its own late result would then wake
-		// another round, cascading. The late result is already appended to the
-		// transcript, and the in-flight call's own resolution sets needReason once
-		// every request settles, so that later round still sees it. Causes that
-		// mean a deliberate stop (abort, restart) stay quiet entirely.
+		// answered *without* its result (told the call was interrupted), and then
+		// the real result landed; without a wake that stale "interrupted" answer is
+		// never corrected.
+		//
+		// We only *queue* a follow-up (w.scheduled) rather than act now: if a round
+		// is in flight or a tool is still awaited, scheduling a round immediately
+		// would park the in-flight work (prepareReasoning parks all pending tools),
+		// and that parked tool's own late result would queue again — a cascade.
+		// tryReason launches the queued round at the next genuine idle point; if the
+		// round left tools pending or already set needReason, the queue entry is
+		// dropped and that round carries the (already appended) late result.
+		// Deliberate stops stay quiet.
 		switch parked.ParkCause {
 		case requesttracker.PreemptCauseAbort, requesttracker.PreemptCauseRestart:
 		default:
-			w.wakeIfIdle()
+			w.scheduled = true
 		}
 	}
 }

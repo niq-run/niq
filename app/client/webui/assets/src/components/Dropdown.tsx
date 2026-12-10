@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
+import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
 // option is normalized to { value, label: value }.
@@ -60,8 +61,9 @@ interface DropdownProps<T extends string = string> {
 // before it prefers opening upward instead.
 const PANEL_MAX_H = 220
 const PANEL_MIN_H = 80
-// Gap between the trigger and the panel.
-const PANEL_GAP = 4
+// A small gap keeps the panel's shadow outside it: a panel flush against its
+// trigger has nowhere for the shadow to fall, which reads as an inner shadow.
+const PANEL_GAP = 3
 
 interface PanelPos {
   left: number
@@ -135,7 +137,9 @@ export default function Dropdown<T extends string = string>({
     const el = trigRef.current ?? wrapRef.current
     if (!el) return
     const r = el.getBoundingClientRect()
-    const dialog = el.closest('[role="dialog"]') as HTMLElement | null
+    // A dialog or another floating panel is the boundary when there is one: a
+    // menu opened inside a popover belongs to that popover, not to the window.
+    const dialog = el.closest('[role="dialog"],[data-popover]') as HTMLElement | null
     const card = dialog?.getBoundingClientRect()
     const limitTop = card ? Math.max(8, card.top) : 8
     const limitBottom = card ? Math.min(window.innerHeight, card.bottom) : window.innerHeight
@@ -227,16 +231,20 @@ export default function Dropdown<T extends string = string>({
         ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }),
         maxHeight: pos.maxHeight,
         overflowY: 'auto',
-        background: colors.panelBg,
+        background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: 4,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+        borderRadius: POPUP_RADIUS,
+        boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
         zIndex: pos.z,
       }}
     >
       {allowClear && (
         <div
           className="dd-row"
+          // Pressing a row must not begin a text selection: the panel can
+          // close before the release, and the drag would then select the page
+          // text under the pointer.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             if (multiple) onClear?.()
             else onChange?.('' as T)
@@ -264,6 +272,7 @@ export default function Dropdown<T extends string = string>({
             aria-disabled={o.disabled || undefined}
             title={o.title}
             className="dd-row"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => { if (!o.disabled) pick(o.value) }}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
@@ -330,12 +339,17 @@ export default function Dropdown<T extends string = string>({
           boxSizing: 'border-box',
           justifyContent: 'space-between',
           fontSize: field ? fontSizes.md : fontSizes.base,
-          lineHeight: field ? 1.6 : 1.4,
-          padding: field ? '8px 12px' : '7px 9px',
+          lineHeight: 1.4,
+          // The same two heights as the fields and buttons it shares a row with
+          // (see Form.tsx's CONTROL_H / COMPACT_CONTROL_H).
+          height: field ? CONTROL_H : COMPACT_CONTROL_H,
+          padding: field ? '0 12px' : '0 9px',
           borderRadius: 4,
           color: triggerColor,
           border: '1px solid ' + triggerBorder,
-          background: field ? colors.bg : (active ? colors.bg : undefined),
+          // Open, the trigger joins the panel's raised surface, so field and
+          // list read as one control rather than a field with a hole over it.
+          background: open ? colors.overlayBg : (field ? colors.bg : (active ? colors.bg : undefined)),
           opacity: disabled ? 0.55 : 1,
           transition: 'border-color 0.12s',
           ...style,

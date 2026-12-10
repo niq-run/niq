@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useTheme, fontSizes, type Palette } from '../theme'
+import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
 import type { ViewSettings, ViewSettingKey } from '../types'
@@ -95,8 +95,8 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
           minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
-          background: colors.panelBg, border: '1px solid ' + colors.border, borderRadius: 4,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>
           {rows.map(r => (
             <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} dark={dark} />
@@ -105,7 +105,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
               filled. It scales message bodies only (a reply, and what someone
               sent); tool cards, thinking, code and the rest of the UI keep their
               designed size. */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
             {/* The percentage is the only readout when the size was set by
                 Cmd+wheel rather than by one of the presets, so it never looks
                 like nothing took effect. */}

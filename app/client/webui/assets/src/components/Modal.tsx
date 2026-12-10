@@ -3,10 +3,11 @@ import { useEffect } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { pushEscape } from './escapeStack'
 
-// The one corner radius every dialog surface uses. Keep it here rather than at
-// each call site: the panels are all the same object at different widths, and a
-// stray 8 next to a 6 is exactly the sort of drift this component exists to stop.
-export const MODAL_RADIUS = 4
+// The one corner radius every dialog and floating surface uses. Keep it here
+// rather than at each call site: the panels are all the same object at
+// different widths, and a stray 6 next to an 8 is exactly the sort of drift
+// this component exists to stop.
+export const MODAL_RADIUS = 8
 
 export interface ModalProps {
   onClose: () => void

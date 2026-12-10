@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import { useTheme, fontSizes } from '../theme'
+import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useIsMobile } from '../hooks/useIsMobile'
 
 export interface PickerOption {
@@ -127,9 +127,9 @@ export default function PickerDropdown({
     transform: 'translate(-50%, -50%)',
     width: panelWidth,
     maxWidth: panelWidth + 20,
-    background: colors.panelBg,
+    background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
     maxHeight: '70vh',
     minHeight: 60,
     // The header/search stay put and only the rows scroll (see the inner
@@ -137,14 +137,14 @@ export default function PickerDropdown({
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+    boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
     zIndex: 91,
   } : {
     width,
     maxWidth: width + 20,
-    background: colors.panelBg,
+    background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    borderRadius: 4,
+    borderRadius: POPUP_RADIUS,
     // A taller visible window than before so a long option list shows more at
     // once; a floor on the empty/very-short state keeps it from looking cramped.
     maxHeight: 320,
@@ -235,11 +235,13 @@ export default function PickerDropdown({
             className="dd-row"
             data-picker-idx={i}
             title={opt.hint}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(opt.id)}
             onMouseEnter={() => onActivate?.(i)}
             style={{
               padding: isMobile ? '12px' : '7px 12px',
               cursor: 'pointer',
+              userSelect: 'none',
               display: 'flex',
               alignItems: 'center',
               gap: isMobile ? 10 : 8,

@@ -3,6 +3,12 @@ import { createContext, useContext, useState, useCallback, useEffect, type React
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
 // the sidebar's logo band: the two bottom borders must stay on one line.
+// The corner radius of every dialog, menu, dropdown panel and popover: one
+// value for the whole set of floating surfaces, so a popover opened from a
+// dialog never has a different corner from the dialog itself. Controls
+// (fields, buttons, switches) stay at 4.
+export const POPUP_RADIUS = 8
+
 export const VIEW_HEADER_HEIGHT = 56
 
 export const fontSizes = {
@@ -28,12 +34,21 @@ export interface Palette {
   // right-side (user input) messages. Currently the neutral surface while the
   // main content carries the stronger one — the two are deliberately swappable.
   inputBg: string
-  // Dialogs and floating panels. In light mode this is the sidebar's surface
-  // (inputBg), so an overlay looks like a lifted part of the app rather than a
-  // darker slab; in dark mode it stays the raised grey the panels already used.
-  // Distinct from bgLight, which is a hover/lane tint and must stay a step away
-  // from the surface it sits on.
+  // Every dialog and panel surface. Deliberately the sidebar's own tone
+  // (inputBg) in both themes: a modal then reads as the same material as the
+  // rail it covers, and the page behind stays the one brighter/darker slab.
   panelBg: string
+  // The track of a segmented switch (and the unselected mode cards beside it):
+  // halfway between the panel and the conversation canvas.
+  trackBg: string
+  // The fill of the chosen item: the conversation canvas itself, so a selection
+  // reads as a cut-out back to the surface the panel floats over — one step
+  // deeper than the panel in dark mode, one step lighter in light.
+  selectedBg: string
+  // Menus, dropdown panels and popovers: the same material as the sidebar and
+  // every dialog (one surface for the whole chrome). A floating layer is told
+  // apart by its own border and shadow, never by a second shade of grey.
+  overlayBg: string
   border: string
   borderLight: string
   text: string
@@ -114,7 +129,10 @@ const darkPalette: Palette = {
   bgLighter: '#404040',
   bgChip: '#303030',
   inputBg: '#2a2a2a',
-  panelBg: '#383838',
+  panelBg: '#2a2a2a',
+  trackBg: '#242424',
+  selectedBg: '#1f1f1f',
+  overlayBg: '#2a2a2a',
   border: '#525252',
   borderLight: '#434343',
   text: '#e0e0e0',
@@ -166,6 +184,9 @@ const lightPalette: Palette = {
   bgChip: '#e0e0e0',
   inputBg: '#ebebeb',
   panelBg: '#ebebeb',
+  trackBg: '#eeeeee',
+  selectedBg: '#f2f2f2',
+  overlayBg: '#ebebeb',
   border: '#c3c3c3',
   borderLight: '#cdcdcd',
   text: '#1a1a1a',

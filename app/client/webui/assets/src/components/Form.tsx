@@ -35,6 +35,13 @@ export interface FormStyles {
   hint: CSSProperties
 }
 
+// The height of one single-line control. A text field, a dropdown trigger and
+// a button that shares their row all sit on this line; the padding and line
+// box below are derived from it, so none of them can drift taller than another.
+export const CONTROL_H = 34
+// The compact scale: the worker list's filters and the picker's search row.
+export const COMPACT_CONTROL_H = 30
+
 export function formStyles(colors: Palette): FormStyles {
   const base: CSSProperties = {
     width: '100%',
@@ -42,10 +49,11 @@ export function formStyles(colors: Palette): FormStyles {
     background: colors.bg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
-    padding: '8px 12px',
+    padding: '6px 12px',
+    minHeight: CONTROL_H,
     color: colors.text,
     fontSize: fontSizes.md,
-    lineHeight: 1.6,
+    lineHeight: 1.4,
     outline: 'none',
   }
   return {
@@ -193,9 +201,10 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: '8px 14px',
+    height: CONTROL_H,
+    padding: '0 14px',
     fontSize: fontSizes.md,
-    lineHeight: 1.6,
+    lineHeight: 1.4,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
     whiteSpace: 'nowrap',
@@ -211,24 +220,24 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
 }
 
 export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties } {
+  // Same box as controlButtonStyles: a dialog footer's buttons line up with the
+  // fields above them instead of sitting a few pixels shorter.
+  const box: CSSProperties = {
+    boxSizing: 'border-box',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: CONTROL_H,
+    padding: '0 16px',
+    borderRadius: 4,
+    fontSize: fontSizes.md,
+    lineHeight: 1.4,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    userSelect: 'none',
+  }
   return {
-    accent: {
-      cursor: 'pointer',
-      border: '1px solid ' + colors.accent,
-      borderRadius: 4,
-      padding: '6px 16px',
-      color: colors.accent,
-      fontSize: fontSizes.md,
-      userSelect: 'none',
-    },
-    ghost: {
-      cursor: 'pointer',
-      border: '1px solid ' + colors.border,
-      borderRadius: 4,
-      padding: '6px 16px',
-      color: colors.textDim,
-      fontSize: fontSizes.md,
-      userSelect: 'none',
-    },
+    accent: { ...box, border: '1px solid ' + colors.accent, color: colors.accent, background: 'transparent' },
+    ghost: { ...box, border: '1px solid ' + colors.border, color: colors.textDim, background: 'transparent' },
   }
 }

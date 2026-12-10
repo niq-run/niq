@@ -271,7 +271,7 @@ func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 // worker so it can incorporate the real result instead of leaving a stale
 // "interrupted" answer.
 func TestLateToolResultWakesReason(t *testing.T) {
-	w, _, _ := startBaseWorker(t, &staticProvider{})
+	w, ch, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
 	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
@@ -282,11 +282,22 @@ func TestLateToolResultWakesReason(t *testing.T) {
 
 	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
 	late.RequestId = "c1"
-	w.handleToolResult(late)
 
-	if !w.needReason {
-		t.Fatal("late result of an input-parked call should wake a follow-up reason round")
+	before := len(ch.eventsOf(TypeReasonResponse))
+	w.mu.Lock()
+	w.handleToolResult(late) // under the event loop this is always followed by tryReason
+	queued := w.scheduled
+	w.mu.Unlock()
+
+	// The handler only *queues* the follow-up; the round-terminal gate must
+	// launch it so the stale "interrupted" answer gets corrected.
+	if !queued {
+		t.Fatal("late result of an input-parked call should queue a follow-up round")
 	}
+	w.tryReason(context.Background())
+	waitCond(t, testTimeout, func() bool {
+		return len(ch.eventsOf(TypeReasonResponse)) > before
+	}, "a follow-up reason round after the late result")
 }
 
 // TestLateToolResultWithPendingStaysQuiet verifies a late result does NOT wake

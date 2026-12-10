@@ -285,7 +285,7 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: colors.text },
       '.cm-selectionBackground, ::selection': { backgroundColor: colors.accentBorder },
       '&.cm-focused .cm-selectionBackground': { backgroundColor: colors.accentBorder },
-      '.cm-panels, .cm-tooltip': { backgroundColor: colors.panelBg, color: colors.text },
+      '.cm-panels, .cm-tooltip': { backgroundColor: colors.overlayBg, color: colors.text },
     }),
     syntaxHighlighting(markdownHighlight(colors)),
   ]

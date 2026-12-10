@@ -4,6 +4,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab } from '../types'
 import TagFilterDropdown from './TagFilterDropdown'
+import { COMPACT_CONTROL_H } from './Form'
 import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from './ContextMenuSurface'
 import Modal from './Modal'
@@ -232,7 +233,8 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     background: colors.bg,
     border: '1px solid ' + colors.border,
     borderRadius: 4,
-    padding: '6px 9px',
+    padding: '4px 9px',
+    height: COMPACT_CONTROL_H,
     color: colors.text,
     fontSize: fontSizes.base,
     outline: 'none',
@@ -296,10 +298,9 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 selected={selectedTags}
                 onToggle={toggleTag}
                 onClear={() => setSelectedTags([])}
-                // Same 30px line box as the search box beside it and the
-                // group-by chip after it; the shared trigger keeps its border,
-                // radius and chevron.
-                triggerStyle={{ padding: '4px 9px', lineHeight: '20px' }}
+                // The compact trigger is already the same height as the search
+                // box beside it and the group-by chip after it; its label states
+                // the selection, so no extra border override is needed.
               />
             </div>
             <span
@@ -309,7 +310,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               style={{
                 flexShrink: 0,
                 display: 'inline-flex', alignItems: 'center', gap: 5,
-                height: 30, boxSizing: 'border-box', padding: '0 8px',
+                height: COMPACT_CONTROL_H, boxSizing: 'border-box', padding: '0 8px',
                 cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
                 fontSize: fontSizes.sm,
                 borderRadius: 4,

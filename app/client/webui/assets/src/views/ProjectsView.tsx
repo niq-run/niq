@@ -4,7 +4,7 @@ import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/ViewHeader'
 import Modal from '../components/Modal'
-import { formStyles, controlButtonStyles } from '../components/Form'
+import { Field, TextInput, controlButtonStyles } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
 import { CONTROL, fetchProjects, fetchTemplates, createProject, linkProject, fetchDirs, startProject, stopProject, restartProject, fetchProviders, providersUsable, projectPath } from '../services/api'
 import type { DirEntry } from '../services/api'
@@ -14,19 +14,26 @@ import type { ProjectInfo } from '../types'
 // jump/start hop from a project instance): list projects, start one, and jump
 // into the project's WebUI. Control-plane calls are same-origin (CONTROL), since
 // the control plane serves both this page and every /p/<id>/ project page.
+//
+// Bringing a project in is a dialog, not a form baked into the page: the list
+// stays the page, and 导入 / 新建 in the header open the two flows (link an
+// existing directory, or create from a template).
 interface ProjectsViewProps {
   onOpenProject?: (id: string) => void
   onGoToProviders?: () => void
 }
 
+type Dialog = 'new' | 'import' | null
+
 export default function ProjectsView({ onOpenProject, onGoToProviders }: ProjectsViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   // Every button on this page is the shared control box: same height as the
-  // inputs it sits beside, square corners.
+  // inputs it sits beside.
   const cb = controlButtonStyles(colors)
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [templates, setTemplates] = useState<string[]>([])
+  const [dialog, setDialog] = useState<Dialog>(null)
   const [newName, setNewName] = useState('')
   const [newTemplate, setNewTemplate] = useState('')
   // The project currently being started or restarted, with which op — drives the
@@ -65,6 +72,17 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
     return () => { active = false }
   }, [])
 
+  const openDialog = (d: Exclude<Dialog, null>) => {
+    setError('')
+    setProvNotice(false)
+    setDialog(d)
+  }
+  const closeDialog = () => {
+    setDialog(null)
+    setError('')
+    setProvNotice(false)
+  }
+
   const create = async () => {
     const name = newName.trim()
     if (!name) { setError(t('projects.error.idRequired')); return }
@@ -87,6 +105,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
       bypassProvCheck.current = false
       await createProject(name, newTemplate)
       setNewName('')
+      closeDialog()
       refresh()
     } catch (e) {
       setError(t('projects.error.create', { name }))
@@ -151,6 +170,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
     try {
       await linkProject(p)
       setLinkPath('')
+      closeDialog()
       refresh()
     } catch (e) {
       setError(t('projects.link.errorLink', { path: p }))
@@ -190,124 +210,45 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
     setLinkPath(p)
   }
 
+  // Header actions share one pill shape; the accent one is the primary entry.
+  const headerPill = (label: string, onClick: () => void, accent = false) => (
+    <span
+      onClick={onClick}
+      className="btn-hover"
+      style={{
+        cursor: 'pointer',
+        fontSize: fontSizes.sm,
+        color: accent ? colors.accent : colors.textDim,
+        border: '1px solid ' + (accent ? colors.accent : colors.border),
+        borderRadius: 4,
+        padding: '3px 10px',
+        userSelect: 'none',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {label}
+    </span>
+  )
+
+  const dialogError = error && (
+    <div style={{ color: colors.toolFailed, marginTop: 12, fontSize: fontSizes.sm, whiteSpace: 'pre-wrap' }}>{error}</div>
+  )
+
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <ViewHeader title={t('projects.title')} />
+      <ViewHeader
+        title={t('projects.title')}
+        count={projects.length}
+        right={<>
+          {headerPill(t('projects.import'), () => openDialog('import'))}
+          {headerPill(t('projects.new'), () => openDialog('new'), true)}
+        </>}
+      />
       <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: 24 }}>
 
-      {/* Provider gate notice: shown when a create was attempted without a
-          usable provider (api_key empty everywhere). */}
-      {provNotice && (
-        <div style={{ border: '1px solid ' + colors.accent, borderRadius: 4, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <span style={{ color: colors.text, fontSize: fontSizes.sm, flex: 1, minWidth: 200 }}>{t('projects.noProvider')}</span>
-          <span
-            onClick={() => onGoToProviders?.()}
-            className="btn-hover"
-            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
-          >
-            {t('projects.goConfigure')}
-          </span>
-          <span
-            onClick={() => { bypassProvCheck.current = true; setProvNotice(false); setError('') }}
-            className="btn-hover"
-            style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
-          >
-            {t('projects.createAnyway')}
-          </span>
-        </div>
-      )}
-
-      {/* Create / open in one card: both are "bring a project in", so they share
-          a box and differ only by the action on the right. */}
-      <div
-        style={{
-          border: '1px solid ' + colors.border,
-          borderRadius: 4,
-          padding: '14px 16px',
-          marginBottom: 20,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
-      {/* New project: pick a name + template, then create & start. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <input
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder={t('projects.newId.placeholder')}
-          style={{
-            ...formStyles(colors).inputOnCard,
-            flex: 1,
-            minWidth: 180,
-          }}
-        />
-        {templates.length > 0 && (
-          <div style={{ width: 132, flexShrink: 0 }}>
-            <SelectDropdown
-              value={newTemplate}
-              options={templates}
-              prefix={t('projects.template.placeholder')}
-              placeholder={t('projects.template.placeholder')}
-              onChange={setNewTemplate}
-              allowClear={false}
-            />
-          </div>
-        )}
-        <button
-          onClick={create}
-          disabled={creating}
-         
-          style={{ ...cb.accent, cursor: creating ? 'default' : 'pointer', opacity: creating ? 0.6 : 1 }}
-        >
-          {creating ? t('projects.creating') : t('projects.create')}
-        </button>
-      </div>
-
-      {/* Open an existing project directory: type a path, or browse the control
-          plane's filesystem (server-side) and pick a folder. Linking symlinks the
-          directory into the niq root so it is scanned while the files stay put. */}
-      <div
-        style={{
-          borderTop: '1px solid ' + colors.border,
-          paddingTop: 12,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <input
-          value={linkPath}
-          onChange={(e) => setLinkPath(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') link() }}
-          placeholder={t('projects.link.placeholder')}
-          style={{
-            ...formStyles(colors).inputOnCard,
-            flex: 1,
-            minWidth: 180,
-          }}
-        />
-        <span
-          onClick={openPicker}
-          role="button"
-          className="btn-hover"
-          style={{ ...cb.base, color: colors.accent }}
-        >
-          {t('projects.link.browse')}
-        </span>
-        <button
-          onClick={link}
-          disabled={linking}
-         
-          style={{ ...cb.accent, cursor: linking ? 'default' : 'pointer', opacity: linking ? 0.6 : 1 }}
-        >
-          {linking ? t('projects.linking') : t('projects.link')}
-        </button>
-      </div>
-      </div>
-
-      {error && <div style={{ color: colors.toolFailed, marginBottom: 12, fontSize: fontSizes.sm, whiteSpace: 'pre-wrap' }}>{error}</div>}
+      {/* Row-action errors (start / stop / restart) live on the page; the
+          dialog flows show their own error inside the dialog. */}
+      {error && !dialog && <div style={{ color: colors.toolFailed, marginBottom: 12, fontSize: fontSizes.sm, whiteSpace: 'pre-wrap' }}>{error}</div>}
 
       {projects.length === 0 ? (
         <div style={{ color: colors.textDim, fontSize: fontSizes.md }}>
@@ -379,14 +320,12 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
                 )}
                 <button
                   onClick={() => restart(p.id)}
-                 
                   style={{ ...cb.base, padding: '8px 12px', color: colors.accent }}
                 >
                   {t('projects.restart')}
                 </button>
                 <button
                   onClick={() => stop(p.id)}
-                 
                   style={{ ...cb.base, padding: '8px 12px', color: colors.toolFailed }}
                 >
                   {t('projects.stop')}
@@ -395,7 +334,6 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
             ) : (
               <button
                 onClick={() => start(p.id)}
-               
                 style={{ ...cb.accent, padding: '8px 12px' }}
               >
                 {t('projects.start')}
@@ -403,6 +341,115 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
             )}
           </div>
         ))
+      )}
+
+      {/* New project: pick a name + template, then create & start. */}
+      {dialog === 'new' && (
+        <Modal
+          onClose={closeDialog}
+          title={t('projects.new.title')}
+          width={480}
+          footer={(
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button onClick={closeDialog} style={cb.base}>{t('projects.link.cancel')}</button>
+              <button
+                onClick={create}
+                disabled={creating}
+                style={{ ...cb.accent, cursor: creating ? 'default' : 'pointer', opacity: creating ? 0.6 : 1 }}
+              >
+                {creating ? t('projects.creating') : t('projects.create')}
+              </button>
+            </div>
+          )}
+        >
+          {provNotice && (
+            <div style={{ border: '1px solid ' + colors.accent, borderRadius: 4, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span style={{ color: colors.text, fontSize: fontSizes.sm, flex: 1, minWidth: 200 }}>{t('projects.noProvider')}</span>
+              <span
+                onClick={() => { closeDialog(); onGoToProviders?.() }}
+                className="btn-hover"
+                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
+              >
+                {t('projects.goConfigure')}
+              </span>
+              <span
+                onClick={() => { bypassProvCheck.current = true; setProvNotice(false); setError('') }}
+                className="btn-hover"
+                style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', userSelect: 'none' }}
+              >
+                {t('projects.createAnyway')}
+              </span>
+            </div>
+          )}
+          <Field label={t('projects.new.nameLabel')}>
+            <TextInput
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') create() }}
+              placeholder={t('projects.newId.placeholder')}
+              autoFocus
+            />
+          </Field>
+          <Field label={t('projects.new.templateLabel')}>
+            {templates.length > 0 ? (
+              <SelectDropdown
+                size="field"
+                value={newTemplate}
+                options={templates}
+                placeholder={t('projects.template.placeholder')}
+                onChange={setNewTemplate}
+                allowClear={false}
+              />
+            ) : (
+              <div style={{ color: colors.textDim, fontSize: fontSizes.sm }}>{t('projects.new.noTemplates')}</div>
+            )}
+          </Field>
+          {dialogError}
+        </Modal>
+      )}
+
+      {/* Import: open an existing directory as a project. The directory may
+          already be a niq project and resume as-is. */}
+      {dialog === 'import' && (
+        <Modal
+          onClose={closeDialog}
+          title={t('projects.import.title')}
+          width={560}
+          footer={(
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button onClick={closeDialog} style={cb.base}>{t('projects.link.cancel')}</button>
+              <button
+                onClick={link}
+                disabled={linking}
+                style={{ ...cb.accent, cursor: linking ? 'default' : 'pointer', opacity: linking ? 0.6 : 1 }}
+              >
+                {linking ? t('projects.linking') : t('projects.link')}
+              </button>
+            </div>
+          )}
+        >
+          <Field label={t('projects.import.pathLabel')} hint={t('projects.import.hint')}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+              <TextInput
+                value={linkPath}
+                onChange={(e) => setLinkPath(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') link() }}
+                placeholder={t('projects.link.placeholder')}
+                autoFocus
+                style={{ flex: 1, minWidth: 0, width: undefined }}
+              />
+              <span
+                onClick={openPicker}
+                role="button"
+                className="btn-hover"
+                style={{ ...cb.base, color: colors.accent, flexShrink: 0 }}
+              >
+                {t('projects.link.browse')}
+              </span>
+            </div>
+          </Field>
+          {dialogError}
+        </Modal>
       )}
 
       {/* Server-side directory picker: browse the control plane's filesystem and
