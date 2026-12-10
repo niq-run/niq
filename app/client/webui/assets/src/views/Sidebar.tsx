@@ -1051,26 +1051,28 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   }
 
   // Line the project nav's block up with the composer when the block sits BELOW
-  // the worker selector (see the bottom band in the render below). The band is
-  // bottom-anchored, so whatever it holds decides where its top divider sits;
-  // the composer is sized to put its own top border on that same line.
+  // the worker selector (see the bottom band in the render below). The block's
+  // own content decides its height: when its two sections are collapsed the
+  // block is shorter than the composer's band, so it is stretched to exactly
+  // reach the composer's top border — the divider that closes the worker
+  // selector then coincides with the input box's top edge, one line across the
+  // window. Expanded, the content is taller than the target and the minimum has
+  // no effect.
   //
   // Geometry, bottom-up: the footer's border sits 16px (its margin) above the
   // options area's bottom and `footerH` tall; the window keeps 16px below the
   // sidebar (the root's padding). The divider's 1px line is the top edge of a
   // 1px child centred in its 17px hit area, so it starts 8px (its margin) plus
-  // 8px below the band's top. The window height cancels out, so the band's own
-  // height is all we need from outside.
+  // 8px below the band's top — its top edge then coincides with the composer's
+  // top border, which is also 1px. The window height cancels out, so the
+  // composer's measured height is all we need from outside.
   const footerRef = useRef<HTMLDivElement>(null)
   const bandRef = useRef<HTMLDivElement>(null)
   // The sidebar is the fixed reference: measure its bottom band and footer and
   // report the composer height that would put the composer's top border on the
-  // band's divider. A ResizeObserver keeps this right when sections collapse or
-  // expand (the band grows upward), the language changes, or the footer moves.
-  //
-  // The band's CURRENT height is used, not a collapsed snapshot: expanding a
-  // section moves the divider up, and a composer still sized to the collapsed
-  // line then resets visibly shorter than the line the reader sees.
+  // band's divider (the inverse of the old band-min-height formula). A
+  // ResizeObserver keeps this right when sections collapse or the language
+  // changes; the composer may then follow without ever moving this line.
   const defaultHeightRef = useRef(onDefaultHeightChange)
   defaultHeightRef.current = onDefaultHeightChange
   useLayoutEffect(() => {
@@ -1080,15 +1082,37 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       defaultHeightRef.current?.(undefined)
       return
     }
+    const divider = band.querySelector<HTMLElement>('[data-swap-divider]')
+    const views = band.querySelector<HTMLElement>('[data-section="projectViews"]')
+    const resources = band.querySelector<HTMLElement>('[data-section="projectResources"]')
+    if (!divider || !views || !resources) {
+      defaultHeightRef.current?.(undefined)
+      return
+    }
+    const outer = (el: HTMLElement, marginTop: boolean) => {
+      const cs = getComputedStyle(el)
+      return el.offsetHeight + (marginTop ? parseFloat(cs.marginTop) || 0 : 0)
+    }
     const report = () => {
-      // Ignore a frame where either box has not been laid out (0 would report
-      // the MIN height and pin the composer to a stub).
-      if (band.offsetHeight <= 0 || footer.offsetHeight <= 0) return
-      defaultHeightRef.current?.(Math.round(band.offsetHeight + footer.offsetHeight + 16))
+      // The input is pinned to the COLLAPSED project nav: expanding the two
+      // sections moves the sidebar's divider up, but the composer keeps the
+      // height it has when both sections are closed (that line is its minimum
+      // and its default). Ignore each header's open-state bottom margin; the
+      // divider keeps both margins.
+      const stats = getComputedStyle(divider)
+      const collapsedBand =
+        divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
+        outer(views, true) +
+        outer(resources, true)
+      defaultHeightRef.current?.(
+        Math.round(collapsedBand + footer.offsetHeight + 16),
+      )
     }
     report()
     const ro = new ResizeObserver(report)
-    ro.observe(band)
+    ro.observe(divider)
+    ro.observe(views)
+    ro.observe(resources)
     ro.observe(footer)
     return () => ro.disconnect()
   }, [swapped, lang, isMobile])
