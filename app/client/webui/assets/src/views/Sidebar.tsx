@@ -1104,6 +1104,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
         outer(views, true) +
         outer(resources, true)
+      // A zero (or missing) box is a mid-layout frame, not a real geometry: an
+      // element being remounted, or a sidebar animation. Reporting it would
+      // drop the composer to its MIN height and pin it there, which is the
+      // "sometimes shorter than the collapsed line" bug. Keep the last good
+      // value instead.
+      if (collapsedBand <= 0 || footer.offsetHeight <= 0) return
       defaultHeightRef.current?.(
         Math.round(collapsedBand + footer.offsetHeight + 16),
       )
