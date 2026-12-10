@@ -84,6 +84,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   collapseEvents: false,
   fontScale: 1,
   fullscreenFontScale: 1,
+  fullscreenWidth: 860,
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
@@ -427,6 +428,14 @@ export default function App() {
   const setFullscreenFontScale = (fullscreenFontScale: number) => {
     setViewSettings(vs => {
       const next = { ...vs, fullscreenFontScale }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // The reader's measure cap, stored with its font size.
+  const setFullscreenWidth = (fullscreenWidth: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fullscreenWidth }
       try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
       return next
     })
@@ -1791,6 +1800,7 @@ export default function App() {
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
               onFullscreenFontScale={setFullscreenFontScale}
+              onFullscreenWidth={setFullscreenWidth}
               isMobile={isMobile}
               sidebarHidden={sidebarHidden}
               onShowSidebar={() => setSidebarHidden(false)}

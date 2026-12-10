@@ -1,7 +1,7 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
-import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
@@ -49,6 +49,9 @@ interface TalkViewProps {
   // Handed to the reader so its corner control can resize while reading; the
   // conversation behind it keeps its own size.
   onFullscreenFontScale: (n: number) => void
+  // The reader's column-width setter, offered beside its text size in the
+  // full-screen corner control.
+  onFullscreenWidth?: (n: number) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -78,7 +81,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
@@ -262,6 +265,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   const fontScale = viewSettings.fontScale || 1
   // The full-screen reader's own size; independent of the list's.
   const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
+  // The reader's column width, remembered beside its size.
+  const fullscreenWidth = viewSettings.fullscreenWidth ?? 860
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -500,6 +505,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           )}
           <FontScaleProvider scale={fontScale}>
             <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
+            <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}
@@ -513,6 +519,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+            </FullscreenWidthProvider>
             </FullscreenFontScaleProvider>
           </FontScaleProvider>
         </div>

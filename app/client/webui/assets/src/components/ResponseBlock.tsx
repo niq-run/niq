@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, POPUP_RADIUS } from '../theme'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import FontSizeChoices from './FontSizeChoices'
+import WidthChoices from './WidthChoices'
 import TextButton from './TextButton'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
@@ -139,6 +140,8 @@ async function copyText(text: string) {
 function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
   const scale = useFullscreenFontScale()
   const setScale = useSetFullscreenFontScale()
+  const width = useFullscreenWidth()
+  const setWidth = useSetFullscreenWidth()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -180,8 +183,16 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
           display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
         }}>
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
-          <FontSizeChoices value={scale} onChange={setScale} />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+            <FontSizeChoices value={scale} onChange={setScale} />
+          </div>
+          {setWidth && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.width.hint')}</span>
+              <WidthChoices value={width} onChange={setWidth} />
+            </div>
+          )}
         </div>
       )}
       {/* The same trigger the conversation's view settings use: a quiet text
@@ -219,9 +230,11 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
   t: (k: any) => string
   onClose: () => void
 }) {
-  // The reader's own size, not the conversation's: the two are independent, so
-  // Cmd+wheel in one leaves the other where it was.
+  // The reader's own size and measure, not the conversation's: the two are
+  // independent, so Cmd+wheel or the corner control in one leaves the other
+  // where it was.
   const fontScale = useFullscreenFontScale()
+  const width = useFullscreenWidth()
 
   // Push the Escape handler ONCE on mount (through a ref), so a later re-render
   // (onClose is an inline arrow) cannot re-order it above a diagram's own full
@@ -253,7 +266,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
           <div
             className="md-content md-fullscreen"
             style={{
-              width: '100%', maxWidth: 860,
+              width: '100%', maxWidth: width,
               fontSize: Math.round(fontSizes.md * fontScale),
               lineHeight: 1.75,
               // The same body tone as the card: entering full screen must not

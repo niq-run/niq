@@ -321,6 +321,10 @@ export interface ViewSettings {
   // reader is a different task (long-form, one column), so resizing it must not
   // also resize the conversation behind it, or the other way round.
   fullscreenFontScale: number
+  // The full-screen reader's column width in pixels (its measure cap). Kept
+  // beside the reader's font size so the corner control can tune both, and
+  // separate from the conversation for the same reason the size is.
+  fullscreenWidth: number
   // centered puts both sides in ONE centered column of the same width, so a
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.
