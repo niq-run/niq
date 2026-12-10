@@ -3,11 +3,13 @@
 A thin desktop wrapper that makes niq **installable**: it bundles the `niq` CLI
 as a sidecar, starts the gateway, and loads the gateway's own WebUI.
 
-There is deliberately **no UI of its own**. The interface is the core
+There is deliberately **no product UI of its own**. The interface is the core
 repository's WebUI, served by the gateway, so one UI is maintained once and every
 platform gets the same one. This directory is the packaging + process
 supervision, nothing else. (A client that wants its own screens belongs in the
-`clients` repository instead.)
+`clients` repository instead.) The one local page is the boot splash, which
+doubles as the gateway manager because the gateway cannot be chosen before it
+answers.
 
 ## Why a shell instead of a native app
 
@@ -66,14 +68,29 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
                         the gateway's WebUI (same origin, same API)
 ```
 
-- **Discovery** (`src-tauri/src/gateway.rs`): `NIQ_GATEWAY_URL` → the CLI's
-  `~/.niq/shell.json` → `niq status --json` → `127.0.0.1:9527`. An already
-  running gateway is reused, so the shell is safe to launch twice.
+- **Discovery** (`src-tauri/src/gateway.rs`): `NIQ_GATEWAY_URL` (with
+  `NIQ_GATEWAY_TOKEN` when that gateway needs one) → the active entry in
+  `~/.niq/common/gateways.json` → the CLI's `~/.niq/shell.json` →
+  `niq status --json` → `127.0.0.1:9527`. An already running gateway is reused,
+  so the shell is safe to launch twice.
+- **Remote gateways** are chosen from the 网关 menu. 添加或管理网关… opens the
+  local 网关 view: every entry is a row whose primary action is 连接, with
+  编辑 and 删除 beside it, and 连接新网关 opens a dialog (the same visual
+  language as the WebUI's Modal / Form / ViewHeader). It writes the same
+  `gateways.json` as `niq gateway add`, so the CLI, the TUI and the desktop
+  share one list. A remote entry is probed with its token before the window
+  navigates.
+- **Tokens.** A webview cannot attach an `Authorization` header to a page load
+  or to an `EventSource` stream, so a token-protected gateway is reached by
+  handing the token to the webview as the HttpOnly `niq_token` cookie the
+  gateway's login page uses. The pages, assets and SSE connections then
+  authenticate normally; the WebUI is unchanged. Revoking the token in
+  `niq token revoke` invalidates it at once.
 - **Startup** prefers the bundled sidecar; a development build without one falls
   back to an installed `niq` (`NIQ_BIN`, then `PATH`).
 - **Failure** is shown in the splash (`window.niqFailed`) with a 重试 button,
   which re-runs the whole boot through the `retry_gateway` command.
-- **Menu**: 重新加载 / 在浏览器中打开 / 停止网关 / 退出.
+- **Menu**: 重新加载 / 在浏览器中打开 / 添加或管理网关… / 停止网关 / 退出.
 
 Quitting the shell does **not** stop the gateway: it is the CLI's daemon and the
 user's terminal (bare `niq`, `niq -p <project>`) shares it. 停止网关 is explicit.
@@ -82,7 +99,7 @@ user's terminal (bare `niq`, `niq -p <project>`) shares it. 停止网关 is expl
 
 ```
 app/client/desktop/
-├── ui/index.html            the splash (no build step, no framework)
+├── ui/index.html            the splash + gateway manager (no build step, no framework)
 ├── scripts/prepare-sidecar.sh
 └── src-tauri/
     ├── Cargo.toml           tauri + shell + notification plugins
@@ -109,8 +126,10 @@ app/client/desktop/
 
 - The sidecar name in `capabilities/default.json` is `binaries/niq` — the
   `externalBin` string, **not** the file name with the triple.
-- The splash ships the WebUI's own logo font subset (`ui/assets`), so the boot
-  screen matches the app it becomes.
+- The splash is intentionally wordmark-free: a status line and a thin progress
+  rule, then it becomes the gateway's WebUI. The manager page copies the
+  WebUI's palette and the Modal / Form / ViewHeader metrics rather than
+  importing React into the shell.
 - **Notifications.** A macOS webview has no `window.Notification`, so the WebUI's
   browser notification path reported "unsupported" inside the shell even though it
   works in a browser. `tauri-plugin-notification` installs a system-backed

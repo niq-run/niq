@@ -45,50 +45,91 @@ background:#fdecea;border-radius:10px}
 <form class="card" method="post" action="/login">
 <h1>niq</h1>
 <p class="sub">Sign in to continue</p>
-{{if .Error}}<p class="err">Incorrect username or password.</p>{{end}}
+{{if .Error}}<p class="err">{{if .Token}}Incorrect API token.{{else}}Incorrect username or password.{{end}}</p>{{end}}
 <input type="hidden" name="next" value="{{.Next}}">
+{{if .Token}}
+<label for="t">API token</label>
+<input id="t" name="t" type="password" autocomplete="off" autocapitalize="none"
+autocorrect="off" spellcheck="false" autofocus>
+{{else}}
 <label for="u">Username</label>
 <input id="u" name="u" autocomplete="username" autocapitalize="none"
 autocorrect="off" spellcheck="false" autofocus>
 <label for="p">Password</label>
 <input id="p" name="p" type="password" autocomplete="current-password">
+{{end}}
 <button type="submit">Sign in</button>
 </form>
 </body>
 </html>
 `))
 
+// loginPageData is what the form template needs: where to go after signing in,
+// whether the last attempt failed, and which credential the gateway accepts.
+// A token-only gateway asks for a token; one with basic auth keeps the
+// username/password form.
+type loginPageData struct {
+	Next  string
+	Error bool
+	Token bool
+}
+
 // handleLoginPage renders the form. Any already-valid session is sent back to
 // where it was heading.
 func (g *Gateway) handleLoginPage(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	next := safeNext(r.URL.Query().Get("next"))
-	if !authEnabled(g.authUser, g.authPass) {
-		// No password to check: a login page here would only loop. Say so.
+	basic := authEnabled(g.authUser, g.authPass)
+	hasTokens := g.tokens != nil && g.tokens.Len() > 0
+	if !basic && !hasTokens {
+		// No credential to check: a login page here would only loop. Say so.
 		stdhttp.Error(w, "niq: this gateway is not configured for password sign-in", stdhttp.StatusNotFound)
 		return
 	}
-	if validSessionValue(g.authUser, g.authPass, cookieValue(r, sessionCookieName), time.Now()) {
+	if basic {
+		if validSessionValue(g.authUser, g.authPass, cookieValue(r, sessionCookieName), time.Now()) {
+			stdhttp.Redirect(w, r, next, stdhttp.StatusSeeOther)
+			return
+		}
+	} else if _, valid := g.tokens.Verify(cookieValue(r, tokenCookieName)); valid {
 		stdhttp.Redirect(w, r, next, stdhttp.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	loginTmpl.Execute(w, struct {
-		Next  string
-		Error bool
-	}{Next: next, Error: r.URL.Query().Get("error") != ""})
+	loginTmpl.Execute(w, loginPageData{
+		Next:  next,
+		Error: r.URL.Query().Get("error") != "",
+		Token: !basic,
+	})
 }
 
-// handleLoginSubmit validates the posted credentials and, on success, sets the
-// session cookie. Failures bounce back to the form with an error flag.
+// handleLoginSubmit validates the posted credential and, on success, sets the
+// matching cookie. `t` carries an API token; `u`/`p` carry the basic-auth pair.
+// Failures bounce back to the form with an error flag.
 func (g *Gateway) handleLoginSubmit(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	if err := r.ParseForm(); err != nil {
 		stdhttp.Error(w, "bad form", stdhttp.StatusBadRequest)
 		return
 	}
 	next := safeNext(r.PostForm.Get("next"))
-	user, pass := r.PostForm.Get("u"), r.PostForm.Get("p")
 
+	if tok := strings.TrimSpace(r.PostForm.Get("t")); tok != "" {
+		if g.tokens == nil {
+			stdhttp.Redirect(w, r,
+				"/login?error=1&next="+url.QueryEscape(next), stdhttp.StatusSeeOther)
+			return
+		}
+		if _, valid := g.tokens.Verify(tok); !valid {
+			stdhttp.Redirect(w, r,
+				"/login?error=1&next="+url.QueryEscape(next), stdhttp.StatusSeeOther)
+			return
+		}
+		setTokenCookie(w, r, tok)
+		stdhttp.Redirect(w, r, next, stdhttp.StatusSeeOther)
+		return
+	}
+
+	user, pass := r.PostForm.Get("u"), r.PostForm.Get("p")
 	if !authEnabled(g.authUser, g.authPass) ||
 		!secureEqual(user, g.authUser) || !secureEqual(pass, g.authPass) {
 		stdhttp.Redirect(w, r,
@@ -108,17 +149,35 @@ func (g *Gateway) handleLoginSubmit(w stdhttp.ResponseWriter, r *stdhttp.Request
 	stdhttp.Redirect(w, r, next, stdhttp.StatusSeeOther)
 }
 
-// handleLogout clears the session cookie.
-func (g *Gateway) handleLogout(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+// setTokenCookie plants the token cookie after a successful token sign-in. It
+// holds the plaintext token (the store keeps only digests, so it cannot mint a
+// signed value the way basic-auth sessions do); the cookie is HttpOnly and
+// same-site, so page scripts cannot read it.
+func setTokenCookie(w stdhttp.ResponseWriter, r *stdhttp.Request, token string) {
 	stdhttp.SetCookie(w, &stdhttp.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
+		Name:     tokenCookieName,
+		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   isSecureRequest(r),
 		SameSite: stdhttp.SameSiteLaxMode,
-		MaxAge:   -1,
+		MaxAge:   int(sessionTTL / time.Second),
 	})
+}
+
+// handleLogout clears the session cookie.
+func (g *Gateway) handleLogout(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	for _, name := range []string{sessionCookieName, tokenCookieName} {
+		stdhttp.SetCookie(w, &stdhttp.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   isSecureRequest(r),
+			SameSite: stdhttp.SameSiteLaxMode,
+			MaxAge:   -1,
+		})
+	}
 	stdhttp.Redirect(w, r, "/login", stdhttp.StatusSeeOther)
 }
 

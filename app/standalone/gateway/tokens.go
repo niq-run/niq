@@ -13,6 +13,12 @@ import (
 	"time"
 )
 
+// tokenCookieName is how a browser or webview carries a token after signing in
+// through the login page. A webview cannot attach `Authorization: Bearer` to a
+// page navigation or an EventSource, so the token travels as an HttpOnly cookie
+// for those callers; programmatic clients keep using the header.
+const tokenCookieName = "niq_token"
+
 // TokenStore is the gateway's credential file for programmatic callers. It is
 // the API-token counterpart of the worker bus tokens: a named secret a client
 // (CI job, TUI on another machine, niq-acp) presents as a Bearer credential so

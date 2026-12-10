@@ -174,6 +174,14 @@ func authGate(w http.ResponseWriter, r *http.Request, user, pass string, tokens 
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
+	// A cookie is how a token travels when the caller is a webview: page
+	// navigations and EventSource cannot attach an Authorization header.
+	// Revoking or rotating the token invalidates it here like the bearer path.
+	if tokens != nil {
+		if _, valid := tokens.Verify(cookieValue(r, tokenCookieName)); valid {
+			return true
+		}
+	}
 	if authEnabled(user, pass) &&
 		validSessionValue(user, pass, cookieValue(r, sessionCookieName), time.Now()) {
 		return true
@@ -181,13 +189,18 @@ func authGate(w http.ResponseWriter, r *http.Request, user, pass string, tokens 
 	gotUser, gotPass, ok := r.BasicAuth()
 	if !ok || !secureEqual(gotUser, user) || !secureEqual(gotPass, pass) {
 		// A browser navigation gets our own page instead of the native prompt: some
-		// embedded WebViews (WeChat) never show the Basic-auth dialog at all.
-		if authEnabled(user, pass) && browserNavigation(r) {
+		// embedded WebViews (WeChat) never show the Basic-auth dialog at all. A
+		// token-only gateway still has a form (it asks for the token), so it
+		// redirects there too.
+		hasTokens := tokens != nil && tokens.Len() > 0
+		if (authEnabled(user, pass) || hasTokens) && browserNavigation(r) {
 			w.Header().Set("Location", "/login?next="+url.QueryEscape(r.URL.RequestURI()))
 			w.WriteHeader(http.StatusSeeOther)
 			return false
 		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="niq"`)
+		if authEnabled(user, pass) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="niq"`)
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
 	}

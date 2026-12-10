@@ -1,9 +1,11 @@
 // A desktop shell around niq.
 //
-// The shell owns no UI of its own: it starts the bundled `niq` CLI (a Tauri
-// sidecar), waits for the gateway, and then loads the gateway's own WebUI. That
-// way there is exactly one build of the interface — the core repository's — and
-// this app is only the installable wrapper that makes it double-clickable.
+// The shell owns no product UI of its own: it starts the bundled `niq` CLI (a
+// Tauri sidecar), waits for the gateway, and then loads the gateway's own
+// WebUI. That way there is exactly one build of the interface — the core
+// repository's — and this app is only the installable wrapper that makes it
+// double-clickable. The local splash doubles as the gateway manager (add,
+// edit, remove, switch); everything about projects lives in the WebUI.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -43,8 +45,101 @@ struct MenuSignature(Mutex<String>);
 #[derive(Default)]
 struct Shell {
     url: Mutex<Option<String>>,
+    token: Mutex<Option<String>>,
     error: Mutex<Option<String>>,
     ui_ready: Mutex<bool>,
+    /// Where the bundled splash lives (`tauri://localhost/index.html` or wry's
+    /// http scheme). Remembered so the manager can come back to it.
+    base: Mutex<Option<String>>,
+    /// Remote gateway origins that already received a runtime capability. Tauri
+    /// only lets a remote page use plugin APIs (the notification shim) when a
+    /// capability names its origin.
+    granted: Mutex<Vec<String>>,
+}
+
+/// Grant the gateway's own origin the notification capability. The WebUI's
+/// approval bell goes through `window.Notification`, which the notification
+/// plugin turns into an IPC call; a remote page has no capabilities unless one
+/// names it, so without this a remote gateway would render but its
+/// notifications would fail. Only `notification:default` is granted — app
+/// commands stay unreachable from a remote origin.
+fn allow_gateway_origin(app: &AppHandle, url: &str) {
+    let Ok(url) = tauri::Url::parse(url) else {
+        return;
+    };
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return;
+    }
+    let origin = url.origin().ascii_serialization();
+    {
+        let state = app.state::<Shell>();
+        let mut granted = state.granted.lock().unwrap();
+        if granted.contains(&origin) {
+            return;
+        }
+        granted.push(origin.clone());
+    }
+    let identifier = format!(
+        "gateway-{}",
+        origin.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+    );
+    let capability = tauri::ipc::CapabilityBuilder::new(identifier)
+        .local(false)
+        .window("main")
+        .remote(origin.clone())
+        .permission("notification:default");
+    if let Err(error) = app.add_capability(capability) {
+        gateway::log(&format!("grant gateway origin {origin}: {error}"));
+    }
+}
+
+/// Hand the gateway's token to the webview as a cookie.
+///
+/// A webview cannot attach `Authorization: Bearer` to a page navigation or to
+/// the WebUI's EventSource streams; the gateway accepts the same token as an
+/// HttpOnly cookie (see app/standalone/gateway/auth.go). Setting it here means
+/// the pages, assets and SSE connections all authenticate without the WebUI
+/// knowing this is a desktop shell.
+fn set_gateway_cookie(window: &tauri::WebviewWindow, url: &str, token: &str) {
+    use tauri::webview::{cookie::SameSite, Cookie};
+    let Ok(url) = tauri::Url::parse(url) else {
+        return;
+    };
+    let Some(host) = url.host_str() else { return };
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let mut builder = Cookie::build(("niq_token", token.to_string()))
+        .path("/")
+        .domain(host)
+        .http_only(true)
+        .same_site(SameSite::Lax);
+    if url.scheme() == "https" {
+        builder = builder.secure(true);
+    }
+    if let Err(error) = window.set_cookie(builder.build()) {
+        gateway::log(&format!("set gateway cookie: {error}"));
+    }
+}
+
+/// Drop a token cookie left over from a previous token-protected gateway — a
+/// remote entry without a token must not inherit one.
+fn clear_gateway_cookie(window: &tauri::WebviewWindow, url: &str) {
+    use tauri::webview::Cookie;
+    let Ok(url) = tauri::Url::parse(url) else {
+        return;
+    };
+    let Some(host) = url.host_str() else { return };
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let mut builder = Cookie::build(("niq_token", "")).path("/").domain(host);
+    if url.scheme() == "https" {
+        builder = builder.secure(true);
+    }
+    let _ = window.delete_cookie(builder.build());
 }
 
 fn flush(app: &AppHandle) {
@@ -64,7 +159,12 @@ fn flush(app: &AppHandle) {
         return;
     }
     let url = state.url.lock().unwrap().clone();
+    let token = state.token.lock().unwrap().clone();
     if let Some(url) = url {
+        match token {
+            Some(token) => set_gateway_cookie(&window, &url, &token),
+            None => clear_gateway_cookie(&window, &url),
+        }
         let _ = window.eval(&format!("window.location.replace({url:?})"));
     }
 }
@@ -108,6 +208,7 @@ fn boot(app: AppHandle) {
         let state = app.state::<Shell>();
         *state.error.lock().unwrap() = None;
         *state.url.lock().unwrap() = None;
+        *state.token.lock().unwrap() = None;
     }
     std::thread::spawn(move || {
         let sidecar_app = app.clone();
@@ -115,11 +216,18 @@ fn boot(app: AppHandle) {
         {
             let state = app.state::<Shell>();
             match result {
-                Ok(url) => *state.url.lock().unwrap() = Some(url),
+                Ok(live) => {
+                    allow_gateway_origin(&app, &live.url);
+                    *state.url.lock().unwrap() = Some(live.url);
+                    *state.token.lock().unwrap() = live.token;
+                }
                 Err(error) => *state.error.lock().unwrap() = Some(error),
             }
         }
-        flush(&app);
+        // Navigation and the cookie that carries the token both belong on the
+        // main thread, in this order.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || flush(&handle));
     });
 }
 
@@ -136,11 +244,84 @@ fn retry_gateway(app: AppHandle) {
     boot(app);
 }
 
+// MARK: - Commands used by the gateway manager page
+
+#[derive(serde::Serialize)]
+struct GatewayList {
+    active: String,
+    gateways: Vec<gateway::GatewayRow>,
+}
+
+#[tauri::command]
+fn list_gateways() -> GatewayList {
+    GatewayList {
+        active: gateway::active_gateway_id(),
+        gateways: gateway::gateway_rows(),
+    }
+}
+
+/// Add or replace a gateway from the desktop's own form, then optionally switch
+/// to it. This is the local counterpart of `niq gateway add`.
+#[tauri::command]
+fn save_gateway(
+    app: AppHandle,
+    id: String,
+    url: String,
+    kind: String,
+    token: String,
+    user: String,
+    pass: String,
+    activate: bool,
+) -> Result<(), String> {
+    gateway::add_gateway(&id, &url, &kind, &token, &user, &pass)?;
+    refresh_menu(&app);
+    if activate {
+        gateway::set_active(id.trim())?;
+        // The manager page never called `ui_ready`; boot must be allowed to
+        // navigate once the selected gateway answers.
+        *app.state::<Shell>().ui_ready.lock().unwrap() = true;
+        refresh_menu(&app);
+        boot(app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_gateway(app: AppHandle, id: String) -> Result<(), String> {
+    let was_active = gateway::active_gateway_id() == id;
+    gateway::remove_gateway(&id)?;
+    refresh_menu(&app);
+    // Removing the entry that was in use must not leave the window on it; the
+    // removal cleared `active`, so boot returns to the built-in local gateway.
+    if was_active {
+        *app.state::<Shell>().ui_ready.lock().unwrap() = true;
+        boot(app);
+    }
+    Ok(())
+}
+
+/// Switch to an entry from the manager without retyping it.
+#[tauri::command]
+fn use_gateway(app: AppHandle, id: String) -> Result<(), String> {
+    gateway::set_active(&id)?;
+    *app.state::<Shell>().ui_ready.lock().unwrap() = true;
+    refresh_menu(&app);
+    boot(app);
+    Ok(())
+}
+
+/// Leave the manager and go back to the gateway the shell was showing.
+#[tauri::command]
+fn close_gateway_manager(app: AppHandle) {
+    navigate_to_splash(&app);
+}
+
 // MARK: - Menu
 
 fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri::Wry>> {
     let reload = MenuItem::with_id(app, "reload", "重新加载", true, Some("CmdOrCtrl+R"))?;
     let open = MenuItem::with_id(app, "open", "在浏览器中打开", true, None::<&str>)?;
+    let manage = MenuItem::with_id(app, "gateways", "添加或管理网关…", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "停止网关", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, Some("退出 niq"))?;
 
@@ -151,7 +332,14 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     let choices: Vec<CheckMenuItem<tauri::Wry>> = gateway::gateway_choices()
         .into_iter()
         .map(|(id, label)| {
-            CheckMenuItem::with_id(app, format!("gw:{id}"), label, true, id == active, None::<&str>)
+            CheckMenuItem::with_id(
+                app,
+                format!("gw:{id}"),
+                label,
+                true,
+                id == active,
+                None::<&str>,
+            )
         })
         .collect::<tauri::Result<_>>()?;
     let gateway_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = choices
@@ -161,6 +349,7 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let mut gateway_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = gateway_items;
     gateway_rows.push(&separator);
+    gateway_rows.push(&manage);
     gateway_rows.push(&stop);
     // The product version is stamped into both tauri.conf.json and Cargo.toml
     // by publish/desktop/release.sh before a build, so the manifest version is
@@ -197,7 +386,8 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     #[cfg(target_os = "macos")]
     let sep_b = PredefinedMenuItem::separator(app)?;
 
-    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&about, &github, &about_sep];
+    let mut app_rows: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&about, &github, &about_sep];
     #[cfg(target_os = "macos")]
     {
         app_rows.push(&hide);
@@ -226,7 +416,16 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
         app,
         "编辑",
         true,
-        &[&undo, &redo, &edit_sep_a, &cut, &copy, &paste, &edit_sep_b, &select_all],
+        &[
+            &undo,
+            &redo,
+            &edit_sep_a,
+            &cut,
+            &copy,
+            &paste,
+            &edit_sep_b,
+            &select_all,
+        ],
     )?;
     let view = Submenu::with_items(app, "视图", true, &[&reload, &open])?;
     let gateway_menu = Submenu::with_items(app, "网关", true, &gateway_rows)?;
@@ -271,11 +470,12 @@ fn refresh_menu(app: &AppHandle) {
 /// "tighten" the padding without redoing the math.
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "tray-show", "显示窗口", true, None::<&str>)?;
+    let gateways = MenuItem::with_id(app, "tray-gateways", "网关…", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "tray-reload", "重新加载", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "tray-open", "在浏览器中打开", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "tray-stop", "停止网关", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, Some("退出 niq"))?;
-    let menu = Menu::with_items(app, &[&show, &reload, &open, &stop, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &gateways, &reload, &open, &stop, &quit])?;
 
     let tray = tauri::tray::TrayIconBuilder::with_id("main")
         .icon_templated(
@@ -297,6 +497,11 @@ fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         "show" | "tray-show" => show_main(app),
         "github" => open_external(GITHUB_URL),
+        "gateways" => open_gateway_manager(app),
+        "tray-gateways" => {
+            show_main(app);
+            open_gateway_manager(app);
+        }
         "reload" | "tray-reload" => {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.eval("window.location.reload()");
@@ -314,7 +519,13 @@ fn handle_menu(app: &AppHandle, id: &str) {
                 gateway::log(&format!("select gateway: {error}"));
                 return;
             }
-            gateway::log(&format!("gateway selected: {}", if choice.is_empty() { "local" } else { choice }));
+            gateway::log(&format!(
+                "gateway selected: {}",
+                if choice.is_empty() { "local" } else { choice }
+            ));
+            // A pick from the native menu leaves the manager (if it was open),
+            // and boot is allowed to navigate as soon as the gateway answers.
+            *app.state::<Shell>().ui_ready.lock().unwrap() = true;
             refresh_menu(app);
             boot(app.clone());
         }
@@ -324,6 +535,36 @@ fn handle_menu(app: &AppHandle, id: &str) {
             }
         }
         _ => {}
+    }
+}
+
+/// Show the shell's own manager page. The page is the bundled splash with a
+/// `#gateways` fragment; `ui_ready` is held back so a concurrent boot cannot
+/// navigate away from it.
+fn open_gateway_manager(app: &AppHandle) {
+    let base = app.state::<Shell>().base.lock().unwrap().clone();
+    let Some(base) = base else { return };
+    let Ok(url) = tauri::Url::parse(&format!("{base}#gateways")) else {
+        return;
+    };
+    *app.state::<Shell>().ui_ready.lock().unwrap() = false;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.navigate(url);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Go back to the splash without a fragment; the page calls `ui_ready`, which
+/// flushes the remembered gateway URL back into the window.
+fn navigate_to_splash(app: &AppHandle) {
+    let base = app.state::<Shell>().base.lock().unwrap().clone();
+    let Some(base) = base else { return };
+    let Ok(url) = tauri::Url::parse(&base) else {
+        return;
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.navigate(url);
     }
 }
 
@@ -360,7 +601,10 @@ fn open_external(url: &str) {
 // default", so a damaged state can never keep the app from starting.
 
 fn window_state_path(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path().app_config_dir().ok().map(|dir| dir.join("window.json"))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("window.json"))
 }
 
 /// The size to open with: the last one saved, capped to the current display so
@@ -421,7 +665,15 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![ui_ready, retry_gateway])
+        .invoke_handler(tauri::generate_handler![
+            ui_ready,
+            retry_gateway,
+            list_gateways,
+            save_gateway,
+            remove_gateway,
+            use_gateway,
+            close_gateway_manager
+        ])
         .setup(|app| {
             install_menu(app)?;
             let watch_app = app.handle().clone();
@@ -433,7 +685,7 @@ fn main() {
             // the notification-click script (see NOTIFICATION_CLICKS) and reopen
             // at the size it was left at.
             let (width, height) = load_window_size(app.handle()).unwrap_or((1280.0, 820.0));
-            tauri::WebviewWindowBuilder::new(
+            let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
@@ -444,6 +696,10 @@ fn main() {
             .center()
             .initialization_script(NOTIFICATION_CLICKS)
             .build()?;
+            // The manager page navigates back here later; remember the exact
+            // app origin (tauri://localhost or wry's http variant).
+            *app.state::<Shell>().base.lock().unwrap() =
+                window.url().ok().map(|url| url.to_string());
             install_tray(app)?;
             boot(app.handle().clone());
             Ok(())
@@ -466,7 +722,10 @@ fn main() {
     app.run(|_app, _event| {
         // The last chance to record the window size: ⌘Q and the menu's quit
         // both end here.
-        if matches!(_event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+        if matches!(
+            _event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
             save_window_size(_app);
         }
         // Clicking the Dock icon (or otherwise re-opening the app) with nothing
