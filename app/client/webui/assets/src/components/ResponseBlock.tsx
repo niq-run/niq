@@ -260,13 +260,13 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
           overscrollBehavior: 'contain',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 24px 96px' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
           {/* Line length is what the bubble never gets right in fullscreen:
               cap the measure and let the text breathe at reading size. */}
           <div
             className="md-content md-fullscreen"
             style={{
-              width: '100%', maxWidth: width,
+              width: '100%', maxWidth: width + '%',
               fontSize: Math.round(fontSizes.md * fontScale),
               lineHeight: 1.75,
               // The same body tone as the card: entering full screen must not

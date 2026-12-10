@@ -163,7 +163,7 @@ export const en = {
   'view.width.narrow': 'Narrow',
   'view.width.standard': 'Standard',
   'view.width.wide': 'Wide',
-  'view.width.wider': 'Wider',
+  'view.width.full': 'Full',
   'sidebar.lang.tooltip': 'switch language',
   'sidebar.more': 'more',
   'sidebar.resize.tooltip': 'drag to resize, double-click to reset',

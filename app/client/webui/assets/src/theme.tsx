@@ -284,8 +284,9 @@ export function useSetFullscreenFontScale(): ((n: number) => void) | null {
 // The reader's column width travels the same way as its text size: a context
 // for the value (so the markdown subtree reflows without threading a prop
 // through every row) and one for the owner's setter (the view settings persist
-// it beside the size). The default is the measure the reader shipped with.
-export const FULLSCREEN_WIDTH_DEFAULT = 860
+// it beside the size). The value is a percentage of the reading area; the
+// default is the measure the reader shipped with.
+export const FULLSCREEN_WIDTH_DEFAULT = 65
 const FullscreenWidthContext = createContext<number>(FULLSCREEN_WIDTH_DEFAULT)
 const FullscreenWidthSetContext = createContext<((n: number) => void) | null>(null)
 

@@ -265,8 +265,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   const fontScale = viewSettings.fontScale || 1
   // The full-screen reader's own size; independent of the list's.
   const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
-  // The reader's column width, remembered beside its size.
-  const fullscreenWidth = viewSettings.fullscreenWidth ?? 860
+  // The reader's column width (a percentage), remembered beside its size.
+  const fullscreenWidth = Math.min(100, Math.max(30, viewSettings.fullscreenWidth ?? 65))
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render

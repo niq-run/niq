@@ -163,7 +163,7 @@ export const zh: Record<StringKey, string> = {
   'view.width.narrow': '窄',
   'view.width.standard': '标准',
   'view.width.wide': '宽',
-  'view.width.wider': '更宽',
+  'view.width.full': '全宽',
   'sidebar.lang.tooltip': '切换语言',
   'sidebar.more': '更多',
   'sidebar.resize.tooltip': '拖动调整宽度，双击重置',

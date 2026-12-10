@@ -84,7 +84,7 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   collapseEvents: false,
   fontScale: 1,
   fullscreenFontScale: 1,
-  fullscreenWidth: 860,
+  fullscreenWidth: 65,
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
