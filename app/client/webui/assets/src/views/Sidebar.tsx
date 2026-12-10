@@ -239,10 +239,21 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     }
     const layoutTop = row.getBoundingClientRect().top - translateYOf(row)
     const list = row.closest('[data-worker-list]')
-    const topBound = list?.getBoundingClientRect().top ?? -Infinity
     const rows = list ? [...list.querySelectorAll('[data-worker-row]')] as HTMLElement[] : []
-    const lastRow = rows[rows.length - 1]
-    const bottomBound = lastRow ? lastRow.getBoundingClientRect().top - translateYOf(lastRow) : Infinity
+    // The pinned block and the rest are two sections (orderWithPinned renders
+    // them one after the other). Keep the dragged row inside its own section:
+    // crossing the boundary would reorder the flat list, then the pinned-first
+    // sort would put it right back, flipping on every event.
+    const pinned = pinnedIds.includes(dragPinId)
+    const inSection = rows.filter((r) => pinnedIds.includes(r.getAttribute('data-worker-row') || '') === pinned)
+    const firstRow = inSection[0]
+    const lastRow = inSection[inSection.length - 1]
+    const topBound = firstRow
+      ? firstRow.getBoundingClientRect().top - translateYOf(firstRow)
+      : list?.getBoundingClientRect().top ?? -Infinity
+    const bottomBound = lastRow
+      ? lastRow.getBoundingClientRect().top - translateYOf(lastRow)
+      : Infinity
     const desired = Math.min(Math.max(topBound, pointerY - grab.offsetY), Math.max(topBound, bottomBound))
     row.style.position = 'relative'
     row.style.transition = 'none'
@@ -657,13 +668,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
   // to the rows under the title, which the block that opens the sidebar widens
   // so it matches its own top inset.
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean }) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean }) => (
     <SectionHeader
       label={label}
       sectionId={id}
       collapsed={overrides?.collapsed ?? !sectionOpen(id)}
       onToggle={overrides?.onToggle ?? (() => toggleSection(id))}
       disabled={overrides?.disabled}
+      keepMargin={overrides?.keepMargin}
       colors={colors}
       size={headerSize}
       marginTop={marginTop}
@@ -1837,7 +1849,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           // top padding. Mirror it below the title: the list starts flush, so
           // the default 8px reads as a lopsided header.
           swapped ? 16 : 8,
-          { collapsed: allGroupsCollapsed, onToggle: toggleAllGroups, disabled: groupIds.length === 0 })}
+          { collapsed: allGroupsCollapsed, onToggle: toggleAllGroups, disabled: groupIds.length === 0, keepMargin: true })}
           {/* Free-text filter: one full-width line under the title. Closing it
               (the magnifier again, or Escape) clears the query. */}
           {searchOpen && selectorIsPicker && (
@@ -1922,14 +1934,20 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
                 return r.top - translateYOf(el) + r.height / 2
               }
               const groupOf = (el: HTMLElement) => el.closest('[data-group-id]')?.getAttribute('data-group-id') ?? ''
+              // Same section only: the pinned block is re-sorted to the top on
+              // every render, so swapping across its boundary would undo itself.
+              const sameLane = (a: string | null, b: string | null) =>
+                !!a && !!b && pinnedIds.includes(a) === pinnedIds.includes(b)
               const y = e.clientY
               let target: string | null = null
               let before = false
-              if (idx < rows.length - 1 && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && y > rowMid(rows[idx + 1])) {
-                target = rows[idx + 1].getAttribute('data-worker-row')
+              const nextId = idx < rows.length - 1 ? rows[idx + 1].getAttribute('data-worker-row') : null
+              const prevId = idx > 0 ? rows[idx - 1].getAttribute('data-worker-row') : null
+              if (nextId && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && sameLane(nextId, dragPinId) && y > rowMid(rows[idx + 1])) {
+                target = nextId
                 before = false
-              } else if (idx > 0 && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && y < rowMid(rows[idx - 1])) {
-                target = rows[idx - 1].getAttribute('data-worker-row')
+              } else if (prevId && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && sameLane(prevId, dragPinId) && y < rowMid(rows[idx - 1])) {
+                target = prevId
                 before = true
               }
               if (!target) return
@@ -2351,7 +2369,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, disabled, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
+function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; keepMargin?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
   return (
     <strong
@@ -2366,7 +2384,10 @@ function SectionHeader({ label, collapsed, onToggle, disabled, colors, size, mar
         '--section-arrow-hover': colors.accent,
         display: 'flex', alignItems: 'center', gap: 8,
         marginTop,
-        marginBottom: collapsed ? 0 : marginBottom,
+        // A collapsed section has no body, so its bottom margin would read as
+        // dead space. A header that folds something else (the worker title's
+        // groups) keeps its margin: only the content inside folds.
+        marginBottom: collapsed && !keepMargin ? 0 : marginBottom,
         color: colors.textDim, fontSize: size, fontWeight: 400,
         // A fixed line box: CJK and Latin faces set their own default leading,
         // so an unpinned line height makes every section a few pixels taller in
