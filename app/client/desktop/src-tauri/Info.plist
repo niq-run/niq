@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Remote gateways are plain HTTP on user-supplied IPs/hosts, so ATS
+         cannot express them as static NSExceptionDomains. WebKit reads
+         NSAllowsArbitraryLoadsInWebContent; the other keys cover native loads
+         and local names. Keep this file in src-tauri: Tauri merges it into the
+         .app bundle's Info.plist at build time. Prefer TLS or a private tunnel
+         for gateways that leave the LAN. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

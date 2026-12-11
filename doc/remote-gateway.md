@@ -169,6 +169,10 @@ HTTP beyond a trusted network — see the next section.
 
 niq itself speaks plain HTTP. The token (or password) is a bearer secret, so:
 
+The macOS desktop build permits plain-HTTP gateways inside its WebView (the
+gateway host is user-supplied, so ATS cannot use static domain exceptions); that
+does not make HTTP safe off the LAN, and the same TLS/VPN advice applies.
+
 - **Trusted LAN** — HTTP is usually acceptable. Restrict the port with the
   host firewall to the client subnet.
 - **Internet** — put the gateway on WireGuard, Tailscale or another private

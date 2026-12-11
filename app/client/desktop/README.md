@@ -104,6 +104,7 @@ app/client/desktop/
 └── src-tauri/
     ├── Cargo.toml           tauri + shell + notification plugins
     ├── tauri.conf.json      externalBin and bundle metadata; the window is built in code
+    ├── Info.plist           macOS ATS exception for user-supplied HTTP gateways
     ├── capabilities/        sidecar spawn and notification permissions
     ├── icons/               PNG/ICO/ICNS + tray.png/tray.svg; see the notes
     └── src/main.rs          window, menus, menu bar item, splash, sidecar spawn
@@ -130,6 +131,14 @@ app/client/desktop/
   rule, then it becomes the gateway's WebUI. The manager page copies the
   WebUI's palette and the Modal / Form / ViewHeader metrics rather than
   importing React into the shell.
+- **macOS ATS.** The shell loads HTTP gateways chosen at runtime, so
+  `src-tauri/Info.plist` declares `NSAppTransportSecurity` with
+  `NSAllowsArbitraryLoads`, `NSAllowsArbitraryLoadsInWebContent` and
+  `NSAllowsLocalNetworking`; Tauri merges it into the `.app`'s Info.plist at
+  build time. Without the WebContent key, WKWebView refuses a remote `http://`
+  gateway with `-1022` even though the Rust probe succeeded; loopback is exempt,
+  which is why only remote gateways fail. The exception is broad because the
+  gateway host is user-supplied — use TLS or a private tunnel off the LAN.
 - **Notifications.** A macOS webview has no `window.Notification`, so the WebUI's
   browser notification path reported "unsupported" inside the shell even though it
   works in a browser. `tauri-plugin-notification` installs a system-backed

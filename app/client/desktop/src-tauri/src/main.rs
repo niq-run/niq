@@ -742,3 +742,17 @@ fn main() {
         }
     });
 }
+
+#[cfg(test)]
+mod plist_tests {
+    // The macOS bundle's ATS exception lives in src-tauri/Info.plist, which
+    // Tauri merges at build time. Guard the two keys the WebView actually needs:
+    // deleting the file or dropping the WebContent key silently breaks every
+    // remote HTTP gateway.
+    #[test]
+    fn remote_http_is_allowed_in_web_content() {
+        let plist = include_str!("../Info.plist");
+        assert!(plist.contains("<key>NSAppTransportSecurity</key>"));
+        assert!(plist.contains("<key>NSAllowsArbitraryLoadsInWebContent</key>"));
+    }
+}
