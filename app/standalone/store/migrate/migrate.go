@@ -62,7 +62,13 @@ func EnsureProject(dir string) error {
 			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
-			return migrateInlineIdentities(dir)
+			if err := migrateInlineIdentities(dir); err != nil {
+				return err
+			}
+			// Old defaults gave presence workers worker.discover instead of
+			// worker.health; without the repair an upgraded project loses
+			// host/timer from the directory roster.
+			return repairPresenceGrants(dir)
 		}
 		// Metadata is already schema 2 but the active file is missing: create
 		// an empty one rather than re-running the legacy conversion.
@@ -431,6 +437,143 @@ func migrateInlineIdentities(dir string) error {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
 	return nil
+}
+
+// ── Presence grant repair ──
+
+// presenceHealthRepairs lists, per built-in infrastructure worker, the legacy
+// default grant list that must be rewritten to worker.health. Only the lists on
+// the health probe's path are repaired: the directory SENDS the probe, host and
+// timer ANSWER it. Without this repair an upgraded project silently loses them
+// from the directory roster: their ready announcements race the directory's own
+// subscription at startup, and the probe that would heal the race is denied by
+// the stale grant. Stored grants are authoritative by design (a user's ACL edit
+// must survive a restart), so the match is exact: a customized list is left
+// alone, and a future legacy shape adds an entry here.
+var presenceHealthRepairs = map[string]struct {
+	publish   []string // "type|target"; nil = this list is not repaired
+	subscribe []string // "type|source"; nil = this list is not repaired
+}{
+	"directory": {publish: []string{"request.*|*", "worker.ready|*", "worker.discover|*"}},
+	"host":      {subscribe: []string{"worker.discover|*"}},
+	"timer":     {subscribe: []string{"worker.discover|*"}},
+}
+
+// repairPresenceGrants rewrites a legacy worker.discover grant to worker.health
+// in identities.json. Idempotent: after the rewrite the list no longer matches
+// the legacy shape, so a second run is a no-op (and an untouched file is not
+// rewritten at all).
+func repairPresenceGrants(dir string) error {
+	path := filepath.Join(dir, "identities.json")
+	if !fileExists(path) {
+		return nil
+	}
+	store, err := identity.New(path)
+	if err != nil {
+		return err
+	}
+	all, err := store.All()
+	if err != nil {
+		return err
+	}
+	var changed []corebus.Identity
+	for _, idt := range all {
+		rep, ok := presenceHealthRepairs[idt.Type]
+		if !ok {
+			continue
+		}
+		updated := false
+		if rep.publish != nil && sameKeys(publishKeys(idt.PublishAllow), rep.publish) {
+			idt.PublishAllow = withHealthPublish(idt.PublishAllow)
+			updated = true
+		}
+		if rep.subscribe != nil && sameKeys(subscribeKeys(idt.SubscribeAllow), rep.subscribe) {
+			idt.SubscribeAllow = withHealthSubscribe(idt.SubscribeAllow)
+			updated = true
+		}
+		if updated {
+			log.Printf("[migrate] %s: %s (%s): worker.discover grant replaced by worker.health",
+				dir, idt.WorkerID, idt.Type)
+			changed = append(changed, idt)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := identity.Merge(path, changed); err != nil {
+		return fmt.Errorf("migrate: write identities: %w", err)
+	}
+	return nil
+}
+
+// publishKeys flattens publish grants to "type|target" (an empty target is the
+// canonical "*").
+func publishKeys(entries []event.PublishPattern) []string {
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		target := e.Target
+		if target == "" {
+			target = "*"
+		}
+		keys[i] = string(e.Type) + "|" + target
+	}
+	return keys
+}
+
+// subscribeKeys flattens subscription patterns to "type|source".
+func subscribeKeys(entries []event.EventPattern) []string {
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		source := e.SourceID
+		if source == "" {
+			source = "*"
+		}
+		keys[i] = string(e.Type) + "|" + source
+	}
+	return keys
+}
+
+// sameKeys compares two grant lists as sets: the stored order is not
+// significant, the membership is.
+func sameKeys(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	g := append([]string(nil), got...)
+	w := append([]string(nil), want...)
+	sort.Strings(g)
+	sort.Strings(w)
+	for i := range g {
+		if g[i] != w[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// withHealthPublish drops worker.discover and appends worker.health, keeping
+// every other entry as it was.
+func withHealthPublish(entries []event.PublishPattern) []event.PublishPattern {
+	out := make([]event.PublishPattern, 0, len(entries)+1)
+	for _, e := range entries {
+		if e.Type == event.TypeWorkerDiscover {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, event.NewPublishPattern(event.TypeWorkerHealth))
+}
+
+// withHealthSubscribe is withHealthPublish for subscriptions.
+func withHealthSubscribe(entries []event.EventPattern) []event.EventPattern {
+	out := make([]event.EventPattern, 0, len(entries)+1)
+	for _, e := range entries {
+		if e.Type == event.TypeWorkerDiscover {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, event.NewPattern(event.TypeWorkerHealth))
 }
 
 func writeJSON(path string, v any) error {
