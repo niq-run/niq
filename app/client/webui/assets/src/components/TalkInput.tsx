@@ -522,6 +522,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         return true
       }
     }
+    // Backspace on an empty draft walks up into the staged attachments: the
+    // chips sit above the editor, so once there is no text left the key goes on
+    // into them (newest first), instead of doing nothing. A staged image's own
+    // "[Image #n]" reference token does not count as text.
+    const attachmentTokens = attachments.map(a => a.kind === 'image' && a.n ? t('talk.image.token', { n: a.n }) : '')
+    const draftText = attachmentTokens.reduce((s, tok) => (tok ? s.split(tok).join('') : s), input).trim()
+    if (e.key === 'Backspace' && !composing && draftText === '' && attachments.length > 0) {
+      removeAttachment(attachments[attachments.length - 1].id)
+      return true
+    }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
       // Nothing addressed means nothing to send: say so instead of swallowing
       // the keystroke. (An addressed but empty draft is just a no-op.)
@@ -542,12 +552,20 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return () => window.removeEventListener('click', handler)
   }, [])
 
-  // Focus the composer when a mention is triggered from outside
+  // Focus the composer when a mention is triggered from outside, and park the
+  // caret after the inserted token: the draft is appended at the end, but the
+  // editor keeps its old selection when the value changes from outside.
+  const lastMentionKey = useRef(0)
   useEffect(() => {
-    if (mentionKey > 0) {
-      composerRef.current?.focus()
-    }
-  }, [mentionKey])
+    if (mentionKey === lastMentionKey.current) return
+    lastMentionKey.current = mentionKey
+    if (mentionKey === 0) return
+    composerRef.current?.focus()
+    // Synchronous: the editor has already applied the new value by the time
+    // this effect runs (child effects run first), so the caret can land at the
+    // end of the appended token without waiting a frame.
+    composerRef.current?.setCaret(input.length)
+  }, [mentionKey, input])
 
   // Archived or suspended reason workers are not mentionable / targetable.
   const pickableWorkers = useMemo(
