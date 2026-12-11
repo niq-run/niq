@@ -369,6 +369,22 @@ func headerWithTime(head string, width int, ts int64) string {
 	return head + strings.Repeat(" ", width-hw-dw) + dim(date)
 }
 
+// callSpan is a call's elapsed time as a dim meta note: the terminal answer's
+// timestamp minus the invocation's. Both are Unix milliseconds from the same
+// event store, so the span is exact for live and historical cards alike. Empty
+// while no answer has landed (the TUI redraws on events, so a live ticking
+// value is the WebUI's job) and when either stamp is missing.
+func callSpan(ev contract.Event, ans *contract.Event) string {
+	if ans == nil || ev.Timestamp <= 0 || ans.Timestamp <= 0 {
+		return ""
+	}
+	d := time.Duration(ans.Timestamp-ev.Timestamp) * time.Millisecond
+	if d <= 0 {
+		return ""
+	}
+	return dim(" · " + d.String())
+}
+
 // toolBlock turns one call (with its terminal answer) into a card.
 func toolBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	return toolBlockState(ev, ans, width, nil)
@@ -522,7 +538,7 @@ func toolCallCard(ev contract.Event, ans *contract.Event, width int, head, param
 		inner = 8
 	}
 	var toggles map[int]string
-	body := []string{headerWithTime(toolHead(head), inner, ev.Timestamp)}
+	body := []string{headerWithTime(toolHead(head)+callSpan(ev, ans), inner, ev.Timestamp)}
 	if strings.TrimSpace(params) != "" {
 		body = append(body, "")
 		toggles = collapseRows(&body, wrapAll(params, inner), requestParamLines, "p", paramsExpanded, toolCall, toggles)
@@ -553,7 +569,7 @@ func messageBlock(ev contract.Event, ans *contract.Event, width int) rendered {
 	sender := workerLabel(ev.WorkerID)
 	to := messageTarget(ev)
 	head := brandBold(sender) + dim(" → ") + brandBold(orStr(to, "?"))
-	body := []string{headerWithTime(head, inner, ev.Timestamp)}
+	body := []string{headerWithTime(head+callSpan(ev, ans), inner, ev.Timestamp)}
 
 	if txt := text.StringField(ev.Payload, "text"); strings.TrimSpace(txt) != "" {
 		body = append(body, "")
@@ -592,6 +608,7 @@ func runBlock(ev contract.Event, ans *contract.Event, width int, srcExpanded, ou
 	if secs, ok := ev.Payload["timeout_seconds"].(float64); ok && secs > 0 {
 		head += dim("  · " + strconv.FormatFloat(secs, 'f', -1, 64) + "s")
 	}
+	head += callSpan(ev, ans)
 	body := []string{clipStyled(head, inner)}
 	var toggles map[int]string
 
