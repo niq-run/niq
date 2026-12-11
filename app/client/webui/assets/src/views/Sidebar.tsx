@@ -432,12 +432,15 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         {showId && (
           <NameText
             text={w.id}
+            kind="id"
             onMouseEnter={() => setNameHover({ id: w.id, part: 'id' })}
             onMouseLeave={() => setNameHover(null)}
             style={{
               marginLeft: 'auto', minWidth: 0, flexShrink: idWins ? 0 : 1,
               color: colors.textDimmed, fontSize: fontSizes.xs,
-              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              // No ellipsis: the id clips from the left (see .worker-id) and
+              // the edge fade is the only hint that it continues.
+              whiteSpace: 'nowrap', overflow: 'hidden',
             }}
           />
         )}
@@ -2430,9 +2433,10 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, color
 // One half of a worker row's identity. It watches its own box so the edge fade
 // (see .worker-name in styles.css) appears only when the text is actually cut,
 // and follows the row as it narrows or the hover priority changes.
-function NameText({ text, style, onMouseEnter, onMouseLeave }: {
+function NameText({ text, style, kind = 'name', onMouseEnter, onMouseLeave }: {
   text: string
   style: CSSProperties
+  kind?: 'name' | 'id'
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
@@ -2447,10 +2451,11 @@ function NameText({ text, style, onMouseEnter, onMouseLeave }: {
     ro.observe(el)
     return () => ro.disconnect()
   }, [text])
+  const base = kind === 'id' ? 'worker-id' : 'worker-name'
   return (
     <span
       ref={ref}
-      className={cut ? 'worker-name worker-name-cut' : 'worker-name'}
+      className={cut ? base + ' ' + base + '-cut' : base}
       style={style}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

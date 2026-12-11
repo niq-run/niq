@@ -283,6 +283,19 @@ button.btn-round { border-radius: 50% !important; }
 .worker-name-cut {
   --name-cut: 18px;
 }
+/* The id sits at the right of the row, so its overflow is on the LEFT: the
+   base direction is rtl (the latin run still reads left to right), the left
+   edge gets the fade, and no ellipsis is drawn there. */
+.worker-id {
+  direction: rtl;
+  --name-cut: 0px;
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--name-cut)), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - var(--name-cut)), transparent);
+  transition: --name-cut 0.18s ease;
+}
+.worker-id-cut {
+  --name-cut: 18px;
+}
 
 /* ── Logo brand font ──
    The sidebar's text logo ("nip") is set in Sometype Mono. Bundle a
