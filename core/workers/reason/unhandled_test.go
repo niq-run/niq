@@ -163,6 +163,45 @@ func TestRoundAnchorInvalidatedByRewrite(t *testing.T) {
 	}
 }
 
+// TestScheduleInputDuringReasoningSchedulesFollowup verifies the gentle sibling
+// of the late-result case: a schedule-mode input that arrives while a round is
+// streaming is queued, and when that round ends text-only the gate opens a
+// follow-up for it. It must not be urgent (no pending tool is parked).
+func TestScheduleInputDuringReasoningSchedulesFollowup(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	w, ch, _ := startBaseWorker(t, prov)
+
+	// Start a round and hold it in flight.
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{
+		"text": "hello", "input_mode": "append",
+	})
+	waitCond(t, testTimeout, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "the first round to start")
+
+	// A schedule input arrives mid-round: queued, not urgent.
+	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{
+		"text": "later", "input_mode": "schedule",
+	})
+	waitCond(t, testTimeout, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.hasUnhandled() && !w.hasUrgent()
+	}, "the schedule input to queue without urgency")
+
+	// End the first round text-only. The gate must open a follow-up for the
+	// queued input.
+	close(prov.release)
+	waitCond(t, testTimeout, func() bool {
+		return len(ch.eventsOf(TypeReasonStart)) >= 2
+	}, "a follow-up round after the text-only end")
+}
+
 // TestToolResultsOpenRoundOnlyAfterLastPending verifies a tool result is queued
 // immediately but the gate waits for the last Pending call, then opens.
 func TestToolResultsOpenRoundOnlyAfterLastPending(t *testing.T) {
