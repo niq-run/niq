@@ -9,6 +9,7 @@ import SegmentedControl from '../components/SegmentedControl'
 import Dropdown from '../components/Dropdown'
 import SelectDropdown from '../components/SelectDropdown'
 import TextButton from '../components/TextButton'
+import Modal from '../components/Modal'
 import KeyValueList from '../components/KeyValueList'
 import { discoverModels } from '../services/api'
 
@@ -99,6 +100,12 @@ export default function ProvidersView() {
     else next.add(i)
     return next
   })
+  // Destructive actions ask first: dropping a provider loses its key, models and
+  // per-model metadata in one click, and a model row can carry hand-tuned
+  // capabilities. One dialog serves both.
+  const [confirm, setConfirm] = useState<
+    { kind: 'provider'; index: number } | { kind: 'model'; pi: number; mi: number } | null
+  >(null)
   // Which cards are waiting on a live model-list request.
   const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
   const [modelsError, setModelsError] = useState<Record<number, string>>({})
@@ -471,7 +478,7 @@ export default function ProvidersView() {
                     )}
                     <span style={{ flex: 1 }} />
                     <span
-                      onClick={(e) => { e.stopPropagation(); removeProvider(i) }}
+                      onClick={(e) => { e.stopPropagation(); setConfirm({ kind: 'provider', index: i }) }}
                       className="btn-hover"
                       style={{ cursor: 'pointer', color: colors.toolFailed, fontSize: fontSizes.sm, padding: '2px 8px', borderRadius: 4, userSelect: 'none' }}
                     >
@@ -606,9 +613,10 @@ export default function ProvidersView() {
                                     />
                                     {/* Configure, with the "capabilities customised"
                                         dot riding right after the word: a folded row
-                                        then never hides a deliberate choice. One
-                                        fixed, centred control so every row is the
-                                        same width whether or not the dot is there. */}
+                                        then never hides a deliberate choice. The dot's
+                                        slot is always reserved (empty when there is
+                                        none), so the word starts at the same place in
+                                        every row instead of shifting left. */}
                                     <span
                                       onClick={() => toggleModel(i, j)}
                                       className="btn-hover"
@@ -621,13 +629,15 @@ export default function ProvidersView() {
                                         color: colors.textDim, fontSize: fontSizes.sm,
                                       }}
                                     >
-                                      {open ? t('providers.model.collapse') : t('providers.model.configure')}
-                                      {extra && !open && (
-                                        <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />
-                                      )}
+                                      <span>{open ? t('providers.model.collapse') : t('providers.model.configure')}</span>
+                                      <span style={{ width: 6, height: 6, flexShrink: 0, display: 'inline-flex' }}>
+                                        {extra && !open && (
+                                          <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent }} />
+                                        )}
+                                      </span>
                                     </span>
                                     <span
-                                      onClick={() => removeModel(i, j)}
+                                      onClick={() => setConfirm({ kind: 'model', pi: i, mi: j })}
                                       className="btn-hover"
                                       title={t('templates.delete')}
                                       style={{ cursor: 'pointer', color: colors.textDim, height: CONTROL_H, display: 'inline-flex', alignItems: 'center', padding: '0 8px', borderRadius: 4, userSelect: 'none', flexShrink: 0 }}
@@ -718,6 +728,45 @@ export default function ProvidersView() {
                 </div>
               )
             })}
+            {confirm && (
+              <Modal
+                onClose={() => setConfirm(null)}
+                title={confirm.kind === 'provider' ? t('providers.delete.title.provider') : t('providers.delete.title.model')}
+                width={400}
+                footer={(
+                  <span style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <span
+                      onClick={() => setConfirm(null)}
+                      className="btn-hover"
+                      style={{ cursor: 'pointer', userSelect: 'none', padding: '5px 14px', borderRadius: 4, border: '1px solid ' + colors.border, color: colors.text, fontSize: fontSizes.sm }}
+                    >
+                      {t('providers.delete.cancel')}
+                    </span>
+                    <span
+                      onClick={() => {
+                        if (confirm.kind === 'provider') removeProvider(confirm.index)
+                        else removeModel(confirm.pi, confirm.mi)
+                        setConfirm(null)
+                      }}
+                      className="btn-hover"
+                      style={{ cursor: 'pointer', userSelect: 'none', padding: '5px 14px', borderRadius: 4, border: '1px solid ' + colors.toolFailed, color: colors.toolFailed, fontSize: fontSizes.sm }}
+                    >
+                      {t('providers.delete.confirm')}
+                    </span>
+                  </span>
+                )}
+              >
+                <span style={{ color: colors.text, fontSize: fontSizes.sm, lineHeight: 1.7 }}>
+                  {confirm.kind === 'provider'
+                    ? t('providers.delete.provider', {
+                        name: (cfg.providers?.[confirm.index]?.name as string) || t('providers.unnamed'),
+                      })
+                    : t('providers.delete.model', {
+                        name: (modelFields((cfg.providers?.[confirm.pi]?.models || [])[confirm.mi]).name) || t('providers.unnamed'),
+                      })}
+                </span>
+              </Modal>
+            )}
           </>
         )}
 
