@@ -76,10 +76,12 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 - **Remote gateways** are chosen from the 网关 menu. 添加或管理网关… opens the
   local 网关 view: every entry is a row whose primary action is 连接, with
   编辑 and 删除 beside it, and 连接新网关 opens a dialog (the same visual
-  language as the WebUI's Modal / Form / ViewHeader). It writes the same
-  `gateways.json` as `niq gateway add`, so the CLI, the TUI and the desktop
-  share one list. A remote entry is probed with its token before the window
-  navigates.
+  language as the WebUI's Modal / Form / ViewHeader). The header also carries
+  the WebUI's 自动/深色/浅色 theme choice, stored in this page's localStorage;
+  it themes the shell's own splash/manager, not the gateway-served WebUI. It
+  writes the same `gateways.json` as `niq gateway add`, so the CLI, the TUI and
+  the desktop share one list. A remote entry is probed with its token before
+  the window navigates.
 - **Tokens.** A webview cannot attach an `Authorization` header to a page load
   or to an `EventSource` stream, so a token-protected gateway is reached by
   handing the token to the webview as the HttpOnly `niq_token` cookie the
