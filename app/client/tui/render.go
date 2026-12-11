@@ -118,8 +118,15 @@ func noisyEvent(ev contract.Event) bool {
 	if strings.HasPrefix(ev.RequestID, "niq_wd_") {
 		return true
 	}
+	// Preload's internal schema fetch is mechanism setup, not a tool the agent
+	// chose to call.
+	if strings.HasPrefix(ev.RequestID, "preload:") {
+		return true
+	}
+	// A blacklist of known noise: anything else (worker.discover included)
+	// renders, so a new event type is not silently swallowed.
 	switch ev.Type {
-	case "event.delivered", "worker.ready", "worker.gone", "worker.discover",
+	case "event.delivered", "worker.ready", "worker.gone", "worker.health",
 		"reason.start", "reason.end",
 		"reason.thinking_delta", "reason.text_delta", "request.progressed":
 		return true

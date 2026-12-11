@@ -14,6 +14,12 @@ import { useTurnBackfill } from './talk/useTurnBackfill'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
 
+// Lifecycle presence: kept on the wire (the worker detail derives its watch
+// contract from worker.ready) but never rendered as conversation rows. This is
+// a blacklist, not "worker.* except …", so a new capability event shows up by
+// default.
+const TALK_HIDDEN = new Set(['worker.ready', 'worker.gone', 'worker.health'])
+
 interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
@@ -177,8 +183,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   const relevantEvents = useMemo(() => {
     return events.filter(evt => {
       if (uiQueryIds.has(evt.request_id ?? '')) return false
-      const metaCall = evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
-      if (evt.type.startsWith('worker.') && evt.type !== 'worker.input' && evt.type !== 'worker.abort' && !metaCall) return false
+      // Preload's internal discover calls (and their replies) are mechanism
+      // setup, not conversation: they must not read as agentic tool calls.
+      if ((evt.request_id ?? '').startsWith('preload:')) return false
+      if (TALK_HIDDEN.has(evt.type)) return false
+      // The detail panel's own discover fetch (UI -> worker) is housekeeping
+      // and stays out, like its readme.
+      if (evt.type === 'worker.discover' && evt.worker_id === humanId) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
       // not a conversation row; an agent reading a peer's readme is kept. Keyed
       // on the human's id, not its type: the type label ("interface") is shared

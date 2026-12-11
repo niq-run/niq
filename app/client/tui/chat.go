@@ -41,13 +41,18 @@ const (
 	historyPageLimit    = 60
 )
 
-// historyQuery keeps lifecycle noise out of paging, mirroring the WebUI's talk
-// history: worker.* is dropped except input/abort, and live-only deltas are
-// never persisted anyway. The client-side filter then narrows to one worker.
+// historyQuery keeps known noise out of paging, mirroring the WebUI's talk
+// history. It is a blacklist, not a whitelist: an event type not named here
+// (worker.discover, a future meta tool, …) pages in by default. Lifecycle
+// presence is the exception worth dropping; the conversation-bearing worker
+// events stay. The client-side filter then narrows to one worker.
 var historyQuery = contract.HistoryQuery{
-	Exclude:       []string{"event.delivered", "reason.start", "reason.end", "reason.thinking_delta", "reason.text_delta", "request.progressed"},
-	ExcludePrefix: []string{"worker."},
-	Keep:          []string{"worker.input", "worker.abort"},
+	Exclude: []string{
+		"event.delivered",
+		"worker.ready", "worker.gone", "worker.health",
+		"reason.start", "reason.end",
+		"reason.thinking_delta", "reason.text_delta", "request.progressed",
+	},
 }
 
 type historyResult struct {

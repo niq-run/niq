@@ -41,13 +41,12 @@ const HISTORY_PAGE = 100
 // holds across the chunks, so the reader stays put while history fills in.
 const HISTORY_CHUNK = 10
 
-// Events the talk view keeps even though the worker.* family is hidden: the
-// conversation-bearing kinds plus the callable meta capabilities (worker.readme,
-// worker.readme.update). worker.ready rides along so the worker detail can
-// derive its watch contract. ONE list for the live stream and both
-// history queries — a keep override that only covers the stream makes a row
-// appear live and vanish on refresh.
-const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
+// The talk view's noise blacklist: live-only partials. A blacklist, not a
+// whitelist of content, so a new capability event (worker.discover, a future
+// meta tool, …) reaches the timeline by default instead of silently vanishing.
+// Lifecycle presence is filtered from the rows in TalkView; worker.ready stays
+// on the wire because the worker detail derives its watch contract from it.
+const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
 
 // How long the desktop sidebar takes to slide shut. Matches the width
 // transition on its root (see Sidebar's rootStyle); the panel stays mounted for
@@ -749,9 +748,7 @@ export default function App() {
   const talkLoadOpts = useMemo(() => ({
     workers: talkScope,
     types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-    exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-    excludePrefix: ['worker.'],
-    keep: TALK_KEEP,
+    exclude: TALK_EXCLUDE,
   }), [talkScope, responseOnly])
 
   // The talk stream scopes server-side over talkScope when a worker is picked;
@@ -774,15 +771,12 @@ export default function App() {
   const streamKeyRef = useRef(streamKey)
   streamKeyRef.current = streamKey
 
-  // The talk view's blacklist of "invisible" events — the families relevantEvents
-  // would have dropped client-side. Moving it into the request params keeps them
-  // off both the SSE tail and the history pages, so pagination counts only real
-  // conversation rows and a fresh talk view isn't dominated by hidden noise.
-  // worker.* lifecycle is always hidden; delta partials are hidden unless
-  // streaming is on, because the live stream needs them to render in-flight
-  // thinking/text while history never does.
-	const talkExclude: string[] = streamingMode ? [] : ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
-	const talkExcludePrefix = ['worker.']
+  // The talk view's blacklist of "invisible" events. It is deliberately short
+  // (a blacklist, not a whitelist): anything not named here reaches the
+  // timeline, so a newly added event type shows up without touching this list.
+  // Delta partials are hidden unless streaming is on, because the live stream
+  // needs them to render in-flight thinking/text while history never does.
+	const talkExclude: string[] = streamingMode ? [] : TALK_EXCLUDE
 
   useEffect(() => {
     // No project → no event stream. This also has to wait for the project name:
@@ -815,8 +809,6 @@ export default function App() {
       for (const id of talkScope) params.append('worker', id)
       if (responseOnly) for (const t of RESPONSE_ONLY_TYPES) params.append('type', t)
       for (const t of talkExclude) params.append('exclude', t)
-      for (const p of talkExcludePrefix) params.append('exclude_prefix', p)
-      for (const t of TALK_KEEP) params.append('keep', t)
     }
     const url = projectBase + `/api/stream?${params}`
 
@@ -857,8 +849,7 @@ export default function App() {
         // History never streams, so delta partials are hidden here even when
         // the live stream keeps them for in-flight rendering.
         ? { workers: talkScope, types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-            exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-            excludePrefix: ['worker.'], keep: TALK_KEEP }
+            exclude: TALK_EXCLUDE }
         : { workers, roles, trace }
       try {
         // Merge history into whatever the live stream has already delivered
