@@ -135,6 +135,8 @@ export const zh: Record<StringKey, string> = {
   'providers.addModel': '新增模型',
   'providers.field.contextWindow': '上下文窗口（tokens）',
   'providers.field.maxOutput': '最大输出（tokens）',
+  'providers.field.inputsTitle': '输入类型',
+  'providers.field.reasoningTitle': '思考模式',
   'providers.field.inputs': '支持输入',
   'providers.field.inputsHint': '都不勾 = 未知，按支持处理',
   'providers.field.reasoning': '支持思考',

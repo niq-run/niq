@@ -135,6 +135,8 @@ export const en = {
   'providers.addModel': 'Add model',
   'providers.field.contextWindow': 'context window (tokens)',
   'providers.field.maxOutput': 'max output (tokens)',
+  'providers.field.inputsTitle': 'Input types',
+  'providers.field.reasoningTitle': 'Thinking',
   'providers.field.inputs': 'accepts',
   'providers.field.inputsHint': 'unchecked = unknown, treated as supported',
   'providers.field.reasoning': 'supports thinking',

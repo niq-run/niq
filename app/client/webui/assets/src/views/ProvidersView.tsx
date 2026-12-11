@@ -581,7 +581,6 @@ export default function ProvidersView() {
                             {models.map((m: any, j: number) => {
                               const f = modelFields(m)
                               const open = openModels.has(modelKey(i, j))
-                              const extra = (f.input_types ?? []).length > 0 || f.reasoning === false || (f.reasoning_efforts ?? []).length > 0
                               return (
                                 <div key={j} style={{ borderBottom: '1px solid ' + colors.border }}>
                                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0' }}>
@@ -611,30 +610,19 @@ export default function ProvidersView() {
                                       title={t('providers.field.maxOutput')}
                                       style={{ width: 108, flexShrink: 0 }}
                                     />
-                                    {/* Configure, with the "capabilities customised"
-                                        dot riding right after the word: a folded row
-                                        then never hides a deliberate choice. The dot's
-                                        slot is always reserved (empty when there is
-                                        none), so the word starts at the same place in
-                                        every row instead of shifting left. */}
                                     <span
                                       onClick={() => toggleModel(i, j)}
                                       className="btn-hover"
                                       title={t('providers.model.configure')}
                                       style={{
                                         cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
+                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                                         width: 74, flexShrink: 0, boxSizing: 'border-box',
                                         height: CONTROL_H, padding: '0 6px', borderRadius: 4,
                                         color: colors.textDim, fontSize: fontSizes.sm,
                                       }}
                                     >
-                                      <span>{open ? t('providers.model.collapse') : t('providers.model.configure')}</span>
-                                      <span style={{ width: 6, height: 6, flexShrink: 0, display: 'inline-flex' }}>
-                                        {extra && !open && (
-                                          <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent }} />
-                                        )}
-                                      </span>
+                                      {open ? t('providers.model.collapse') : t('providers.model.configure')}
                                     </span>
                                     <span
                                       onClick={() => setConfirm({ kind: 'model', pi: i, mi: j })}
@@ -646,12 +634,13 @@ export default function ProvidersView() {
                                     </span>
                                   </div>
                                   {open && (
-                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                      {/* The explainers live in the titles: two
-                                          long sentences per model made the folded
-                                          area read as a paragraph. */}
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
-                                        <span style={{ color: colors.textDimmed }} title={t('providers.field.inputsHint')}>{t('providers.field.inputs')}</span>
+                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                      {/* Two rows, each opening with its own small
+                                          heading: what the model accepts, then how
+                                          it thinks. The explainers live in the
+                                          titles. */}
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }} title={t('providers.field.inputsHint')}>{t('providers.field.inputsTitle')}</span>
                                         {(['image', 'audio', 'video'] as const).map((mod) => {
                                           const label = {
                                             image: 'providers.modality.image',
@@ -668,13 +657,17 @@ export default function ProvidersView() {
                                           )
                                         })}
                                       </div>
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }}>{t('providers.field.reasoningTitle')}</span>
                                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
                                           <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
                                           {t('providers.field.reasoning')}
                                         </label>
                                         {f.reasoning !== false && (
                                           <>
+                                            {/* A hairline separates "can think" from
+                                                the strengths it may be asked for. */}
+                                            <span aria-hidden style={{ width: 1, height: 12, background: colors.borderLight, flexShrink: 0 }} />
                                             <span style={{ color: colors.textDimmed }} title={t('providers.field.effortsHint')}>{t('providers.field.efforts')}</span>
                                             {EFFORTS.map((eff) => {
                                               const on = allowedEfforts(m).includes(eff)
