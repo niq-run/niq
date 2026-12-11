@@ -694,6 +694,11 @@ fn main() {
             .inner_size(width, height)
             .min_inner_size(900.0, 600.0)
             .center()
+            // Let the webview own drag and drop: Tauri's own handler swallows
+            // HTML5 drags (element reordering in the sidebar), and the WebUI
+            // already implements file drop itself with DOM events, so nothing
+            // is lost by turning the shell's handler off.
+            .disable_drag_drop_handler()
             .initialization_script(NOTIFICATION_CLICKS)
             .build()?;
             // The manager page navigates back here later; remember the exact
