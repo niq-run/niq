@@ -32,7 +32,7 @@ function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
       {arc > 0 && (
         <circle
           cx={mid} cy={mid} r={r} fill="none"
-          stroke={colors.text} strokeWidth={stroke} strokeLinecap="round"
+          stroke={colors.textMuted} strokeWidth={stroke} strokeLinecap="round"
           strokeDasharray={`${arc} ${c - arc}`}
           transform={`rotate(-90 ${mid} ${mid})`}
         />
