@@ -462,6 +462,9 @@ niq --addr :9527 --auth alice:s3cret
 Basic auth 会在每个请求上发送凭据，因此在把 niq 暴露到公网之前，请在前置做 TLS 终止
 （或通过 SSH/WireGuard 隧道访问）—— niq 本身只讲明文 HTTP。
 
+从另一台机器连接 —— 按客户端生成 token、桌面端弹窗、`niq gateway generate`，以及
+TLS / 隧道建议 —— 见 [remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)。
+
 若想让网关附着在终端里而不是脱离 —— systemd、容器、`docker run`，或只是想看日志：
 
 ```sh
@@ -493,10 +496,22 @@ niq w --foreground
   update-check.json            缓存的“是否有新版本”答案
   bin/niq                      安装脚本 / npm：GUI 启动也能找到的二进制
   common/auth.json             Basic auth 凭据（网关所有）
+  common/gateways.json         网关列表：url + 凭据（0600）
   common/templates/            项目模板
   common/providers/provider.json   共享 provider 配置（API key 走环境变量展开）
   projects/<id>/               每个项目一个目录
 ```
 
+`niq gateway list|add|use|export|import` 管理 `common/gateways.json`，即本地与远程
+网关的共享列表。ACP 的 `acp.json` 用 ID 引用其中一个条目。**当前**条目会被记住：
+裸 `niq` 直接进入项目选择器。`niq g` 打开网关管理器：切换当前网关，或从本机网关的
+地址生成一份远程配置，并按你输入的名字（默认 `remote`）新生成一个 API token
+（写入 `niq-gateway.json`，0600 —— 复制到另一台机器）。每个远程客户端一个 token：
+`niq token revoke <name>` 只撤销那一台，其他客户端继续工作。TUI 选择器在项目下方也有
+网关分组（方向键切换）；桌面端在原生 网关 菜单里列出网关，并可通过 添加或管理网关…
+增删（同一份 `gateways.json`，不需要手改文件）。对 token 保护的远程网关，桌面端会把
+token 作为 Cookie 交给 WebView，页面和实时更新无需感知桌面壳即可完成鉴权。
+`niq gateway export` 打印单条目配置（含明文凭据）给另一台机器 —— 按 token 本身对待。
+完整流程见 [remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)。
 `--auth` 写 `common/auth.json`；网关从不写项目文件，项目只写自己的 state、日志与身份注册表。
 完整的运行时布局见 `design/project/README.zh-CN.md`。

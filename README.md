@@ -39,6 +39,30 @@ Installation (three channels), upgrading, every command and flag, server
 deployment and the environment variables are all in
 **[doc/install-and-cli.md](doc/install-and-cli.md)**.
 
+## Remote gateway
+
+The gateway binds loopback by default. To use it from another machine, mint a
+token on the gateway host, expose it, then add it on the client:
+
+```sh
+# gateway host
+niq token new laptop
+niq stop           # if a loopback gateway is already running
+niq --remote
+
+# client
+niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
+```
+
+The desktop app does the same from **网关 → 添加或管理网关… → 连接新网关**: it
+probes the gateway with the token, keeps it in the WebView as an HttpOnly cookie,
+and lists the gateway in the 网关 menu. Pages and live updates authenticate
+without a second login.
+
+The full walkthrough — address discovery, `niq gateway generate`, Basic auth,
+TLS and tunnels, token rotation and troubleshooting — is in
+**[doc/remote-gateway.md](doc/remote-gateway.md)**.
+
 ## Extending niq: write a worker
 
 A worker is niq's basic extension unit — an actor with an identity on the bus

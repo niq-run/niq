@@ -290,6 +290,10 @@ remote   off — needs auth first: niq --auth user:pass
 When the plane is exposed (and reachable), the second line becomes the URL a
 different machine would open.
 
+For a client on another machine — a per-client token, the desktop dialog,
+`niq gateway generate`, and TLS/tunnel advice — see
+[remote-gateway.md](remote-gateway.md).
+
 If the address is already taken, a start does not simply fail: in a terminal it
 offers to stop the process holding the port, move to the next free port on the
 same host, or cancel. Without a terminal (a script, a supervisor) it names the
