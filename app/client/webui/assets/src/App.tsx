@@ -616,6 +616,7 @@ export default function App() {
       .catch(() => { /* an older gateway without the endpoint: no guide */ })
     return () => { alive = false }
   }, [mode])
+  const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
   const finishOnboarding = async (viewMode: 'resident' | 'task') => {
     try {
       const raw = localStorage.getItem('niq-sidebar-worker-filter')
@@ -626,11 +627,6 @@ export default function App() {
     setOnboarding(next)
     try { await updateOnboarding(next) } catch { /* the guide is local until told otherwise */ }
     window.location.reload()
-  }
-  const skipOnboarding = async () => {
-    const next: OnboardingState = { done: false, skipped: true }
-    setOnboarding(next)
-    try { await updateOnboarding(next) } catch { /* ignore */ }
   }
 
   // selectPanel opens a management tab in place — you keep the project you are
@@ -1701,9 +1697,6 @@ export default function App() {
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
-      {onboarding && !onboarding.done && !onboarding.skipped && (
-        <Onboarding onFinish={finishOnboarding} onSkip={skipOnboarding} />
-      )}
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
@@ -1829,10 +1822,14 @@ export default function App() {
             </span>
           </div>
         )}
-        {mode !== 'project' ? (
-          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} onSkip={() => selectPanel('projects')} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+        {showFirstRun ? (
+          // First run: the guide takes the main area; the sidebar beside it stays
+          // live (its project/provider panels are what the steps point at).
+          <Onboarding embedded onFinish={finishOnboarding} />
+        ) : mode !== 'project' ? (
+          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
         ) : panel === 'onboarding' ? (
-          <Onboarding embedded onFinish={finishOnboarding} onSkip={() => selectPanel('projects')} />
+          <Onboarding embedded onFinish={finishOnboarding} />
         ) : panel === 'templates' ? (
           <TemplatesView isMobile={isMobile} />
         ) : panel === 'vault' ? (

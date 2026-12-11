@@ -41,7 +41,13 @@ func DiscoverModels(p Entry, resolve func(string) string) ([]DiscoveredModel, er
 			continue
 		}
 		seen[m.ID] = true
-		out = append(out, DiscoveredModel{Name: m.ID, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput})
+		// A list endpoint usually carries ids only; fill the window from the
+		// known-model table so the saved list is usable without hand editing.
+		window := m.ContextWindow
+		if window == 0 {
+			window = modelWindowFor(m.ID)
+		}
+		out = append(out, DiscoveredModel{Name: m.ID, ContextWindow: window, MaxOutput: m.MaxOutput})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

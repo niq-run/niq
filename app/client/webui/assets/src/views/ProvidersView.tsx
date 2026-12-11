@@ -103,9 +103,7 @@ export default function ProvidersView() {
   // Destructive actions ask first: dropping a provider loses its key, models and
   // per-model metadata in one click, and a model row can carry hand-tuned
   // capabilities. One dialog serves both.
-  const [confirm, setConfirm] = useState<
-    { kind: 'provider'; index: number } | { kind: 'model'; pi: number; mi: number } | null
-  >(null)
+  const [confirm, setConfirm] = useState<{ index: number } | null>(null)
   // Which cards are waiting on a live model-list request.
   const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
   const [modelsError, setModelsError] = useState<Record<number, string>>({})
@@ -478,7 +476,7 @@ export default function ProvidersView() {
                     )}
                     <span style={{ flex: 1 }} />
                     <span
-                      onClick={(e) => { e.stopPropagation(); setConfirm({ kind: 'provider', index: i }) }}
+                      onClick={(e) => { e.stopPropagation(); setConfirm({ index: i }) }}
                       className="btn-hover"
                       style={{ cursor: 'pointer', color: colors.toolFailed, fontSize: fontSizes.sm, padding: '2px 8px', borderRadius: 4, userSelect: 'none' }}
                     >
@@ -625,7 +623,7 @@ export default function ProvidersView() {
                                       {open ? t('providers.model.collapse') : t('providers.model.configure')}
                                     </span>
                                     <span
-                                      onClick={() => setConfirm({ kind: 'model', pi: i, mi: j })}
+                                      onClick={() => removeModel(i, j)}
                                       className="btn-hover"
                                       title={t('templates.delete')}
                                       style={{ cursor: 'pointer', color: colors.textDim, height: CONTROL_H, display: 'inline-flex', alignItems: 'center', padding: '0 8px', borderRadius: 4, userSelect: 'none', flexShrink: 0 }}
@@ -724,7 +722,7 @@ export default function ProvidersView() {
             {confirm && (
               <Modal
                 onClose={() => setConfirm(null)}
-                title={confirm.kind === 'provider' ? t('providers.delete.title.provider') : t('providers.delete.title.model')}
+                title={t('providers.delete.title.provider')}
                 width={400}
                 footer={(
                   <span style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -737,8 +735,7 @@ export default function ProvidersView() {
                     </span>
                     <span
                       onClick={() => {
-                        if (confirm.kind === 'provider') removeProvider(confirm.index)
-                        else removeModel(confirm.pi, confirm.mi)
+                        removeProvider(confirm.index)
                         setConfirm(null)
                       }}
                       className="btn-hover"
@@ -750,13 +747,9 @@ export default function ProvidersView() {
                 )}
               >
                 <span style={{ color: colors.text, fontSize: fontSizes.sm, lineHeight: 1.7 }}>
-                  {confirm.kind === 'provider'
-                    ? t('providers.delete.provider', {
-                        name: (cfg.providers?.[confirm.index]?.name as string) || t('providers.unnamed'),
-                      })
-                    : t('providers.delete.model', {
-                        name: (modelFields((cfg.providers?.[confirm.pi]?.models || [])[confirm.mi]).name) || t('providers.unnamed'),
-                      })}
+                  {t('providers.delete.provider', {
+                    name: (cfg.providers?.[confirm.index]?.name as string) || t('providers.unnamed'),
+                  })}
                 </span>
               </Modal>
             )}

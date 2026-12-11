@@ -40,9 +40,8 @@ export type OnboardingViewMode = 'resident' | 'task'
 // control plane. It is shown only while the gateway reports neither "done" nor
 // "skipped"; finishing applies the chosen default view and records the state,
 // skipping records the dismissal.
-export default function Onboarding({ onFinish, onSkip, embedded = false }: {
+export default function Onboarding({ onFinish, embedded = false }: {
   onFinish: (mode: OnboardingViewMode) => void
-  onSkip: () => void
   // Embedded: render as a page inside the main area (opened from the resource
   // list) instead of a full-window overlay. The dismiss then just closes it:
   // browsing the guide again must not rewrite the gateway's flags.
@@ -168,11 +167,11 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
     borderRadius: POPUP_RADIUS, padding: 20,
   }
   const stepLabel = (i: number, key: StringKey) => (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: i === step ? colors.text : colors.textDimmed, fontSize: fontSizes.sm }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: i === step ? colors.text : colors.textDimmed, fontSize: fontSizes.lg }}>
       <span style={{
-        width: 24, height: 24, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        width: 26, height: 26, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         border: '1px solid ' + (i === step ? colors.accent : colors.border),
-        color: i === step ? colors.accent : colors.textDimmed, fontSize: fontSizes.sm,
+        color: i === step ? colors.accent : colors.textDimmed, fontSize: fontSizes.sm, fontWeight: 600,
       }}>{i + 1}</span>
       {t(key)}
     </span>
@@ -191,25 +190,33 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
     </span>
   )
 
-  const dismiss = onSkip
   const chrome = (
     <div style={embedded
       ? { flex: 1, minHeight: 0, background: colors.bg, display: 'flex', flexDirection: 'column', color: colors.text }
       : { position: 'fixed', inset: 0, zIndex: 700, background: colors.bg, display: 'flex', flexDirection: 'column', color: colors.text }}>
-      {/* Title bar */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, padding: embedded ? '24px 32px 14px' : '32px 40px 16px' }}>
-        <strong style={{ fontSize: fontSizes.h2, fontWeight: 600, letterSpacing: -0.3 }}>{t('onboarding.title')}</strong>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.md }}>{t('onboarding.subtitle')}</span>
-        <span style={{ flex: 1 }} />
-        <TextButton size="sm" tone="dim" onClick={dismiss}>{t('onboarding.skip')}</TextButton>
-      </div>
-      {/* Step rail */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 22, padding: embedded ? '0 32px 16px' : '0 40px 18px', borderBottom: '1px solid ' + colors.border }}>
-        {stepLabel(0, 'onboarding.step.provider')}
-        <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>
-        {stepLabel(1, 'onboarding.step.project')}
-        <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>
-        {stepLabel(2, 'onboarding.step.view')}
+      {/* Title band: the wordmark and the greeting, centred. The steps live in
+          the footer beside the action, so the top stays a single quiet line. */}
+      <div style={{
+        flexShrink: 0, position: 'relative',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: embedded ? '24px 32px 18px' : '30px 40px 22px',
+        borderBottom: '1px solid ' + colors.border,
+      }}>
+        <strong style={{ display: 'inline-flex', alignItems: 'baseline', gap: 10, whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 34, fontWeight: 600, letterSpacing: -0.4 }}>{t('onboarding.title')}</span>
+          {/* The wordmark: "nip" with each letter mirrored, drawn pre-flipped —
+              exactly the glyphs the sidebar logo uses (see LogoWordmark), so the
+              brand reads the same here. */}
+          <span style={{
+            fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace",
+            fontWeight: 'bold', fontSize: 44, lineHeight: 1, color: colors.accent,
+            display: 'inline-flex',
+          }}>
+            {['n', 'i', 'p'].map((ch, idx) => (
+              <span key={idx} style={{ display: 'inline-block', transform: 'scaleX(-1)' }}>{ch}</span>
+            ))}
+          </span>
+        </strong>
       </div>
 
       {/* Body: the content sits in the middle of the free space (and simply
@@ -321,40 +328,61 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
           {step === 2 && (<>
             <div>
               <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.view.title')}</div>
-              <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.view.desc')}</div>
             </div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              {([['resident', 'onboarding.view.resident', 'onboarding.view.residentDesc'], ['task', 'onboarding.view.task', 'onboarding.view.taskDesc']] as const).map(([id, title, desc]) => (
+              {([
+                ['resident', 'sidebar.workerSelector.big.resident', 'sidebar.workerSelector.big.residentHint'],
+                ['task', 'sidebar.workerSelector.big.workspace', 'sidebar.workerSelector.big.workspaceHint'],
+              ] as const).map(([id, title, desc]) => (
                 <div
                   key={id}
                   onClick={() => setMode(id)}
                   className="btn-hover"
                   style={{
-                    ...card, flex: '1 1 260px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6,
+                    // Same shape as the sidebar's view cards: name on its own
+                    // line, the scenario under it, both starting at the card's
+                    // left edge. The choice mark sits in the corner so it does
+                    // not indent the text.
+                    ...card, flex: '1 1 320px', cursor: 'pointer', position: 'relative',
+                    display: 'flex', flexDirection: 'column', gap: 6,
+                    padding: 20,
                     border: '1px solid ' + (mode === id ? colors.accent : colors.border),
                     background: mode === id ? colors.selectedBg : surface,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', border: '1px solid ' + (mode === id ? colors.accent : colors.border), background: mode === id ? colors.accent : 'transparent' }} />
-                    <strong style={{ fontSize: fontSizes.md }}>{t(title)}</strong>
-                  </div>
-                  <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.6 }}>{t(desc)}</div>
+                  <span style={{
+                    position: 'absolute', right: 16, top: 16,
+                    width: 12, height: 12, borderRadius: '50%', boxSizing: 'border-box',
+                    border: '1.5px solid ' + (mode === id ? colors.accent : colors.border),
+                    background: mode === id ? colors.accent : 'transparent',
+                  }} />
+                  <strong style={{ fontSize: 22, fontWeight: 600, letterSpacing: -0.2 }}>{t(title)}</strong>
+                  <div style={{ color: colors.textDimmed, fontSize: fontSizes.lg, lineHeight: 1.6 }}>{t(desc)}</div>
                 </div>
               ))}
             </div>
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: 1.6 }}>{t('onboarding.view.note')}</div>
+            <div style={{ color: colors.textDimmed, fontSize: fontSizes.base, lineHeight: 1.6 }}>{t('onboarding.view.note')}</div>
           </>)}
         </div>
       </div>
 
-      {/* Footer */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, padding: embedded ? '16px 32px' : '18px 40px', borderTop: '1px solid ' + colors.border }}>
-        <span style={{ flex: 1 }} />
-        {step > 0 && <TextButton size="sm" onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>{t('onboarding.back')}</TextButton>}
-        {step < 2
-          ? primary(t('onboarding.next'), () => setStep((s) => (s + 1) as 0 | 1 | 2))
-          : primary(t('onboarding.finish'), () => onFinish(mode))}
+      {/* Footer: the three steps and the actions share one band, centred — the
+          progress reads as part of "where you are in this", not as a toolbar. */}
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 28, flexWrap: 'wrap', padding: embedded ? '16px 32px' : '18px 40px', borderTop: '1px solid ' + colors.border }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          {stepLabel(0, 'onboarding.step.provider')}
+          <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>
+          {stepLabel(1, 'onboarding.step.project')}
+          <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>
+          {stepLabel(2, 'onboarding.step.view')}
+        </div>
+        <span style={{ width: 1, height: 18, background: colors.borderLight }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {step > 0 && <TextButton size="sm" onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>{t('onboarding.back')}</TextButton>}
+          {step < 2
+            ? primary(t('onboarding.next'), () => setStep((s) => (s + 1) as 0 | 1 | 2))
+            : primary(t('onboarding.finish'), () => onFinish(mode))}
+        </div>
       </div>
     </div>
   )

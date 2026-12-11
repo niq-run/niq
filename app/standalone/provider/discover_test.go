@@ -36,3 +36,31 @@ func TestDiscoverModelsReturnsSortedUniqueList(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 }
+
+// TestDiscoverModelsFillsKnownWindows verifies the catalog fills a window the
+// API did not report, and never overrides one it did.
+func TestDiscoverModelsFillsKnownWindows(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"deepseek-chat"},{"id":"gpt-4o","context_window":4096},{"id":"some-local-model"}]}`))
+	}))
+	defer srv.Close()
+
+	got, err := DiscoverModels(Entry{Name: "acme", Type: "openai-compatible", BaseURL: srv.URL, APIKey: "sk"}, nil)
+	if err != nil {
+		t.Fatalf("DiscoverModels: %v", err)
+	}
+	by := map[string]int{}
+	for _, m := range got {
+		by[m.Name] = m.ContextWindow
+	}
+	if by["deepseek-chat"] != 128000 {
+		t.Errorf("deepseek-chat window = %d, want 128000 from the catalog", by["deepseek-chat"])
+	}
+	if by["gpt-4o"] != 4096 {
+		t.Errorf("gpt-4o window = %d, want the API's 4096", by["gpt-4o"])
+	}
+	if by["some-local-model"] != 0 {
+		t.Errorf("unknown model window = %d, want 0", by["some-local-model"])
+	}
+}
