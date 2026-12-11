@@ -91,6 +91,35 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   const vpRef = useRef<HTMLDivElement>(null)
   const fullVpRef = useRef<HTMLDivElement>(null)
+  // Drag-to-pan: the region scrolls, so panning is just a scroll offset. Bound
+  // while the pointer is down (window-level) so the gesture survives leaving the
+  // box, and only for a mouse — touch keeps its native scroll.
+  const dragRef = useRef<{ vp: HTMLElement; x: number; y: number; left: number; top: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return
+    const vp = e.currentTarget
+    dragRef.current = { vp, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop }
+    setDragging(true)
+  }
+  useEffect(() => {
+    if (!dragging) return
+    const move = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      d.vp.scrollLeft = d.left - (e.clientX - d.x)
+      d.vp.scrollTop = d.top - (e.clientY - d.y)
+    }
+    const stop = () => { dragRef.current = null; setDragging(false) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+    }
+  }, [dragging])
   // zoomRef is authoritative; `zoom` state only triggers renders. Never re-sync
   // the ref from state during render (a stale render would clobber it).
   const zoomRef = useRef(1)
@@ -302,7 +331,12 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         <div
           ref={vpRef}
           className={ZONE_CLASS}
-          style={{ overflow: 'auto', height: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4 }}
+          onPointerDown={startPan}
+          style={{
+            overflow: 'auto', height: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4,
+            cursor: dragging ? 'grabbing' : 'grab',
+            userSelect: dragging ? 'none' : undefined,
+          }}
         >
           {full ? null : diagram}
         </div>
@@ -319,7 +353,12 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             <div
               ref={fullVpRef}
               className={ZONE_CLASS}
-              style={{ position: 'absolute', inset: 0, overflow: 'auto', padding: '56px 24px 40px' }}
+              onPointerDown={startPan}
+              style={{
+                position: 'absolute', inset: 0, overflow: 'auto', padding: '56px 24px 40px',
+                cursor: dragging ? 'grabbing' : 'grab',
+                userSelect: dragging ? 'none' : undefined,
+              }}
             >
               {diagram}
             </div>

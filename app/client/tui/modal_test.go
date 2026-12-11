@@ -217,7 +217,7 @@ func TestQuestionMarkOpensHelpInNormalMode(t *testing.T) {
 }
 
 // TestInputModePicker pins the delivery-mode popup: its rule segment, ctrl+x, the
-// four rows and applying a pick.
+// three rows and applying a pick.
 func TestInputModePicker(t *testing.T) {
 	c, buf := newTestChat(t)
 	c.render()
@@ -234,14 +234,14 @@ func TestInputModePicker(t *testing.T) {
 	c.scr = screen.NewScreen(buf, 0)
 	c.render()
 	frame := stripANSI(buf.String())
-	for _, want := range []string{"┌ input mode", "default", "append", "interrupt", "schedule"} {
+	for _, want := range []string{"┌ input mode", "interrupt", "append", "queue"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("input-mode picker missing %q:\n%s", want, frame)
 		}
 	}
 
 	c.handleKey(t.Context(), press{Kind: pressDown}, nil)
-	c.handleKey(t.Context(), press{Kind: pressDown}, nil) // default -> append -> interrupt
+	c.handleKey(t.Context(), press{Kind: pressDown}, nil) // append -> queue -> interrupt
 	c.handleKey(t.Context(), press{Kind: pressEnter}, nil)
 	if c.menu != menuNone {
 		t.Fatal("enter did not close the input-mode picker")

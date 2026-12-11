@@ -42,10 +42,11 @@ export const AT_BOTTOM_PX = 48
 // (they anchor a folded row against it). One definition, no string drift.
 export const TALK_SCROLL_CLASS = 'talk-scroll'
 
-export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange }: {
+export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, onFollowChange }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
   onLoadMore?: () => void | Promise<boolean>
+  hasOlder?: boolean
   scrollToBottomSignal?: number
   onFollowChange?: (following: boolean) => void
 }) {
@@ -144,6 +145,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
 
   const loadMoreRef = useRef(onLoadMore)
   loadMoreRef.current = onLoadMore
+  // Read inside the stable scroll/wheel callbacks: when the store is exhausted
+  // they must stop asking instead of re-entering the loader on every tick.
+  const hasOlderRef = useRef(hasOlder)
+  hasOlderRef.current = hasOlder
 
   // The row the reader is looking at, held across a history prepend (and across
   // the live appends that race it). See scrollAnchor.ts for why the anchor is a
@@ -173,7 +178,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
   // learns it before paint instead of flashing an empty state.
   const [hasBlocks, setHasBlocks] = useState(false)
   const loadEarlier = useCallback(async (): Promise<boolean> => {
-    if (loadingRef.current || !loadMoreRef.current) return false
+    if (loadingRef.current || !loadMoreRef.current || !hasOlderRef.current) return false
     loadingRef.current = true
     setLoadingEarlier(true)
     captureTopAnchor(true)
@@ -195,7 +200,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, scrollToBott
   // commit; one in-flight latch stops re-entry while a page is on its way.
   const maybeLoadMore = () => {
     const sc = scrollRef.current
-    if (!sc || !loadMoreRef.current || loadingRef.current) return
+    if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current) return
     // Count the visible blocks, not raw events or pixels: a folded run is one
     // block even when it contains thousands of events.
     const blocks = sc.querySelectorAll('[data-block-key]').length

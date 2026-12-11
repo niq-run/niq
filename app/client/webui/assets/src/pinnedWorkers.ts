@@ -50,15 +50,11 @@ export function isSlept(id: string): boolean { return readSet(SLEPT_KEY).include
 // The persisted display order of worker rows (ids the user has positioned).
 export function getWorkerOrder(): string[] { return readSet(ORDER_KEY) }
 
-// Order worker rows: pinned ones first (pinning decides GROUP membership), then
-// the rest. WITHIN each group the order is the persisted ORDER_KEY order, so any
-// row can be dragged to a new position and the result survives a reload. Ids
-// with no saved position keep their incoming order and sink to the end of their
-// group.
-export function orderWithPinned<T>(items: T[], idOf: (t: T) => string): T[] {
+// Order worker rows by the persisted display order. Ids with no saved position
+// fall back to their id (never to the server's incoming order, which is
+// last-active and would keep reshuffling the list under the reader).
+export function orderBySaved<T>(items: T[], idOf: (t: T) => string): T[] {
   const rank = new Map(readSet(ORDER_KEY).map((id, i) => [id, i]))
-  const pinnedSet = new Set(readSet(PINNED_KEY))
-  const incoming = new Map(items.map((it, i) => [idOf(it), i]))
   const byId = new Map(items.map((it) => [idOf(it), it]))
 
   const ids = [...byId.keys()].sort((a, b) => {
@@ -67,12 +63,9 @@ export function orderWithPinned<T>(items: T[], idOf: (t: T) => string): T[] {
     if (ra !== undefined && rb !== undefined) return ra - rb
     if (ra !== undefined) return -1
     if (rb !== undefined) return 1
-    return (incoming.get(a) ?? 0) - (incoming.get(b) ?? 0)
+    return a.localeCompare(b)
   })
-  const ordered = ids.map((id) => byId.get(id)!).filter(Boolean)
-  const pinnedRows = ordered.filter((it) => pinnedSet.has(idOf(it)))
-  const restRows = ordered.filter((it) => !pinnedSet.has(idOf(it)))
-  return [...pinnedRows, ...restRows]
+  return ids.map((id) => byId.get(id)!).filter(Boolean)
 }
 
 // moveWorkerOrder records that `dragId` should sit immediately before (or after)

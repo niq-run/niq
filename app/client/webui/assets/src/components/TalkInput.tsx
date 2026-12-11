@@ -6,7 +6,7 @@ import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton from './ChevronButton'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile } from '../services/api'
-import { isTalkPartnerType, CENTERED_COLUMN_PX, type StagedAttachment, type WorkerInfo } from '../types'
+import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -119,16 +119,16 @@ interface TalkInputProps {
   // Called when the input box gains focus — App trims the list so typing is
   // crisp even if it had grown large while following.
   onFocus?: () => void
-  // Centred talk layout: keep the composer's text and controls inside the
-  // same column as the messages above, like Zed's centred composer.
-  centered?: boolean
+  // Keep the composer's text and controls inside the same column as the
+  // messages above (the talk view's column cap, centred mode included).
+  contentWidth?: string
   // The panel height that puts the composer's top border on the sidebar's
   // divider, reported by the sidebar. Used as the default box height (and the
   // height a double-click resets to); undefined when there is no such divider.
   defaultPanelHeight?: number
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, centered = false, defaultPanelHeight }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, defaultPanelHeight }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -522,6 +522,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         return true
       }
     }
+    // Backspace on an empty draft walks up into the staged attachments: the
+    // chips sit above the editor, so once there is no text left the key goes on
+    // into them (newest first), instead of doing nothing. A staged image's own
+    // "[Image #n]" reference token does not count as text.
+    const attachmentTokens = attachments.map(a => a.kind === 'image' && a.n ? t('talk.image.token', { n: a.n }) : '')
+    const draftText = attachmentTokens.reduce((s, tok) => (tok ? s.split(tok).join('') : s), input).trim()
+    if (e.key === 'Backspace' && !composing && draftText === '' && attachments.length > 0) {
+      removeAttachment(attachments[attachments.length - 1].id)
+      return true
+    }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
       // Nothing addressed means nothing to send: say so instead of swallowing
       // the keystroke. (An addressed but empty draft is just a no-op.)
@@ -542,12 +552,20 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return () => window.removeEventListener('click', handler)
   }, [])
 
-  // Focus the composer when a mention is triggered from outside
+  // Focus the composer when a mention is triggered from outside, and park the
+  // caret after the inserted token: the draft is appended at the end, but the
+  // editor keeps its old selection when the value changes from outside.
+  const lastMentionKey = useRef(0)
   useEffect(() => {
-    if (mentionKey > 0) {
-      composerRef.current?.focus()
-    }
-  }, [mentionKey])
+    if (mentionKey === lastMentionKey.current) return
+    lastMentionKey.current = mentionKey
+    if (mentionKey === 0) return
+    composerRef.current?.focus()
+    // Synchronous: the editor has already applied the new value by the time
+    // this effect runs (child effects run first), so the caret can land at the
+    // end of the appended token without waiting a frame.
+    composerRef.current?.setCaret(input.length)
+  }, [mentionKey, input])
 
   // Archived or suspended reason workers are not mentionable / targetable.
   const pickableWorkers = useMemo(
@@ -665,7 +683,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const COMPOSER_CHROME_H = 43
   const editorDefaultH = defaultPanelHeight === undefined
     ? 79 + (isMobile ? 30 : 26)
-    : Math.max(MIN_BOX_H, Math.round(defaultPanelHeight - COMPOSER_CHROME_H))
+    // Clamped to the window: an expanded sidebar can report a band taller than
+    // the screen, and the reset must still leave the conversation usable.
+    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), Math.round(defaultPanelHeight - COMPOSER_CHROME_H)))
   // The sidebar line is also the drag floor: the box may grow above the
   // default but never be pulled below it.
   const minEditorH = defaultPanelHeight === undefined
@@ -878,7 +898,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       }}
       // flexShrink 0: a taller input box takes its room from the message
       // list above, never from the input itself.
-      style={{ padding: '0 24px', background: colors.inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
+      style={{ padding: isMobile ? '0 12px' : '0 24px', background: colors.inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
     >
       {/* Drag overlay: a full-area hint shown while files hover over the
           input, so dropping is discoverable. Sits above the text. */}
@@ -901,9 +921,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         }}
       />
 
-      {/* In centred mode the composer's contents share the messages' column;
-          otherwise they keep the full width they have today. */}
-      <div style={centered ? { width: '100%', maxWidth: CENTERED_COLUMN_PX, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+      {/* The composer's contents share the messages' column edges, whatever
+          width the talk view is set to. */}
+      <div style={contentWidth ? { width: '100%', maxWidth: contentWidth, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
       <div style={{ position: 'relative', height: 0 }}>
         {/* Input-size toggle: at the panel's top-right, as before. The editor
             reserves a matching right inset so the first line never runs under
@@ -1044,7 +1064,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               cursor: 'pointer', userSelect: 'none',
             }}
           >
-            {isMobile ? t('talk.input.mode') : `${t('talk.input.mode')}: ${currentModeLabel}`}
+            {isMobile ? t('talk.input.mode') : (
+              <>
+                <span style={{ color: colors.textDim }}>{t('talk.input.mode')}:</span>
+                {/* Bright only while the picker is open: a permanently lit
+                    label pulled the eye away from the message being typed. */}
+                <span style={{ color: modeOpen ? colors.text : colors.textDim }}>{currentModeLabel}</span>
+              </>
+            )}
           </span>
           {modeOpen && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
@@ -1054,6 +1081,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 selectedId={inputMode}
                 onSelect={(id) => { onModeChange(id); setModeOpen(false) }}
                 width={modePickerWidth}
+                fitContent
               />
             </div>
           )}

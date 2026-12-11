@@ -6,14 +6,45 @@
 // dispatched came from that same LLM call — the round's accounting is reported
 // on reason.end, right before those calls on the same trace.
 import { useRef, useState } from 'react'
-import { fontSizes, useTheme } from '../theme'
+import { fontSizes, useTheme, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import type { WorkerDetailTab } from '../types'
 
-interface UsageLabelProps {
-  usage: UsageParts
+// ContextRing is the at-a-glance occupancy dial beside the context line: a
+// full ring is the model's window, the arc is what this prompt used. The arc
+// gets a minimum length so a small-but-nonzero occupancy stays visible.
+function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
+  percent: number
+  colors: Palette
+  size?: number
+  stroke?: number
+}) {
+  const pct = Math.max(0, Math.min(100, percent))
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const arc = pct > 0 ? Math.max(1.5, (pct / 100) * c) : 0
+  const mid = size / 2
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
+      // The empty track is a hint, not a second stroke: the border tone
+      // recedes under the arc in both themes.
+      <circle cx={mid} cy={mid} r={r} fill="none" stroke={colors.borderLight} strokeWidth={stroke} />
+      {arc > 0 && (
+        <circle
+          cx={mid} cy={mid} r={r} fill="none"
+          // The reply's own tone, so the dial reads as part of the answer.
+          stroke={colors.replyText} strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={`${arc} ${c - arc}`}
+          transform={`rotate(-90 ${mid} ${mid})`}
+        />
+      )}
+    </svg>
+  )
+}
+
+interface UsageLabelProps {  usage: UsageParts
   // Phones trim the full label to its occupancy half (the token breakdown is a
   // tap away in the panel); the compact form is a single short link either way.
   isMobile: boolean
@@ -73,6 +104,13 @@ export default function UsageLabel({ usage, isMobile, compact = false, workerId,
           <span style={{ whiteSpace: 'nowrap' }}>{compactText}</span>
         ) : (
           <>
+            {!compact && meta && meta.contextWindow > 0 && (
+              // The label's column gap is meant for the two text halves; pull
+              // the dial close so it reads as part of the occupancy text.
+              <span style={{ display: 'inline-flex', marginRight: -8 }}>
+                <ContextRing percent={meta.contextPercent} colors={colors} />
+              </span>
+            )}
             {hasLeft && (
               <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {usage.left}

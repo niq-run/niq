@@ -14,7 +14,7 @@ import SystemReminderBlock from '../../components/SystemReminderBlock'
 import ImageLightbox from '../../components/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, findReferencedInput, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
+  formatTime, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -290,8 +290,10 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; allEvents: EventPayload[]; turnUsage?: TurnUsage }) {
-  const ref = findReferencedInput(allEvents, evt)
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage }) {
+  // The quote is resolved by TalkRows against the full list; it is absent while
+  // the trigger sits outside the loaded window.
+  const ref = quote
   // Only the terminal reply (tool_calls == 0) cites the trigger. A mid-turn
   // reply — folded into the process run — is not the answer to the trigger, so
   // it carries no quoted-input block; regardless of whether it is expanded.
@@ -306,6 +308,7 @@ function ResponseRowInner({ evt, showBadge, ctx, allEvents, turnUsage }: { evt: 
         quotedText={quoteIt ? ref?.text : undefined}
         quotedWorker={quoteIt ? ref?.workerId : undefined}
         quotedEvtId={quoteIt ? ref?.evtId : undefined}
+        quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
         turnUsage={turnUsage}
       />
@@ -325,6 +328,8 @@ function turnSig(u?: TurnUsage): string {
 // every event. The quote is recomputed only when the row itself re-renders.
 const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
+  prev.quote?.evtId === next.quote?.evtId &&
+  prev.quotePending === next.quotePending &&
   turnSig(prev.turnUsage) === turnSig(next.turnUsage),
 )
 

@@ -11,6 +11,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
+	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
 // Tests for process.go's event-to-input translation: DefaultConverter,
@@ -212,7 +213,6 @@ func TestAbortParksTools(t *testing.T) {
 func TestLateToolResult(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -224,7 +224,9 @@ func TestLateToolResult(t *testing.T) {
 	})
 	late.RequestId = "c1"
 	before := len(w.transcript.Render())
+	w.mu.Lock()
 	w.handleToolResult(late)
+	w.mu.Unlock()
 
 	msgs := w.transcript.Render()
 	if len(msgs) != before+1 {
@@ -273,7 +275,6 @@ func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 func TestLateToolResultWakesReason(t *testing.T) {
 	w, ch, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -286,7 +287,7 @@ func TestLateToolResultWakesReason(t *testing.T) {
 	before := len(ch.eventsOf(TypeReasonResponse))
 	w.mu.Lock()
 	w.handleToolResult(late) // under the event loop this is always followed by tryReason
-	queued := w.scheduled
+	queued := w.hasUnhandled()
 	w.mu.Unlock()
 
 	// The handler only *queues* the follow-up; the round-terminal gate must
@@ -305,12 +306,11 @@ func TestLateToolResultWakesReason(t *testing.T) {
 // would park that in-flight call (prepareReasoning parks all pending tools),
 // interrupting it too — and its own late result would then wake another round,
 // so a cascade of interrupting rounds would follow. Instead the late result is
-// appended to the transcript and the wake is deferred until the in-flight call
-// settles (its own resolution path sets needReason once Resolved).
+// appended to the transcript and queued; the gate opens once the in-flight call
+// settles (its own result is queued too, and Resolved then turns true).
 func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	// c1 is parked (input-preempted), c2 is still in flight (Pending).
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
@@ -326,9 +326,17 @@ func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 	// c1's result arrives late while c2 is still pending.
 	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
 	late.RequestId = "c1"
+	w.mu.Lock()
 	w.handleToolResult(late)
+	w.mu.Unlock()
 
-	if w.needReason {
+	// It is queued (it is new information), but the gate must not open a round
+	// while c2 is still awaited.
+	w.tryReason(context.Background())
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
 		t.Fatal("late result must NOT wake a round while another tool is still in flight")
 	}
 }
@@ -339,7 +347,6 @@ func TestLateToolResultWithPendingStaysQuiet(t *testing.T) {
 func TestLateToolResultAbortStaysQuiet(t *testing.T) {
 	w, _, _ := startBaseWorker(t, &staticProvider{})
 	w.mu.Lock()
-	w.needReason = false
 	w.requestTracker.Add("workspace", []llm.ContentBlock{
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
 	})
@@ -348,9 +355,19 @@ func TestLateToolResultAbortStaysQuiet(t *testing.T) {
 
 	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "out"})
 	late.RequestId = "c1"
+	w.mu.Lock()
 	w.handleToolResult(late)
+	queued := w.hasUnhandled()
+	w.mu.Unlock()
 
-	if w.needReason {
+	if queued {
+		t.Fatal("late result of an abort-parked call must NOT be queued")
+	}
+	w.tryReason(context.Background())
+	w.mu.Lock()
+	started := w.isReasoning
+	w.mu.Unlock()
+	if started {
 		t.Fatal("late result of an abort-parked call must NOT wake a reason round")
 	}
 }
@@ -442,4 +459,66 @@ func TestInterruptInputStillInterrupts(t *testing.T) {
 	// An explicit interrupt input must cancel the in-flight call.
 	ch.in <- event.New(event.TypeWorkerInput, "hiw", map[string]any{"text": "stop", "input_mode": "interrupt"})
 	waitCond(t, testTimeout, ch.hasInterrupted, "reason.end(interrupted)")
+}
+
+// elapsedFooter returns the trailing elapsed footer text of a message, or "".
+func elapsedFooter(m llm.Message) string {
+	for _, b := range m.Content {
+		if strings.Contains(b.Text, "[elapsed ") {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+// TestToolResultCarriesElapsed verifies the reasoner measures a call's span
+// (dispatch -> result) and hands it to the transcript on both paths: the
+// normal resolution gets a plain footer, the late result a "since dispatch"
+// one (its span may include parked time). Persistence of the dispatch stamp
+// across a restart is covered in the requesttracker package.
+func TestToolResultCarriesElapsed(t *testing.T) {
+	w, _, _ := startBaseWorker(t, &staticProvider{})
+	calls := []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash"},
+		{Type: llm.ContentToolCall, ToolCallID: "c2", ToolName: "read"},
+	}
+	w.mu.Lock()
+	w.requestTracker.Add("workspace", calls)
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
+	w.mu.Unlock()
+
+	time.Sleep(5 * time.Millisecond)
+
+	done := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "ok"})
+	done.RequestId = "c1"
+	w.mu.Lock()
+	w.handleToolResult(done)
+	w.mu.Unlock()
+
+	msgs := w.transcript.Render()
+	var normal llm.Message
+	for _, m := range msgs {
+		if m.ToolCallID == "c1" {
+			normal = m
+		}
+	}
+	if f := elapsedFooter(normal); f == "" || strings.Contains(f, "since dispatch") {
+		t.Fatalf("normal result footer = %q, want a plain elapsed footer", f)
+	}
+
+	// Park c2, then let its result land late.
+	w.mu.Lock()
+	w.requestTracker.ParkAll(requesttracker.PreemptCauseTimeout)
+	w.mu.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	late := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "late"})
+	late.RequestId = "c2"
+	w.mu.Lock()
+	w.handleToolResult(late)
+	w.mu.Unlock()
+
+	msgs = w.transcript.Render()
+	if f := elapsedFooter(msgs[len(msgs)-1]); !strings.Contains(f, "since dispatch") {
+		t.Fatalf("late result footer = %q, want the since-dispatch wording", f)
+	}
 }

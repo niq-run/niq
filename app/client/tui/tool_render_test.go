@@ -469,3 +469,30 @@ func TestInputRendersMarkdown(t *testing.T) {
 		t.Fatalf("prefix lost on first line: %q", stripANSI(body[0]))
 	}
 }
+
+// TestToolCardShowsElapsed pins the elapsed span on a tool card's first line:
+// it is the terminal answer's timestamp minus the invocation's, shown once the
+// answer has landed, and absent (rather than bogus) while unanswered or when
+// either stamp is missing.
+func TestToolCardShowsElapsed(t *testing.T) {
+	start := int64(1764600000000)
+	call := contract.Event{Type: "bash", TargetWorkerID: "workspace", Timestamp: start}
+	done := contract.Event{Type: "request.completed", Timestamp: start + 1500,
+		Payload: map[string]any{"result": "ok"}}
+
+	if got := stripANSI(toolBlock(call, &done, 80).body[0]); !strings.Contains(got, "1.5s") {
+		t.Fatalf("tool header missing elapsed span: %q", got)
+	}
+	if got := stripANSI(toolBlock(call, nil, 80).body[0]); strings.Contains(got, "1.5s") {
+		t.Fatalf("unanswered call should carry no span: %q", got)
+	}
+	if got := stripANSI(toolBlock(contract.Event{Type: "bash"}, &done, 80).body[0]); strings.Contains(got, "1.5s") {
+		t.Fatalf("missing invocation stamp should carry no span: %q", got)
+	}
+
+	// The run card is a tool too: its header carries the same span.
+	run := contract.Event{Type: "run", Timestamp: start, Payload: map[string]any{"source": "1+1"}}
+	if got := stripANSI(toolBlock(run, &done, 80).body[0]); !strings.Contains(got, "1.5s") {
+		t.Fatalf("run header missing elapsed span: %q", got)
+	}
+}

@@ -28,7 +28,7 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
   // mentions, right-click opens the menu (which also offers mention).
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
+    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id, { selectTarget: true }); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }

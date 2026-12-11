@@ -70,6 +70,10 @@ func EstimateText(s string) int {
 	return blockOverhead + len(s)/bytesPerToken
 }
 
+// EstimateMessage returns the rough token estimate for one message, using the
+// same heuristic EstimateByKind partitions.
+func EstimateMessage(m llm.Message) int { return estimateMessageTokens(m) }
+
 // EstimateByKind returns rough token estimates per message kind for a rendered
 // transcript. Messages only: the system prompt and the tool definitions are
 // assembled by the caller, not the transcript, so they are the caller's to

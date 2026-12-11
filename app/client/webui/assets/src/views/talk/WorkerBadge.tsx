@@ -14,7 +14,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // isPartner (talk partner: reason / coding / niq) gates single-click
   // mention. Falls back to isReason when absent (older callers).
   isPartner?: (id: string) => boolean
-  onMention?: (id: string) => void
+  onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
   onAddFilter?: (id: string) => void
   onFocusWorker?: (id: string) => void
@@ -61,7 +61,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // wires mention keeps the old affordance.
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
+    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id, { selectTarget: true }); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }

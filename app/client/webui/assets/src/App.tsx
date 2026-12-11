@@ -27,6 +27,7 @@ import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
+import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
@@ -40,13 +41,12 @@ const HISTORY_PAGE = 100
 // holds across the chunks, so the reader stays put while history fills in.
 const HISTORY_CHUNK = 10
 
-// Events the talk view keeps even though the worker.* family is hidden: the
-// conversation-bearing kinds plus the callable meta capabilities (worker.readme,
-// worker.readme.update). worker.ready rides along so the worker detail can
-// derive its watch contract. ONE list for the live stream and both
-// history queries — a keep override that only covers the stream makes a row
-// appear live and vanish on refresh.
-const TALK_KEEP = ['worker.input', 'worker.abort', 'worker.ready', 'worker.readme', 'worker.readme.update']
+// The talk view's noise blacklist: live-only partials. A blacklist, not a
+// whitelist of content, so a new capability event (worker.discover, a future
+// meta tool, …) reaches the timeline by default instead of silently vanishing.
+// Lifecycle presence is filtered from the rows in TalkView; worker.ready stays
+// on the wire because the worker detail derives its watch contract from it.
+const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
 
 // How long the desktop sidebar takes to slide shut. Matches the width
 // transition on its root (see Sidebar's rootStyle); the panel stays mounted for
@@ -83,15 +83,32 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   responseOnly: false,
   collapseEvents: false,
   fontScale: 1,
+  talkWidth: TALK_WIDTH_STANDARD,
   fullscreenFontScale: 1,
+  fullscreenWidth: 65,
   centered: false,
 }
 function loadViewSettings(): ViewSettings {
+  // A phone starts at the full width, which is what it always had; the width
+  // control can still narrow it, and a stored choice always wins.
+  const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   try {
     const raw = localStorage.getItem(VIEW_SETTINGS_KEY)
-    if (raw) return { ...DEFAULT_VIEW_SETTINGS, ...JSON.parse(raw) }
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<ViewSettings>
+      // An older build stored the width as a percentage; normalizeTalkWidth
+      // maps it onto a fixed step (100 stays "full").
+      const talkWidth = saved.talkWidth === undefined
+        ? (phone ? TALK_WIDTH_FULL : undefined)
+        : normalizeTalkWidth(saved.talkWidth)
+      return {
+        ...DEFAULT_VIEW_SETTINGS,
+        ...saved,
+        ...(talkWidth !== undefined ? { talkWidth } : null),
+      }
+    }
   } catch { /* fall through to defaults */ }
-  return DEFAULT_VIEW_SETTINGS
+  return phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: TALK_WIDTH_FULL } : DEFAULT_VIEW_SETTINGS
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
@@ -422,11 +439,27 @@ export default function App() {
       return next
     })
   }
+  // The conversation column's width, a choice like the text size.
+  const setTalkWidth = (talkWidth: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, talkWidth }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
   // The full-screen reader has its own multiplier, stored beside the
   // conversation's so the two never move each other.
   const setFullscreenFontScale = (fullscreenFontScale: number) => {
     setViewSettings(vs => {
       const next = { ...vs, fullscreenFontScale }
+      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // The reader's measure cap, stored with its font size.
+  const setFullscreenWidth = (fullscreenWidth: number) => {
+    setViewSettings(vs => {
+      const next = { ...vs, fullscreenWidth }
       try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
       return next
     })
@@ -527,6 +560,16 @@ export default function App() {
   // It exists only to guard the live-window trim below: a trim must never run
   // while the reader is scrolled up, or it would shift their viewport.
   const activeFollowingRef = useRef(true)
+  // "No older history" latch for the current paging scope. The ref answers the
+  // synchronous checks inside loadMore; the state mirrors it so the talk view
+  // can hide its "load earlier" control and stop the wheel from asking again.
+  const noMoreRef = useRef(false)
+  const [noMore, setNoMore] = useState(false)
+  const markNoMore = useCallback((v: boolean) => {
+    noMoreRef.current = v
+    setNoMore((prev) => (prev === v ? prev : v))
+  }, [])
+
   // Bound the live list's memory/DOM as new events stream in. Applied inline in
   // the append commit (so growth and trim are one render, never a flash of an
   // oversized list). Runs only while following (new content is at the bottom, so
@@ -540,9 +583,9 @@ export default function App() {
     let start = list.length - TRIM_LOW
     while (start > 0 && !isVisibleRow(list[start])) start--
     if (start <= 0) return list
-    noMoreRef.current = false
+    markNoMore(false)
     return list.slice(start)
-  }, [])
+  }, [markNoMore])
   const setActiveFollowing = useCallback((v: boolean) => { activeFollowingRef.current = v }, [])
   // Switching the visible view mounts a fresh scroller, which starts pinned to
   // the bottom until it reports its first scroll.
@@ -705,9 +748,7 @@ export default function App() {
   const talkLoadOpts = useMemo(() => ({
     workers: talkScope,
     types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-    exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-    excludePrefix: ['worker.'],
-    keep: TALK_KEEP,
+    exclude: TALK_EXCLUDE,
   }), [talkScope, responseOnly])
 
   // The talk stream scopes server-side over talkScope when a worker is picked;
@@ -730,15 +771,12 @@ export default function App() {
   const streamKeyRef = useRef(streamKey)
   streamKeyRef.current = streamKey
 
-  // The talk view's blacklist of "invisible" events — the families relevantEvents
-  // would have dropped client-side. Moving it into the request params keeps them
-  // off both the SSE tail and the history pages, so pagination counts only real
-  // conversation rows and a fresh talk view isn't dominated by hidden noise.
-  // worker.* lifecycle is always hidden; delta partials are hidden unless
-  // streaming is on, because the live stream needs them to render in-flight
-  // thinking/text while history never does.
-	const talkExclude: string[] = streamingMode ? [] : ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
-	const talkExcludePrefix = ['worker.']
+  // The talk view's blacklist of "invisible" events. It is deliberately short
+  // (a blacklist, not a whitelist): anything not named here reaches the
+  // timeline, so a newly added event type shows up without touching this list.
+  // Delta partials are hidden unless streaming is on, because the live stream
+  // needs them to render in-flight thinking/text while history never does.
+	const talkExclude: string[] = streamingMode ? [] : TALK_EXCLUDE
 
   useEffect(() => {
     // No project → no event stream. This also has to wait for the project name:
@@ -771,8 +809,6 @@ export default function App() {
       for (const id of talkScope) params.append('worker', id)
       if (responseOnly) for (const t of RESPONSE_ONLY_TYPES) params.append('type', t)
       for (const t of talkExclude) params.append('exclude', t)
-      for (const p of talkExcludePrefix) params.append('exclude_prefix', p)
-      for (const t of TALK_KEEP) params.append('keep', t)
     }
     const url = projectBase + `/api/stream?${params}`
 
@@ -803,7 +839,7 @@ export default function App() {
     const myKey = streamKey
     const loadInitialHistory = async (watermark: string) => {
     	  if (!watermark) return
-      noMoreRef.current = false
+      markNoMore(false)
       const limit = HISTORY_PAGE
       const isTalk = view === 'talk'
       const workers = view === 'events' ? [...filterWorkers] : isTalk ? talkScope : []
@@ -813,8 +849,7 @@ export default function App() {
         // History never streams, so delta partials are hidden here even when
         // the live stream keeps them for in-flight rendering.
         ? { workers: talkScope, types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-            exclude: ['reason.thinking_delta', 'reason.text_delta', 'request.progressed'],
-            excludePrefix: ['worker.'], keep: TALK_KEEP }
+            exclude: TALK_EXCLUDE }
         : { workers, roles, trace }
       try {
         // Merge history into whatever the live stream has already delivered
@@ -1277,11 +1312,18 @@ export default function App() {
   // Mentioning a worker from a talk badge appends @id to the input — an explicit
   // mention, so it does show up in the text. Kept stable (useCallback) so the
   // memoized talk rows don't re-render on every event.
-  const handleMention = useCallback((id: string) => {
+  const handleMention = useCallback((id: string, opts?: { selectTarget?: boolean }) => {
+    // A ⌘-click on an avatar with no recipient yet just adds that recipient:
+    // there is nothing to disambiguate, so no @ needs to be typed. Once a
+    // recipient exists, the @ is what says which worker the text is for.
+    if (opts?.selectTarget && targets.length === 0) {
+      setTargets([id])
+      return
+    }
     setInput(prev => prev + '@' + id + ' ')
     setMentionTarget(id)
     setMentionKey(k => k + 1)
-  }, [])
+  }, [targets])
 
   const clearTraceFilter = useCallback(() => {
     setTraceFilter('')
@@ -1393,7 +1435,6 @@ export default function App() {
   // exhausted flag (the store returned fewer than a full page — nothing older
   // matches the current filter, so stop asking).
   const loadingMoreRef = useRef(false)
-  const noMoreRef = useRef(false)
   // Viewport anchor for the prepend: the first visible row, captured before the
   // fetch and reconciled by the layout effect below so the visible frame doesn't
   // jump and the sentinel moves out of view instead of staying pinned at the
@@ -1419,9 +1460,15 @@ export default function App() {
       const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
       if (streamKeyRef.current !== myKey) return false
       // Fewer than a full page means the store has nothing older that matches.
-      if (older.length < HISTORY_PAGE) noMoreRef.current = true
+      if (older.length < HISTORY_PAGE) markNoMore(true)
       const filtered = older.filter((e) => e.type !== 'event.delivered')
-      if (filtered.length === 0) return false
+      if (filtered.length === 0) {
+        // Nothing visible merged, so `oldest` will not advance and the next
+        // call would fetch this same page forever. For this scope that is
+        // effectively the end of the history.
+        markNoMore(true)
+        return false
+      }
       // Hold the visible row across every chunk, not just the first commit.
       pendingAnchorRef.current = anchor
       for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
@@ -1444,12 +1491,15 @@ export default function App() {
     }
     // events is read through eventsRef, not the (re-created-every-event) prop, so
     // this callback (and the paging refs that hold it) stays stable.
-  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts])
+  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts, markNoMore])
 
   // Side-channel paging for the talk view's turn-usage backfill. The page is
   // returned to the caller and never merged into `events`, so the rendered
   // timeline, its pagination state and the scroll anchor stay untouched.
   const fetchTalkOlder = useCallback(async (beforeId: string) => {
+    // Same scope as the rendered timeline's paging: once it is exhausted there
+    // is no older trigger to find, so the turn-usage walk must not keep asking.
+    if (noMoreRef.current) return []
     const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
     return page.filter((e) => e.type !== 'event.delivered')
   }, [talkLoadOpts])
@@ -1480,8 +1530,8 @@ export default function App() {
   // view pages by its selection scope, so switching the selected worker must
   // re-open its own history.
   useEffect(() => {
-    noMoreRef.current = false
-  }, [view, filterWorkers, filterRoles, traceFilter, talkScope])
+    markNoMore(false)
+  }, [view, filterWorkers, filterRoles, traceFilter, talkScope, markNoMore])
 
   // Auto-load more events when scrolling to top.
   useEffect(() => {
@@ -1675,7 +1725,7 @@ export default function App() {
             </strong>
             {mode === 'project' && !panel && view === 'talk' && (
               <span style={{ marginLeft: 'auto' }}>
-                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} />
+                <ViewSettingsControl settings={viewSettings} onToggle={toggleViewSetting} onFontScale={setFontScale} onWidth={setTalkWidth} />
               </span>
             )}
           </div>
@@ -1756,6 +1806,7 @@ export default function App() {
               talkWorkers={talkWorkers}
               onTraceClick={handleTraceClick}
               onLoadMore={loadMore}
+              hasOlder={!noMore}
               onMention={handleMention}
               onOpenDetail={openWorkerDetail}
               onAddFilter={addFilterWorker}
@@ -1771,7 +1822,9 @@ export default function App() {
               viewSettings={viewSettings}
               onToggleViewSetting={toggleViewSetting}
               onFontScale={setFontScale}
+              onTalkWidth={setTalkWidth}
               onFullscreenFontScale={setFullscreenFontScale}
+              onFullscreenWidth={setFullscreenWidth}
               isMobile={isMobile}
               sidebarHidden={sidebarHidden}
               onShowSidebar={() => setSidebarHidden(false)}
@@ -1799,7 +1852,7 @@ export default function App() {
               isMobile={isMobile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
-              centered={viewSettings.centered}
+              contentWidth={talkColumnMax(viewSettings)}
               defaultPanelHeight={composerDefaultHeight}
             />
           </div>

@@ -4,9 +4,11 @@
 // tells the user how full the window is but not WHY. This file attributes the
 // prompt to its parts — the system prompt's base template, the applied programs
 // (instructions / playbooks), the tool definitions (by the worker that offers
-// them) and the transcript (conversation, tool calls, tool results, thinking) —
-// and ships the result on reason.response's meta.usage.breakdown for the webui's
-// context-usage panel.
+// them), the capability schemas delivered as messages (split by source:
+// preloaded before the first round vs discovered by an agentic worker.discover
+// call) and the transcript (conversation, tool calls, tool results, thinking) —
+// and ships the result on reason.response's meta.usage.breakdown for the
+// webui's context-usage panel.
 //
 // The message half of the estimate lives in the transcript package
 // (transcript.EstimateByKind): messages are the transcript's data, and its
@@ -24,7 +26,9 @@ package reason
 import (
 	"encoding/json"
 	"math"
+	"strings"
 
+	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
@@ -40,6 +44,8 @@ const (
 	breakdownToolsMCP            = "tools.mcp"             // MCP / connector tools
 	breakdownToolsWorkers        = "tools.workers"         // other infrastructure workers' tools
 	breakdownToolsOther          = "tools.other"           // tool defs with no matching capability
+	breakdownToolsPreloaded      = "tools.preloaded"       // capability schemas seeded before the first round
+	breakdownToolsDiscovered     = "tools.discovered"      // capability schemas fetched by agentic discover calls
 	breakdownMessagesUser        = "messages.user"         // human / system inputs
 	breakdownMessagesAssistant   = "messages.assistant"    // assistant text
 	breakdownMessagesToolCalls   = "messages.tool_calls"   // assistant tool calls
@@ -59,6 +65,8 @@ var breakdownOrder = []string{
 	breakdownToolsMCP,
 	breakdownToolsWorkers,
 	breakdownToolsOther,
+	breakdownToolsPreloaded,
+	breakdownToolsDiscovered,
 	breakdownMessagesUser,
 	breakdownMessagesAssistant,
 	breakdownMessagesToolCalls,
@@ -106,9 +114,24 @@ func (w *BaseReasonWorker) contextBreakdown(c *llm.Context) []contextSection {
 		add(w.toolSectionKey(def.Name), toolDefTokens(def))
 	}
 
-	// Transcript messages, split by what they carry.
-	for kind, tokens := range transcript.EstimateByKind(c.Messages) {
-		add(messageSectionKey(kind), tokens)
+	// Transcript messages, split by what they carry. Capability schemas are
+	// tool descriptions delivered as messages, so they are attributed to their
+	// own sections rather than to the user's input: preloaded ones were seeded
+	// before the first round, discovered ones came from a worker.discover call
+	// the agent made later.
+	discovered := discoverCallIDs(c.Messages)
+	for _, m := range c.Messages {
+		switch {
+		case isPreloadMessage(m):
+			add(breakdownToolsPreloaded, transcript.EstimateMessage(m))
+			continue
+		case m.Role == llm.RoleToolResult && discovered[m.ToolCallID]:
+			add(breakdownToolsDiscovered, transcript.EstimateMessage(m))
+			continue
+		}
+		for kind, tokens := range transcript.EstimateByKind([]llm.Message{m}) {
+			add(messageSectionKey(kind), tokens)
+		}
 	}
 
 	out := make([]contextSection, 0, len(sections))
@@ -140,6 +163,42 @@ func (w *BaseReasonWorker) toolSectionKey(name string) string {
 		return breakdownToolsBuiltin
 	}
 	return breakdownToolsOther
+}
+
+// isPreloadMessage reports whether a message is a capability schema seeded by
+// preload, by reading the marker preloadMessage writes.
+func isPreloadMessage(m llm.Message) bool {
+	for _, b := range m.Content {
+		if b.Type == llm.ContentText && strings.HasPrefix(b.Text, preloadMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+// discoverCallIDs collects the tool-call ids of agentic worker.discover calls,
+// so their results can be attributed to the discovered-schema section. The
+// result message itself only carries the generic request tool name; the
+// intent lives in the call's arguments.
+func discoverCallIDs(msgs []llm.Message) map[string]bool {
+	ids := make(map[string]bool)
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type != llm.ContentToolCall || b.ToolName != string(TypeRequest) {
+				continue
+			}
+			var args struct {
+				Event string `json:"event"`
+			}
+			if err := json.Unmarshal([]byte(b.ToolArguments), &args); err != nil {
+				continue
+			}
+			if args.Event == string(event.TypeWorkerDiscover) {
+				ids[b.ToolCallID] = true
+			}
+		}
+	}
+	return ids
 }
 
 // messageSectionKey maps a transcript message kind to its breakdown section.

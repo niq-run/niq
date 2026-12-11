@@ -158,6 +158,10 @@ type Config struct {
 	TimerWorkerID string
 	// ProgramWorkerID is the worker that serves run. Empty makes run fail.
 	ProgramWorkerID string
+	// DirectoryWorkerID is the worker that serves the fleet roster (search /
+	// discover). It is preloaded alongside the program worker by default so
+	// the model can find peers without a discovery round. Empty omits it.
+	DirectoryWorkerID string
 
 	// PreloadTargets are the peer worker ids whose capability schemas this worker
 	// fetches once (via worker.discover) and seeds into the transcript before the
@@ -334,11 +338,11 @@ func (w *BaseReasonWorker) CommitTranscript(head, tail []llm.Message) {
 func (w *BaseReasonWorker) TailTokens() int { return w.tailTokens }
 
 // TryReason asks the mechanism to schedule the next reasoning round after the
-// worker has finished a context edit. The worker drives this (it knows when
-// its async edit completed); the mechanism only owns the scheduling.
+// worker has finished a context edit. The rewrite is model-unseen content, so
+// it is queued as unhandled work; the gate decides when a round can start.
 func (w *BaseReasonWorker) TryReason(ctx context.Context) {
 	w.mu.Lock()
-	w.needReason = true
+	w.enqueue()
 	w.mu.Unlock()
 	w.tryReason(ctx)
 }
@@ -374,7 +378,8 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 
 // watch is the single event loop goroutine. It blocks on busCh waiting
 // for events, calls process() to handle them, and then calls tryReason()
-// which starts reasoning when needReason is set and no reasoning is running.
+// which starts reasoning when there is unhandled work and no reasoning is
+// running.
 func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) {
 	for {
 		select {
@@ -391,9 +396,10 @@ func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) 
 }
 
 // tryReason is the decision gate. It is called after every process() in the
-// watch loop, and at the end of every reason(). If needReason is set and no
-// reasoning is running, it spawns a reasoning round on its own goroutine so
-// the watch event loop stays responsive while the LLM call is in flight.
+// watch loop, and at the end of every reason(). A round opens when there is
+// unhandled work and nothing is still awaited; urgent work opens one even with
+// tools Pending (prepareReasoning parks them). While a round is running the
+// gate holds: arrivals are queued and re-evaluated when it ends.
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -411,26 +417,35 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 		return
 	}
 
-	// A late tool result that arrived mid-round could not start a round then;
-	// launch the queued follow-up now if we are genuinely idle (nothing still
-	// awaited and nothing else already scheduled). Otherwise drop the queue entry —
-	// the pending tools' resolution or the already-set needReason carries the
-	// (already appended) late result into that next round.
-	if w.scheduled {
-		w.scheduled = false
-		if !w.needReason && w.requestTracker.Resolved() {
-			w.needReason = true
-		}
+	if !w.hasUnhandled() && !w.hasUrgent() {
+		return
 	}
-
-	if !w.needReason {
+	// urgent overrides only the "nothing awaited" half: the round will park the
+	// pending tools. A gentle item (a late result, schedule-mode input, a tool
+	// result) waits until every Pending call settles, so it never parks work
+	// that is still in flight.
+	if !w.hasUrgent() && !w.requestTracker.Resolved() {
 		return
 	}
 
 	w.isReasoning = true
-	w.needReason = false
-
 	go w.reason(ctx)
+}
+
+// roundInsertAt returns the transcript position the in-flight round's output
+// belongs at: the cursor its request was built from. nil means append — no
+// anchor, or the transcript was rewritten since (compaction), where appending
+// is the safe fallback. Caller holds w.mu.
+func (w *BaseReasonWorker) roundInsertAt() *int {
+	if !w.roundAnchor {
+		return nil
+	}
+	n, gen := w.transcript.Mark()
+	if gen != w.roundGen || w.roundCursor > n {
+		return nil
+	}
+	at := w.roundCursor
+	return &at
 }
 
 // Stop cancels the worker's event watch.
@@ -717,16 +732,23 @@ type BaseReasonWorker struct {
 	reasoningEffort *llm.ReasoningEffort
 
 	started     bool
-	needReason  bool
 	isReasoning bool
-	// scheduled records that a follow-up reasoning round has been queued because a
-	// late tool result arrived while a round was in flight (it could not start one
-	// then). tryReason launches that queued round at the next genuine idle point
-	// (no reasoning in flight and no tool still awaited); if the current round
-	// instead left tools pending or already set needReason, the queue entry is
-	// dropped and that resolution / needReason supersedes it — either way the late
-	// result is carried into a round. Guarded by mu.
-	scheduled               bool
+	// unhandledCount is the number of transcript changes the model has not
+	// handled yet; a round consumes the snapshot present when its request is
+	// built (prepareReasoning), so arrivals during a round stay queued and are
+	// re-evaluated at the round-terminal gate. urgentCount is the subset that
+	// asked to preempt the current wait (append/interrupt input, reminders,
+	// timeouts) and opens a round even with tools Pending. Guarded by mu.
+	unhandledCount int
+	urgentCount    int
+	// roundCursor/roundGen anchor the in-flight round's output: the transcript
+	// position its request was built from. The output is inserted there so it
+	// lands before events that arrived while the round was in flight, keeping
+	// the transcript's causal order honest. roundAnchor is false until a round
+	// records one. Guarded by mu.
+	roundCursor             int
+	roundGen                uint64
+	roundAnchor             bool
 	activeTimeout           string                      // current round's timeout call_id, "" if none
 	activeTimeoutProvider   string                      // worker that set the active timeout (set time), "" if none
 	interruptReason         requesttracker.PreemptCause // why the current reasoning round was interrupted

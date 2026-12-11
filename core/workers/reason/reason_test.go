@@ -283,8 +283,9 @@ func TestRequestToolMissingTargetFails(t *testing.T) {
 }
 
 // TestHandleToolCallsUnknownFails verifies an unknown tool (not discovered) is
-// NOT dispatched, an error tool_result lands in the transcript, and a
-// tool_unavailable notice is broadcast.
+// NOT dispatched and is failed in place: the placeholder is replaced by an
+// error tool_result (the same shape as any tool that returns an error), with no
+// separate assistant-visible notice.
 func TestHandleToolCallsUnknownFails(t *testing.T) {
 	ch := newTestChannel()
 	// No worker announces "bash", so it is unknown. The all-unavailable round
@@ -307,15 +308,12 @@ func TestHandleToolCallsUnknownFails(t *testing.T) {
 		t.Fatalf("expected no dispatch (tool unknown), got %d", n)
 	}
 
-	// The failure surfaces as a tool_unavailable notice broadcast.
-	var gotStop string
+	// The failure is carried only by the paired error tool_result; there must be
+	// no extra reason.response notice rendered as a separate assistant message.
 	for _, e := range ch.eventsOf(event.EventType("reason.response")) {
-		if sr, _ := e.Payload["stop_reason"].(string); sr != "" {
-			gotStop = sr
+		if sr, _ := e.Payload["stop_reason"].(string); sr == "tool_unavailable" {
+			t.Fatal("unavailable tool call must not broadcast a separate tool_unavailable notice")
 		}
-	}
-	if gotStop != "tool_unavailable" {
-		t.Fatalf("expected a tool_unavailable notice, got stop_reason %q", gotStop)
 	}
 
 	// An error tool_result is recorded in the transcript.
@@ -365,10 +363,9 @@ func TestHandleToolCallsUnavailable(t *testing.T) {
 }
 
 // TestUnavailableToolSchedulesFollowUp verifies that a round whose tool calls
-// are ALL unavailable does not stall: because nothing was dispatched, no tool
-// result event will ever arrive to set needReason, so handleToolCalls must
-// self-schedule a follow-up round — otherwise the LLM never gets to react to
-// the "tool unavailable" error. The round is observed via blockingProvider's
+// are ALL unavailable does not stall: the error tool_result is queued as
+// unhandled work, and because nothing was dispatched Resolved() is true, so the
+// gate opens a follow-up round — the LLM gets to react to the failure. The round is observed via blockingProvider's
 // started signal (fired when the follow-up's CompleteStream is called).
 //
 //  1. round ends with only unavailable call(s) -> follow-up round launches.
@@ -383,8 +380,8 @@ func TestUnavailableToolSchedulesFollowUp(t *testing.T) {
 	w.mu.Lock()
 	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
 	w.handleToolCalls(context.Background(), calls, "trace1")
-	// handleToolCalls unlocks internally; the fix sets needReason and tryReason
-	// spawns the follow-up round on a goroutine, which calls the provider.
+	// handleToolCalls unlocks internally; the queued failure and tryReason
+	// spawn the follow-up round on a goroutine, which calls the provider.
 
 	// The follow-up round must start despite nothing having been dispatched.
 	waitCond(t, testTimeout, func() bool {
@@ -1020,7 +1017,7 @@ func TestLateResultDuringReasoningHonoredWhenIdle(t *testing.T) {
 	w.requestTracker.Park("c1", requesttracker.PreemptCauseInput)
 
 	// The result lands while a round is in flight: it cannot schedule a round
-	// then, so it must be remembered (not dropped like the old wakeIfIdle did).
+	// then, so it must be queued (not dropped like the old wakeIfIdle did).
 	evt := event.New(event.TypeRequestCompleted, "workspace", map[string]any{"result": "done"})
 	evt.RequestId = "c1"
 	w.mu.Lock()

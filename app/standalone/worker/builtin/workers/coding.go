@@ -23,8 +23,9 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 	cwd, _ := p["cwd"].(string)
 
 	// Mechanism A: capability schema by worker id, fetched live at startup. The
-	// program worker is always preloaded; the bound workspace (if any) is too.
-	preload := []string{"program"}
+	// program and directory workers are always preloaded; the bound workspace
+	// (if any) is too.
+	preload := []string{"program", "directory"}
 	if workspaceID != "" {
 		preload = append(preload, workspaceID)
 	}

@@ -16,6 +16,8 @@ niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线�
 
 > **状态：早期、快速演进中。** 设计仍在变化，API 与行为可能随时调整，恕不另行通知。
 
+![niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户](webui.png)
+
 ## 快速开始
 
 `niq` 只有一个入口：装上它，然后运行它。
@@ -30,6 +32,27 @@ niq                           # 在后台启动网关并汇报状态
 
 安装（三种方式）、升级、每条命令与每个参数、服务端部署、环境变量，全部在
 **[doc/install-and-cli.zh-CN.md](install-and-cli.zh-CN.md)**（[English](install-and-cli.md)）。
+
+## 远程网关
+
+网关默认只绑回环。要从另一台机器使用，先在网关机器上生成 token 并暴露端口，然后在客户端添加：
+
+```sh
+# 网关机器
+niq token new laptop
+niq stop           # 如果已经有回环网关在跑
+niq --remote
+
+# 客户端
+niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
+```
+
+桌面端在 **网关 → 添加或管理网关… → 连接新网关** 里完成同样的事：它先用 token
+探测，再把它作为 HttpOnly Cookie 交给 WebView，并把网关列进 网关 菜单。页面和实时
+更新都会自动带上凭据，不需要第二次登录。
+
+完整流程 —— 地址发现、`niq gateway generate`、Basic auth、TLS / 隧道、token 轮换与
+排查 —— 见 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
 
 ## 模型提供方
 

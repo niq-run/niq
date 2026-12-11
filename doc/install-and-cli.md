@@ -290,6 +290,10 @@ remote   off — needs auth first: niq --auth user:pass
 When the plane is exposed (and reachable), the second line becomes the URL a
 different machine would open.
 
+For a client on another machine — a per-client token, the desktop dialog,
+`niq gateway generate`, and TLS/tunnel advice — see
+[remote-gateway.md](remote-gateway.md).
+
 If the address is already taken, a start does not simply fail: in a terminal it
 offers to stop the process holding the port, move to the next free port on the
 same host, or cancel. Without a terminal (a script, a supervisor) it names the
@@ -607,7 +611,11 @@ written to `niq-gateway.json`, 0600 — copy it to the other machine). One
 token per remote client: `niq token revoke <name>` revokes exactly that
 machine, and other clients keep working.
 The TUI picker also has a gateway group below the projects (arrow down to
-switch), and the desktop shell lists gateways in its native 网关 menu.
+switch), and the desktop shell lists gateways in its native 网关 menu and can
+add or remove them from 添加或管理网关… (same `gateways.json`; no hand-edited
+file needed). For a token-protected remote gateway the desktop hands the token
+to its webview as a cookie, so pages and live updates authenticate without the
+WebUI knowing about the shell.
 `niq gateway export` prints a single-entry config (with plaintext credentials)
 for another machine — treat it like the token itself.
 

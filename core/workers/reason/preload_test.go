@@ -1,9 +1,31 @@
 package reason
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
+
+// TestDefaultPreloadTargets verifies the generic reason worker preloads the
+// program and directory workers by default, and that an explicit list wins.
+func TestDefaultPreloadTargets(t *testing.T) {
+	w := NewWorker(Config{
+		ID: "r1", Bus: newMockChannel(),
+		ProgramWorkerID: "program", DirectoryWorkerID: "directory",
+	})
+	if got, want := w.preloadTargets, []string{"program", "directory"}; !slices.Equal(got, want) {
+		t.Fatalf("default preload targets = %v, want %v", got, want)
+	}
+
+	override := NewWorker(Config{
+		ID: "r1", Bus: newMockChannel(),
+		ProgramWorkerID: "program", DirectoryWorkerID: "directory",
+		PreloadTargets: []string{"only-me"},
+	})
+	if got, want := override.preloadTargets, []string{"only-me"}; !slices.Equal(got, want) {
+		t.Fatalf("explicit preload targets = %v, want %v", got, want)
+	}
+}
 
 // TestPreloadSeedsSelfAndPeersIdempotent verifies finishPreloadLocked seeds the
 // transcript with the worker's own schema and the collected peer schemas, and

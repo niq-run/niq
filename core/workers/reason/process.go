@@ -72,8 +72,9 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 
 // handleAbort cancels the current LLM call, parks all pending tools (so late
 // results can still be contextualized), best-effort recalls them, and records
-// the abort in the  needReason is cleared so no new
-// reasoning round starts until the next worker.input.
+// the abort in the transcript. The unhandled queue is cleared so no new round
+// starts until a new input arrives; the abort note itself is not queued (it is
+// a control fact, not work the model must act on).
 func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	w.interruptReason = requesttracker.PreemptCauseAbort
 
@@ -102,8 +103,8 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 			Text: fmt.Sprintf("[system] reasoning was aborted. %d tool call(s) parked.", len(tcs))}},
 	}}})
 
-	w.needReason = false
-	w.scheduled = false
+	w.clearUnhandled()
+	w.immediateReasoningCause = ""
 }
 
 // handleTimeout processes a timer.timeout event (from timeout).
@@ -138,12 +139,13 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 		callID := evt.RequestId
 		if callID != "" {
 			content, isErr := resultOutcome(evt)
-			w.transcript.Apply(transcript.ToolResultPatch{CallID: callID, Name: tr.Name, Content: content, IsErr: isErr})
+			w.transcript.Apply(transcript.ToolResultPatch{CallID: callID, Name: tr.Name, Content: content, IsErr: isErr, Duration: tr.Elapsed()})
 		}
-		// All tool calls resolved
+		// The result is model-unseen content: queue it. The gate opens once the
+		// last Pending call settles (Resolved), so no explicit wake is needed.
+		w.enqueue()
 		if w.requestTracker.Resolved() {
 			w.cancelTimeout()
-			w.needReason = true
 		}
 		return
 	}
@@ -155,28 +157,28 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 			if content, _ := resultOutcome(evt); len(content) > 0 {
 				w.transcript.Apply(transcript.LateResultPatch{
 					CallID: callID, Name: parked.Name, Content: content, Cause: string(parked.ParkCause),
+					Duration: parked.Elapsed(),
 				})
 			}
 		}
 		// A parked call resolved late — new information the model should
-		// incorporate, so mark a follow-up reason round. The case that surfaces
-		// this: an append/interrupt session parked a tool, the prompt round
-		// answered *without* its result (told the call was interrupted), and then
-		// the real result landed; without a wake that stale "interrupted" answer is
+		// incorporate, so queue it. The case that surfaces this: an
+		// append/interrupt session parked a tool, the prompt round answered
+		// *without* its result (told the call was interrupted), and then the real
+		// result landed; without a follow-up that stale "interrupted" answer is
 		// never corrected.
 		//
-		// We only *queue* a follow-up (w.scheduled) rather than act now: if a round
-		// is in flight or a tool is still awaited, scheduling a round immediately
-		// would park the in-flight work (prepareReasoning parks all pending tools),
-		// and that parked tool's own late result would queue again — a cascade.
-		// tryReason launches the queued round at the next genuine idle point; if the
-		// round left tools pending or already set needReason, the queue entry is
-		// dropped and that round carries the (already appended) late result.
-		// Deliberate stops stay quiet.
-		switch parked.ParkCause {
-		case requesttracker.PreemptCauseAbort, requesttracker.PreemptCauseRestart:
-		default:
-			w.scheduled = true
+		// The queue only schedules; the gate decides when a round can start. That
+		// matters because acting immediately while another tool is still awaited
+		// would park it (prepareReasoning parks all Pending tools), and that
+		// parked tool's own late result would queue again — a cascade.
+		//
+		// The original park cause is authoritative: an abort-parked call stays
+		// quiet (the user asked to stop), while every other cause — including
+		// restart — is handled. Content is still appended for the quiet case; it
+		// is simply not what wakes the worker.
+		if parked.ParkCause != requesttracker.PreemptCauseAbort {
+			w.enqueue()
 		}
 	}
 }
@@ -235,53 +237,38 @@ func (w *BaseReasonWorker) recallToolCalls(tcs []*requesttracker.TrackedRequest)
 	}
 }
 
-// wakeIfIdle schedules a fresh reasoning round only when the system is idle
-// - no in-flight reasoning and no tool call still being awaited. When busy,
-// the caller keeps its message in the transcript and lets the wake happen when
-// the current work finishes (an in-flight call's own resolution sets needReason
-// once Resolved). Both schedule-mode input (level 1) and a resolving late
-// result route through this gate, so a late result never parks an in-flight
-// tool - which would interrupt that tool too and cascade.
-func (w *BaseReasonWorker) wakeIfIdle() {
-	if !w.isReasoning && w.requestTracker.Resolved() {
-		w.needReason = true
-	}
-}
-
-// scheduleInput appends messages and schedules a new round only when the
-// system is idle - no in-flight reasoning and no pending tool calls. Does not
-// interrupt or park anything; when busy, the message waits in the transcript
-// until the current work finishes. This is the least intrusive input mode
-// (level 1).
+// scheduleInput appends messages and queues them as unhandled work, but does
+// not mark them urgent: the gate waits until the system is idle (no in-flight
+// reasoning, no pending tool calls). Does not interrupt or park anything.
+// This is the least intrusive input mode (level 1).
 func (w *BaseReasonWorker) scheduleInput(msgs []llm.Message) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
-	w.wakeIfIdle()
+	w.enqueue()
 }
 
-// appendInput appends messages, records the cause, and schedules a fresh
-// reasoning round. The message supplements the ongoing thought: an in-flight
-// reasoning call is not interrupted, but pending tools are parked when the
-// next round starts so it responds promptly. This is the moderate input mode
-// (level 2).
+// appendInput appends messages, records the cause, and marks the round urgent.
+// The message supplements the ongoing thought: an in-flight reasoning call is
+// not interrupted, but pending tools are parked when the next round starts so
+// it responds promptly. This is the moderate input mode (level 2).
 func (w *BaseReasonWorker) appendInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
+	w.enqueueUrgent()
 	w.immediateReasoningCause = cause
-	w.needReason = true
 }
 
-// interruptInput cancels the in-flight reasoning call, records the cause,
-// and schedules a fresh round. The pending tools are parked when reason()
-// starts. This is the strongest input mode (level 3) — it interrupts the
-// current LLM call so the new input is handled immediately.
+// interruptInput cancels the in-flight reasoning call, records the cause, and
+// marks the round urgent. The pending tools are parked when reason() starts.
+// This is the strongest input mode (level 3) — it interrupts the current LLM
+// call so the new input is handled immediately.
 func (w *BaseReasonWorker) interruptInput(msgs []llm.Message, cause requesttracker.PreemptCause) {
 	w.transcript.Apply(transcript.InputPatch{Messages: msgs})
+	w.enqueueUrgent()
 	w.interruptReason = cause
 	if w.cancelReason != nil {
 		w.cancelReason()
 		w.cancelReason = nil
 	}
 	w.immediateReasoningCause = cause
-	w.needReason = true
 }
 
 // captureTraceID propagates the trace_id from an incoming event into the

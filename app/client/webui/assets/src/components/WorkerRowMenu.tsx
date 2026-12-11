@@ -10,7 +10,6 @@ interface WorkerRowMenuProps {
   // panel's top-left corner lands on the cursor. 'center' is the dots case: the
   // panel hangs centred under them, like the sidebar's other dropdowns.
   anchor?: 'point' | 'center'
-  pinned: boolean
   slept: boolean
   // Shown when the worker under the cursor is a mentionable talk partner;
   // onMention prefixes the input with an @mention for that worker.
@@ -26,7 +25,12 @@ interface WorkerRowMenuProps {
   onContext?: () => void
   // Rename (备注名): turns the row's name into an inline input.
   onRename?: () => void
-  onTogglePin: () => void
+  // The picker still offers a real pin (it has a pinned group). The sidebar
+  // has no pinned section any more: there the same slot is a plain "move to
+  // top", a shortcut for dragging.
+  pinned?: boolean
+  onTogglePin?: () => void
+  onMoveTop?: () => void
   onToggleSleep: () => void
   onClose: () => void
 }
@@ -36,7 +40,7 @@ interface WorkerRowMenuProps {
 // (sleep) for a worker row. The view entries read exactly like the talk badge
 // menu's, so right-clicking the same worker means the same thing in both places.
 // Closes on outside click / Escape.
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, onTogglePin, onToggleSleep, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
@@ -119,9 +123,16 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
           {t('sidebar.rename')}
         </div>
       )}
-      <div className="btn-hover" style={item} onClick={() => { onTogglePin(); onClose() }}>
-        {pinned ? t('pinned.unpin') : t('pinned.pin')}
-      </div>
+      {onTogglePin && (
+        <div className="btn-hover" style={item} onClick={() => { onTogglePin(); onClose() }}>
+          {pinned ? t('pinned.unpin') : t('pinned.pin')}
+        </div>
+      )}
+      {onMoveTop && (
+        <div className="btn-hover" style={item} onClick={() => { onMoveTop(); onClose() }}>
+          {t('sidebar.moveTop')}
+        </div>
+      )}
       <div className="btn-hover" style={{ ...item, color: colors.textDim }} onClick={() => { onToggleSleep(); onClose() }}>
         {slept ? t('pinned.wake') : t('pinned.sleep')}
       </div>

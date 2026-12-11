@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, POPUP_RADIUS } from '../theme'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
 import TurnUsagePopover from './TurnUsagePopover'
 import FontSizeChoices from './FontSizeChoices'
+import WidthChoices from './WidthChoices'
 import TextButton from './TextButton'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
@@ -40,6 +41,10 @@ interface ResponseBlockProps {
   quotedWorker?: string | null
   // When set, the quoted box is clickable and jumps to the original event.
   quotedEvtId?: string
+  // The trigger has not loaded yet but older history may still bring it in:
+  // reserve the quote box (same height) with a loading line instead of leaving
+  // it out and shifting every row below when it finally arrives.
+  quotePending?: boolean
   onQuoteClick?: (evtId: string) => void
   // The trigger's accumulated cost, shown on the round that closed the turn
   // (tool_calls == 0). See computeTurnUsage.
@@ -135,6 +140,8 @@ async function copyText(text: string) {
 function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
   const scale = useFullscreenFontScale()
   const setScale = useSetFullscreenFontScale()
+  const width = useFullscreenWidth()
+  const setWidth = useSetFullscreenWidth()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -176,8 +183,16 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
           display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
         }}>
-          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
-          <FontSizeChoices value={scale} onChange={setScale} />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+            <FontSizeChoices value={scale} onChange={setScale} />
+          </div>
+          {setWidth && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.width.hint')}</span>
+              <WidthChoices value={width} onChange={setWidth} />
+            </div>
+          )}
         </div>
       )}
       {/* The same trigger the conversation's view settings use: a quiet text
@@ -215,9 +230,11 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
   t: (k: any) => string
   onClose: () => void
 }) {
-  // The reader's own size, not the conversation's: the two are independent, so
-  // Cmd+wheel in one leaves the other where it was.
+  // The reader's own size and measure, not the conversation's: the two are
+  // independent, so Cmd+wheel or the corner control in one leaves the other
+  // where it was.
   const fontScale = useFullscreenFontScale()
+  const width = useFullscreenWidth()
 
   // Push the Escape handler ONCE on mount (through a ref), so a later re-render
   // (onClose is an inline arrow) cannot re-order it above a diagram's own full
@@ -243,13 +260,13 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
           overscrollBehavior: 'contain',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 24px 96px' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
           {/* Line length is what the bubble never gets right in fullscreen:
               cap the measure and let the text breathe at reading size. */}
           <div
             className="md-content md-fullscreen"
             style={{
-              width: '100%', maxWidth: 860,
+              width: '100%', maxWidth: width + '%',
               fontSize: Math.round(fontSizes.md * fontScale),
               lineHeight: 1.75,
               // The same body tone as the card: entering full screen must not
@@ -475,7 +492,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -483,7 +500,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
 
-  if (!quotedText) {
+  if (!quotedText && !quotePending) {
     return (
       <div style={{ marginBottom: 12 }}>
         {/* No quote (a timer- or peer-triggered turn): the totals still belong
@@ -531,7 +548,9 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 			      not reach into a flex child, so putting it on the box
 			      only clipped the quote mid-glyph with no "…". */}
 			  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-			    {quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText ?? '', 200)}
+			    {quotedText
+			      ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
+			      : t('response.quote.loading')}
 			  </span>
 			  {/* What this message ended up costing, per round accounting. */}
 			  {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}

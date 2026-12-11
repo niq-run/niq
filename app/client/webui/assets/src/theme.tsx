@@ -281,6 +281,31 @@ export function useSetFullscreenFontScale(): ((n: number) => void) | null {
   return useContext(FullscreenFontScaleSetContext)
 }
 
+// The reader's column width travels the same way as its text size: a context
+// for the value (so the markdown subtree reflows without threading a prop
+// through every row) and one for the owner's setter (the view settings persist
+// it beside the size). The value is a percentage of the reading area; the
+// default is the measure the reader shipped with.
+export const FULLSCREEN_WIDTH_DEFAULT = 65
+const FullscreenWidthContext = createContext<number>(FULLSCREEN_WIDTH_DEFAULT)
+const FullscreenWidthSetContext = createContext<((n: number) => void) | null>(null)
+
+export function FullscreenWidthProvider({ width, onChange, children }: { width: number; onChange?: (n: number) => void; children: ReactNode }) {
+  return (
+    <FullscreenWidthSetContext.Provider value={onChange ?? null}>
+      <FullscreenWidthContext.Provider value={width}>{children}</FullscreenWidthContext.Provider>
+    </FullscreenWidthSetContext.Provider>
+  )
+}
+
+export function useFullscreenWidth(): number {
+  return useContext(FullscreenWidthContext)
+}
+
+export function useSetFullscreenWidth(): ((n: number) => void) | null {
+  return useContext(FullscreenWidthSetContext)
+}
+
 // What the user asked for: follow the OS ('auto'), or pin one of the two
 // palettes. 'auto' is the absence of a choice, not a third palette.
 export type ThemeMode = 'auto' | 'dark' | 'light'

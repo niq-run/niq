@@ -16,6 +16,8 @@ interface ContextMenuSurfaceProps {
   onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void
   onDragEnd?: (e: React.DragEvent<HTMLDivElement>) => void
   onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
+  // Marks the row for the live-reorder code (FLIP + drag hit tests).
+  rowId?: string
   children: ReactNode
 }
 
@@ -25,12 +27,13 @@ interface ContextMenuSurfaceProps {
 // styles are owned here so every call site behaves identically on phones.
 export default function ContextMenuSurface({
   onOpenMenu, style, className, onClick, onMouseEnter, onMouseLeave,
-  draggable, onDragStart, onDragOver, onDragEnd, onDrop, children,
+  draggable, onDragStart, onDragOver, onDragEnd, onDrop, rowId, children,
 }: ContextMenuSurfaceProps) {
   const handlers = useContextMenu((pos) => onOpenMenu(pos))
   return (
     <div
       {...handlers}
+      data-worker-row={rowId}
       className={className}
       onClick={onClick}
       onMouseEnter={onMouseEnter}

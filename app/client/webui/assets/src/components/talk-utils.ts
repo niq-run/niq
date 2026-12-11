@@ -604,18 +604,16 @@ export interface UsageParts {
 export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<string, string | number>) => string): UsageParts {
   const m = getUsageMeta(evt)
   if (!m) return { left: '', right: '' }
-  const windowText = m.contextWindow > 0
-    ? t('talk.usage.window', { window: formatCompact(m.contextWindow), pct: formatPercent(m.contextPercent) })
-    : ''
-  // The model goes LAST: on a narrow screen the label ellipsizes from the right,
-  // so the occupancy survives and the model (also in the panel) is what gives.
+  // Just the window's size: the ring already says "context", and the
+  // percentage is its arc. The model follows, then the token halves.
+  const windowText = m.contextWindow > 0 ? formatCompact(m.contextWindow) : ''
   const left = [windowText, m.model].filter(Boolean).join(' \u00b7 ')
   const right = [
     t('talk.usage.in', { n: formatCompact(m.input) }),
     t('talk.usage.out', { n: formatCompact(m.output) }),
   ]
   if (m.cacheReported) {
-    right.push(t('talk.usage.cacheHit', { n: formatCompact(m.cacheRead), pct: formatPercent(m.cacheHitPercent) }))
+    right.push(t('talk.usage.cacheRate', { pct: formatPercent(m.cacheHitPercent) }))
   }
   return { left, right: right.join(' · '), meta: m }
 }
@@ -785,19 +783,6 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
  * response's own row guarantees we only look at inputs that precede it (and
  * stays correct even when timestamps tie).
  */
-export function findReferencedInput(events: EventPayload[], responseEvt: EventPayload): { text: string; workerId: string; evtId: string } | null {
-  if (!responseEvt.trace_id) return null
-  let ref: { text: string; workerId: string; evtId: string } | null = null
-  for (const evt of events) {
-    if (evt.id === responseEvt.id) break // passed this response's timeline position
-    if (evt.type !== 'worker.input' || evt.trace_id !== responseEvt.trace_id) continue
-    // Quote the message text only — media blocks (images/files) render as chips.
-    const text = inputContent(evt).text
-    if (text) ref = { text, workerId: evt.worker_id, evtId: evt.id }
-  }
-  return ref
-}
-
 // ── Time formatting ──
 
 const pad2 = (n: number) => String(n).padStart(2, "0")

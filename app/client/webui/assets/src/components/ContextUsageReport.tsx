@@ -74,13 +74,15 @@ function buildGroups(breakdown: UsageSection[]): UsageGroup[] {
       key: 'tools',
       label: 'talk.usage.tools',
       color: 'tools',
-      keys: ['tools.builtin', 'tools.program', 'tools.mcp', 'tools.workers', 'tools.other'],
+      keys: ['tools.builtin', 'tools.program', 'tools.mcp', 'tools.workers', 'tools.other', 'tools.preloaded', 'tools.discovered'],
       children: [
         { label: 'talk.usage.tools.builtin', keys: ['tools.builtin'] },
         { label: 'talk.usage.tools.program', keys: ['tools.program'] },
         { label: 'talk.usage.tools.mcp', keys: ['tools.mcp'] },
         { label: 'talk.usage.tools.workers', keys: ['tools.workers'] },
         { label: 'talk.usage.tools.other', keys: ['tools.other'] },
+        { label: 'talk.usage.tools.preloaded', keys: ['tools.preloaded'] },
+        { label: 'talk.usage.tools.discovered', keys: ['tools.discovered'] },
       ],
     },
     {
@@ -165,11 +167,11 @@ export default function ContextUsageReport({
   })
 
   // The cache is a property of the prompt, not a slice of it: cache-read tokens
-  // overlap the sections above, so they stay out of the bar and live here.
+  // overlap the sections above, so they stay out of the bar and live here. The
+  // window size is already in the occupancy line at the top.
   const footerParts = [
     cache?.reported ? t('talk.usage.cacheRate', { pct: formatPercent(cache.hitPercent) }) : '',
     cache && cache.creation > 0 ? t('talk.usage.cacheWrite', { n: formatCompact(cache.creation) }) : '',
-    win > 0 ? t('talk.usage.windowSize', { window: formatCompact(win) }) : '',
   ].filter(Boolean)
 
   return (
@@ -247,10 +249,15 @@ export default function ContextUsageReport({
               </div>
               {/* Detail rows: always here, unless the caller collapses them. */}
               {showChildren && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '0 0 2px 16px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
                   {r.children.map(c => (
                     <div key={c.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, opacity: 0.6, flexShrink: 0 }} />
+                      {/* Same 8px slot as the group's dot, so the labels share
+                          one left edge; the smaller, dimmer dot carries the
+                          hierarchy instead of an indent. */}
+                      <span style={{ width: 8, height: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, opacity: 0.6 }} />
+                      </span>
                       <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {t(c.label)}
                       </span>

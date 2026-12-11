@@ -1,24 +1,36 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
-import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider } from '../theme'
+import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, CENTERED_COLUMN_PX, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
+import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
+
+// Lifecycle presence: kept on the wire (the worker detail derives its watch
+// contract from worker.ready) but never rendered as conversation rows. This is
+// a blacklist, not "worker.* except …", so a new capability event shows up by
+// default.
+const TALK_HIDDEN = new Set(['worker.ready', 'worker.gone', 'worker.health'])
 
 interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
   onLoadMore?: () => void | Promise<boolean>
-  onMention?: (workerId: string) => void
+  // False once the store has nothing older for the current paging scope. The
+  // "load earlier" control hides and the top-of-list wheel stops asking, so an
+  // exhausted history cannot keep re-triggering a page (which flickered the
+  // button and jittered the scroll position).
+  hasOlder?: boolean
+  onMention?: (workerId: string, opts?: { selectTarget?: boolean }) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
   // Talk-avatar context-menu actions: add a worker to the watched set, or focus
@@ -40,10 +52,15 @@ interface TalkViewProps {
   onToggleViewSetting: (k: ViewSettingKey) => void
   // The conversation text-size choice (a multiplier; see ViewSettings.fontScale).
   onFontScale: (n: number) => void
+  // The conversation column width (a percentage; see ViewSettings.talkWidth).
+  onTalkWidth: (n: number) => void
   // The full-screen reader's own multiplier (ViewSettings.fullscreenFontScale).
   // Handed to the reader so its corner control can resize while reading; the
   // conversation behind it keeps its own size.
   onFullscreenFontScale: (n: number) => void
+  // The reader's column-width setter, offered beside its text size in the
+  // full-screen corner control.
+  onFullscreenWidth?: (n: number) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -73,21 +90,14 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onFullscreenFontScale, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
-  // Bubbles fill the whole column on phones: a 90% cap plus the scroll area's
-  // side padding left barely two thirds of the screen for text, which wrapped
-  // every few words. Desktop keeps the original 70%.
-  const bubbleMax = isMobile ? '100%' : '70%'
-  // Centered layout: both sides share one centered column; the avatar's side is
-  // what tells them apart.
+  // The conversation column's cap, shared with the header and the composer.
+  // Centered layout puts both sides in one centered column; the avatar's side
+  // is what tells them apart, and the cap still follows the width setting.
   const centered = !!viewSettings.centered
-  // A centred column is a FIXED width, not a percentage: a percentage would keep
-  // shrinking as the window grows (a wide monitor would show the column narrower
-  // than a laptop's). `width: 100%` plus this cap lets it follow the window down
-  // once the window is narrower than the column.
-  const columnMax = centered ? CENTERED_COLUMN_PX + 'px' : bubbleMax
+  const columnMax = talkColumnMax(viewSettings)
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
   // A reason-FAMILY check: the generic reason worker and the coding reason
@@ -173,8 +183,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   const relevantEvents = useMemo(() => {
     return events.filter(evt => {
       if (uiQueryIds.has(evt.request_id ?? '')) return false
-      const metaCall = evt.type === 'worker.readme' || evt.type === 'worker.readme.update'
-      if (evt.type.startsWith('worker.') && evt.type !== 'worker.input' && evt.type !== 'worker.abort' && !metaCall) return false
+      // Preload's internal discover calls (and their replies) are mechanism
+      // setup, not conversation: they must not read as agentic tool calls.
+      if ((evt.request_id ?? '').startsWith('preload:')) return false
+      if (TALK_HIDDEN.has(evt.type)) return false
+      // The detail panel's own discover fetch (UI -> worker) is housekeeping
+      // and stays out, like its readme.
+      if (evt.type === 'worker.discover' && evt.worker_id === humanId) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
       // not a conversation row; an agent reading a peer's readme is kept. Keyed
       // on the human's id, not its type: the type label ("interface") is shared
@@ -244,7 +259,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   ), [events, talkWorkers, deliveries, streamingMode])
 
   const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, scrollToBottomSignal, onFollowChange,
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
   })
 
   // Shared box metrics for tool-style blocks (also read by the row components).
@@ -257,6 +272,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   const fontScale = viewSettings.fontScale || 1
   // The full-screen reader's own size; independent of the list's.
   const fullscreenFontScale = viewSettings.fullscreenFontScale ?? fontScale
+  // The reader's column width (a percentage), remembered beside its size.
+  const fullscreenWidth = Math.min(100, Math.max(30, viewSettings.fullscreenWidth ?? 65))
   // Separator between title segments: a left border on each segment (instead
   // of a standalone "|"), so a wrapped line never ends with a dangling bar.
   // Memoized: this object is a ctx dependency, so a fresh literal every render
@@ -377,15 +394,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     padding: '4px 10px', borderRadius: 4,
   }
-  // Prev/next input jumps: a visible surface chip, HEIGHT matched to the
-  // view-settings control on the right (~20px line box) so they line up.
+  // Prev/next input jumps: the same hover-only text button as the view settings
+  // control beside them (and the sidebar's own text buttons) — one height, one
+  // horizontal inset, no surface until hovered.
   const arrowBtn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    height: 20, padding: '0 8px', borderRadius: 4, background: colors.bgLight,
+    height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
   }
-  // Solid triangles for prev/next input jumps.
+  // A drawn chevron, matching the sidebar's row marks, instead of a filled
+  // triangle.
   const arrow = (up: boolean) => (
-    <span style={{ width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', ...(up ? { borderBottom: '6px solid ' + colors.textDimmed } : { borderTop: '6px solid ' + colors.textDimmed }) }} />
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d={up ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'}
+        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
   )
   // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
   // the header (drawn icon: a panel with a left rail).
@@ -401,7 +425,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       title={t('nav.talk')}
       after={approvalPill}
       leading={headerLeading}
-      contentWidth={centered ? columnMax : undefined}
+      contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
@@ -410,7 +434,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
             {arrow(false)}
           </span>
-          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} />
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
         </div>
       }
     />
@@ -447,7 +471,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
             markManual()
             // A folded timeline can be one row tall; there is no scrollbar to
             // reach the prefetch zone, so an upward wheel at the top pages it.
-            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1) loadEarlier()
+            // Stop once the store is exhausted (and while a page is in flight):
+            // otherwise every wheel tick re-entered the loader, flickering the
+            // control and jittering the anchor for a page that cannot arrive.
+            if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1 && hasOlder && !loadingEarlier) loadEarlier()
           }}
           onPointerDown={markManual}
           onTouchStart={markManual}
@@ -472,7 +499,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               offsets the sticky run chip's top edge from the header rule (a
               gap when it sticks), while a spacer just scrolls away above it. */}
           <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
-          {manualLoad && hasBlocks && onLoadMore && (
+          {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.
@@ -492,6 +519,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           )}
           <FontScaleProvider scale={fontScale}>
             <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
+            <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
             <TalkRows
               relevantEvents={relevantEvents}
               allEvents={events}
@@ -501,9 +529,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
               decisionByRequestId={decisionByRequestId}
               toolPartials={toolPartials}
               turnUsageExtra={turnUsageExtra}
+              mayHaveOlder={hasOlder}
               ctx={ctx}
             />
             <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+            </FullscreenWidthProvider>
             </FullscreenFontScaleProvider>
           </FontScaleProvider>
         </div>

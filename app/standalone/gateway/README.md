@@ -57,6 +57,14 @@ it from `store.AuthConfigPath()` (`<niq root>/common/auth.json`, `0600`). A
 non-loopback bind with no credentials starts anyway and logs a warning naming
 the file; `Run` repeats it on stderr. Comparison is constant-time.
 
+API tokens (`common/tokens.json`, digests only) are the programmatic
+counterpart: a caller presents `Authorization: Bearer <token>`, or a browser
+that cannot attach headers to a navigation or an `EventSource` signs in at
+`/login` and carries the token as the HttpOnly `niq_token` cookie. Both paths
+are checked against the same store, so revoking or rotating a token drops its
+sessions immediately. The desktop shell uses the cookie path for a remote,
+token-protected gateway.
+
 ## Binding, and `PortInUseError`
 
 `Bind` returns the resolved host:port (so `:0` reports the OS choice) and
@@ -77,7 +85,9 @@ which UI is mounted or whether the caller is a browser.
 |---|---|
 | `gateway.go` | `Options`/`Run`, the `Gateway` shell, `New`, `SetBasicAuth`, the route table and CORS wrapper, `PortInUseError`/`IsPortInUse`, `Bind`, `ResolvedAddr`, `Start` and shutdown. |
 | `context.go` | `ContextInfo`, the mode marker the SPA reads; only `control` is encoded here. |
-| `auth.go` | `AuthConfig` persistence, `StartupAuth` and its warning, `ParseAuthSpec`, `BasicAuth`, the loopback bypass, constant-time comparison. |
+| `auth.go` | `AuthConfig` persistence, `StartupAuth` and its warning, `ParseAuthSpec`, `BasicAuth`, the loopback bypass, constant-time comparison, and the shared gate that also accepts a token cookie. |
+| `tokens.go` | The named API-token store (digests only), mint/verify/revoke, and out-of-band reloads. |
+| `session.go` / `login.go` | Signed basic-auth session cookies and the form that plants either a session or a token cookie. |
 | `proxy.go` | The `/p/` prefix, the per-request `proxyTarget`, prefix strip, X-Forwarded, SSE flush, and the bundle-before-proxy rule with its 404/502 answers. |
 | `projects.go` | Project handlers: list, server-side directory picker, link, create-and-start, start, stop, restart. |
 | `providers.go` | `GET`/`PUT /api/providers`: verbatim read (or `provider.Example` when absent), name validation, whole-file replace. |

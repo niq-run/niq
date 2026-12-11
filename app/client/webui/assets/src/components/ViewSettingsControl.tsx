@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
+import WidthChoices from './WidthChoices'
+import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../views/talk/column'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -41,10 +43,11 @@ function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
 // The talk view's settings, moved here from the sidebar: a plain text trigger
 // with a small popover. Reused on desktop (the view header) and in the mobile
 // top bar, where there is no in-view header.
-export default function ViewSettingsControl({ settings, onToggle, onFontScale }: {
+export default function ViewSettingsControl({ settings, onToggle, onFontScale, onWidth }: {
   settings: ViewSettings
   onToggle: (k: ViewSettingKey) => void
   onFontScale: (n: number) => void
+  onWidth: (n: number) => void
 }) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -87,14 +90,16 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
         onClick={() => setOpen(v => !v)}
         title={t('talk.viewSettings')}
         className="btn-hover"
-        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap', lineHeight: '20px', display: 'inline-flex', alignItems: 'center' }}
+        // The same band as the arrow buttons beside it and the sidebar's text
+        // buttons: 24px tall, 8px horizontal inset, surface only on hover.
+        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, height: 24, padding: '0 8px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
       >
         {t('talk.viewSettings')}
       </span>
       {open && (
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
-          minWidth: 250, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          minWidth: 288, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>
@@ -119,6 +124,22 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale }:
               </span>
             </span>
             <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />
+          </div>
+          {/* Column width, the other half of readability. Same picker as the
+              full-screen reader, but with the conversation's own steps: fixed
+              measures, so folding the sidebar does not re-flow the text. No
+              divider: it reads as one block with the text size above it. */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span
+              title={t('view.width.hint.talk')}
+              style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
+            >
+              {t('view.width')}
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                {talkWidthLabel(settings.talkWidth)}
+              </span>
+            </span>
+            <WidthChoices value={settings.talkWidth ?? TALK_WIDTH_STANDARD} onChange={onWidth} steps={TALK_WIDTHS} />
           </div>
         </div>
       )}

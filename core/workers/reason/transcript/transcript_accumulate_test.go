@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -525,5 +526,144 @@ func TestPayloadTruncationDuringEdit(t *testing.T) {
 	text := got[1].Content[0].Text
 	if !strings.Contains(text, "[truncated, kept") || len(text) > 64 {
 		t.Fatalf("buffered input during edit must be truncated: %q (%d bytes)", text, len(text))
+	}
+}
+
+// TestAnchoredOutputLandsBeforeMidRoundInput verifies a round's output can be
+// inserted at the cursor it was built from: the assistant message and its tool
+// placeholders land before an input that arrived while the round was in
+// flight, keeping the transcript's causal order honest.
+func TestAnchoredOutputLandsBeforeMidRoundInput(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("first")}})
+	cursor := 1
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("mid")}})
+
+	b.Apply(AssistantOutputPatch{Message: assistantMsg("answer"), Before: &cursor})
+	ph := cursor + 1
+	b.Apply(ToolPlaceholdersPatch{
+		Calls:  []llm.ContentBlock{toolCall("c1", "bash")},
+		Before: &ph,
+	})
+
+	got := b.Render()
+	if len(got) != 4 {
+		t.Fatalf("got %d messages, want 4: %+v", len(got), got)
+	}
+	if got[0].Content[0].Text != "first" || got[1].Content[0].Text != "answer" {
+		t.Fatalf("leading order = %q, %q; want first, answer",
+			got[0].Content[0].Text, got[1].Content[0].Text)
+	}
+	if got[2].Role != llm.RoleToolResult || got[2].ToolCallID != "c1" {
+		t.Fatalf("placeholder should follow the assistant output: %+v", got[2])
+	}
+	if got[3].Content[0].Text != "mid" {
+		t.Fatalf("mid-round input must stay after the output, got %q", got[3].Content[0].Text)
+	}
+}
+
+// TestMarkGenerationChangesOnRewrite verifies an edit commit bumps the
+// generation, so a cursor recorded before it cannot be used for insertion.
+func TestMarkGenerationChangesOnRewrite(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("first")}})
+	cursor, gen := b.Mark()
+	if cursor != 1 {
+		t.Fatalf("mark cursor = %d, want 1", cursor)
+	}
+
+	b.BeginEdit()
+	b.Commit(digestHead("digest"), nil)
+	if _, after := b.Mark(); after == gen {
+		t.Fatal("a rewrite must change the transcript generation")
+	}
+}
+
+// TestFormatDuration pins the compact span vocabulary: sub-second in ms,
+// sub-minute in one-decimal seconds, then m/s and h/m.
+func TestFormatDuration(t *testing.T) {
+	cases := []struct {
+		in   time.Duration
+		want string
+	}{
+		{400 * time.Microsecond, "<1ms"},
+		{320 * time.Millisecond, "320ms"},
+		{1500 * time.Millisecond, "1.5s"},
+		{59*time.Second + 900*time.Millisecond, "59.9s"},
+		{3*time.Minute + 12*time.Second, "3m12s"},
+		{90 * time.Minute, "1h30m"},
+	}
+	for _, c := range cases {
+		if got := formatDuration(c.in); got != c.want {
+			t.Errorf("formatDuration(%s) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// footerText returns the trailing elapsed footer block of a message, or "".
+func footerText(m llm.Message) string {
+	for _, b := range m.Content {
+		if strings.Contains(b.Text, "[elapsed ") {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+// TestToolResultElapsedFooter verifies a resolved call with a measured
+// duration gets a trailing footer block, and a zero duration adds nothing.
+func TestToolResultElapsedFooter(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+	b.Apply(ToolResultPatch{CallID: "c1", Name: "bash", Content: resultContent("ok"), Duration: 1500 * time.Millisecond})
+
+	got := b.Render()
+	if n := len(got[0].Content); n != 2 {
+		t.Fatalf("result with duration should carry 2 blocks, got %d: %+v", n, got[0].Content)
+	}
+	if f := footerText(got[0]); f != "\n\n[elapsed 1.5s]" {
+		t.Fatalf("footer = %q, want %q", f, "\n\n[elapsed 1.5s]")
+	}
+
+	b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c2", "read")}})
+	b.Apply(ToolResultPatch{CallID: "c2", Name: "read", Content: resultContent("ok")})
+	if n := len(b.Render()[1].Content); n != 1 {
+		t.Fatalf("zero duration must add no footer, got %d blocks", n)
+	}
+}
+
+// TestToolResultElapsedSurvivesTruncation verifies the footer is its own block
+// so payload truncation (which trims oversized blocks) never eats it.
+func TestToolResultElapsedSurvivesTruncation(t *testing.T) {
+	b := NewAccumulateTranscript(WithMaxPayloadBytes(100))
+	b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+	b.Apply(ToolResultPatch{CallID: "c1", Name: "bash",
+		Content: resultContent(strings.Repeat("x", 500)), Duration: 2 * time.Second})
+
+	m := b.Render()[0]
+	if f := footerText(m); f != "\n\n[elapsed 2.0s]" {
+		t.Fatalf("footer lost after truncation: %+v", m.Content)
+	}
+	if !strings.Contains(m.Content[0].Text, "truncated") {
+		t.Fatalf("payload should have been truncated: %q", m.Content[0].Text)
+	}
+}
+
+// TestLateResultElapsedFooter verifies a late result words its footer as
+// "since dispatch" (the span may include parked time), and the duration is
+// carried through the buffered (edit-in-progress) path too.
+func TestLateResultElapsedFooter(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.BeginEdit() // late results arriving during an edit are buffered
+	b.Apply(LateResultPatch{CallID: "c1", Name: "bash", Content: resultContent("late"),
+		Cause: "timeout", Duration: 3 * time.Minute})
+	b.Commit(nil, nil)
+
+	msgs := b.Render()
+	if len(msgs) != 1 {
+		t.Fatalf("got %d messages, want 1", len(msgs))
+	}
+	if f := footerText(msgs[0]); f != "\n\n[elapsed 3m0s since dispatch]" {
+		t.Fatalf("late footer = %q", f)
 	}
 }

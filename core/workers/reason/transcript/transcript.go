@@ -5,7 +5,11 @@
 // and the tool-pairing invariant that constrains them.
 package transcript
 
-import "github.com/niq-run/niq/core/itfs/llm"
+import (
+	"time"
+
+	"github.com/niq-run/niq/core/itfs/llm"
+)
 
 // Transcript is the working "notes" of a reasoning worker: a self-synchronized
 // data structure that folds lifecycle facts (TranscriptPatch) into a working
@@ -41,6 +45,16 @@ type Transcript interface {
 	// Render returns the message list for the next LLM round. The returned
 	// slice must be treated as read-only.
 	Render() []llm.Message
+
+	// Snapshot returns the message list together with the cursor (message
+	// count) and generation of exactly that view. A round records this cursor
+	// so its output can be placed before events that arrive while it is in
+	// flight.
+	Snapshot() (msgs []llm.Message, cursor int, generation uint64)
+
+	// Mark returns the current cursor and generation. It is the atomic pair a
+	// round uses to validate its recorded anchor before inserting its output.
+	Mark() (cursor int, generation uint64)
 
 	// BeginEdit starts an edit: marks the transcript as being edited and returns
 	// a snapshot. The lock is released before returning, so the caller
@@ -90,29 +104,39 @@ type InputPatch struct {
 }
 
 // AssistantOutputPatch records a completed reasoning round's final message.
+// Before inserts it at that transcript index instead of appending; nil means
+// append. A round sets it to the cursor its request was built from, so the
+// output lands before events that arrived while the round was in flight.
 type AssistantOutputPatch struct {
 	Message llm.Message
+	Before  *int
 }
 
 // PartialOutputPatch records content preserved from an interrupted round.
+// Before has the same anchoring meaning as in AssistantOutputPatch.
 type PartialOutputPatch struct {
 	Message llm.Message
+	Before  *int
 }
 
 // ToolPlaceholdersPatch inserts [pending] tool_result entries for dispatched
-// tool calls, preserving transcript ordering. Replaced in place later.
+// tool calls, preserving transcript ordering. Replaced in place later. Before
+// anchors the block (normally immediately after the round's assistant message).
 type ToolPlaceholdersPatch struct {
-	Calls []llm.ContentBlock
+	Calls  []llm.ContentBlock
+	Before *int
 }
 
 // ToolResultPatch replaces the placeholder for a resolved tool call. Content
 // carries the outcome's llm content blocks (which may be multi-modal, e.g. an
-// image), plus the error flag.
+// image), plus the error flag. Duration is the call's span (dispatch →
+// result); zero means unknown and adds no footer.
 type ToolResultPatch struct {
-	CallID  string
-	Name    string
-	Content []llm.ContentBlock
-	IsErr   bool
+	CallID   string
+	Name     string
+	Content  []llm.ContentBlock
+	IsErr    bool
+	Duration time.Duration
 }
 
 // ToolParkedPatch replaces the placeholder for a parked (no longer awaited) call.
@@ -125,12 +149,14 @@ type ToolParkedPatch struct {
 // LateResultPatch appends a contextualized user message for a late-arriving
 // result on a parked call (a second tool_result for the same call_id would
 // violate the pairing invariant). Content carries the outcome's llm content
-// blocks (which may be multi-modal).
+// blocks (which may be multi-modal). Duration is the span since dispatch; zero
+// means unknown and adds no footer.
 type LateResultPatch struct {
-	CallID  string
-	Name    string
-	Content []llm.ContentBlock
-	Cause   string
+	CallID   string
+	Name     string
+	Content  []llm.ContentBlock
+	Cause    string
+	Duration time.Duration
 }
 
 func (InputPatch) isTranscriptPatch()            {}

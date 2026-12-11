@@ -293,17 +293,21 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
 
 function markdownHighlight(colors: Palette): HighlightStyle {
   return HighlightStyle.define([
-    { tag: tags.heading1, color: colors.accent, fontWeight: '600', fontSize: '1.3em' },
-    { tag: tags.heading2, color: colors.accent, fontWeight: '600', fontSize: '1.2em' },
-    { tag: tags.heading3, color: colors.accent, fontWeight: '600', fontSize: '1.1em' },
-    { tag: tags.heading4, color: colors.accent, fontWeight: '600' },
-    { tag: tags.heading5, color: colors.accent, fontWeight: '600' },
-    { tag: tags.heading6, color: colors.accent, fontWeight: '600' },
+    // Same palette as the rendered response (styles.css): headings sit at the
+    // body text colour with weight, and list markers inherit the item text
+    // instead of the editor's old accent blue. The size steps stay modest: this
+    // is a draft box, not a document.
+    { tag: tags.heading1, color: colors.text, fontWeight: '600', fontSize: '1.3em' },
+    { tag: tags.heading2, color: colors.text, fontWeight: '600', fontSize: '1.2em' },
+    { tag: tags.heading3, color: colors.text, fontWeight: '600', fontSize: '1.1em' },
+    { tag: tags.heading4, color: colors.text, fontWeight: '600' },
+    { tag: tags.heading5, color: colors.text, fontWeight: '600' },
+    { tag: tags.heading6, color: colors.text, fontWeight: '600' },
     { tag: tags.strong, fontWeight: '700' },
     { tag: tags.emphasis, fontStyle: 'italic' },
     { tag: tags.strikethrough, textDecoration: 'line-through' },
     { tag: tags.link, color: colors.accent, textDecoration: 'underline' },
-    { tag: tags.url, color: colors.accentDim },
+    { tag: tags.url, color: colors.accent },
     {
       tag: tags.monospace,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
@@ -311,7 +315,7 @@ function markdownHighlight(colors: Palette): HighlightStyle {
       borderRadius: 4,
     },
     { tag: tags.quote, color: colors.textDim, fontStyle: 'italic' },
-    { tag: tags.list, color: colors.accentDim },
+    { tag: tags.list, color: colors.text },
     { tag: tags.contentSeparator, color: colors.textDimmed },
     { tag: tags.meta, color: colors.textDimmed },
   ])

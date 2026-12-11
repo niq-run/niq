@@ -10,9 +10,11 @@ import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
 // (a status pill), `right` holds the row's action pills at the far edge.
 //
 // `leading` is pinned to the header's FAR LEFT (absolute), independent of
-// centring — a "show sidebar" button lives there. `contentWidth` (centred view)
-// caps the title/action row to that width and centres it, so they align to the
-// centred conversation column's edges instead of the screen edges.
+// centring — a "show sidebar" button lives there. `contentWidth` caps the
+// title/action row to that width and centres it, so they align to the
+// conversation column's edges instead of the screen edges. The header keeps the
+// same side gutters as the conversation scroller: a percentage cap must be
+// measured against the same inner width, or the two columns drift apart.
 export default function ViewHeader({ title, count, after, right, leading, contentWidth }: {
   title: string
   count?: number
@@ -29,10 +31,9 @@ export default function ViewHeader({ title, count, after, right, leading, conten
       height: VIEW_HEADER_HEIGHT, flexShrink: 0, boxSizing: 'border-box',
       borderBottom: '1px solid ' + colors.border,
       fontSize: fontSizes.xl + 2, color: colors.text,
-      // Centred: no side padding so the capped row lines up with the
-      // conversation column exactly. Otherwise the classic 24px gutters, plus
-      // room for the leading button so the title never sits under it.
-      padding: contentWidth ? 0 : (leading ? '0 24px 0 48px' : '0 24px'),
+      // The same gutters as the talk scroller and composer, plus room for the
+      // leading button so the title never sits under it.
+      padding: leading ? '0 24px 0 48px' : '0 24px',
     }}>
       {leading && (
         <div style={{ position: 'absolute', left: 10, top: 0, height: '100%', display: 'flex', alignItems: 'center', zIndex: 1 }}>

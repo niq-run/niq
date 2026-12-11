@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -304,5 +305,96 @@ func TestNormalizeNamesRewritesRetiredVocabulary(t *testing.T) {
 	second, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
 	if string(first) != string(second) {
 		t.Fatal("normalization is not idempotent")
+	}
+}
+
+// presenceFixture writes a schema-2 project whose identity file carries the
+// pre-health grants: worker.discover where worker.health belongs now.
+func presenceFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"id": "p", "schema_version": 2})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{"schema_version": 2, "workers": []any{}})
+	write(t, filepath.Join(dir, "identities.json"), map[string]any{
+		"schema_version": 1,
+		"identities": []any{
+			map[string]any{"worker_id": "directory", "type": "directory",
+				"publish_allow":   []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}, map[string]any{"type": "worker.discover", "target": "*"}},
+				"subscribe_allow": []any{map[string]any{"type": "worker.discover", "source": "*"}, map[string]any{"type": "worker.ready", "source": "*"}, map[string]any{"type": "worker.gone", "source": "*"}}},
+			map[string]any{"worker_id": "host", "type": "host",
+				"publish_allow":   []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}, map[string]any{"type": "worker.discover", "target": "*"}},
+				"subscribe_allow": []any{map[string]any{"type": "worker.discover", "source": "*"}}},
+			map[string]any{"worker_id": "timer", "type": "timer",
+				"publish_allow":   []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "timer.timeout", "target": "*"}, map[string]any{"type": "worker.input", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}},
+				"subscribe_allow": []any{map[string]any{"type": "worker.discover", "source": "*"}}},
+			// A customized host: the extra grant is outside the legacy universe,
+			// so its ACL is authoritative and must not be touched.
+			map[string]any{"worker_id": "host2", "type": "host",
+				"publish_allow":   []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.discover", "target": "*"}},
+				"subscribe_allow": []any{map[string]any{"type": "worker.discover", "source": "*"}}},
+			// A worker of another type keeps its discover grant: the repair is
+			// scoped to the presence workers.
+			map[string]any{"worker_id": "niq", "type": "reason",
+				"subscribe_allow": []any{map[string]any{"type": "worker.discover", "source": "*"}}},
+		},
+	})
+	return dir
+}
+
+// grantKeys flattens an identity record's grant lists to "type|target" strings.
+func grantKeys(t *testing.T, idt map[string]any, field, targetKey string) []string {
+	t.Helper()
+	raw, _ := idt[field].([]any)
+	out := make([]string, 0, len(raw))
+	for _, e := range raw {
+		m := e.(map[string]any)
+		target, _ := m[targetKey].(string)
+		if target == "" {
+			target = "*"
+		}
+		out = append(out, m["type"].(string)+"|"+target)
+	}
+	return out
+}
+
+// TestPresenceGrantRepair pins the upgrade path for projects whose presence
+// workers were identified before worker.health existed: on the health probe's
+// path the stale discover grant is replaced by health, and only when the stored
+// list is exactly the legacy default. Off that path, and for customized ACLs,
+// nothing changes.
+func TestPresenceGrantRepair(t *testing.T) {
+	dir := presenceFixture(t)
+	for run := 0; run < 2; run++ { // idempotent
+		if err := EnsureProject(dir); err != nil {
+			t.Fatalf("EnsureProject (run %d): %v", run, err)
+		}
+	}
+
+	dirID := identityOf(t, dir, "directory")
+	if got := grantKeys(t, dirID, "publish_allow", "target"); strings.Join(got, ",") != "request.*|*,worker.ready|*,worker.health|*" {
+		t.Fatalf("directory publish = %v, want health in place of discover", got)
+	}
+	// Off the probe path: the directory's subscription is not repaired (a
+	// stale discover entry there is harmless).
+	if got := grantKeys(t, dirID, "subscribe_allow", "source"); strings.Join(got, ",") != "worker.discover|*,worker.ready|*,worker.gone|*" {
+		t.Fatalf("directory subscribe = %v", got)
+	}
+	for _, id := range []string{"host", "timer"} {
+		idt := identityOf(t, dir, id)
+		if got := grantKeys(t, idt, "subscribe_allow", "source"); strings.Join(got, ",") != "worker.health|*" {
+			t.Fatalf("%s subscribe = %v, want [worker.health]", id, got)
+		}
+	}
+	// The host's publish list is off the probe path and stays as stored.
+	if got := grantKeys(t, identityOf(t, dir, "host"), "publish_allow", "target"); strings.Join(got, ",") != "request.*|*,worker.ready|*,worker.discover|*" {
+		t.Fatalf("host publish = %v", got)
+	}
+
+	// Custom and unrelated workers are untouched.
+	if got := grantKeys(t, identityOf(t, dir, "host2"), "publish_allow", "target"); strings.Join(got, ",") != "request.*|*,worker.discover|*" {
+		t.Fatalf("custom host ACL changed: %v", got)
+	}
+	if got := grantKeys(t, identityOf(t, dir, "niq"), "subscribe_allow", "source"); strings.Join(got, ",") != "worker.discover|*" {
+		t.Fatalf("reason worker ACL changed: %v", got)
 	}
 }

@@ -23,6 +23,10 @@ export interface WorkerFilter {
   /** The sidebar's grouping (default none). A display option, so it stays out
    *  of workerFilterActive. */
   groupBy?: WorkerGrouping
+  /** Show the worker id beside its remark name in the sidebar rows (default
+   *  off: one identity per row). A display option, so it stays out of
+   *  workerFilterActive. */
+  showId?: boolean
 }
 
 export const DEFAULT_WORKER_FILTER: WorkerFilter = {
@@ -31,6 +35,7 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   online: 'online',
   groupByTag: true,
   groupBy: 'none',
+  showId: false,
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
@@ -62,6 +67,7 @@ export function loadWorkerFilter(): WorkerFilter {
       groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
         ? parsed.groupBy
         : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
+      showId: parsed.showId === true,
     }
   } catch {
     return emptyFilter()
@@ -139,6 +145,14 @@ export function loadGroupOrder(): string[] {
 /** Record that `dragId` now sits immediately before (or after) `targetId` and
  *  persist the result. `visible` is the on-screen group order: it seeds the
  *  stored list so the first drag cannot shuffle groups the user never touched. */
+export function saveGroupOrder(order: string[]): void {
+  try {
+    globalThis.localStorage?.setItem(GROUP_ORDER_KEY, JSON.stringify(order))
+  } catch {
+    // See saveWorkerFilter.
+  }
+}
+
 export function moveGroupOrder(
   dragId: string,
   targetId: string,
@@ -158,10 +172,6 @@ export function moveGroupOrder(
   const targetIdx = next.indexOf(targetId)
   if (targetIdx < 0) next.push(dragId)
   else next.splice(before ? targetIdx : targetIdx + 1, 0, dragId)
-  try {
-    globalThis.localStorage?.setItem(GROUP_ORDER_KEY, JSON.stringify(next))
-  } catch {
-    // See saveWorkerFilter.
-  }
+  saveGroupOrder(next)
   return next
 }
