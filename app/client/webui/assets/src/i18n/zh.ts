@@ -159,6 +159,8 @@ export const zh: Record<StringKey, string> = {
   'providers.unnamed': '（未命名）',
   'providers.setupBanner': '还没有可用的模型供应商：未配置，或配置文件无法读取。请先完成配置。',
   'providers.setupAction': '去配置',
+  'providers.active.desc': '新 worker 和新对话默认使用的供应商。',
+  'providers.active.close': '关闭',
   'providers.loadFailed': '配置文件无法解析，已从空白配置开始；保存会覆盖原文件。',
   'sidebar.onboarding': '新手引导',
   'sidebar.templates': '模板',

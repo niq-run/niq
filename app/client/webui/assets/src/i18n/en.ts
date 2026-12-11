@@ -159,6 +159,8 @@ export const en = {
   'providers.unnamed': '(unnamed)',
   'providers.setupBanner': 'No usable model provider yet: none configured, or the config file cannot be read. Set one up first.',
   'providers.setupAction': 'Configure',
+  'providers.active.desc': 'The provider new workers and conversations start on.',
+  'providers.active.close': 'Close',
   'providers.loadFailed': 'The config file could not be parsed, so this starts from a blank config; saving will overwrite it.',
   'sidebar.onboarding': 'Onboarding',
   'sidebar.templates': 'Templates',

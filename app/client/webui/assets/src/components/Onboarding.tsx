@@ -17,14 +17,15 @@ const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/agent-migr
 // endpoint and a key) — the type is a separate choice of three below. Naming one
 // is also what the saved provider entry is called.
 const PROVIDER_PRESETS = [
-  // DeepSeek speaks the OpenAI protocol; the flag is the one thing its API needs
-  // on top of it (thinking mode echoes reasoning content back to the model).
-  { name: 'deepseek', label: 'DeepSeek', type: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', echoReasoning: true },
+  // DeepSeek speaks the OpenAI protocol. Its thinking mode needs
+  // reasoning_content echoed back; the gateway decides that from the endpoint,
+  // so nothing extra is written here.
+  { name: 'deepseek', label: 'DeepSeek', type: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1' },
   { name: 'openai', label: 'OpenAI', type: 'openai-compatible', baseUrl: 'https://api.openai.com/v1' },
   { name: 'opencode', label: 'OpenCode', type: 'openai-compatible', baseUrl: 'https://opencode.ai/inference/go/openai/v1/' },
   { name: 'volcan-ark', label: 'Volcengine Ark', type: 'openai-compatible', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
   { name: 'anthropic', label: 'Anthropic', type: 'claude', baseUrl: 'https://api.anthropic.com' },
-] as { name: string; label: string; type: string; baseUrl: string; echoReasoning?: boolean }[]
+] as { name: string; label: string; type: string; baseUrl: string }[]
 
 // The three wire protocols a provider can speak.
 const PROVIDER_TYPES = [
@@ -112,7 +113,6 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
         type: providerType,
         base_url: endpoint.trim(),
         api_key: apiKey.trim(),
-        ...(preset.echoReasoning ? { echo_reasoning_content: true } : null),
         ...(models.length ? { models } : null),
       }
       cfg.providers = [...providers.filter((p) => p.name !== preset.name), entry]

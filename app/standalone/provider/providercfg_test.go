@@ -123,3 +123,27 @@ func TestModelsMarshalKeepsMetadata(t *testing.T) {
 		}
 	}
 }
+
+// TestEchoReasoningAutoDetectsDeepSeek pins the tri-state: DeepSeek endpoints
+// echo reasoning_content by default (their thinking mode rejects the next
+// request without it), other OpenAI-compatible endpoints do not, and an
+// explicit value in the config wins in both directions.
+func TestEchoReasoningAutoDetectsDeepSeek(t *testing.T) {
+	cases := []struct {
+		name  string
+		entry Entry
+		want  bool
+	}{
+		{"deepseek host", Entry{Name: "d", Type: "openai-compatible", BaseURL: "https://api.deepseek.com/v1"}, true},
+		{"openai host", Entry{Name: "o", Type: "openai-compatible", BaseURL: "https://api.openai.com/v1"}, false},
+		{"legacy deepseek type", Entry{Name: "d", Type: "deepseek"}, true},
+		{"explicit on", Entry{Name: "x", Type: "openai-compatible", BaseURL: "https://api.openai.com/v1", EchoReasoningContent: boolPtr(true)}, true},
+		{"explicit off", Entry{Name: "x", Type: "openai-compatible", BaseURL: "https://api.deepseek.com/v1", EchoReasoningContent: boolPtr(false)}, false},
+	}
+	for _, c := range cases {
+		if got := echoReasoning(c.entry); got != c.want {
+			t.Errorf("%s: echoReasoning = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+

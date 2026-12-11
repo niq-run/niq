@@ -287,7 +287,7 @@ export default function ProvidersView() {
   )
   // A quiet text action inside a card: no border, so a row of them does not
   // become a row of boxes.
-  const textAction = (label: string, onClick: () => void, accent = false, title?: string) => (
+  const textAction = (label: string, onClick: () => void, accent = false, title?: string, width?: number) => (
     <span
       onClick={onClick}
       className="btn-hover"
@@ -298,6 +298,9 @@ export default function ProvidersView() {
         height: CONTROL_H, padding: '0 8px', borderRadius: 4,
         color: accent ? colors.accent : colors.textDim,
         fontSize: fontSizes.sm,
+        // A fixed width for labels that change ("Configure" / "Collapse") keeps
+        // the row's other controls from shifting when the label does.
+        ...(width ? { width, boxSizing: 'border-box' as const } : null),
       }}
     >
       {label}
@@ -353,25 +356,24 @@ export default function ProvidersView() {
         )}
         {editorTab === 'visual' && cfg && (
           <>
-            {/* Default provider: the one workers start on. Its own band above the
-                cards, so "which is active" is answered before reading any card. */}
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
-              <div style={{ width: 280 }}>
-                {field(t('providers.field.active'), (
-                  <Dropdown
-                    size="field"
-                    value={cfg.active || ''}
-                    onChange={(v) => applyConfig({ ...cfg, active: v })}
-                    allowClear
-                    clearLabel={t('providers.field.activeNone')}
-                    options={(cfg.providers || []).map((p: any, i: number) => ({
-                      value: p.name,
-                      label: p.name || `#${i + 1}`,
-                    }))}
-                  />
-                ))}
+            {/* Actions, right-aligned above the cards: which provider workers
+                start on (a dialog, since it is a single choice over a list that
+                can grow long), then adding one. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>{t('providers.field.active')}</span>
+              <div style={{ width: 240 }}>
+                <Dropdown
+                  size="field"
+                  value={cfg.active || ''}
+                  onChange={(v) => applyConfig({ ...cfg, active: v })}
+                  allowClear
+                  clearLabel={t('providers.field.activeNone')}
+                  options={(cfg.providers || []).map((p: any, i: number) => ({
+                    value: p.name,
+                    label: p.name || `#${i + 1}`,
+                  }))}
+                />
               </div>
-              <span style={{ flex: 1 }} />
               <span
                 onClick={addProvider}
                 className="btn-hover"
@@ -574,11 +576,15 @@ export default function ProvidersView() {
                                     />
                                     {/* A dot marks a row whose folded settings are
                                         not the defaults, so a collapsed model never
-                                        hides a deliberate choice. */}
-                                    {extra && !open && (
-                                      <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />
-                                    )}
-                                    {textAction(open ? t('providers.model.collapse') : t('providers.model.configure'), () => toggleModel(i, j), false, t('providers.model.configure'))}
+                                        hides a deliberate choice. Its slot is always
+                                        present, so rows with and without it have the
+                                        same width. */}
+                                    <span style={{ width: 8, flexShrink: 0, display: 'inline-flex', justifyContent: 'center' }}>
+                                      {extra && !open && (
+                                        <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent }} />
+                                      )}
+                                    </span>
+                                    {textAction(open ? t('providers.model.collapse') : t('providers.model.configure'), () => toggleModel(i, j), false, t('providers.model.configure'), 84)}
                                     <span
                                       onClick={() => removeModel(i, j)}
                                       className="btn-hover"

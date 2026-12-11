@@ -33,6 +33,7 @@ package provider
 import (
 	"encoding/json"
 	"os"
+	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/provider/anthropic"
@@ -78,9 +79,11 @@ type Entry struct {
 	// api_key) support ${VAR} / $VAR environment-variable expansion.
 	Headers map[string]string `json:"headers,omitempty"`
 	// EchoReasoningContent forces reasoning_content onto every assistant
-	// message, including when empty. Needed by DeepSeek thinking mode with
-	// tools; automatically enabled for type "deepseek".
-	EchoReasoningContent bool `json:"echo_reasoning_content,omitempty"`
+	// message, including when empty. DeepSeek's thinking mode requires it when
+	// tools are present; other OpenAI-compatible endpoints ignore it (or reject
+	// an unknown field), so it is a tri-state: nil = automatic (on for DeepSeek
+	// endpoints, off elsewhere), explicit true/false overrides that.
+	EchoReasoningContent *bool `json:"echo_reasoning_content,omitempty"`
 }
 
 // ModelSpec describes one model offered by a provider, with optional per-model
@@ -371,6 +374,10 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			Headers: headers,
 		})
 	case "deepseek":
+		// Legacy alias, no longer offered in the UI: DeepSeek speaks the OpenAI
+		// protocol, so this is the same branch as openai-compatible with the
+		// vendor's own defaults. Configs written before the type was dropped
+		// keep working.
 		if p.APIKey == "" {
 			p.APIKey = os.Getenv("OPENAI_API_KEY")
 		}
@@ -385,7 +392,7 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			BaseURL:              p.BaseURL,
 			Model:                p.Model,
 			Headers:              headers,
-			EchoReasoningContent: true, // DeepSeek thinking mode requires it when tools are present.
+			EchoReasoningContent: echoReasoning(p),
 		})
 	default:
 		if p.APIKey == "" {
@@ -406,9 +413,26 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			BaseURL:              p.BaseURL,
 			Model:                p.Model,
 			Headers:              headers,
-			EchoReasoningContent: p.EchoReasoningContent,
+			EchoReasoningContent: echoReasoning(p),
 		})
 	}
+}
+
+// echoReasoning decides whether reasoning_content must be echoed on every
+// assistant message. Only DeepSeek's thinking mode requires it (and rejects the
+// next request without it); other OpenAI-compatible endpoints either ignore an
+// unknown field or reject it, so they default to off. An explicit value in the
+// config always wins.
+func echoReasoning(p Entry) bool {
+	if p.EchoReasoningContent != nil {
+		return *p.EchoReasoningContent
+	}
+	// The legacy type predates the endpoint check: a config carrying it always
+	// meant DeepSeek, even with no base_url written down.
+	if p.Type == "deepseek" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(p.BaseURL), "deepseek.com")
 }
 
 func findByName(cfg *Config, name string) (Entry, bool) {
