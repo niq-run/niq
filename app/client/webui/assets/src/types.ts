@@ -349,6 +349,14 @@ export interface ContextInfo {
 }
 
 // ProjectInfo is a project's definition as exposed by the control-plane API.
+// OnboardingState is the first-run guide's persisted state, served by the
+// gateway. It is shown only while both flags are false; finishing sets done,
+// dismissing sets skipped.
+export interface OnboardingState {
+  done: boolean
+  skipped: boolean
+}
+
 export interface ProjectInfo {
   id: string
   created_at?: string

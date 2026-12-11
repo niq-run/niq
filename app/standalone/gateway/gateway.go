@@ -219,6 +219,10 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/context", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		json.NewEncoder(w).Encode(ContextInfo{Mode: "control"})
 	})
+	// First-run guide state. The WebUI shows the guide while neither flag is
+	// set and reports back "done" or "skipped".
+	mux.HandleFunc("GET /api/onboarding", c.handleGetOnboarding)
+	mux.HandleFunc("PUT /api/onboarding", c.handleUpdateOnboarding)
 	mux.HandleFunc("GET /api/templates", c.handleListTemplates)
 	mux.HandleFunc("GET /api/templates/{name}", c.handleTemplateDetail)
 	mux.HandleFunc("POST /api/templates", c.handleCreateTemplate)

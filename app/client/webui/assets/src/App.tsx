@@ -14,6 +14,7 @@ import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import ViewSettingsControl from './components/ViewSettingsControl'
+import Onboarding from './components/Onboarding'
 import { leadingMentions, mentionsIn, mergeTargets, getRoundMeta } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
@@ -29,8 +30,8 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { isVisibleRow } from './views/talk/timeline'
-import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -601,6 +602,36 @@ export default function App() {
   // at /p/<id>/ — so project management APIs live at the root (CONTROL) while a
   // project's own APIs carry the /p/<id> base (see services/api.ts).
   const mode = context.mode
+
+  // First-run guide. The gateway owns the two flags (done / skipped); the
+  // control surface is the only one that asks, and it shows the guide while
+  // both are false. Finishing applies the chosen default view and reloads, so
+  // the sidebar (which reads its grouping at mount) picks it up.
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null)
+  useEffect(() => {
+    if (mode !== 'control') return
+    let alive = true
+    fetchOnboarding()
+      .then((st) => { if (alive) setOnboarding(st) })
+      .catch(() => { /* an older gateway without the endpoint: no guide */ })
+    return () => { alive = false }
+  }, [mode])
+  const finishOnboarding = async (viewMode: 'resident' | 'task') => {
+    try {
+      const raw = localStorage.getItem('niq-sidebar-worker-filter')
+      const f = raw ? JSON.parse(raw) : {}
+      localStorage.setItem('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
+    } catch { /* ignore storage failure */ }
+    const next: OnboardingState = { done: true, skipped: false }
+    setOnboarding(next)
+    try { await updateOnboarding(next) } catch { /* the guide is local until told otherwise */ }
+    window.location.reload()
+  }
+  const skipOnboarding = async () => {
+    const next: OnboardingState = { done: false, skipped: true }
+    setOnboarding(next)
+    try { await updateOnboarding(next) } catch { /* ignore */ }
+  }
 
   // selectPanel opens a management tab in place — you keep the project you are
   // in while checking its providers or templates — but records the tab in the
@@ -1670,6 +1701,9 @@ export default function App() {
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
+      {onboarding && !onboarding.done && !onboarding.skipped && (
+        <Onboarding onFinish={finishOnboarding} onSkip={skipOnboarding} />
+      )}
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}

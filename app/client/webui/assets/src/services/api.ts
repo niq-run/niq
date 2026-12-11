@@ -6,6 +6,7 @@ import type {
   EventPayload,
   EventPattern,
   InputContent,
+  OnboardingState,
   ProgramContent,
   ProgramDetail,
   ProjectInfo,
@@ -55,6 +56,22 @@ export function busURL(busPort?: number): string {
 // fetchContext reports the SPA mode (control or project) and the control URL.
 export async function fetchContext(): Promise<ContextInfo> {
   const res = await fetch(p('/api/context'))
+  return res.json()
+}
+
+// fetchOnboarding reads the first-run guide's state from the gateway.
+export async function fetchOnboarding(): Promise<OnboardingState> {
+  const res = await fetch(p('/api/onboarding'))
+  return res.json()
+}
+
+// updateOnboarding records that the guide was finished or skipped.
+export async function updateOnboarding(state: OnboardingState): Promise<OnboardingState> {
+  const res = await fetch(p('/api/onboarding'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state),
+  })
   return res.json()
 }
 
