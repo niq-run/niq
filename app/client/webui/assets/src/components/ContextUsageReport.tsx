@@ -167,11 +167,11 @@ export default function ContextUsageReport({
   })
 
   // The cache is a property of the prompt, not a slice of it: cache-read tokens
-  // overlap the sections above, so they stay out of the bar and live here.
+  // overlap the sections above, so they stay out of the bar and live here. The
+  // window size is already in the occupancy line at the top.
   const footerParts = [
     cache?.reported ? t('talk.usage.cacheRate', { pct: formatPercent(cache.hitPercent) }) : '',
     cache && cache.creation > 0 ? t('talk.usage.cacheWrite', { n: formatCompact(cache.creation) }) : '',
-    win > 0 ? t('talk.usage.windowSize', { window: formatCompact(win) }) : '',
   ].filter(Boolean)
 
   return (
