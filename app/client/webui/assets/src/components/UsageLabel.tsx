@@ -15,9 +15,10 @@ import type { WorkerDetailTab } from '../types'
 // ContextRing is the at-a-glance occupancy dial beside the context line: a
 // full ring is the model's window, the arc is what this prompt used. The arc
 // gets a minimum length so a small-but-nonzero occupancy stays visible.
-function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
+function ContextRing({ percent, colors, dark, size = 13, stroke = 1.8 }: {
   percent: number
   colors: Palette
+  dark: boolean
   size?: number
   stroke?: number
 }) {
@@ -32,7 +33,9 @@ function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
       {arc > 0 && (
         <circle
           cx={mid} cy={mid} r={r} fill="none"
-          stroke={colors.replyText} strokeWidth={stroke} strokeLinecap="round"
+          // The reply tone in dark; one step deeper in light, where the
+          // thin arc washes out against the pale track.
+          stroke={dark ? colors.replyText : colors.text} strokeWidth={stroke} strokeLinecap="round"
           strokeDasharray={`${arc} ${c - arc}`}
           transform={`rotate(-90 ${mid} ${mid})`}
         />
@@ -54,7 +57,7 @@ interface UsageLabelProps {  usage: UsageParts
 }
 
 export default function UsageLabel({ usage, isMobile, compact = false, workerId, onOpenDetail }: UsageLabelProps) {
-  const { colors } = useTheme()
+  const { colors, dark } = useTheme()
   const { t } = useI18n()
   const meta = usage.meta
   const canOpen = !!meta?.breakdown?.length
@@ -105,7 +108,7 @@ export default function UsageLabel({ usage, isMobile, compact = false, workerId,
               // The label's column gap is meant for the two text halves; pull
               // the dial close so it reads as part of the occupancy text.
               <span style={{ display: 'inline-flex', marginRight: -8 }}>
-                <ContextRing percent={meta.contextPercent} colors={colors} />
+                <ContextRing percent={meta.contextPercent} colors={colors} dark={dark} />
               </span>
             )}
             {hasLeft && (
