@@ -28,7 +28,7 @@ function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
   const mid = size / 2
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
-      <circle cx={mid} cy={mid} r={r} fill="none" stroke={colors.borderLight} strokeWidth={stroke} />
+      <circle cx={mid} cy={mid} r={r} fill="none" stroke={colors.textDimmed} strokeWidth={stroke} />
       {arc > 0 && (
         <circle
           cx={mid} cy={mid} r={r} fill="none"
