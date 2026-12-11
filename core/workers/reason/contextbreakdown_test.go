@@ -89,6 +89,49 @@ func TestContextBreakdownParts(t *testing.T) {
 	}
 }
 
+// TestContextBreakdownSchemaSources verifies capability schemas delivered as
+// messages are split by how they arrived: preloaded before the first round vs
+// discovered by an agentic worker.discover call later. Neither belongs to the
+// user-input bucket.
+func TestContextBreakdownSchemaSources(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	entries := []map[string]any{{"event": "search", "desc": "find peers"}}
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{
+		preloadMessage("program", entries),
+		preloadMessage("directory", entries),
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("u", 400)}}},
+	}})
+	// An agentic discover call: the request tool forwards worker.discover, and
+	// its reply lands as the call's tool result.
+	call := llm.ContentBlock{
+		Type: llm.ContentToolCall, ToolCallID: "d1", ToolName: string(TypeRequest),
+		ToolArguments: `{"target":"directory","event":"worker.discover","arguments":{}}`,
+	}
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.ContentBlock{call},
+	}})
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+	w.transcript.Apply(transcript.ToolResultPatch{CallID: "d1", Name: string(TypeRequest),
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("s", 400)}}})
+
+	_, _ = w.prepareReasoning()
+
+	got := make(map[string]int, len(w.roundBreakdown))
+	for _, s := range w.roundBreakdown {
+		got[s.Key] = s.Tokens
+	}
+	for _, key := range []string{breakdownToolsPreloaded, breakdownToolsDiscovered} {
+		if got[key] <= 0 {
+			t.Errorf("section %q missing from breakdown: %+v", key, got)
+		}
+	}
+	// Only the 400-byte user message belongs here; the schemas must not inflate
+	// it.
+	if got[breakdownMessagesUser] > 150 {
+		t.Errorf("schemas leaked into %s: %+v", breakdownMessagesUser, got)
+	}
+}
+
 // TestScaleBreakdownClampsToActual verifies estimates are rescaled to the
 // provider's count even when the heuristic overshoots, and that an empty
 // breakdown yields nil rather than an empty array.

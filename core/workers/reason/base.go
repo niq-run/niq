@@ -158,6 +158,10 @@ type Config struct {
 	TimerWorkerID string
 	// ProgramWorkerID is the worker that serves run. Empty makes run fail.
 	ProgramWorkerID string
+	// DirectoryWorkerID is the worker that serves the fleet roster (search /
+	// discover). It is preloaded alongside the program worker by default so
+	// the model can find peers without a discovery round. Empty omits it.
+	DirectoryWorkerID string
 
 	// PreloadTargets are the peer worker ids whose capability schemas this worker
 	// fetches once (via worker.discover) and seeds into the transcript before the

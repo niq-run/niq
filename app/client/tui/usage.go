@@ -266,6 +266,8 @@ var usageGroupDefs = []struct {
 	{"system", []string{"system"}},
 	{"program", []string{"program.instructions", "program.playbooks"}},
 	{"tools", []string{"tools.builtin", "tools.program", "tools.mcp", "tools.workers", "tools.other"}},
+	{"preloaded", []string{"tools.preloaded"}},
+	{"discovered", []string{"tools.discovered"}},
 	{"messages", []string{"messages.user", "messages.assistant"}},
 	{"tool calls", []string{"messages.tool_calls", "messages.tool_results"}},
 	{"thinking", []string{"messages.thinking"}},
