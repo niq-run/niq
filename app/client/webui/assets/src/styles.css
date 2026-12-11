@@ -264,6 +264,26 @@ button.btn-round { border-radius: 50% !important; }
   animation: niq-fade-in 0.18s ease-out;
 }
 
+/* ── Worker row identity: when the row actually cuts a name, the text fades
+   out at its edge instead of ending on a hard ellipsis. --name-cut animates
+   (through @property) so gaining and losing room reads as a fade. At 0 the
+   mask stop sits exactly at the edge and changes nothing, so a complete name
+   stays crisp. ── */
+@property --name-cut {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+.worker-name {
+  --name-cut: 0px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--name-cut)), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--name-cut)), transparent);
+  transition: --name-cut 0.18s ease;
+}
+.worker-name-cut {
+  --name-cut: 18px;
+}
+
 /* ── Logo brand font ──
    The sidebar's text logo ("nip") is set in Sometype Mono. Bundle a
    woff2 subset containing only those three lowercase glyphs (built with

@@ -420,18 +420,18 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
         }}
       >
-        <span
+        <NameText
+          text={label || w.id}
           onMouseEnter={() => setNameHover({ id: w.id, part: 'label' })}
           onMouseLeave={() => setNameHover(null)}
           style={{
             minWidth: 0, maxWidth: '100%', flexShrink: idWins ? 1 : 0,
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           }}
-        >
-          {label || w.id}
-        </span>
+        />
         {showId && (
-          <span
+          <NameText
+            text={w.id}
             onMouseEnter={() => setNameHover({ id: w.id, part: 'id' })}
             onMouseLeave={() => setNameHover(null)}
             style={{
@@ -439,9 +439,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               color: colors.textDimmed, fontSize: fontSizes.xs,
               whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             }}
-          >
-            {w.id}
-          </span>
+          />
         )}
       </span>
     )
@@ -2426,5 +2424,38 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, color
         </svg>
       )}
     </strong>
+  )
+}
+
+// One half of a worker row's identity. It watches its own box so the edge fade
+// (see .worker-name in styles.css) appears only when the text is actually cut,
+// and follows the row as it narrows or the hover priority changes.
+function NameText({ text, style, onMouseEnter, onMouseLeave }: {
+  text: string
+  style: CSSProperties
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+}) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const check = () => setCut(el.scrollWidth > el.clientWidth + 1)
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [text])
+  return (
+    <span
+      ref={ref}
+      className={cut ? 'worker-name worker-name-cut' : 'worker-name'}
+      style={style}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+    >
+      {text}
+    </span>
   )
 }
