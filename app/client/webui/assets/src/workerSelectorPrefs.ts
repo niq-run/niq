@@ -23,6 +23,10 @@ export interface WorkerFilter {
   /** The sidebar's grouping (default none). A display option, so it stays out
    *  of workerFilterActive. */
   groupBy?: WorkerGrouping
+  /** Show the worker id beside its remark name in the sidebar rows (default
+   *  off: one identity per row). A display option, so it stays out of
+   *  workerFilterActive. */
+  showId?: boolean
 }
 
 export const DEFAULT_WORKER_FILTER: WorkerFilter = {
@@ -31,6 +35,7 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   online: 'online',
   groupByTag: true,
   groupBy: 'none',
+  showId: false,
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
@@ -62,6 +67,7 @@ export function loadWorkerFilter(): WorkerFilter {
       groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
         ? parsed.groupBy
         : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
+      showId: parsed.showId === true,
     }
   } catch {
     return emptyFilter()

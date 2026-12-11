@@ -211,6 +211,22 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
             )}
           </div>
 
+          {/* Row identity: the remark name alone, or the name with its id on
+              the right. A display option, not a filter. */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.name.label')}</label>
+            <SegmentedControl
+              ariaLabel={t('sidebar.workerSelector.name.label')}
+              fill
+              value={filter.showId ? 'id' : 'label'}
+              onChange={(value) => onFilterChange({ ...filter, showId: value === 'id' })}
+              options={[
+                { value: 'label', label: t('workers.col.label') },
+                { value: 'id', label: t('workers.col.label') + ' + ID' },
+              ]}
+            />
+          </div>
+
           {/* Connection filter. */}
           <div style={{ marginBottom: 12 }}>
             <label style={sectionLabel}>{t('sidebar.workerSelector.online.label')}</label>

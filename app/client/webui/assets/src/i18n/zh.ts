@@ -46,6 +46,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.groupBy.expand': '展开工作区',
   'sidebar.workerSelector.groupBy.collapse': '折叠工作区',
   'sidebar.workerSelector.mode.label': '选择模式',
+  'sidebar.workerSelector.name.label': '名称',
   'sidebar.workerSelector.online.label': '连接状态',
   'sidebar.workerSelector.create': '新建工作单元',
   'sidebar.createMenu.workspace': '创建工作区工作单元',

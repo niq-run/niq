@@ -46,6 +46,7 @@ export const en = {
   'sidebar.workerSelector.groupBy.expand': 'Expand workspace',
   'sidebar.workerSelector.groupBy.collapse': 'Collapse workspace',
   'sidebar.workerSelector.mode.label': 'selection',
+  'sidebar.workerSelector.name.label': 'name',
   'sidebar.workerSelector.online.label': 'connection',
   'sidebar.workerSelector.create': 'create a worker',
   'sidebar.createMenu.workspace': 'Create a workspace unit',

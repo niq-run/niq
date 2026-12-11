@@ -196,6 +196,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // Which half of a row's identity is under the pointer. With the id shown,
+  // the id keeps its full width by default; hovering the remark name lends it
+  // the room instead, and leaving resets to the id.
+  const [nameHover, setNameHover] = useState<{ id: string; part: 'label' | 'id' } | null>(null)
   // Per-worker preferences (slept) persisted to localStorage via
   // ../pinnedWorkers. The tick forces a re-render when the sets change.
   const [prefTick, setPrefTick] = useState(0)
@@ -402,20 +406,43 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       )
     }
     const label = (w.label || '').trim()
+    // With the id shown, it wins the width by default (the remark name is the
+    // left side that gets hidden when the row is tight). Hovering the remark
+    // name hands the width back to it; hovering the id keeps the default.
+    const showId = !!workerFilter.showId && !!label
+    const labelWins = nameHover?.id === w.id && nameHover.part === 'label'
     return (
       <span
         title={label ? `${label} · ${w.id}` : w.id}
         style={{
           display: 'inline-flex', alignItems: 'center', gap: 6,
           color: isActive ? colors.accent : colors.textMuted, fontSize: optSize, lineHeight: optLine,
-          flexShrink: 1, minWidth: 0, transition: 'color 0.12s',
+          flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
         }}
       >
-        {/* One identity per row: the remark name when it has one, otherwise
-            the id. The tooltip still carries both. */}
-        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+        <span
+          onMouseEnter={() => setNameHover({ id: w.id, part: 'label' })}
+          onMouseLeave={() => setNameHover(null)}
+          style={{
+            minWidth: 0, maxWidth: '100%', flexShrink: labelWins ? 0 : 1,
+            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          }}
+        >
           {label || w.id}
         </span>
+        {showId && (
+          <span
+            onMouseEnter={() => setNameHover({ id: w.id, part: 'id' })}
+            onMouseLeave={() => setNameHover(null)}
+            style={{
+              marginLeft: 'auto', minWidth: 0, flexShrink: labelWins ? 1 : 0,
+              color: colors.textDimmed, fontSize: fontSizes.xs,
+              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+            }}
+          >
+            {w.id}
+          </span>
+        )}
       </span>
     )
   }
@@ -1456,7 +1483,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         ) : (
           <>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flexShrink: 1, flexGrow: renaming?.id === w.id ? 1 : 0, minWidth: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
                 {nameNode(w, isActive)}
               </span>
               {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
