@@ -75,7 +75,9 @@ async function filesFromEntry(entry: FileSystemEntry, out: File[] = []): Promise
 
 // Collect every File from a drop or paste payload, expanding folder items via
 // their directory entries. Falls back to the plain file list when the modern
-// entry API is unavailable.
+// entry API is unavailable — and also when it yields nothing, because a webview
+// may hand a pasted file over as a "file promise" that getAsFile() cannot
+// resolve while `files` still holds it.
 async function filesFromTransfer(items: DataTransferItemList | undefined, files: FileList | null): Promise<File[]> {
   const out: File[] = []
   if (items && items.length) {
@@ -88,9 +90,35 @@ async function filesFromTransfer(items: DataTransferItemList | undefined, files:
       const f = item.getAsFile()
       if (f) out.push(f)
     }
-    return out
+    if (out.length) return out
   }
   return files ? Array.from(files) : out
+}
+
+// The async clipboard, for pastes whose DataTransfer carries no usable file:
+// macOS WKWebView (the desktop shell) hands a pasted picture over as a file
+// promise, so `clipboardData` has the type but no File. Reading it back is the
+// only way to get the bytes. Anything non-text counts: images stage inline,
+// other kinds upload like a dropped file. Failures are silent — an unavailable
+// API or a denied permission just means the paste does nothing, as before.
+async function readClipboardFiles(): Promise<File[]> {
+  const clip = globalThis.navigator?.clipboard as (Clipboard & { read?: () => Promise<ClipboardItem[]> }) | undefined
+  if (!clip || typeof clip.read !== 'function') return []
+  try {
+    const items = await clip.read()
+    const out: File[] = []
+    for (const item of items) {
+      for (const type of item.types) {
+        if (type.startsWith('text/')) continue
+        const blob = await item.getType(type)
+        const ext = (type.split('/')[1] || 'bin').replace(/\+.*$/, '')
+        out.push(new File([blob], 'pasted.' + ext, { type }))
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
 }
 
 interface TalkInputProps {
@@ -995,12 +1023,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           // synchronously: an await before it lets the browser paste first.
           // Plain text has no file item, so it is left to the native paste.
           const dt = e.clipboardData
-          if (dt && Array.from(dt.items).some(item => item.kind === 'file')) {
-            e.preventDefault()
+          if (!dt) return
+          const types = Array.from(dt.types ?? [])
+          const hasText = types.includes('text/plain') || types.includes('text/html')
+          const maybeFiles = types.includes('Files') ||
+            Array.from(dt.items).some(item => item.kind === 'file') ||
+            (dt.files?.length ?? 0) > 0
+          if (!maybeFiles && hasText) return
+          e.preventDefault()
+          void (async () => {
             // A pasted folder is expanded via its directory entry so its files
             // upload too.
-            void filesFromTransfer(dt.items, dt.files).then(addFiles)
-          }
+            let files = await filesFromTransfer(dt.items, dt.files)
+            // The event had the type but no bytes (a file promise, as macOS
+            // WKWebView delivers): read the picture back from the clipboard.
+            if (files.length === 0) files = await readClipboardFiles()
+            if (files.length) await addFiles(files)
+          })()
         }}
         placeholder={t('talk.input.placeholder')}
         height={boxH}
