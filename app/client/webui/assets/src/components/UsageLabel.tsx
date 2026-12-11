@@ -29,7 +29,9 @@ function ContextRing({ percent, colors, dark, size = 13, stroke = 1.8 }: {
   const mid = size / 2
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
-      <circle cx={mid} cy={mid} r={r} fill="none" stroke={colors.textDimmed} strokeWidth={stroke} />
+      // The empty track is a hint, not a second stroke: the label tone in
+      // dark, one step lighter in light mode so it recedes under the arc.
+      <circle cx={mid} cy={mid} r={r} fill="none" stroke={dark ? colors.textDimmed : colors.borderLight} strokeWidth={stroke} />
       {arc > 0 && (
         <circle
           cx={mid} cy={mid} r={r} fill="none"
