@@ -4,23 +4,34 @@ import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n, type StringKey } from '../i18n'
 import { TextInput } from './Form'
 import SelectDropdown from './SelectDropdown'
+import SegmentedControl from './SegmentedControl'
 import TextButton from './TextButton'
-import { createProject, fetchProviders, fetchTemplates, updateProviders } from '../services/api'
+import { createProject, discoverModels, fetchProviders, fetchTemplates, updateProviders } from '../services/api'
 
 // Where the agent-to-agent migration note lives. The text the user copies
 // points here; the document itself (where each agent keeps its config, where
 // niq keeps its own, and the data shape) is maintained outside this bundle.
 const AGENT_GUIDE_URL = 'https://github.com/niq-run/niq/blob/main/doc/agent-migration.md'
 
-// The quick provider presets: just enough to fill the two fields a user
-// actually has at hand (an endpoint and a key). The model list is fetched
-// later; an existing provider keeps its models when it is re-saved.
+// The quick presets fill the two fields a user actually has at hand (an
+// endpoint and a key) — the type is a separate choice of three below. Naming one
+// is also what the saved provider entry is called.
 const PROVIDER_PRESETS = [
-  { name: 'deepseek', label: 'DeepSeek', type: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' },
+  // DeepSeek speaks the OpenAI protocol; the flag is the one thing its API needs
+  // on top of it (thinking mode echoes reasoning content back to the model).
+  { name: 'deepseek', label: 'DeepSeek', type: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', echoReasoning: true },
   { name: 'openai', label: 'OpenAI', type: 'openai-compatible', baseUrl: 'https://api.openai.com/v1' },
   { name: 'opencode', label: 'OpenCode', type: 'openai-compatible', baseUrl: 'https://opencode.ai/inference/go/openai/v1/' },
   { name: 'volcan-ark', label: 'Volcengine Ark', type: 'openai-compatible', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-]
+  { name: 'anthropic', label: 'Anthropic', type: 'claude', baseUrl: 'https://api.anthropic.com' },
+] as { name: string; label: string; type: string; baseUrl: string; echoReasoning?: boolean }[]
+
+// The three wire protocols a provider can speak.
+const PROVIDER_TYPES = [
+  { value: 'openai-compatible', label: 'OpenAI-compatible' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+  { value: 'claude', label: 'Anthropic' },
+] as const
 
 export type OnboardingViewMode = 'resident' | 'task'
 
@@ -43,32 +54,66 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
 
   // ── Step 1: provider ──
   const [preset, setPreset] = useState(PROVIDER_PRESETS[0])
+  const [providerType, setProviderType] = useState<string>(PROVIDER_PRESETS[0].type)
   const [endpoint, setEndpoint] = useState(PROVIDER_PRESETS[0].baseUrl)
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [providerErr, setProviderErr] = useState('')
+  const [modelCount, setModelCount] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
   const pickPreset = (p: typeof PROVIDER_PRESETS[number]) => {
     setPreset(p)
+    setProviderType(p.type)
     setEndpoint(p.baseUrl)
     setSaved(false)
     setProviderErr('')
   }
+  // Saving is one action from the user's side: verify the endpoint by asking it
+  // for its model list, then store the provider together with that list. The
+  // same "update models" action stays available later in the providers panel.
   const saveProvider = async () => {
     if (!endpoint.trim() || !apiKey.trim()) { setProviderErr(t('onboarding.provider.missing')); return }
     setSaving(true)
+    setModelCount(null)
     setProviderErr('')
     try {
       const cfg: any = await fetchProviders()
       const providers: any[] = Array.isArray(cfg.providers) ? cfg.providers : []
       const existing = providers.find((p) => p.name === preset.name)
+      let models: any[] = Array.isArray(existing?.models) ? existing.models : []
+      try {
+        const found = await discoverModels({ name: preset.name, type: providerType, base_url: endpoint.trim(), api_key: apiKey.trim() })
+        if (found.models?.length) {
+          const prevByName = new Map<string, any>()
+          for (const row of models) {
+            const name = typeof row === 'string' ? row : row?.name
+            if (name) prevByName.set(name, row)
+          }
+          models = found.models.map((m) => {
+            const prev = prevByName.get(m.name)
+            if (prev) return prev
+            const row: any = { name: m.name }
+            if (m.context_window) row.context_window = m.context_window
+            return row
+          })
+          setModelCount(found.models.length)
+        } else {
+          setModelCount(0)
+        }
+      } catch (e) {
+        // The key may be valid for chat but not for listing; keep the provider
+        // and report it rather than blocking the whole step.
+        setProviderErr(t('onboarding.provider.listFailed', { err: String((e as Error)?.message || e) }))
+      }
       const entry = {
         ...(existing || {}),
         name: preset.name,
-        type: preset.type,
+        type: providerType,
         base_url: endpoint.trim(),
         api_key: apiKey.trim(),
+        ...(preset.echoReasoning ? { echo_reasoning_content: true } : null),
+        ...(models.length ? { models } : null),
       }
       cfg.providers = [...providers.filter((p) => p.name !== preset.name), entry]
       cfg.active = preset.name
@@ -194,6 +239,16 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
                   >{p.label}</span>
                 ))}
               </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.type')}</span>
+                <SegmentedControl
+                  ariaLabel={t('onboarding.provider.type')}
+                  value={providerType}
+                  onChange={(v) => { setProviderType(v); setSaved(false); setProviderErr('') }}
+                  size="md"
+                  options={PROVIDER_TYPES.map((o) => ({ value: o.value, label: o.label }))}
+                />
+              </div>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.endpoint')}</span>
                 <TextInput value={endpoint} onChange={(e) => { setEndpoint(e.target.value); setSaved(false) }} placeholder="https://api.deepseek.com/v1" />
@@ -202,10 +257,28 @@ export default function Onboarding({ onFinish, onSkip, embedded = false }: {
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.key')}</span>
                 <TextInput type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setSaved(false) }} placeholder="sk-…" />
               </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                {primary(saved ? t('onboarding.provider.saved') : saving ? t('onboarding.provider.saving') : t('onboarding.provider.save'), saveProvider, saving || (!endpoint.trim() || !apiKey.trim()))}
-                {providerErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{providerErr}</span>}
-                {!providerErr && saved && <span style={{ color: colors.toolCompleted, fontSize: fontSizes.xs }}>{preset.name}</span>}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span
+                  onClick={saving ? undefined : saveProvider}
+                  className={saving || (!endpoint.trim() || !apiKey.trim()) ? undefined : 'btn-hover'}
+                  style={{
+                    cursor: saving ? 'default' : 'pointer', userSelect: 'none',
+                    display: 'inline-flex', alignItems: 'center', gap: 8,
+                    padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
+                    background: (!endpoint.trim() || !apiKey.trim()) ? colors.bgChip : colors.accent,
+                    color: (!endpoint.trim() || !apiKey.trim()) ? colors.textDimmed : '#fff',
+                    opacity: saving ? 0.85 : 1,
+                  }}
+                >
+                  {saving && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: '#fff', borderTopColor: 'transparent' }} />}
+                  {saving ? t('onboarding.provider.saving') : saved ? t('onboarding.provider.resave') : t('onboarding.provider.save')}
+                </span>
+                {!providerErr && saved && (
+                  <span style={{ color: colors.toolCompleted, fontSize: fontSizes.sm }}>
+                    {t('onboarding.provider.savedWith', { name: preset.name, count: modelCount ?? 0 })}
+                  </span>
+                )}
+                {providerErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{providerErr}</span>}
               </div>
             </div>
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 8 }}>

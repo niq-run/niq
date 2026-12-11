@@ -59,6 +59,24 @@ export async function fetchContext(): Promise<ContextInfo> {
   return res.json()
 }
 
+// discoverModels asks the gateway to query one provider's model list with the
+// entry's own credentials. Entries are not persisted by this call.
+export async function discoverModels(entry: {
+  name?: string
+  type?: string
+  base_url?: string
+  api_key?: string
+  headers?: Record<string, string>
+}): Promise<{ models: { name: string; context_window?: number; max_output?: number }[] }> {
+  const res = await fetch(p('/api/providers/models'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(entry),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || `model list failed: ${res.status}`)
+  return res.json()
+}
+
 // fetchOnboarding reads the first-run guide's state from the gateway.
 export async function fetchOnboarding(): Promise<OnboardingState> {
   const res = await fetch(p('/api/onboarding'))

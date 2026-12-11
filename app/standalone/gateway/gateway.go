@@ -234,6 +234,7 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/projects/link", c.handleLinkProject)
 	mux.HandleFunc("GET /api/providers", c.handleGetProviders)
 	mux.HandleFunc("PUT /api/providers", c.handleUpdateProviders)
+	mux.HandleFunc("POST /api/providers/models", c.handleDiscoverModels)
 	mux.HandleFunc("GET /api/vault", c.handleListVault)
 	mux.HandleFunc("PUT /api/vault/{name...}", c.handlePutVault)
 	mux.HandleFunc("DELETE /api/vault/{name...}", c.handleDeleteVault)

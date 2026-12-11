@@ -7,7 +7,17 @@ import { formStyles, TextInput, CONTROL_H } from '../components/Form'
 import ViewHeader from '../components/ViewHeader'
 import SegmentedControl from '../components/SegmentedControl'
 import Dropdown from '../components/Dropdown'
-import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
+import SelectDropdown from '../components/SelectDropdown'
+import TextButton from '../components/TextButton'
+import KeyValueList from '../components/KeyValueList'
+import { discoverModels } from '../services/api'
+
+// The provider types offered in the UI: three WIRE PROTOCOLS, not vendors.
+// DeepSeek's API is OpenAI-compatible, so it is a preset (endpoint + key), not a
+// type of its own. Older configs may still carry `deepseek` (the Go layer keeps
+// it for its defaults); the card shows whatever the config holds, this list only
+// decides what can be picked.
+export const PROVIDER_TYPES = ['openai-compatible', 'openai-responses', 'claude'] as const
 
 // ProvidersView manages the provider config (provider.json from the common
 // config layer) with the same dual view as the template editor: worker-style
@@ -50,6 +60,18 @@ export default function ProvidersView() {
       return next
     })
   }
+  // The advanced section (extra headers) is folded behind a plain text toggle:
+  // it is the one part of a card most users never open.
+  const [openAdvanced, setOpenAdvanced] = useState<Set<number>>(new Set())
+  const toggleAdvanced = (i: number) => setOpenAdvanced((prev) => {
+    const next = new Set(prev)
+    if (next.has(i)) next.delete(i)
+    else next.add(i)
+    return next
+  })
+  // Which cards are waiting on a live model-list request.
+  const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
+  const [modelsError, setModelsError] = useState<Record<number, string>>({})
   const modelKey = (pi: number, mi: number) => pi + ':' + mi
   const toggleModel = (pi: number, mi: number) => {
     const key = modelKey(pi, mi)
@@ -182,6 +204,49 @@ export default function ProvidersView() {
     if (!cfg || jsonError) return
     const models = [...(cfg.providers[pi].models || []), { name: '' }]
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
+  }
+
+  // fetchModels asks the provider for its live model list and merges it into
+  // the card. Existing rows keep their metadata (window, capabilities) so a
+  // refresh never quietly drops a deliberate choice; new names are appended.
+  const fetchModels = async (pi: number) => {
+    if (!cfg || jsonError) return
+    const p = cfg.providers[pi]
+    if (!p?.base_url) return
+    setModelsBusy((prev) => ({ ...prev, [pi]: true }))
+    setModelsError((prev) => ({ ...prev, [pi]: '' }))
+    try {
+      const res = await discoverModels({
+        name: p.name, type: p.type, base_url: p.base_url, api_key: p.api_key, headers: p.headers,
+      })
+      const found = Array.isArray(res.models) ? res.models : []
+      const existing: any[] = Array.isArray(p.models) ? p.models : []
+      const byName = new Map<string, any>()
+      for (const row of existing) {
+        const name = typeof row === 'string' ? row : row?.name
+        if (name) byName.set(name, typeof row === 'string' ? { name } : row)
+      }
+      const merged = found.map((m) => {
+        const prev = byName.get(m.name)
+        if (prev) {
+          byName.delete(m.name)
+          return { ...prev, name: m.name }
+        }
+        const row: any = { name: m.name }
+        if (m.context_window) row.context_window = m.context_window
+        return row
+      })
+      // Anything the provider no longer lists stays, so a transient API hiccup
+      // cannot delete rows from the config.
+      const models = [...merged, ...byName.values()]
+      const patch: any = { models }
+      if (!p.model && models.length > 0) patch.model = models[0].name
+      applyConfig({ ...cfg, providers: cfg.providers.map((x: any, j: number) => (j === pi ? { ...x, ...patch } : x)) })
+      if (found.length === 0) setModelsError((prev) => ({ ...prev, [pi]: t('providers.models.emptyFromApi') }))
+    } catch (e) {
+      setModelsError((prev) => ({ ...prev, [pi]: String((e as Error)?.message || e) }))
+    }
+    setModelsBusy((prev) => ({ ...prev, [pi]: false }))
   }
 
   const addProvider = () => {
@@ -413,7 +478,16 @@ export default function ProvidersView() {
                               <TextInput value={p.name || ''} onChange={(e) => updateProvider(i, { name: e.target.value })} />
                             ), 'n')}
                             {field(t('providers.field.type'), (
-                              <TextInput value={p.type || ''} onChange={(e) => updateProvider(i, { type: e.target.value })} placeholder="openai-compatible" />
+                              <SelectDropdown
+                                size="field"
+                                value={p.type || 'openai-compatible'}
+                                options={p.type && !(PROVIDER_TYPES as readonly string[]).includes(p.type)
+                                  ? [p.type, ...PROVIDER_TYPES]
+                                  : [...PROVIDER_TYPES]}
+                                placeholder="openai-compatible"
+                                onChange={(v) => updateProvider(i, { type: v })}
+                                allowClear={false}
+                              />
                             ), 't')}
                           </div>
                           {field(t('providers.field.baseUrl'), (
@@ -435,8 +509,32 @@ export default function ProvidersView() {
                           capability controls live behind the row's Configure. */}
                       <div>
                         {sectionLabel(t('providers.section.models', { count: models.length }), (
-                          textAction('+ ' + t('providers.addModel'), () => addModel(i), true)
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                            <span
+                              onClick={modelsBusy[i] ? undefined : () => void fetchModels(i)}
+                              className={modelsBusy[i] ? undefined : 'btn-hover'}
+                              title={t('providers.models.fetchHint')}
+                              style={{
+                                cursor: modelsBusy[i] ? 'default' : 'pointer', userSelect: 'none',
+                                display: 'inline-flex', alignItems: 'center', gap: 6,
+                                height: CONTROL_H, padding: '0 8px', borderRadius: 4,
+                                color: modelsBusy[i] ? colors.textDimmed : colors.accent,
+                                fontSize: fontSizes.sm, whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {modelsBusy[i] && (
+                                <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+                              )}
+                              {modelsBusy[i]
+                                ? t('providers.models.fetching')
+                                : models.length > 0 ? t('providers.models.update') : t('providers.models.fetch')}
+                            </span>
+                            {textAction('+ ' + t('providers.addModel'), () => addModel(i), true)}
+                          </span>
                         ))}
+                        {modelsError[i] && (
+                          <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs, marginBottom: 6 }}>{modelsError[i]}</div>
+                        )}
                         {models.length === 0 ? (
                           <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.models.empty')}</div>
                         ) : (
@@ -542,41 +640,28 @@ export default function ProvidersView() {
                         )}
                       </div>
 
-                      {/* Advanced: the default context window and the header map.
-                          Rarely touched, so it sits last and stays quiet. */}
+                      {/* Advanced: only the extra request headers. Folded behind
+                          a text toggle — nothing here is needed to get a provider
+                          answering. The context window is a property of each
+                          model (and of what the provider reports), never a
+                          provider-wide number. */}
                       <div>
-                        {sectionLabel(t('providers.section.advanced'))}
-                        <div style={grid2}>
-                          {field(t('providers.field.contextWindow'), (
-                            <TextInput
-                              value={p.context_window || ''}
-                              onChange={(e) => {
-                                const n = parseInt(e.target.value, 10)
-                                updateProvider(i, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                              }}
-                              placeholder="128000"
-                            />
-                          ), 'cw')}
-                        </div>
-                        <div style={{ marginTop: 10 }}>
-                          {field(t('providers.field.headers'), (
-                            <BufferedInput
-                              value={envToText(p.headers)}
-                              onText={(text) => {
-                                const headers = textToMap(text)
-                                updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })
-                              }}
-                              as="textarea"
-                              style={{
-                                width: '100%', boxSizing: 'border-box',
-                                background: colors.bg, border: '1px solid ' + colors.border,
-                                borderRadius: 4, padding: '8px 12px', color: colors.text,
-                                fontSize: fontSizes.sm, lineHeight: 1.4, outline: 'none',
-                                fontFamily: 'monospace', resize: 'vertical', minHeight: 56,
-                              }}
-                            />
-                          ))}
-                        </div>
+                        <TextButton size="sm" tone="dim" onClick={() => toggleAdvanced(i)}>
+                          {openAdvanced.has(i) ? t('providers.advanced.hide') : t('providers.advanced.show')}
+                        </TextButton>
+                        {openAdvanced.has(i) && (
+                          <div style={{ marginTop: 8 }}>
+                            {field(t('providers.field.headers'), (
+                              <KeyValueList
+                                value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
+                                onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
+                                keyPlaceholder={t('providers.field.headerKey')}
+                                valuePlaceholder={t('providers.field.headerValue')}
+                                addLabel={t('providers.field.headerAdd')}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
