@@ -28,7 +28,7 @@ const UNTAGGED_GROUP_ID = '__untagged__'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
-type Panel = 'projects' | 'templates' | 'providers' | 'vault'
+type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 
 interface SidebarProps {
   view: ViewMode
@@ -762,9 +762,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
   // The management panels, in sidebar order. Labels are computed in the
   // component so they follow the language switch.
-  const PANELS: Panel[] = ['projects', 'templates', 'providers', 'vault']
+  const PANELS: Panel[] = ['projects', 'onboarding', 'templates', 'providers', 'vault']
   const PANEL_LABELS: Record<Panel, string> = {
     projects: t('sidebar.projects'),
+    onboarding: t('sidebar.onboarding'),
     templates: t('sidebar.templates'),
     providers: t('sidebar.providers'),
     vault: t('sidebar.vault'),

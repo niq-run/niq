@@ -234,13 +234,13 @@ function composeInput(text: string, attachments: StagedAttachment[], targets: st
 // the control plane (?panel=projects|templates|providers), or one of the
 // project's own views (?view=events|approvals|workers|mcp|programs; talk is the
 // default and stays out of the URL). They are mutually exclusive.
-type Panel = 'projects' | 'templates' | 'providers' | 'vault'
+type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 
 const VIEWS: ViewMode[] = ['talk', 'events', 'approvals', 'workers', 'mcp', 'programs']
 
 function panelFromLocation(): Panel | null {
   const q = new URLSearchParams(window.location.search).get('panel')
-  return q === 'projects' || q === 'templates' || q === 'providers' || q === 'vault' ? q : null
+  return q === 'projects' || q === 'onboarding' || q === 'templates' || q === 'providers' || q === 'vault' ? q : null
 }
 
 function viewFromLocation(): ViewMode | null {
@@ -291,7 +291,7 @@ export default function App() {
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
-  const [panel, setPanel] = useState<'projects' | 'templates' | 'providers' | 'vault' | null>(() => {
+  const [panel, setPanel] = useState<Panel | null>(() => {
     // ?panel=<tab> keeps the open management tab in the address bar, so a reload
     // (or a link) lands on the tab you were looking at instead of back in the
     // project's talk view.
@@ -1830,7 +1830,9 @@ export default function App() {
           </div>
         )}
         {mode !== 'project' ? (
-          panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} onSkip={() => selectPanel('projects')} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+        ) : panel === 'onboarding' ? (
+          <Onboarding embedded onFinish={finishOnboarding} onSkip={() => selectPanel('projects')} />
         ) : panel === 'templates' ? (
           <TemplatesView isMobile={isMobile} />
         ) : panel === 'vault' ? (

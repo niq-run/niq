@@ -28,9 +28,13 @@ export type OnboardingViewMode = 'resident' | 'task'
 // control plane. It is shown only while the gateway reports neither "done" nor
 // "skipped"; finishing applies the chosen default view and records the state,
 // skipping records the dismissal.
-export default function Onboarding({ onFinish, onSkip }: {
+export default function Onboarding({ onFinish, onSkip, embedded = false }: {
   onFinish: (mode: OnboardingViewMode) => void
   onSkip: () => void
+  // Embedded: render as a page inside the main area (opened from the resource
+  // list) instead of a full-window overlay. The dismiss then just closes it:
+  // browsing the guide again must not rewrite the gateway's flags.
+  embedded?: boolean
 }) {
   const { colors, dark } = useTheme()
   const { t } = useI18n()
@@ -116,14 +120,14 @@ export default function Onboarding({ onFinish, onSkip }: {
   const surface = dark ? '#1f1f1f' : '#f7f7f7'
   const card: React.CSSProperties = {
     background: surface, border: '1px solid ' + colors.border,
-    borderRadius: POPUP_RADIUS, padding: 16,
+    borderRadius: POPUP_RADIUS, padding: 20,
   }
   const stepLabel = (i: number, key: StringKey) => (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: i === step ? colors.text : colors.textDimmed, fontSize: fontSizes.sm }}>
       <span style={{
-        width: 20, height: 20, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        width: 24, height: 24, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         border: '1px solid ' + (i === step ? colors.accent : colors.border),
-        color: i === step ? colors.accent : colors.textDimmed, fontSize: fontSizes.xs,
+        color: i === step ? colors.accent : colors.textDimmed, fontSize: fontSizes.sm,
       }}>{i + 1}</span>
       {t(key)}
     </span>
@@ -134,7 +138,7 @@ export default function Onboarding({ onFinish, onSkip }: {
       className={disabled ? undefined : 'btn-hover'}
       style={{
         cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
-        padding: '6px 16px', borderRadius: 6, fontSize: fontSizes.sm,
+        padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
         background: disabled ? colors.bgChip : colors.accent, color: disabled ? colors.textDimmed : '#fff',
       }}
     >
@@ -142,20 +146,20 @@ export default function Onboarding({ onFinish, onSkip }: {
     </span>
   )
 
-  return createPortal(
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 700, background: colors.bg,
-      display: 'flex', flexDirection: 'column', color: colors.text,
-    }}>
+  const dismiss = onSkip
+  const chrome = (
+    <div style={embedded
+      ? { flex: 1, minHeight: 0, background: colors.bg, display: 'flex', flexDirection: 'column', color: colors.text }
+      : { position: 'fixed', inset: 0, zIndex: 700, background: colors.bg, display: 'flex', flexDirection: 'column', color: colors.text }}>
       {/* Title bar */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '18px 24px 10px' }}>
-        <strong style={{ fontSize: fontSizes.xl, fontWeight: 600 }}>{t('onboarding.title')}</strong>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('onboarding.subtitle')}</span>
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, padding: embedded ? '24px 32px 14px' : '32px 40px 16px' }}>
+        <strong style={{ fontSize: fontSizes.h2, fontWeight: 600, letterSpacing: -0.3 }}>{t('onboarding.title')}</strong>
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.md }}>{t('onboarding.subtitle')}</span>
         <span style={{ flex: 1 }} />
-        <TextButton size="sm" tone="dim" onClick={onSkip}>{t('onboarding.skip')}</TextButton>
+        <TextButton size="sm" tone="dim" onClick={dismiss}>{t('onboarding.skip')}</TextButton>
       </div>
       {/* Step rail */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 18, padding: '0 24px 12px', borderBottom: '1px solid ' + colors.border }}>
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 22, padding: embedded ? '0 32px 16px' : '0 40px 18px', borderBottom: '1px solid ' + colors.border }}>
         {stepLabel(0, 'onboarding.step.provider')}
         <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>
         {stepLabel(1, 'onboarding.step.project')}
@@ -163,14 +167,15 @@ export default function Onboarding({ onFinish, onSkip }: {
         {stepLabel(2, 'onboarding.step.view')}
       </div>
 
-      {/* Body */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 24px 24px' }}>
-        <div style={{ width: '100%', maxWidth: 820, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Body: the content sits in the middle of the free space (and simply
+          scrolls when it is taller than the pane). */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: embedded ? '28px 32px 36px' : '36px 40px 48px' }}>
+        <div style={{ width: '100%', maxWidth: 900, margin: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
 
           {step === 0 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.lg, fontWeight: 600 }}>{t('onboarding.provider.title')}</div>
-              <div style={{ color: colors.textDim, fontSize: fontSizes.sm, marginTop: 4, lineHeight: 1.6 }}>{t('onboarding.provider.desc')}</div>
+              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.provider.title')}</div>
+              <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.provider.desc')}</div>
             </div>
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -208,7 +213,7 @@ export default function Onboarding({ onFinish, onSkip }: {
               <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.6 }}>{t('onboarding.agentGuide.desc')}</div>
               <div style={{
                 background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 6,
-                padding: '8px 10px', fontSize: fontSizes.xs, lineHeight: 1.6, color: colors.textMuted,
+                padding: '12px 14px', fontSize: fontSizes.sm, lineHeight: 1.7, color: colors.textMuted,
                 whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text',
               }}>{guideText}</div>
               <div>
@@ -219,8 +224,8 @@ export default function Onboarding({ onFinish, onSkip }: {
 
           {step === 1 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.lg, fontWeight: 600 }}>{t('onboarding.project.title')}</div>
-              <div style={{ color: colors.textDim, fontSize: fontSizes.sm, marginTop: 4, lineHeight: 1.6 }}>{t('onboarding.project.desc')}</div>
+              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.project.title')}</div>
+              <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.project.desc')}</div>
             </div>
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -242,8 +247,8 @@ export default function Onboarding({ onFinish, onSkip }: {
 
           {step === 2 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.lg, fontWeight: 600 }}>{t('onboarding.view.title')}</div>
-              <div style={{ color: colors.textDim, fontSize: fontSizes.sm, marginTop: 4, lineHeight: 1.6 }}>{t('onboarding.view.desc')}</div>
+              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.view.title')}</div>
+              <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.view.desc')}</div>
             </div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               {([['resident', 'onboarding.view.resident', 'onboarding.view.residentDesc'], ['task', 'onboarding.view.task', 'onboarding.view.taskDesc']] as const).map(([id, title, desc]) => (
@@ -271,15 +276,14 @@ export default function Onboarding({ onFinish, onSkip }: {
       </div>
 
       {/* Footer */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '12px 24px', borderTop: '1px solid ' + colors.border }}>
-        <TextButton size="sm" tone="dim" onClick={onSkip}>{t('onboarding.skip')}</TextButton>
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, padding: embedded ? '16px 32px' : '18px 40px', borderTop: '1px solid ' + colors.border }}>
         <span style={{ flex: 1 }} />
         {step > 0 && <TextButton size="sm" onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>{t('onboarding.back')}</TextButton>}
         {step < 2
           ? primary(t('onboarding.next'), () => setStep((s) => (s + 1) as 0 | 1 | 2))
           : primary(t('onboarding.finish'), () => onFinish(mode))}
       </div>
-    </div>,
-    document.body,
+    </div>
   )
+  return embedded ? chrome : createPortal(chrome, document.body)
 }

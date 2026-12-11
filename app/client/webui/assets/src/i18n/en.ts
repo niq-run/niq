@@ -150,6 +150,7 @@ export const en = {
   'providers.setupBanner': 'No usable model provider yet: none configured, or the config file cannot be read. Set one up first.',
   'providers.setupAction': 'Configure',
   'providers.loadFailed': 'The config file could not be parsed, so this starts from a blank config; saving will overwrite it.',
+  'sidebar.onboarding': 'Onboarding',
   'sidebar.templates': 'Templates',
   'view.toggle.expandThinking': 'Expand Thinking',
   'view.toggle.streamingMode': 'Streaming Mode',

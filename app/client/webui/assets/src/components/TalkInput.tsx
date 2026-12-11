@@ -1035,9 +1035,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             // A pasted folder is expanded via its directory entry so its files
             // upload too.
             let files = await filesFromTransfer(dt.items, dt.files)
-            // The event had the type but no bytes (a file promise, as macOS
-            // WKWebView delivers): read the picture back from the clipboard.
-            if (files.length === 0) files = await readClipboardFiles()
+            if (files.length === 0) {
+              // The event had the type but no bytes (a file promise, as macOS
+              // WKWebView delivers). The desktop shell reads the pasteboard
+              // natively; a browser falls back to the async clipboard.
+              if (isDesktopShell()) {
+                const pasted = await readDesktopPaste()
+                if (pasted?.files.length) files = pasted.files
+              } else {
+                files = await readClipboardFiles()
+              }
+            }
             if (files.length) await addFiles(files)
           })()
         }}

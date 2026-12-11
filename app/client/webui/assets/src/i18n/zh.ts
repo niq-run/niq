@@ -150,6 +150,7 @@ export const zh: Record<StringKey, string> = {
   'providers.setupBanner': '还没有可用的模型供应商：未配置，或配置文件无法读取。请先完成配置。',
   'providers.setupAction': '去配置',
   'providers.loadFailed': '配置文件无法解析，已从空白配置开始；保存会覆盖原文件。',
+  'sidebar.onboarding': '新手引导',
   'sidebar.templates': '模板',
   'view.toggle.expandThinking': '展开思考',
   'view.toggle.streamingMode': '流式模式',
