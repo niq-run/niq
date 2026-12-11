@@ -15,6 +15,11 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-notification = "2"
+# Clipboard paste: the shell's webview cannot read a pasted picture or file (see
+# read_clipboard_paste in main.rs), so the host reads the pasteboard itself.
+arboard = "3"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

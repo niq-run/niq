@@ -6,6 +6,7 @@ import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton from './ChevronButton'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile } from '../services/api'
+import { isDesktopShell, readDesktopPaste } from '../services/desktop'
 import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 

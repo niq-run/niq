@@ -148,6 +148,15 @@ app/client/desktop/
   webview's own initialization scripts are appended after the plugins') and wraps
   it so a click runs the page's own `onclick`. That is the whole adaptation — the
   WebUI is written against the standard API and is not modified.
+- **Clipboard paste.** A system webview cannot hand a pasted picture or copied
+  file to the page: macOS WKWebView fires the paste event with an empty
+  `clipboardData`, and `navigator.clipboard.read()` is refused without a
+  permission the webview never grants. The shell reads the pasteboard itself
+  instead (`read_clipboard_paste` in `src-tauri/src/main.rs`, using `arboard`:
+  file list, then image re-encoded to PNG, then text) and the WebUI's paste
+  handler falls back to that command only when the event carried no bytes
+  (`app/client/webui/assets/src/services/desktop.ts`). A browser keeps using the
+  DOM paste event, so the one UI works in both.
 - **Menus.** Both the menu at the top of the screen and the menu bar item are
   Tauri's own APIs (`tauri::menu`, `tauri::tray`), thin wrappers over NSMenu and
   NSStatusItem; there is no hand-written AppKit module. The menu bar icon is a

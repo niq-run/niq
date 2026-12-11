@@ -244,6 +244,119 @@ fn retry_gateway(app: AppHandle) {
     boot(app);
 }
 
+// MARK: - Clipboard paste
+
+/// One file taken off the pasteboard, as the WebUI's attachment pipeline wants
+/// it: a name, a MIME type and the raw bytes.
+#[derive(serde::Serialize)]
+struct ClipboardFile {
+    name: String,
+    mime: String,
+    /// base64 of the file's bytes.
+    data: String,
+}
+
+#[derive(serde::Serialize)]
+struct ClipboardPaste {
+    text: Option<String>,
+    files: Vec<ClipboardFile>,
+}
+
+/// Best-effort MIME for a file taken off the pasteboard. Only the image types
+/// matter to the composer (they are inlined); everything else is uploaded and
+/// referenced by path, so a generic type is harmless.
+fn mime_for(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("txt") | Some("md") | Some("log") => "text/plain",
+        Some("json") => "application/json",
+        Some("zip") => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The clipboard as the shell sees it. A system webview (macOS WKWebView in
+/// particular) hands a pasted picture or copied file to the page with an empty
+/// `clipboardData`, so the page cannot read what the user copied; the host can.
+/// This is the shape the WebUI's paste handler falls back to (see
+/// app/client/webui/assets/src/services/desktop.ts).
+fn clipboard_paste() -> Result<ClipboardPaste, String> {
+    use base64::Engine as _;
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    let mut files = Vec::new();
+
+    // A copied file (Finder / Explorer / a file manager) comes first: it is what
+    // the user meant, and its bytes are already in the file's own format.
+    if let Ok(paths) = clipboard.get().file_list() {
+        for path in paths {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_string());
+            files.push(ClipboardFile {
+                name,
+                mime: mime_for(&path).to_string(),
+                data: encode(bytes),
+            });
+        }
+    }
+
+    // Otherwise a picture on the pasteboard (a screenshot) arrives as raw
+    // pixels; PNG is what the composer inlines.
+    if files.is_empty() {
+        if let Ok(image) = clipboard.get().image() {
+            if let Some(rgba) = image::RgbaImage::from_raw(
+                image.width as u32,
+                image.height as u32,
+                image.bytes.into_owned(),
+            ) {
+                let mut png = std::io::Cursor::new(Vec::new());
+                if rgba.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                    files.push(ClipboardFile {
+                        name: "pasted.png".to_string(),
+                        mime: "image/png".to_string(),
+                        data: encode(png.into_inner()),
+                    });
+                }
+            }
+        }
+    }
+
+    // Text only when there is nothing else: a paste that carries a file is not
+    // also a text paste.
+    let text = if files.is_empty() {
+        clipboard.get().text().ok()
+    } else {
+        None
+    };
+    Ok(ClipboardPaste { text, files })
+}
+
+#[tauri::command]
+async fn read_clipboard_paste() -> Result<ClipboardPaste, String> {
+    // Decoding and re-encoding a full-screen screenshot takes hundreds of
+    // milliseconds; keep it off the UI thread.
+    tauri::async_runtime::spawn_blocking(clipboard_paste)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 // MARK: - Commands used by the gateway manager page
 
 #[derive(serde::Serialize)]
@@ -672,7 +785,8 @@ fn main() {
             save_gateway,
             remove_gateway,
             use_gateway,
-            close_gateway_manager
+            close_gateway_manager,
+            read_clipboard_paste
         ])
         .setup(|app| {
             install_menu(app)?;
