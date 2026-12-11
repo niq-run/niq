@@ -112,6 +112,11 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   const announcedRef = useRef<string[]>([])
   const announceResponse = useCallback((evt: EventPayload, onOpen: () => void) => {
     if (!onRef.current || permRef.current !== 'granted') return
+    // A stream can replay events the page never saw (a reconnect, a resumed
+    // cursor). Only an answer that just happened is news; anything stamped
+    // well in the past is history being re-delivered.
+    const at = Number(evt.timestamp)
+    if (Number.isFinite(at) && Date.now() - at > 120_000) return
     if (announcedRef.current.includes(evt.id)) return
     announcedRef.current.push(evt.id)
     if (announcedRef.current.length > 200) announcedRef.current.shift()
