@@ -154,6 +154,7 @@ export const en = {
   'providers.field.headerKey': 'Header',
   'providers.field.headerValue': 'Value',
   'providers.field.headerAdd': 'Add header',
+  'providers.field.headerRemove': 'Remove header',
   'providers.add': 'Add provider',
   'providers.noProviders': 'No providers configured.',
   'providers.unnamed': '(unnamed)',

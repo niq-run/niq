@@ -1,12 +1,19 @@
-import { useTheme, fontSizes } from '../theme'
-import { TextInput } from './Form'
-import { CONTROL_H } from './Form'
+import { useEffect, useState } from 'react'
+import { useTheme, fontSizes, type Palette } from '../theme'
+import { TextInput, CONTROL_H } from './Form'
+import { useI18n } from '../i18n'
+
+type Row = [string, string]
 
 // KeyValueList is the one editor for a string map (custom headers, query
 // parameters, environment maps): a growing list of key/value rows plus a quiet
-// "+ add" line. An empty key is dropped, so a half-typed row never ends up in
-// the saved config.
-export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel = 'add' }: {
+// "+ add" line.
+//
+// The rows are local state, not a projection of the map: a new row starts empty,
+// and an empty key is not representable in the map (it is dropped on the way
+// out), so deriving the list from the map made "add" look broken. The local rows
+// re-sync whenever the map changes from outside (a JSON edit, another card).
+export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel }: {
   value: Record<string, string>
   onChange: (next: Record<string, string>) => void
   keyPlaceholder?: string
@@ -14,23 +21,29 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
   addLabel?: string
 }) {
   const { colors } = useTheme()
-  // A local, index-keyed view so a row can exist with an empty key while it is
-  // being typed: the map alone cannot represent that intermediate state.
-  const rows = Object.entries(value)
-  const emit = (next: [string, string][]) => {
+  const { t } = useI18n()
+  const toMap = (rows: Row[]): Record<string, string> => {
     const out: Record<string, string> = {}
-    for (const [k, v] of next) {
+    for (const [k, v] of rows) {
       const key = k.trim()
       if (key) out[key] = v
     }
-    onChange(out)
+    return out
   }
-  const setAt = (i: number, key: string, val: string) => {
-    const next = rows.map(([k, v], idx) => (idx === i ? [key, val] : [k, v])) as [string, string][]
-    emit(next)
+  const [rows, setRows] = useState<Row[]>(() => Object.entries(value))
+  const external = JSON.stringify(value)
+  const local = JSON.stringify(toMap(rows))
+  useEffect(() => {
+    if (external === local) return
+    setRows(Object.entries(value))
+    // Rows are the editor's own state; only an outside change resets them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [external])
+
+  const commit = (next: Row[]) => {
+    setRows(next)
+    onChange(toMap(next))
   }
-  const removeAt = (i: number) => emit(rows.filter((_, idx) => idx !== i) as [string, string][])
-  const add = () => emit([...rows, ['', '']] as [string, string][])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -38,20 +51,20 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <TextInput
             value={k}
-            onChange={(e) => setAt(i, e.target.value, v)}
+            onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [e.target.value, row[1]] : row) as Row))}
             placeholder={keyPlaceholder}
             style={{ flex: '0 0 40%', minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
           />
           <TextInput
             value={v}
-            onChange={(e) => setAt(i, k, e.target.value)}
+            onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [row[0], e.target.value] : row) as Row))}
             placeholder={valuePlaceholder}
             style={{ flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
           />
           <span
-            onClick={() => removeAt(i)}
+            onClick={() => commit(rows.filter((_, idx) => idx !== i))}
             className="btn-hover"
-            title="remove"
+            title={t('providers.field.headerRemove')}
             style={{
               cursor: 'pointer', color: colors.textDim, userSelect: 'none', flexShrink: 0,
               height: CONTROL_H, width: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -62,14 +75,14 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
       ))}
       <div>
         <span
-          onClick={add}
+          onClick={() => commit([...rows, ['', '']])}
           className="btn-hover"
           style={{
             cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
             height: CONTROL_H, padding: '0 8px', borderRadius: 4,
             color: colors.accent, fontSize: fontSizes.sm,
           }}
-        >+ {addLabel}</span>
+        >+ {addLabel ?? t('providers.field.headerAdd')}</span>
       </div>
     </div>
   )

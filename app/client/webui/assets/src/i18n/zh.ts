@@ -154,6 +154,7 @@ export const zh: Record<StringKey, string> = {
   'providers.field.headerKey': '请求头',
   'providers.field.headerValue': '值',
   'providers.field.headerAdd': '添加请求头',
+  'providers.field.headerRemove': '删除请求头',
   'providers.add': '新增供应商',
   'providers.noProviders': '还没有配置供应商。',
   'providers.unnamed': '（未命名）',
