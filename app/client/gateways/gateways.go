@@ -94,20 +94,55 @@ func Load() (*File, error) {
 }
 
 // Save writes the file with owner-only permissions: it holds live tokens and
-// basic-auth passwords.
+// basic-auth passwords. It writes a sibling temporary file and renames it into
+// place so a concurrent reader never sees a half-written file (the desktop's
+// menu watches this file; truncating in place made `active` blink to empty).
 func (f *File) Save() error {
 	if err := f.validate(); err != nil {
 		return err
 	}
 	p := Path()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, append(b, '\n'), 0o600)
+	b = append(b, '\n')
+
+	tmp, err := os.CreateTemp(dir, ".gateways-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+	}
+	// CreateTemp already asks for 0600; Chmod makes it independent of the umask.
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, p); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // Find looks up an entry by id.

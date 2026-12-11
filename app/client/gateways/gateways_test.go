@@ -3,6 +3,7 @@ package gateways
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,15 @@ func TestLoadSavePermissionsAndOverride(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".gateways-") {
+			t.Fatalf("temporary file left behind: %s", entry.Name())
+		}
 	}
 
 	again, err := Load()
@@ -122,5 +132,40 @@ func TestLocalDetection(t *testing.T) {
 		if got := (Entry{URL: url}).Local(); got != want {
 			t.Errorf("Local(%q) = %v, want %v", url, got, want)
 		}
+	}
+}
+
+// TestEmptyActiveMeansLocal pins the three legal spellings of "no active
+// choice": the key is absent, empty, or null. All of them mean the built-in
+// local gateway, not a broken config.
+func TestEmptyActiveMeansLocal(t *testing.T) {
+	home := setHome(t)
+	p := filepath.Join(home, "common", "gateways.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"missing": `{"entries":[{"id":"work","url":"https://gw.example:9527"}]}`,
+		"empty":   `{"active":"","entries":[{"id":"work","url":"https://gw.example:9527"}]}`,
+		"null":    `{"active":null,"entries":[{"id":"work","url":"https://gw.example:9527"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Active != "" {
+				t.Fatalf("active = %q, want empty", f.Active)
+			}
+			if _, ok := f.ActiveEntry(); ok {
+				t.Fatal("an empty active must not resolve to an entry")
+			}
+			if len(f.Entries) != 1 {
+				t.Fatalf("entries = %d, want 1", len(f.Entries))
+			}
+		})
 	}
 }
