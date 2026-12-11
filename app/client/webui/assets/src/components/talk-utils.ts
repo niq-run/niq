@@ -605,17 +605,17 @@ export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<str
   const m = getUsageMeta(evt)
   if (!m) return { left: '', right: '' }
   const windowText = m.contextWindow > 0
-    ? t('talk.usage.window', { window: formatCompact(m.contextWindow), pct: formatPercent(m.contextPercent) })
+    ? t('talk.usage.windowSize', { window: formatCompact(m.contextWindow) })
     : ''
-  // The model goes LAST: on a narrow screen the label ellipsizes from the right,
-  // so the occupancy survives and the model (also in the panel) is what gives.
+  // The occupancy lives in the ring beside this line; the text carries the
+  // window size and the model, then the token halves after the separator gap.
   const left = [windowText, m.model].filter(Boolean).join(' \u00b7 ')
   const right = [
     t('talk.usage.in', { n: formatCompact(m.input) }),
     t('talk.usage.out', { n: formatCompact(m.output) }),
   ]
   if (m.cacheReported) {
-    right.push(t('talk.usage.cacheHit', { n: formatCompact(m.cacheRead), pct: formatPercent(m.cacheHitPercent) }))
+    right.push(t('talk.usage.cacheRate', { pct: formatPercent(m.cacheHitPercent) }))
   }
   return { left, right: right.join(' · '), meta: m }
 }
