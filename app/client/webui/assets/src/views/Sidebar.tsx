@@ -406,11 +406,11 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
       )
     }
     const label = (w.label || '').trim()
-    // With the id shown, it wins the width by default (the remark name is the
-    // left side that gets hidden when the row is tight). Hovering the remark
-    // name hands the width back to it; hovering the id keeps the default.
+    // With the id shown, the remark name keeps its width by default; hovering
+    // the id lends the room to the id instead (and hovering the name keeps the
+    // default). The name is capped to the row so it can never push the id out.
     const showId = !!workerFilter.showId && !!label
-    const labelWins = nameHover?.id === w.id && nameHover.part === 'label'
+    const idWins = nameHover?.id === w.id && nameHover.part === 'id'
     return (
       <span
         title={label ? `${label} · ${w.id}` : w.id}
@@ -424,7 +424,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           onMouseEnter={() => setNameHover({ id: w.id, part: 'label' })}
           onMouseLeave={() => setNameHover(null)}
           style={{
-            minWidth: 0, maxWidth: '100%', flexShrink: labelWins ? 0 : 1,
+            minWidth: 0, maxWidth: '100%', flexShrink: idWins ? 1 : 0,
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           }}
         >
@@ -435,7 +435,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             onMouseEnter={() => setNameHover({ id: w.id, part: 'id' })}
             onMouseLeave={() => setNameHover(null)}
             style={{
-              marginLeft: 'auto', minWidth: 0, flexShrink: labelWins ? 1 : 0,
+              marginLeft: 'auto', minWidth: 0, flexShrink: idWins ? 0 : 1,
               color: colors.textDimmed, fontSize: fontSizes.xs,
               whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             }}
