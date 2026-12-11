@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
-import type { ApprovalEntry, ViewMode } from '../types'
+import { getContentText, oneLine } from '../components/talk-utils'
+import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
 
 // Where the opt-in is remembered across reloads.
 const NOTIFY_KEY = 'niq-approval-notify'
@@ -101,7 +102,28 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     }
   }, [scope])
 
-  return { permission, on, toggle, announce }
+  // A turn's terminal reply (a response that dispatched no tool calls) is the
+  // point where a long request is "done": announce it with the same opt-in as
+  // approvals. onOpen is supplied by the caller because the click should land
+  // on the worker that answered, not on the approvals list.
+  //
+  // A short id ring dedupes: a reconnect can replay the latest events, and the
+  // same answer must not buzz twice.
+  const announcedRef = useRef<string[]>([])
+  const announceResponse = useCallback((evt: EventPayload, onOpen: () => void) => {
+    if (!onRef.current || permRef.current !== 'granted') return
+    if (announcedRef.current.includes(evt.id)) return
+    announcedRef.current.push(evt.id)
+    if (announcedRef.current.length > 200) announcedRef.current.shift()
+    const snippet = oneLine(getContentText(evt), 80)
+    const body = [evt.worker_id, snippet].filter(Boolean).join(' \u00b7 ')
+    showNotification(tRef.current('talk.notify.title'), body, 'response-' + evt.id, () => {
+      window.focus()
+      onOpen()
+    })
+  }, [])
+
+  return { permission, on, toggle, announce, announceResponse }
 }
 
 // The notification body: who asked, for what, and (for a mount request) the

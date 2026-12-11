@@ -82,6 +82,7 @@ export const en = {
   'sidebar.tagFilter.none': 'no tags',
   'sidebar.tagFilter.tooltip.idle': 'filter workers by tag',
   'sidebar.tagFilter.tooltip.active': 'tag filter active — click to change',
+  'talk.notify.title': 'Reply finished',
   'talk.viewSettings': 'Talk View Settings',
   'talk.nav.prev': 'previous input message',
   'talk.nav.next': 'next input message',

@@ -14,7 +14,7 @@ import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import ViewSettingsControl from './components/ViewSettingsControl'
-import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
+import { leadingMentions, mentionsIn, mergeTargets, getRoundMeta } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -771,6 +771,11 @@ export default function App() {
   const streamKeyRef = useRef(streamKey)
   streamKeyRef.current = streamKey
 
+  // The stream handler runs below the notifications hook's declaration order,
+  // so it reaches it through a ref: a terminal response (a reply that asked
+  // for no tool calls) announces itself when it arrives live.
+  const announceResponseRef = useRef<(evt: EventPayload, onOpen: () => void) => void>(() => {})
+
   // The talk view's blacklist of "invisible" events. It is deliberately short
   // (a blacklist, not a whitelist): anything not named here reaches the
   // timeline, so a newly added event type shows up without touching this list.
@@ -1015,6 +1020,15 @@ export default function App() {
         }
         eventsRef.current = next
         setEvents(next)
+        // A response with no tool calls is the model saying "this turn is
+        // done" (the message that carries the turn summary). Announce it;
+        // clicking the notification reopens that worker's conversation.
+        if (evt.type === 'reason.response' && (getRoundMeta(evt)?.toolCalls ?? 0) === 0) {
+          announceResponseRef.current(evt, () => {
+            selectOnlyWorker(evt.worker_id)
+            selectView('talk')
+          })
+        }
       }
     }
 
@@ -1063,7 +1077,9 @@ export default function App() {
     on: notifyOn,
     toggle: toggleNotify,
     announce: announceApprovals,
+    announceResponse,
   } = useApprovalNotifications(notifyScope, view, () => selectView('approvals'))
+  announceResponseRef.current = announceResponse
   useEffect(() => {
     if (mode !== 'project') { setApprovals([]); return }
     let alive = true
