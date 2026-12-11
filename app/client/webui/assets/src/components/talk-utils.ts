@@ -604,11 +604,9 @@ export interface UsageParts {
 export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<string, string | number>) => string): UsageParts {
   const m = getUsageMeta(evt)
   if (!m) return { left: '', right: '' }
-  const windowText = m.contextWindow > 0
-    ? t('talk.usage.windowSize', { window: formatCompact(m.contextWindow) })
-    : ''
-  // The occupancy lives in the ring beside this line; the text carries the
-  // window size and the model, then the token halves after the separator gap.
+  // Just the window's size: the ring already says "context", and the
+  // percentage is its arc. The model follows, then the token halves.
+  const windowText = m.contextWindow > 0 ? formatCompact(m.contextWindow) : ''
   const left = [windowText, m.model].filter(Boolean).join(' \u00b7 ')
   const right = [
     t('talk.usage.in', { n: formatCompact(m.input) }),

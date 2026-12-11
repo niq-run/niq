@@ -249,10 +249,15 @@ export default function ContextUsageReport({
               </div>
               {/* Detail rows: always here, unless the caller collapses them. */}
               {showChildren && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '0 0 2px 16px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
                   {r.children.map(c => (
                     <div key={c.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, opacity: 0.6, flexShrink: 0 }} />
+                      {/* Same 8px slot as the group's dot, so the labels share
+                          one left edge; the smaller, dimmer dot carries the
+                          hierarchy instead of an indent. */}
+                      <span style={{ width: 8, height: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, opacity: 0.6 }} />
+                      </span>
                       <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {t(c.label)}
                       </span>
