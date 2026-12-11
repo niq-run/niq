@@ -1321,11 +1321,18 @@ export default function App() {
   // Mentioning a worker from a talk badge appends @id to the input — an explicit
   // mention, so it does show up in the text. Kept stable (useCallback) so the
   // memoized talk rows don't re-render on every event.
-  const handleMention = useCallback((id: string) => {
+  const handleMention = useCallback((id: string, opts?: { selectTarget?: boolean }) => {
+    // A ⌘-click on an avatar with no recipient yet just adds that recipient:
+    // there is nothing to disambiguate, so no @ needs to be typed. Once a
+    // recipient exists, the @ is what says which worker the text is for.
+    if (opts?.selectTarget && targets.length === 0) {
+      setTargets([id])
+      return
+    }
     setInput(prev => prev + '@' + id + ' ')
     setMentionTarget(id)
     setMentionKey(k => k + 1)
-  }, [])
+  }, [targets])
 
   const clearTraceFilter = useCallback(() => {
     setTraceFilter('')

@@ -41,7 +41,7 @@ export interface RowCtx {
   // only one code body is rendered/highlighted at a time.
   openToolId: string | null
   toggleTool: (key: string) => void
-  onMention?: (id: string) => void
+  onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
   // Opens the worker's detail panel, optionally landing on a tab (the Readme
   // menu entry deep links that way).
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
