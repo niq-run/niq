@@ -34,6 +34,36 @@ export const PROVIDER_TYPES = ['openai-compatible', 'openai-responses', 'claude'
 // Every field is the shared TextInput (page surface: a dark well on the card,
 // the reverse in light mode), and the only outlines on the page are the card
 // itself and the panel around the model list — no border around each model row.
+// AdvancedToggle mirrors the sidebar's "More options" fold: a plain line of
+// text that goes from dim to accent on hover, with no frame or background band,
+// so the advanced section reads as a quiet footnote of the card.
+function AdvancedToggle({ open, onToggle, label, colors }: {
+  open: boolean
+  onToggle: () => void
+  label: string
+  colors: any
+}) {
+  const [hover, setHover] = useState(false)
+  return (
+    <span
+      role="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        cursor: 'pointer', userSelect: 'none',
+        display: 'inline-flex', alignItems: 'center', gap: 6,
+        padding: '2px 0', fontSize: fontSizes.sm,
+        color: hover ? colors.accent : colors.textDim,
+        transition: 'color 0.12s',
+      }}
+    >
+      {label}
+    </span>
+  )
+}
+
 export default function ProvidersView() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -574,17 +604,28 @@ export default function ProvidersView() {
                                       title={t('providers.field.maxOutput')}
                                       style={{ width: 108, flexShrink: 0 }}
                                     />
-                                    {/* A dot marks a row whose folded settings are
-                                        not the defaults, so a collapsed model never
-                                        hides a deliberate choice. Its slot is always
-                                        present, so rows with and without it have the
-                                        same width. */}
-                                    <span style={{ width: 8, flexShrink: 0, display: 'inline-flex', justifyContent: 'center' }}>
+                                    {/* Configure, with the "capabilities customised"
+                                        dot riding right after the word: a folded row
+                                        then never hides a deliberate choice. One
+                                        fixed, centred control so every row is the
+                                        same width whether or not the dot is there. */}
+                                    <span
+                                      onClick={() => toggleModel(i, j)}
+                                      className="btn-hover"
+                                      title={t('providers.model.configure')}
+                                      style={{
+                                        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
+                                        width: 74, flexShrink: 0, boxSizing: 'border-box',
+                                        height: CONTROL_H, padding: '0 6px', borderRadius: 4,
+                                        color: colors.textDim, fontSize: fontSizes.sm,
+                                      }}
+                                    >
+                                      {open ? t('providers.model.collapse') : t('providers.model.configure')}
                                       {extra && !open && (
-                                        <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent }} />
+                                        <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />
                                       )}
                                     </span>
-                                    {textAction(open ? t('providers.model.collapse') : t('providers.model.configure'), () => toggleModel(i, j), false, t('providers.model.configure'), 84)}
                                     <span
                                       onClick={() => removeModel(i, j)}
                                       className="btn-hover"
@@ -652,9 +693,12 @@ export default function ProvidersView() {
                           model (and of what the provider reports), never a
                           provider-wide number. */}
                       <div>
-                        <TextButton size="sm" tone="dim" onClick={() => toggleAdvanced(i)}>
-                          {openAdvanced.has(i) ? t('providers.advanced.hide') : t('providers.advanced.show')}
-                        </TextButton>
+                        <AdvancedToggle
+                          open={openAdvanced.has(i)}
+                          onToggle={() => toggleAdvanced(i)}
+                          label={openAdvanced.has(i) ? t('providers.advanced.hide') : t('providers.advanced.show')}
+                          colors={colors}
+                        />
                         {openAdvanced.has(i) && (
                           <div style={{ marginTop: 8 }}>
                             {field(t('providers.field.headers'), (
