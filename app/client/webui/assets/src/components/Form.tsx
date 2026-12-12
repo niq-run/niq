@@ -92,6 +92,9 @@ export function formStyles(colors: Palette): FormStyles {
 export interface FieldProps {
   label?: ReactNode
   hint?: ReactNode
+  // An optional control on the label line (a picker, an add action). It shares
+  // the label row so the action and the field it acts on stay one block.
+  right?: ReactNode
   children: ReactNode
   htmlFor?: string
   style?: CSSProperties
@@ -100,15 +103,18 @@ export interface FieldProps {
 // Field is label + control + optional hint in one block. It owns the vertical
 // rhythm (label gap, field gap, hint gap), which is what used to drift between
 // callers that inlined the three divs separately.
-export function Field({ label, hint, children, htmlFor, style }: FieldProps) {
+export function Field({ label, hint, right, children, htmlFor, style }: FieldProps) {
   const { colors } = useTheme()
   const fs = formStyles(colors)
   return (
     <div style={{ ...fs.field, ...style }}>
       {label !== undefined && label !== '' && (
-        htmlFor
-          ? <label htmlFor={htmlFor} style={fs.label}>{label}</label>
-          : <div style={fs.label}>{label}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: fs.label.marginBottom }}>
+          {htmlFor
+            ? <label htmlFor={htmlFor} style={{ ...fs.label, marginBottom: 0 }}>{label}</label>
+            : <div style={{ ...fs.label, marginBottom: 0 }}>{label}</div>}
+          {right && <span style={{ marginLeft: 'auto' }}>{right}</span>}
+        </div>
       )}
       {children}
       {hint !== undefined && hint !== '' && <div style={fs.hint}>{hint}</div>}

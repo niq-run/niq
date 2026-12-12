@@ -3,7 +3,8 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo } from '../types'
 import { mcpDeclared } from '../components/mcp-utils'
-import { Chip, Pill } from '../components/mcp-ui'
+import { Chip } from '../components/mcp-ui'
+import TextButton from '../components/TextButton'
 import CreateMcpWorkerDialog from './CreateMcpWorkerDialog'
 import McpWorkerPanel from './McpWorkerPanel'
 import ViewHeader from '../components/ViewHeader'
@@ -48,15 +49,15 @@ export default function McpView({ workers, isMobile, onRefresh }: McpViewProps) 
           count={mcpWorkers.length}
           right={
             <>
-              <Pill onClick={refresh} colors={colors} label={t('workers.refresh')} />
-              <Pill onClick={() => setShowCreate(true)} colors={colors} label={t('mcp.new')} accent />
+              <TextButton band onClick={refresh}>{t('workers.refresh')}</TextButton>
+              <TextButton band tone="accent" onClick={() => setShowCreate(true)}>{t('mcp.new')}</TextButton>
             </>
           }
         />
       ) : (
         <div style={{ display: 'flex', gap: 8, padding: '12px 16px 8px', flexShrink: 0 }}>
-          <Pill onClick={() => setShowCreate(true)} colors={colors} label={t('mcp.new')} accent grow />
-          <Pill onClick={refresh} colors={colors} label={t('workers.refresh')} />
+          <TextButton band tone="accent" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowCreate(true)}>{t('mcp.new')}</TextButton>
+          <TextButton band onClick={refresh}>{t('workers.refresh')}</TextButton>
         </div>
       )}
 
@@ -201,7 +202,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       <div style={{ maxWidth: 560, padding: '20px 22px', background: colors.detailBg, border: '1px solid ' + colors.detailBorder, borderRadius: 4 }}>
         <div style={{ color: colors.text, fontSize: fontSizes.lg, marginBottom: 8 }}>{t('mcp.empty.title')}</div>
         <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.7, marginBottom: 14 }}>{t('mcp.empty.desc')}</div>
-        <Pill onClick={onCreate} colors={colors} label={t('mcp.empty.create')} accent />
+        <TextButton band tone="accent" onClick={onCreate}>{t('mcp.empty.create')}</TextButton>
       </div>
     </div>
   )

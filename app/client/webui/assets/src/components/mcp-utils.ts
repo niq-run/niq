@@ -76,53 +76,7 @@ export function isValidMcpURL(url: string): boolean {
   return /^https?:\/\/\S+/i.test(url.trim())
 }
 
-// parseHeaders turns KEY=VALUE lines into a header map; blank lines and
-// #comments are skipped. Values may carry credential references (env://NAME, vault://NAME, file:///path, inline as ${env://NAME}), resolved
-// worker-side against the project environment.
-export function parseHeaders(text: string): Record<string, string> | undefined {
-  const out: Record<string, string> = {}
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const i = trimmed.indexOf('=')
-    if (i <= 0) continue
-    out[trimmed.slice(0, i).trim()] = trimmed.slice(i + 1).trim()
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-// formatHeaders renders a declared header map back into the KEY=VALUE editor
-// form, so a declaration edit starts from what the worker actually has.
-export function formatHeaders(headers?: Record<string, string>): string {
-  if (!headers) return ''
-  return Object.keys(headers)
-    .sort()
-    .map((k) => k + '=' + headers[k])
-    .join('\n')
-}
-
 // splitList splits a comma-separated field into bare values.
 export function splitList(text: string): string[] {
   return text.split(',').map((x) => x.trim()).filter(Boolean)
-}
-
-// insertHeaderLine adds one header to the KEY=VALUE editor text, replacing an
-// existing line with the same (case-insensitive) key. The value is inserted
-// verbatim, so a caller composing a template (e.g. `Bearer ${vault://x}`) keeps
-// full control over its shape.
-export function insertHeaderLine(text: string, name: string, value: string): string {
-  const line = name + '=' + value
-  const lines = text.split('\n')
-  const i = lines.findIndex((l) => {
-    const eq = l.indexOf('=')
-    return eq > 0 && l.slice(0, eq).trim().toLowerCase() === name.trim().toLowerCase()
-  })
-  if (i >= 0) {
-    lines[i] = line
-  } else {
-    // Drop trailing blank lines so the new row lands directly after the last one.
-    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
-    lines.push(line)
-  }
-  return lines.join('\n')
 }

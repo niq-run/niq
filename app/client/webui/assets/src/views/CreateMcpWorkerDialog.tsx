@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
-import { isValidMcpURL, parseHeaders, splitList } from '../components/mcp-utils'
-import { formStyles, buttonStyles } from '../components/Form'
-import Dropdown from '../components/Dropdown'
+import { isValidMcpURL, splitList } from '../components/mcp-utils'
+import { buttonStyles, Field, TextInput } from '../components/Form'
+import SelectDropdown from '../components/SelectDropdown'
+import SegmentedControl from '../components/SegmentedControl'
+import KeyValueList from '../components/KeyValueList'
+import TextButton from '../components/TextButton'
+import McpHeaderDialog from '../components/McpHeaderDialog'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
@@ -16,18 +20,19 @@ interface CreateMcpWorkerDialogProps {
 }
 
 // One server being composed in the form. `key` is UI-only (a stable React key);
-// the worker itself only ever sees name/url/protocol/headers.
+// the worker itself only ever sees name/url/protocol/headers. Headers are the
+// same map the declaration carries, edited row by row.
 interface DraftServer {
   key: number
   name: string
   url: string
   protocol: string
-  headers: string
+  headers: Record<string, string>
 }
 
 let draftKey = 1
 function emptyServer(): DraftServer {
-  return { key: draftKey++, name: '', url: '', protocol: 'streamable-http', headers: '' }
+  return { key: draftKey++, name: '', url: '', protocol: 'streamable-http', headers: {} }
 }
 
 // CreateMcpWorkerDialog is the MCP view's own creation form. It is deliberately
@@ -45,23 +50,13 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   const [expose, setExpose] = useState<'agentic' | 'ready'>('agentic')
   const [allowed, setAllowed] = useState('')
   const [servers, setServers] = useState<DraftServer[]>([emptyServer()])
+  const [secretFor, setSecretFor] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
 
   if (!open) return null
 
-  const { input, label, field, hint } = formStyles(colors)
   const btn = buttonStyles(colors)
-  const pill = (active: boolean): React.CSSProperties => ({
-    cursor: 'pointer',
-    userSelect: 'none',
-    border: '1px solid ' + (active ? colors.accent : colors.border),
-    borderRadius: 4,
-    padding: '3px 12px',
-    fontSize: fontSizes.sm,
-    color: active ? colors.accent : colors.textDim,
-    background: active ? colors.bg : undefined,
-  })
 
   const patchServer = (key: number, patch: Partial<DraftServer>) => {
     setServers((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)))
@@ -90,7 +85,9 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
 
     // Only rows the user actually started filling count; a half-filled row is
     // an error rather than silently dropped.
-    const filled = servers.filter((s) => s.name.trim() || s.url.trim() || s.headers.trim())
+    const filled = servers.filter(
+      (s) => s.name.trim() || s.url.trim() || Object.keys(s.headers).length > 0,
+    )
     const list: Record<string, unknown>[] = []
     const seen = new Set<string>()
     for (const s of filled) {
@@ -109,8 +106,8 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
         return
       }
       seen.add(name)
-      const headers = parseHeaders(s.headers)
-      list.push({ name, url, protocol: s.protocol, ...(headers ? { headers } : {}) })
+      const hasHeaders = Object.keys(s.headers).length > 0
+      list.push({ name, url, protocol: s.protocol, ...(hasHeaders ? { headers: s.headers } : {}) })
     }
     // A fixed worker is config-only: it cannot add servers at runtime, so an
     // empty server set would make it a no-op forever.
@@ -140,6 +137,14 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     }
   }
 
+  const card = {
+    border: '1px solid ' + colors.border,
+    borderRadius: 6,
+    padding: 12,
+    marginBottom: 8,
+    background: colors.bg,
+  } as const
+
   return (
     <Modal
       onClose={onClose}
@@ -155,163 +160,151 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
           >
             {busy ? t('mcp.create.saving') : t('mcp.create.submit')}
           </span>
-          <span
-            onClick={onClose}
-            className="btn-hover"
-            style={btn.ghost}
-          >
+          <span onClick={onClose} className="btn-hover" style={btn.ghost}>
             {t('mcp.server.cancel')}
           </span>
         </div>
       )}
     >
-          <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
-            {t('mcp.create.intro')}
+      <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
+        {t('mcp.create.intro')}
+      </div>
+
+      <Field label={t('mcp.create.id')}>
+        <TextInput value={id} onChange={(e) => setId(e.target.value)} placeholder="mcp" autoFocus />
+      </Field>
+      <Field label={t('mcp.create.description')}>
+        <TextInput
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder={t('mcp.create.descriptionPlaceholder')}
+        />
+      </Field>
+      <Field label={t('mcp.create.tags')} hint={t('mcp.create.tagsHint')}>
+        <TextInput value={tags} onChange={(e) => setTags(e.target.value)} placeholder="tools/github, tools/search" />
+      </Field>
+
+      {/* Mode: dynamic (manageable at runtime) vs fixed (config-only). */}
+      <Field label={t('mcp.mode.label')} hint={fixed ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}>
+        <SegmentedControl<'dynamic' | 'fixed'>
+          value={fixed ? 'fixed' : 'dynamic'}
+          size="sm"
+          onChange={(m) => setFixed(m === 'fixed')}
+          options={[
+            { value: 'dynamic', label: t('mcp.mode.dynamic') },
+            { value: 'fixed', label: t('mcp.mode.fixed') },
+          ]}
+          ariaLabel={t('mcp.mode.label')}
+        />
+      </Field>
+
+      {/* Exposure: how the tools surface on the bus. Applies in both modes. */}
+      <Field label={t('mcp.exposure')} hint={expose === 'agentic' ? t('mcp.expose.agenticHint') : t('mcp.expose.readyHint')}>
+        <SegmentedControl<'agentic' | 'ready'>
+          value={expose}
+          size="sm"
+          onChange={setExpose}
+          options={[
+            { value: 'agentic', label: t('mcp.expose.agentic') },
+            { value: 'ready', label: t('mcp.expose.ready') },
+          ]}
+          ariaLabel={t('mcp.exposure')}
+        />
+      </Field>
+
+      <Field label={t('mcp.create.allowedTools')} hint={t('mcp.create.allowedToolsHint')}>
+        <TextInput
+          value={allowed}
+          onChange={(e) => setAllowed(e.target.value)}
+          placeholder={t('mcp.create.allowedToolsPlaceholder')}
+        />
+      </Field>
+
+      {/* The server set: several per worker, composed one card at a time. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: colors.textMuted }}>{t('mcp.create.servers')}</span>
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('mcp.create.serversHint')}</span>
+      </div>
+
+      {servers.map((s, i) => (
+        <div key={s.key} style={card}>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
+            <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.create.serverN', { n: i + 1 })}</span>
+            <span style={{ marginLeft: 'auto' }}>
+              <TextButton
+                style={{ color: colors.toolFailed }}
+                onClick={() => setServers((prev) => prev.filter((x) => x.key !== s.key))}
+              >
+                {t('mcp.create.removeServer')}
+              </TextButton>
+            </span>
           </div>
 
-          <div style={field}>
-            <label style={label}>{t('mcp.create.id')}</label>
-            <input style={input} value={id} onChange={(e) => setId(e.target.value)} placeholder="mcp" />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 168px', gap: '0 10px' }}>
+            <Field label={t('mcp.server.name')}>
+              <TextInput
+                value={s.name}
+                onChange={(e) => patchServer(s.key, { name: e.target.value })}
+                placeholder="github"
+              />
+            </Field>
+            <Field label={t('mcp.server.protocol')}>
+              <SelectDropdown
+                size="field"
+                value={s.protocol}
+                allowClear={false}
+                options={['streamable-http']}
+                placeholder="streamable-http"
+                onChange={(v) => patchServer(s.key, { protocol: v })}
+              />
+            </Field>
           </div>
-          <div style={field}>
-            <label style={label}>{t('mcp.create.description')}</label>
-            <input
-              style={input}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t('mcp.create.descriptionPlaceholder')}
+
+          <Field label={t('mcp.server.url')}>
+            <TextInput
+              value={s.url}
+              onChange={(e) => patchServer(s.key, { url: e.target.value })}
+              placeholder="https://api.githubcopilot.com/mcp"
             />
-          </div>
-          <div style={field}>
-            <label style={label}>{t('mcp.create.tags')}</label>
-            <input style={input} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="tools/github, tools/search" />
-            <div style={hint}>{t('mcp.create.tagsHint')}</div>
-          </div>
+          </Field>
 
-          {/* Mode: dynamic (manageable at runtime) vs fixed (config-only). */}
-          <div style={field}>
-            <label style={label}>{t('mcp.mode.label')}</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {(['dynamic', 'fixed'] as const).map((m) => (
-                <span key={m} style={pill((m === 'fixed') === fixed)} onClick={() => setFixed(m === 'fixed')}>
-                  {m === 'fixed' ? t('mcp.mode.fixed') : t('mcp.mode.dynamic')}
-                </span>
-              ))}
-            </div>
-            <div style={hint}>{fixed ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}</div>
-          </div>
-
-          {/* Exposure: how the tools surface on the bus. Applies in both modes. */}
-          <div style={field}>
-            <label style={label}>{t('mcp.exposure')}</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {(['agentic', 'ready'] as const).map((m) => (
-                <span key={m} style={pill(expose === m)} onClick={() => setExpose(m)}>
-                  {m === 'agentic' ? t('mcp.expose.agentic') : t('mcp.expose.ready')}
-                </span>
-              ))}
-            </div>
-            <div style={hint}>{expose === 'agentic' ? t('mcp.expose.agenticHint') : t('mcp.expose.readyHint')}</div>
-          </div>
-
-          <div style={field}>
-            <label style={label}>{t('mcp.create.allowedTools')}</label>
-            <input
-              style={input}
-              value={allowed}
-              onChange={(e) => setAllowed(e.target.value)}
-              placeholder={t('mcp.create.allowedToolsPlaceholder')}
-            />
-            <div style={hint}>{t('mcp.create.allowedToolsHint')}</div>
-          </div>
-
-          {/* The server set: several per worker, composed one card at a time. */}
-          <div style={{ marginBottom: 6 }}>
-            <label style={label}>{t('mcp.create.servers')}</label>
-            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 8 }}>
-              {t('mcp.create.serversHint')}
-            </div>
-          </div>
-
-          {servers.map((s, i) => (
-            <div
-              key={s.key}
-              style={{ border: '1px solid ' + colors.border, borderRadius: 4, padding: 10, marginBottom: 8, background: colors.bg }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.create.serverN', { n: i + 1 })}</span>
-                <span
-                  onClick={() => setServers((prev) => prev.filter((x) => x.key !== s.key))}
-                  className="btn-hover"
-                  style={{ marginLeft: 'auto', cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.xs, userSelect: 'none' }}
-                >
-                  {t('mcp.create.removeServer')}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', gap: 8 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <label style={label}>{t('mcp.server.name')}</label>
-                  <input style={input} value={s.name} onChange={(e) => patchServer(s.key, { name: e.target.value })} placeholder="github" />
-                </div>
-                <div style={{ width: 168, flexShrink: 0 }}>
-                  <label style={label}>{t('mcp.server.protocol')}</label>
-                  <Dropdown
-                    size="field"
-                    value={s.protocol}
-                    onChange={(v) => patchServer(s.key, { protocol: v })}
-                    style={input}
-                    options={[
-                      { value: 'streamable-http', label: 'streamable-http' },
-                      // Local stdio MCP is not supported by the worker yet.
-                      { value: 'local-stdio', label: t('mcp.server.protocolLocal'), disabled: true },
-                    ]}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginTop: 8 }}>
-                <label style={label}>{t('mcp.server.url')}</label>
-                <input
-                  style={input}
-                  value={s.url}
-                  onChange={(e) => patchServer(s.key, { url: e.target.value })}
-                  placeholder="https://api.githubcopilot.com/mcp"
-                />
-              </div>
-
-              <div style={{ marginTop: 8 }}>
-                <label style={label}>{t('mcp.server.headers')}</label>
-                <textarea
-                  style={{ ...input, minHeight: 48, resize: 'vertical', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
-                  value={s.headers}
-                  onChange={(e) => patchServer(s.key, { headers: e.target.value })}
-                  placeholder={t('mcp.server.headers.placeholder')}
-                />
-                <div style={hint}>{t('mcp.server.headers.hint')}</div>
-              </div>
-            </div>
-          ))}
-
-          <span
-            onClick={() => setServers((prev) => [...prev, emptyServer()])}
-            className="btn-hover"
-            style={{
-              cursor: 'pointer',
-              display: 'inline-block',
-              border: '1px dashed ' + colors.border,
-              borderRadius: 4,
-              padding: '4px 12px',
-              color: colors.textDim,
-              fontSize: fontSizes.sm,
-              userSelect: 'none',
-            }}
+          <Field
+            label={t('mcp.server.headers')}
+            hint={t('mcp.server.headers.hint')}
+            right={
+              <TextButton size="xs" tone="accent" onClick={() => setSecretFor(s.key)}>
+                {t('mcp.server.insertSecret')}
+              </TextButton>
+            }
           >
-            {t('mcp.create.addServer')}
-          </span>
+            <KeyValueList
+              value={s.headers}
+              onChange={(h) => patchServer(s.key, { headers: h })}
+              keyPlaceholder="Authorization"
+              valuePlaceholder="Bearer ${vault://name}"
+            />
+          </Field>
+        </div>
+      ))}
 
-          <div style={{ ...hint, marginTop: 10 }}>{t('mcp.localNote')}</div>
-          {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
+      <TextButton band tone="accent" onClick={() => setServers((prev) => [...prev, emptyServer()])}>
+        {t('mcp.create.addServer')}
+      </TextButton>
+
+      <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginTop: 10 }}>{t('mcp.localNote')}</div>
+      {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
+
+      {secretFor !== null && (
+        <McpHeaderDialog
+          onClose={() => setSecretFor(null)}
+          onInsert={(name, value) => {
+            setServers((prev) =>
+              prev.map((x) => (x.key === secretFor ? { ...x, headers: { ...x.headers, [name]: value } } : x)),
+            )
+            setSecretFor(null)
+          }}
+        />
+      )}
     </Modal>
   )
 }

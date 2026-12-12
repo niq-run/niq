@@ -583,6 +583,8 @@ export const en = {
   'mcp.mode.dynamic': 'dynamic',
   'mcp.mode.fixedHint': 'Config-only tool provider: servers and exposure come from the declaration; runtime add/remove/update and mode switching are disabled.',
   'mcp.mode.dynamicHint': 'Servers and exposure can be changed at runtime; changes are persisted.',
+  'mcp.settings': 'Settings',
+  'mcp.server.headersCount': '{n} headers',
   'mcp.exposure': 'Exposure',
   'mcp.expose.agentic': 'agentic',
   'mcp.expose.ready': 'ready',

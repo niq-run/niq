@@ -572,6 +572,8 @@ export const zh: Record<StringKey, string> = {
   'mcp.mode.dynamic': '动态',
   'mcp.mode.fixedHint': '纯配置型工具提供方：server 与暴露方式以声明为准，运行时增删改与模式切换均不可用。',
   'mcp.mode.dynamicHint': 'server 与暴露方式可在运行时修改，修改会被持久化。',
+  'mcp.settings': '设置',
+  'mcp.server.headersCount': '{n} 个请求头',
   'mcp.exposure': '暴露方式',
   'mcp.expose.agentic': 'agentic',
   'mcp.expose.ready': 'ready',
