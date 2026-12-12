@@ -2337,13 +2337,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // No worker list here — just a plain text button, styled like the
             // footer's resource link: no hover background, only a tint to the
             // accent. Clicking it does exactly what clicking the talk view does.
-            <div
-              className="back-to-talk-link"
-              style={{ '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
-              onClick={() => { setView('talk'); onNavigate() }}
-              title={t('sidebar.backToTalk')}
-            >
-              {t('sidebar.backToTalk')}
+            // Centred in the empty list area: with nothing to list, the link is
+            // the only thing there, so a top-left corner reads as a stray label.
+            <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div
+                className="back-to-talk-link"
+                style={{ '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
+                onClick={() => { setView('talk'); onNavigate() }}
+                title={t('sidebar.backToTalk')}
+              >
+                {t('sidebar.backToTalk')}
+              </div>
             </div>
           )}
 
