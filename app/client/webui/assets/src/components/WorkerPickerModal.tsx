@@ -107,6 +107,9 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
   // partner (the menu then offers an @mention action).
   const menuMentionable = (() => {
     if (!menu) return false
+    // Same rule as the sidebar's row menu: mention is a way to add an
+    // addressee, so a fixed single target leaves no room for one.
+    if (selectMode === 'single' && selected.size > 0) return false
     const w = workers.find(x => x.id === menu.id)
     return !!w && isTalkPartnerType(w.type)
   })()

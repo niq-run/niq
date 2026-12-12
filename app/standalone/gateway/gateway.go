@@ -219,6 +219,10 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/context", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		json.NewEncoder(w).Encode(ContextInfo{Mode: "control"})
 	})
+	// First-run guide state. The WebUI shows the guide while neither flag is
+	// set and reports back "done" or "skipped".
+	mux.HandleFunc("GET /api/onboarding", c.handleGetOnboarding)
+	mux.HandleFunc("PUT /api/onboarding", c.handleUpdateOnboarding)
 	mux.HandleFunc("GET /api/templates", c.handleListTemplates)
 	mux.HandleFunc("GET /api/templates/{name}", c.handleTemplateDetail)
 	mux.HandleFunc("POST /api/templates", c.handleCreateTemplate)
@@ -230,6 +234,7 @@ func (c *Gateway) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/projects/link", c.handleLinkProject)
 	mux.HandleFunc("GET /api/providers", c.handleGetProviders)
 	mux.HandleFunc("PUT /api/providers", c.handleUpdateProviders)
+	mux.HandleFunc("POST /api/providers/models", c.handleDiscoverModels)
 	mux.HandleFunc("GET /api/vault", c.handleListVault)
 	mux.HandleFunc("PUT /api/vault/{name...}", c.handlePutVault)
 	mux.HandleFunc("DELETE /api/vault/{name...}", c.handleDeleteVault)

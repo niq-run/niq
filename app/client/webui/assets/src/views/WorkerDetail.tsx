@@ -13,12 +13,15 @@ import DetailRow from '../components/DetailRow'
 import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
-import { formStyles } from '../components/Form'
+import { buttonStyles, formStyles } from '../components/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
 
 interface WorkerDetailProps {
   worker: WorkerInfo
   allWorkers: WorkerInfo[]
+  // Whether the worker's watch contract has been answered yet: an empty list is
+  // "still asking" until then, not "nothing to send".
+  watchResolved?: boolean
   // Capabilities this worker announced in its worker.ready "watch". Used to
   // render the "send event" form.
   watch: WatchEntry[]
@@ -40,7 +43,7 @@ interface WorkerDetailProps {
   initialTab?: WorkerDetailTab
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -231,22 +234,28 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
         background: colors.bg,
       }}
     >
+      {/* Title band: a raised surface of its own (the panel material, not the
+          page) with a soft edge below it, so the identity + tabs read as a
+          header and the cards start clearly underneath. */}
       <div
         style={{
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
-          background: colors.bg,
+          gap: 28,
+          background: colors.panelBg,
           borderBottom: '1px solid ' + colors.border,
-          padding: '16px 16px 10px',
+          boxShadow: '0 6px 14px -10px rgba(0,0,0,0.45)',
+          padding: '18px 16px 12px',
+          position: 'relative',
+          zIndex: 1,
         }}
       >
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 24 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', minHeight: 24, paddingRight: 36 }}>
           {/* One centred line: the id is the identity, the type qualifies it.
               The label is a human alias edited in the Info tab; it does not
               compete for the headline. */}
-          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'center', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ color: colors.text, fontSize: fontSizes.xxl, fontWeight: 600, letterSpacing: '-0.2px', lineHeight: 1.2, textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {worker.id}
             {worker.type && (
               <span style={{ color: colors.textDimmed, fontWeight: 400 }}>{' [' + worker.type + ']'}</span>
@@ -288,7 +297,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
                 userSelect: 'none',
                 fontSize: fontSizes.sm,
                 background: tab === k ? colors.accent : 'transparent',
-                color: tab === k ? colors.bg : colors.textDim,
+                color: tab === k ? colors.onAccent : colors.textDim,
               }}
             >
               {label}
@@ -619,7 +628,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, onClose, archi
 						<div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
 							{t('wd.sendEvent')}
 						</div>
-						<SendEventForm workerId={worker.id} watch={watch} />
+						<SendEventForm key={worker.id} workerId={worker.id} watch={watch} resolved={watchResolved} />
 					</div>
 
 					{/* Context accounting alone: how full the window is and what fills it. */}
@@ -852,7 +861,6 @@ function ProviderSection({ workerId }: { workerId: string }) {
   const [selEffort, setSelEffort] = useState('')
   const [loading, setLoading] = useState(false)
   const [switching, setSwitching] = useState(false)
-  const [doneNote, setDoneNote] = useState('')
   const [error, setError] = useState('')
 
   // A quiet reload (after a switch) keeps the form on screen: flipping
@@ -917,13 +925,11 @@ function ProviderSection({ workerId }: { workerId: string }) {
     const opt = providers.find((p) => p.name === name)
     setSelProvider(name)
     setSelModel(opt?.default || opt?.models?.[0] || '')
-    setDoneNote('')
   }
 
   const apply = async () => {
     setSwitching(true)
     setError('')
-    setDoneNote('')
     try {
       // Send provider/model only when the selection actually changed; an
       // effort-only change must not rebuild the provider unnecessarily.
@@ -938,7 +944,6 @@ function ProviderSection({ workerId }: { workerId: string }) {
         setError(res.error || 'the worker refused the switch')
         return
       }
-      setDoneNote(t('wd.switched'))
       await load(undefined, true)
     } catch (e) {
       setError((e as Error)?.message || 'provider switch failed')
@@ -1005,7 +1010,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
                 value={selModel}
                 options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
                 placeholder={t('wd.model')}
-                onChange={(v) => { setSelModel(v); setDoneNote('') }}
+                onChange={setSelModel}
                 allowClear={false}
               />
             </div>
@@ -1019,7 +1024,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
                   value={selEffort}
                   options={effortOptions}
                   placeholder={t('wd.effort')}
-                  onChange={(v) => { setSelEffort(v); setDoneNote('') }}
+                  onChange={setSelEffort}
                   allowClear={false}
                 />
               </div>
@@ -1032,28 +1037,19 @@ function ProviderSection({ workerId }: { workerId: string }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span
               onClick={() => { if (!switching && !unchanged) apply() }}
-              className="btn-hover"
+              className={switching || unchanged ? undefined : 'btn-hover'}
+              aria-disabled={switching || unchanged || undefined}
               style={{
+                ...buttonStyles(colors).accent,
                 cursor: switching || unchanged ? 'default' : 'pointer',
-                display: 'inline-block',
-                border: '1px solid ' + colors.border,
-                borderRadius: 4,
-                padding: '4px 12px',
-                color: unchanged ? colors.textDimmed : colors.textDim,
-                fontSize: fontSizes.md,
-                opacity: switching ? 0.6 : 1,
-                userSelect: 'none',
+                opacity: switching || unchanged ? 0.5 : 1,
               }}
             >
-              {switching ? t('wd.updating') : unchanged ? t('wd.current') : t('wd.updateProvider')}
+              {switching ? t('wd.updating') : t('wd.updateProvider')}
             </span>
             {switching && (
               <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
             )}
-          </div>
-
-          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
-            {doneNote || t('wd.updateProvider.hint')}
           </div>
         </>
       )}

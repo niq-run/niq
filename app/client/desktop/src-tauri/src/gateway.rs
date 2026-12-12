@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The gateway's remembered default address (`~/.niq/common/config.json`).
@@ -576,32 +577,56 @@ pub fn set_active(id: &str) -> Result<(), String> {
     write_gateways(&file)
 }
 
+/// Sequence for sibling temp files, so two writes in one process cannot pick
+/// the same name.
+static GATEWAYS_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Write the gateway file with owner-only permissions: it holds live tokens and
-/// basic-auth passwords.
+/// basic-auth passwords. A sibling temp file is renamed into place so the menu
+/// watcher never reads half a JSON object (which made `active` blink to empty
+/// when a truncate-in-place write was caught mid-flight).
 fn write_gateways(file: &serde_json::Value) -> Result<(), String> {
     let path = gateways_path().ok_or_else(|| "HOME is not set".to_string())?;
     let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "gateways.json has no parent".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("gateways.json");
+    let seq = GATEWAYS_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+
+    let write = || -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&tmp, text.as_bytes())?;
+        }
+        Ok(())
+    };
+    if let Err(error) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
-        f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-        // mode() only applies when creating; an existing file may be 0644.
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
     }
-    #[cfg(not(unix))]
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -814,6 +839,10 @@ mod menu_tests {
             r#"{"entries":[{"id":"a","url":"https://a"},{"id":"b","url":"https://b"}]}"#,
         )
         .unwrap();
+        // No `active` key is a legal state: it means the built-in local
+        // gateway, not a broken list.
+        assert_eq!(active_gateway_id(), "");
+        assert!(active_remote_entry().is_none());
         add_gateway("c", "https://c/", "token", "niq_tok", "", "").unwrap();
         let rows = gateway_rows();
         assert_eq!(rows.len(), 3);
@@ -841,6 +870,19 @@ mod menu_tests {
         set_active("").unwrap();
         assert!(active_remote_entry().is_none());
         assert_eq!(active_gateway_id(), "");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            value.get("active").is_none(),
+            "local choice removes the key"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(home.join("common"))
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
         assert!(set_active("missing").is_err());
         // Removing the active entry clears the active choice.
         set_active("c").unwrap();

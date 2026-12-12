@@ -6,6 +6,7 @@ interface ContextMenuSurfaceProps {
   onOpenMenu: (pos: ContextMenuPosition) => void
   style?: CSSProperties
   className?: string
+  title?: string
   onClick?: () => void
   onMouseEnter?: () => void
   onMouseLeave?: () => void
@@ -18,6 +19,8 @@ interface ContextMenuSurfaceProps {
   onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
   // Marks the row for the live-reorder code (FLIP + drag hit tests).
   rowId?: string
+  // Marks a workspace group header for the group reorder code.
+  groupId?: string
   children: ReactNode
 }
 
@@ -26,15 +29,17 @@ interface ContextMenuSurfaceProps {
 // the gesture wiring (contextmenu + touch hold) plus the anti-text-selection
 // styles are owned here so every call site behaves identically on phones.
 export default function ContextMenuSurface({
-  onOpenMenu, style, className, onClick, onMouseEnter, onMouseLeave,
-  draggable, onDragStart, onDragOver, onDragEnd, onDrop, rowId, children,
+  onOpenMenu, style, className, title, onClick, onMouseEnter, onMouseLeave,
+  draggable, onDragStart, onDragOver, onDragEnd, onDrop, rowId, groupId, children,
 }: ContextMenuSurfaceProps) {
   const handlers = useContextMenu((pos) => onOpenMenu(pos))
   return (
     <div
       {...handlers}
       data-worker-row={rowId}
+      data-group-id={groupId}
       className={className}
+      title={title}
       onClick={onClick}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

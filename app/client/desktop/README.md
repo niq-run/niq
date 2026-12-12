@@ -76,10 +76,12 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 - **Remote gateways** are chosen from the 网关 menu. 添加或管理网关… opens the
   local 网关 view: every entry is a row whose primary action is 连接, with
   编辑 and 删除 beside it, and 连接新网关 opens a dialog (the same visual
-  language as the WebUI's Modal / Form / ViewHeader). It writes the same
-  `gateways.json` as `niq gateway add`, so the CLI, the TUI and the desktop
-  share one list. A remote entry is probed with its token before the window
-  navigates.
+  language as the WebUI's Modal / Form / ViewHeader). The header also carries
+  the WebUI's 自动/深色/浅色 theme choice, stored in this page's localStorage;
+  it themes the shell's own splash/manager, not the gateway-served WebUI. It
+  writes the same `gateways.json` as `niq gateway add`, so the CLI, the TUI and
+  the desktop share one list. A remote entry is probed with its token before
+  the window navigates.
 - **Tokens.** A webview cannot attach an `Authorization` header to a page load
   or to an `EventSource` stream, so a token-protected gateway is reached by
   handing the token to the webview as the HttpOnly `niq_token` cookie the
@@ -104,6 +106,7 @@ app/client/desktop/
 └── src-tauri/
     ├── Cargo.toml           tauri + shell + notification plugins
     ├── tauri.conf.json      externalBin and bundle metadata; the window is built in code
+    ├── Info.plist           macOS ATS exception for user-supplied HTTP gateways
     ├── capabilities/        sidecar spawn and notification permissions
     ├── icons/               PNG/ICO/ICNS + tray.png/tray.svg; see the notes
     └── src/main.rs          window, menus, menu bar item, splash, sidecar spawn
@@ -130,6 +133,14 @@ app/client/desktop/
   rule, then it becomes the gateway's WebUI. The manager page copies the
   WebUI's palette and the Modal / Form / ViewHeader metrics rather than
   importing React into the shell.
+- **macOS ATS.** The shell loads HTTP gateways chosen at runtime, so
+  `src-tauri/Info.plist` declares `NSAppTransportSecurity` with
+  `NSAllowsArbitraryLoads`, `NSAllowsArbitraryLoadsInWebContent` and
+  `NSAllowsLocalNetworking`; Tauri merges it into the `.app`'s Info.plist at
+  build time. Without the WebContent key, WKWebView refuses a remote `http://`
+  gateway with `-1022` even though the Rust probe succeeded; loopback is exempt,
+  which is why only remote gateways fail. The exception is broad because the
+  gateway host is user-supplied — use TLS or a private tunnel off the LAN.
 - **Notifications.** A macOS webview has no `window.Notification`, so the WebUI's
   browser notification path reported "unsupported" inside the shell even though it
   works in a browser. `tauri-plugin-notification` installs a system-backed
@@ -137,6 +148,15 @@ app/client/desktop/
   webview's own initialization scripts are appended after the plugins') and wraps
   it so a click runs the page's own `onclick`. That is the whole adaptation — the
   WebUI is written against the standard API and is not modified.
+- **Clipboard paste.** A system webview cannot hand a pasted picture or copied
+  file to the page: macOS WKWebView fires the paste event with an empty
+  `clipboardData`, and `navigator.clipboard.read()` is refused without a
+  permission the webview never grants. The shell reads the pasteboard itself
+  instead (`read_clipboard_paste` in `src-tauri/src/main.rs`, using `arboard`:
+  file list, then image re-encoded to PNG, then text) and the WebUI's paste
+  handler falls back to that command only when the event carried no bytes
+  (`app/client/webui/assets/src/services/desktop.ts`). A browser keeps using the
+  DOM paste event, so the one UI works in both.
 - **Menus.** Both the menu at the top of the screen and the menu bar item are
   Tauri's own APIs (`tauri::menu`, `tauri::tray`), thin wrappers over NSMenu and
   NSStatusItem; there is no hand-written AppKit module. The menu bar icon is a

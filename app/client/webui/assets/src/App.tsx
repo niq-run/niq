@@ -14,7 +14,8 @@ import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import ViewSettingsControl from './components/ViewSettingsControl'
-import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
+import Onboarding from './components/Onboarding'
+import { leadingMentions, mentionsIn, mergeTargets, getRoundMeta } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -28,9 +29,10 @@ import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './vi
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
+import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isVisibleRow } from './views/talk/timeline'
-import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -233,13 +235,13 @@ function composeInput(text: string, attachments: StagedAttachment[], targets: st
 // the control plane (?panel=projects|templates|providers), or one of the
 // project's own views (?view=events|approvals|workers|mcp|programs; talk is the
 // default and stays out of the URL). They are mutually exclusive.
-type Panel = 'projects' | 'templates' | 'providers' | 'vault'
+type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 
 const VIEWS: ViewMode[] = ['talk', 'events', 'approvals', 'workers', 'mcp', 'programs']
 
 function panelFromLocation(): Panel | null {
   const q = new URLSearchParams(window.location.search).get('panel')
-  return q === 'projects' || q === 'templates' || q === 'providers' || q === 'vault' ? q : null
+  return q === 'projects' || q === 'onboarding' || q === 'templates' || q === 'providers' || q === 'vault' ? q : null
 }
 
 function viewFromLocation(): ViewMode | null {
@@ -290,7 +292,7 @@ export default function App() {
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
-  const [panel, setPanel] = useState<'projects' | 'templates' | 'providers' | 'vault' | null>(() => {
+  const [panel, setPanel] = useState<Panel | null>(() => {
     // ?panel=<tab> keeps the open management tab in the address bar, so a reload
     // (or a link) lands on the tab you were looking at instead of back in the
     // project's talk view.
@@ -423,6 +425,12 @@ export default function App() {
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
   const [viewSettings, setViewSettings] = useState<ViewSettings>(loadViewSettings)
+  // Shared with the sidebar (the rows) and the composer (whether a lone target
+  // may be configured). Persisted like the other selector preferences.
+  const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
+  // The worker a single-selection sidebar has fixed on, if exactly one.
+  const singleTalkWorker = workerSelectMode === 'single' && talkWorkers.size === 1 ? [...talkWorkers][0] : ''
+  useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
   const toggleViewSetting = (k: ViewSettingKey) => {
     setViewSettings(vs => {
       const next = { ...vs, [k]: !vs[k] }
@@ -602,6 +610,32 @@ export default function App() {
   // project's own APIs carry the /p/<id> base (see services/api.ts).
   const mode = context.mode
 
+  // First-run guide. The gateway owns the two flags (done / skipped); the
+  // control surface is the only one that asks, and it shows the guide while
+  // both are false. Finishing applies the chosen default view and reloads, so
+  // the sidebar (which reads its grouping at mount) picks it up.
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null)
+  useEffect(() => {
+    if (mode !== 'control') return
+    let alive = true
+    fetchOnboarding()
+      .then((st) => { if (alive) setOnboarding(st) })
+      .catch(() => { /* an older gateway without the endpoint: no guide */ })
+    return () => { alive = false }
+  }, [mode])
+  const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
+  const finishOnboarding = async (viewMode: 'resident' | 'task') => {
+    try {
+      const raw = localStorage.getItem('niq-sidebar-worker-filter')
+      const f = raw ? JSON.parse(raw) : {}
+      localStorage.setItem('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
+    } catch { /* ignore storage failure */ }
+    const next: OnboardingState = { done: true, skipped: false }
+    setOnboarding(next)
+    try { await updateOnboarding(next) } catch { /* the guide is local until told otherwise */ }
+    window.location.reload()
+  }
+
   // selectPanel opens a management tab in place — you keep the project you are
   // in while checking its providers or templates — but records the tab in the
   // URL (?panel=<tab>), so the address always says which surface is showing and
@@ -770,6 +804,11 @@ export default function App() {
   // their stream was torn down while the request was in flight.
   const streamKeyRef = useRef(streamKey)
   streamKeyRef.current = streamKey
+
+  // The stream handler runs below the notifications hook's declaration order,
+  // so it reaches it through a ref: a terminal response (a reply that asked
+  // for no tool calls) announces itself when it arrives live.
+  const announceResponseRef = useRef<(evt: EventPayload, onOpen: () => void) => void>(() => {})
 
   // The talk view's blacklist of "invisible" events. It is deliberately short
   // (a blacklist, not a whitelist): anything not named here reaches the
@@ -1015,6 +1054,15 @@ export default function App() {
         }
         eventsRef.current = next
         setEvents(next)
+        // A response with no tool calls is the model saying "this turn is
+        // done" (the message that carries the turn summary). Announce it;
+        // clicking the notification reopens that worker's conversation.
+        if (evt.type === 'reason.response' && (getRoundMeta(evt)?.toolCalls ?? 0) === 0) {
+          announceResponseRef.current(evt, () => {
+            selectOnlyWorker(evt.worker_id)
+            selectView('talk')
+          })
+        }
       }
     }
 
@@ -1063,7 +1111,9 @@ export default function App() {
     on: notifyOn,
     toggle: toggleNotify,
     announce: announceApprovals,
+    announceResponse,
   } = useApprovalNotifications(notifyScope, view, () => selectView('approvals'))
+  announceResponseRef.current = announceResponse
   useEffect(() => {
     if (mode !== 'project') { setApprovals([]); return }
     let alive = true
@@ -1607,46 +1657,106 @@ export default function App() {
   }, [workers])
 
   // Latest capability contract per worker: the payload of a request.completed
-  // answering a directed worker.discover. Contract replies are live-only and
-  // can change at runtime, so this is a cache refreshed on each detail open.
+  // answering a directed worker.discover. The index answer ({event, desc}) is
+  // thin by design; the schemas come from a follow-up discover with "cap". A
+  // thin answer never replaces a detailed one for the same capability set, so
+  // re-asking on open does not blank the forms in between.
+  // A detail can be opened for a worker that is not in the talk conversation.
+  // The talk stream is scoped to that conversation, so the contract reply (a
+  // transient request.completed) would never reach this page; while a detail is
+  // open, a second stream scoped to that worker listens for it alone.
+  const [detailReplies, setDetailReplies] = useState<EventPayload[]>([])
+  useEffect(() => {
+    const id = detailOverlayId || selectedWorkerId
+    if (!id || mode !== 'project' || !projectName || projRunning === false || panel) {
+      setDetailReplies([])
+      return
+    }
+    setDetailReplies([])
+    const params = new URLSearchParams({ worker: id, type: 'request.completed' })
+    const src = new EventSource(projectBase + '/api/stream?' + params.toString())
+    src.onmessage = (m) => {
+      try {
+        const evt = JSON.parse(m.data) as EventPayload
+        if (!evt || evt.type !== 'request.completed' || !Array.isArray(evt.payload?.responds_to)) return
+        setDetailReplies((prev) => [...prev.slice(-15), evt])
+      } catch { /* keepalives and non-JSON frames */ }
+    }
+    return () => src.close()
+  }, [detailOverlayId, selectedWorkerId, mode, projectName, projRunning, panel, projectBase])
+
   const workerWatch = useMemo(() => {
-    const map: Record<string, WatchEntry[]> = {}
-    for (const evt of events) {
-      if (evt.type !== 'request.completed') continue
+    const map: Record<string, { entries: WatchEntry[]; detailed: boolean }> = {}
+    const apply = (evt: EventPayload) => {
+      if (evt.type !== 'request.completed') return
       const wid = evt.worker_id || (evt.payload?.worker_id as string | undefined)
-      if (!wid) continue
+      if (!wid) return
       const raw = evt.payload?.responds_to
-      if (!Array.isArray(raw)) continue
+      if (!Array.isArray(raw)) return
       const entries = raw
         .map((e: any): WatchEntry | null => {
           if (!e || typeof e.event !== 'string') return null
           return { event: e.event, desc: e.desc, parameters: e.parameters }
         })
         .filter((e): e is WatchEntry => e !== null)
-      map[wid] = entries
+      const detailed = evt.payload?.detail === true
+      const prev = map[wid]
+      const sameNames = prev && prev.entries.length === entries.length
+        && prev.entries.every((e, i) => e.event === entries[i].event)
+      if (!detailed && prev?.detailed && sameNames) return
+      map[wid] = { entries, detailed }
     }
+    for (const evt of events) apply(evt)
+    // The detail stream's replies are newer: apply them last.
+    for (const evt of detailReplies) apply(evt)
     return map
-  }, [events])
+  }, [events, detailReplies])
 
-  // Ask the worker for its contract whenever a detail opens. The reply is a
-  // live request.completed (the request is sent transient), so it can be lost
-  // while the stream is still connecting; retry with a throttle. Unlike a
-  // presence snapshot, the contract may change at runtime, so a known entry is
-  // not a reason to skip the ask.
-  const discoverAskedRef = useRef<Map<string, number>>(new Map())
+  // Ask the worker for its contract every time a detail opens — including a
+  // reopen of the same worker: the catalogue is live and may have changed, and
+  // the reply (like all live requests) can be lost. Retry a few times until it
+  // answers; an answered empty list counts as answered.
+  const workerWatchRef = useRef(workerWatch)
+  workerWatchRef.current = workerWatch
+  const workersRef = useRef(workers)
+  workersRef.current = workers
   useEffect(() => {
     const id = detailOverlayId || selectedWorkerId
-    if (!id) {
-      discoverAskedRef.current.clear()
-      return
+    if (!id) return
+    let cancelled = false
+    let timer: number | undefined
+    let indexTries = 0
+    let detailTries = 0
+    const contract = () => workerWatchRef.current[id]
+    const offline = () => {
+      const w = workersRef.current.find((x) => x.id === id)
+      return !!(w && w.online === false)
     }
-    const w = workers.find(x => x.id === id)
-    if (w && w.online === false) return // offline: don't spam
-    const last = discoverAskedRef.current.get(id) ?? 0
-    if (Date.now() - last < 2500) return
-    discoverAskedRef.current.set(id, Date.now())
-    sendWorkerEvent(id, 'worker.discover', { detail: true }).catch(() => {})
-  }, [detailOverlayId, selectedWorkerId, workers])
+    const askIndex = () => {
+      indexTries += 1
+      sendWorkerEvent(id, 'worker.discover', { detail: true }).catch(() => {})
+    }
+    // One poll: until the worker answers, keep asking for the index; once its
+    // names arrive, ask for their schemas. Every open starts a fresh index ask,
+    // since the catalogue is live, and the poll keeps watching long enough to
+    // follow a name change that the fresh index brings back.
+    let ticks = 0
+    const tick = () => {
+      if (cancelled || offline()) return
+      ticks += 1
+      const c = contract()
+      if (!c) {
+        if (indexTries < 5) askIndex()
+      } else if (!c.detailed && c.entries.length > 0 && detailTries < 3) {
+        detailTries += 1
+        sendWorkerEvent(id, 'worker.discover', { detail: true, cap: c.entries.map((e) => e.event) }).catch(() => {})
+      }
+      if (ticks < 8) timer = window.setTimeout(tick, 800)
+    }
+    askIndex()
+    timer = window.setTimeout(tick, 300)
+    return () => { cancelled = true; if (timer) window.clearTimeout(timer) }
+  }, [detailOverlayId, selectedWorkerId])
 
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined
@@ -1658,6 +1768,8 @@ export default function App() {
       <Sidebar
         view={view}
         setView={selectView}
+        workerSelectMode={workerSelectMode}
+        onWorkerSelectModeChange={setWorkerSelectMode}
         filterWorkers={filterWorkers}
         onToggleFilterWorker={toggleFilterWorker}
         workers={workers}
@@ -1779,8 +1891,14 @@ export default function App() {
             </span>
           </div>
         )}
-        {mode !== 'project' ? (
-          panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+        {showFirstRun ? (
+          // First run: the guide takes the main area; the sidebar beside it stays
+          // live (its project/provider panels are what the steps point at).
+          <Onboarding embedded onFinish={finishOnboarding} />
+        ) : mode !== 'project' ? (
+          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+        ) : panel === 'onboarding' ? (
+          <Onboarding embedded onFinish={finishOnboarding} />
         ) : panel === 'templates' ? (
           <TemplatesView isMobile={isMobile} />
         ) : panel === 'vault' ? (
@@ -1850,10 +1968,16 @@ export default function App() {
               targets={targets}
               onTargetsChange={setTargets}
               isMobile={isMobile}
+              // Single-target editing only applies once a worker is actually
+              // fixed. With nothing selected the composer stays the multi
+              // recipient chip, so mentions can accumulate as usual.
+              singleSelect={workerSelectMode === 'single' && talkWorkers.size > 0}
+              fixedWorker={singleTalkWorker || undefined}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
               contentWidth={talkColumnMax(viewSettings)}
               defaultPanelHeight={composerDefaultHeight}
+              onOpenDetail={openWorkerDetail}
             />
           </div>
         ) : view === 'approvals' ? (
@@ -1885,7 +2009,8 @@ export default function App() {
                   <WorkerDetail
                     worker={selectedWorker}
                     allWorkers={workers}
-                    watch={workerWatch[selectedWorker.id] ?? []}
+                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
+                    watchResolved={!!workerWatch[selectedWorker.id]}
                     onClose={() => setSelectedWorkerId(null)}
                   						archived={archived}
                   						onToggleArchived={toggleArchived}
@@ -1900,7 +2025,8 @@ export default function App() {
 				                  <WorkerDetail
 				                    worker={selectedWorker}
 				                    allWorkers={workers}
-				                    watch={workerWatch[selectedWorker.id] ?? []}
+				                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
+				                    watchResolved={!!workerWatch[selectedWorker.id]}
 				                    onClose={() => setSelectedWorkerId(null)}
                   						archived={archived}
                   						onToggleArchived={toggleArchived}
@@ -2038,7 +2164,8 @@ export default function App() {
               initialTab={detailOverlayTab ?? undefined}
               worker={w}
               allWorkers={workers}
-              watch={workerWatch[w.id] ?? []}
+              watch={workerWatch[w.id]?.entries ?? []}
+              watchResolved={!!workerWatch[w.id]}
               onClose={() => setDetailOverlayId(null)}
               archived={archived}
               onToggleArchived={toggleArchived}

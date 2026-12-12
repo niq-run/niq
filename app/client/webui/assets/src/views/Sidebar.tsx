@@ -14,7 +14,7 @@ import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 import pinSvg from '../assets/pin.svg'
@@ -28,11 +28,15 @@ const UNTAGGED_GROUP_ID = '__untagged__'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
-type Panel = 'projects' | 'templates' | 'providers' | 'vault'
+type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 
 interface SidebarProps {
   view: ViewMode
   setView: (v: ViewMode) => void
+  // Single vs multi selection lives in App: the composer (a sibling) also
+  // needs it to decide whether a lone target can be configured.
+  workerSelectMode: WorkerSelectMode
+  onWorkerSelectModeChange: (m: WorkerSelectMode) => void
   filterWorkers: Set<string>
   onToggleFilterWorker: (id: string) => void
   workers: WorkerInfo[]
@@ -189,13 +193,38 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
+  // elsewhere — the same pair the badges' click handler accepts). On a hovered
+  // selector row it swaps the trailing controls for a 查看详情 hint, and the
+  // click then opens the detail dialog instead of selecting / folding.
+  const [modDown, setModDown] = useState(false)
+  useEffect(() => {
+    // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
+    // is the right-click gesture, so it must not arm the hint there.
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+    const modKey = mac ? 'Meta' : 'Control'
+    const set = (down: boolean) => (e: KeyboardEvent) => {
+      if (e.key === modKey) setModDown(down)
+    }
+    const onDown = set(true)
+    const onUp = set(false)
+    const onBlur = () => setModDown(false)
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
   // Which half of a row's identity is under the pointer. With the id shown,
   // the id keeps its full width by default; hovering the remark name lends it
   // the room instead, and leaving resets to the id.
@@ -331,11 +360,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     setRowMenu({ id, x: pos.x, y: pos.y, viaDots })
   }
   // Whether the worker under the right-click menu is a mentionable talk
-  // partner (the menu then offers an @mention action).
+  // partner (the menu then offers an @mention action). Mentioning picks an
+  // addressee, so it is offered in multi mode and in single mode while nothing
+  // is fixed yet; a fixed single target would make it contradictory.
+  const mentionAllowed = view !== 'talk' || workerSelectMode === 'multi' || talkWorkers.size === 0
   const rowMenuMentionable = (() => {
     if (!rowMenu) return false
     const w = workers.find(x => x.id === rowMenu.id)
-    return !!w && isTalkPartnerType(w.type)
+    return mentionAllowed && !!w && isTalkPartnerType(w.type)
   })()
   // Only reason-family workers have the detail panel's Context tab, so only
   // they get the menu's deep link to it.
@@ -607,8 +639,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // the expanded picker edits the same filter object the inline list renders.
   const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
   useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
-  const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
-  useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
   // Collapsible sections: clicking a section title hides its body so a long
   // sidebar can be folded down to the parts in use. The set persists across
   // reloads (see loadCollapsedSections).
@@ -762,9 +792,10 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
 
   // The management panels, in sidebar order. Labels are computed in the
   // component so they follow the language switch.
-  const PANELS: Panel[] = ['projects', 'templates', 'providers', 'vault']
+  const PANELS: Panel[] = ['projects', 'templates', 'providers', 'vault', 'onboarding']
   const PANEL_LABELS: Record<Panel, string> = {
     projects: t('sidebar.projects'),
+    onboarding: t('sidebar.onboarding'),
     templates: t('sidebar.templates'),
     providers: t('sidebar.providers'),
     vault: t('sidebar.vault'),
@@ -1431,6 +1462,23 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     </>
   )
 
+  // The modifier hint that replaces a row's trailing controls while cmd/Ctrl
+  // is held: the row then opens its detail dialog on click.
+  // height matches the slot it replaces, so swapping controls for the hint
+  // never changes the row's height: 24 for the group header's buttons, 18 for
+  // a worker row's trailing dots wrapper.
+  const detailHint = (height = DOTS_BTN) => (
+    <span
+      style={{
+        flexShrink: 0, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
+        height, padding: '0 4px', whiteSpace: 'nowrap',
+        color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+      }}
+    >
+      {t('badge.menu.detail')}
+    </span>
+  )
+
   // The row's trailing dots. Hover-revealed, and clicking them opens the same
   // context menu as a right-click, so 查看详情 / 备注名 / 置顶 / 休眠 are
   // discoverable without knowing the gesture. The menu is anchored at the click
@@ -1462,10 +1510,13 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     const isActive = view === 'talk'
       ? talkWorkers.has(w.id)
       : filterWorkers.has(w.id)
+    // Alt held over a hovered row: the trailing controls give way to the
+    // 查看详情 hint and the click goes straight to the detail dialog.
+    const showDetailHint = modDown && !!onOpenDetail && rowLive('worker:' + w.id)
     return (
       <ContextMenuSurface
         key={w.id}
-        onClick={() => handleWorkerClick(w.id)}
+        onClick={() => { if (showDetailHint) { onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
         onMouseEnter={() => setHoverId('worker:' + w.id)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
@@ -1479,7 +1530,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
         {view === 'talk' ? (
           <>
             {nameNode(w, isActive)}
-            {renaming?.id !== w.id && rowTrailing(w.id)}
+            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
           </>
         ) : (
           <>
@@ -1489,7 +1540,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
               </span>
               {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
             </span>
-            {renaming?.id !== w.id && rowTrailing(w.id)}
+            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
           </>
         )}
       </ContextMenuSurface>
@@ -1521,10 +1572,17 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     // active (band + dots) while the group's own menu is open.
     const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
+    // Alt held over the hovered header: its plus and dots step aside for the
+    // 查看详情 hint, and a click opens the workspace's detail dialog instead of
+    // folding the group.
+    const showDetailHint = g.detail && hovered && modDown
     return (
-      <div
+      <ContextMenuSurface
         key={'grp:' + g.id}
-        data-group-id={g.id}
+        groupId={g.id}
+        // A right-click / long-press on the group header opens the same menu as
+        // its dots: the workspace's own actions, not the rows below it.
+        onOpenMenu={(pos) => setUnitMenu({ x: pos.x, y: pos.y, workspace: g.id })}
         draggable
         onDragStart={(e) => {
           setDragGroupId(g.id)
@@ -1548,7 +1606,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
         }}
         onDragEnd={endGroupDrag}
-        onClick={() => toggleWorkspaceGroup(g.id)}
+        onClick={() => { if (showDetailHint) { onOpenDetail?.(g.id); return } toggleWorkspaceGroup(g.id) }}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
         title={g.detail ? g.id : g.label}
@@ -1594,7 +1652,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           />
         </span>
         <span style={{ flex: 1 }} />
-        {g.detail && (
+        {showDetailHint ? detailHint() : g.detail && (
           // A unit can be created straight from the workspace's row. The plus
           // follows the same reveal as the dots: the row is a caption, and the
           // controls stay out of the way until the pointer is on it. Its slot
@@ -1620,7 +1678,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
           </span>
         )}
-        {g.detail && (
+        {g.detail && !showDetailHint && (
           <span
             onClick={(e) => {
               e.stopPropagation()
@@ -1643,7 +1701,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             {dotsGlyph}
           </span>
         )}
-      </div>
+      </ContextMenuSurface>
     )
   }
 
@@ -2197,7 +2255,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           filter={workerFilter}
           onFilterChange={setWorkerFilter}
           mode={workerSelectMode}
-          onModeChange={setWorkerSelectMode}
+          onModeChange={onWorkerSelectModeChange}
           tags={selectorTags}
           onOpenPicker={() => {
             setViewMenuAnchor(null)
@@ -2295,7 +2353,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           filter={workerFilter}
           onFilterChange={setWorkerFilter}
           selectMode={workerSelectMode}
-          onSelectModeChange={setWorkerSelectMode}
+          onSelectModeChange={onWorkerSelectModeChange}
           onMention={onMention}
           onOpenDetail={onOpenDetail}
           onClose={() => setShowWorkerPicker(false)}

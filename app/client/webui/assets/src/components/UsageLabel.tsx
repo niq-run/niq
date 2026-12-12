@@ -1,101 +1,68 @@
-// UsageLabel: the small, dim context-usage line that opens ContextUsagePanel.
+// UsageLabel: the small, dim context-usage line under a response (model ·
+// occupancy · cache hit) and, in its compact form, a tool card's header.
 //
-// Two places share it: the trailing marker under a response (a round's whole
-// label: window · occupancy · model, then the token halves), and the header of
-// a tool card (compact: just the occupancy), because the calls a round
-// dispatched came from that same LLM call — the round's accounting is reported
-// on reason.end, right before those calls on the same trace.
-import { useRef, useState } from 'react'
-import { fontSizes, useTheme, type Palette } from '../theme'
+// The model name is history, not a control: it records the model the round
+// actually ran on, so switching lives in the composer's target chip instead.
+// The occupancy and cache-hits part opens ContextUsagePanel, the breakdown
+// behind the numbers.
+import { useState } from 'react'
+import { fontSizes, useTheme } from '../theme'
 import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
+import TextButton from './TextButton'
 import type { WorkerDetailTab } from '../types'
 
-// ContextRing is the at-a-glance occupancy dial beside the context line: a
-// full ring is the model's window, the arc is what this prompt used. The arc
-// gets a minimum length so a small-but-nonzero occupancy stays visible.
-function ContextRing({ percent, colors, size = 13, stroke = 1.8 }: {
-  percent: number
-  colors: Palette
-  size?: number
-  stroke?: number
-}) {
-  const pct = Math.max(0, Math.min(100, percent))
-  const r = (size - stroke) / 2
-  const c = 2 * Math.PI * r
-  const arc = pct > 0 ? Math.max(1.5, (pct / 100) * c) : 0
-  const mid = size / 2
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
-      // The empty track is a hint, not a second stroke: the border tone
-      // recedes under the arc in both themes.
-      <circle cx={mid} cy={mid} r={r} fill="none" stroke={colors.borderLight} strokeWidth={stroke} />
-      {arc > 0 && (
-        <circle
-          cx={mid} cy={mid} r={r} fill="none"
-          // The reply's own tone, so the dial reads as part of the answer.
-          stroke={colors.replyText} strokeWidth={stroke} strokeLinecap="round"
-          strokeDasharray={`${arc} ${c - arc}`}
-          transform={`rotate(-90 ${mid} ${mid})`}
-        />
-      )}
-    </svg>
-  )
-}
-
-interface UsageLabelProps {  usage: UsageParts
+interface UsageLabelProps {
+  usage: UsageParts
   // Phones trim the full label to its occupancy half (the token breakdown is a
   // tap away in the panel); the compact form is a single short link either way.
   isMobile: boolean
   compact?: boolean
   // The worker this round belongs to, and the detail opener. Both are needed for
-  // the panel's jump into the worker's model tab; a label rendered outside a
+  // the panel's jump into the worker's context tab; a label rendered outside a
   // conversation (a tool header) simply omits them.
   workerId?: string
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function UsageLabel({ usage, isMobile, compact = false, workerId, onOpenDetail }: UsageLabelProps) {
+export default function UsageLabel({ usage, compact = false, workerId, onOpenDetail }: UsageLabelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const meta = usage.meta
   const canOpen = !!meta?.breakdown?.length
   const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
-  const ref = useRef<HTMLSpanElement>(null)
 
-  const open = () => {
-    const r = ref.current?.getBoundingClientRect()
-    if (!r || !canOpen) return
+  const openContext = (e: React.MouseEvent<HTMLElement>) => {
+    if (!canOpen) return
+    e.stopPropagation()
+    if (anchor) { setAnchor(null); return }
+    const r = e.currentTarget.getBoundingClientRect()
     setAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
   }
 
   if (!usage.left && !usage.right) return null
 
-  const hasLeft = !!usage.left
-  const hasRight = !!usage.right
-  // Compact: one short "context N%" link, the token halves left to the panel.
+  // Compact: one short "context N%" link, everything else in the panel.
   const compactText = !meta ? ''
     : meta.contextWindow > 0
       ? t('talk.usage.short', { pct: formatPercent(meta.contextPercent) })
       : t('talk.usage.shortTokens', { n: formatCompact(meta.total) })
 
+  const ctxText = meta && meta.contextWindow > 0 ? formatPercent(meta.contextPercent) + '%' : ''
+  const cacheText = meta?.cacheReported ? t('talk.usage.cacheRate', { pct: formatPercent(meta.cacheHitPercent) }) : ''
+
   return (
     <>
       <span
-        ref={ref}
         // Marks the opener so the panel's outside-click handler does not treat
         // a tap on it as "dismiss" (that would close then immediately reopen).
         data-usage-label=""
-        title={canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain')}
-        className={canOpen ? 'btn-hover' : undefined}
-        role={canOpen ? 'button' : undefined}
-        onClick={canOpen ? (e) => { e.stopPropagation(); if (anchor) setAnchor(null); else open() } : undefined}
         style={{
           display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center',
-          columnGap: 12, rowGap: 2,
-          fontSize: fontSizes.xs, color: colors.textDimmed, userSelect: 'none',
-          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4, padding: '1px 4px',
+          columnGap: 8, rowGap: 2,
+          fontSize: compact ? fontSizes.xs : fontSizes.sm, color: colors.textDimmed, userSelect: 'none',
+          borderRadius: 4, padding: '1px 4px',
           minWidth: 0, flexShrink: 1,
           ...(compact ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : null),
         }}
@@ -104,27 +71,29 @@ export default function UsageLabel({ usage, isMobile, compact = false, workerId,
           <span style={{ whiteSpace: 'nowrap' }}>{compactText}</span>
         ) : (
           <>
-            {!compact && meta && meta.contextWindow > 0 && (
-              // The label's column gap is meant for the two text halves; pull
-              // the dial close so it reads as part of the occupancy text.
-              <span style={{ display: 'inline-flex', marginRight: -8 }}>
-                <ContextRing percent={meta.contextPercent} colors={colors} />
+            {meta?.model && (
+              // Same footprint as the TextButton bands around it, but inert:
+              // this name is what the round ran on, not a switch.
+              <span
+                title={meta.model}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', height: 24, padding: '0 8px',
+                  whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                }}
+              >
+                {meta.model}
               </span>
             )}
-            {hasLeft && (
-              <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {usage.left}
-              </span>
-            )}
-            {hasRight && !isMobile && (
-              <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {usage.right}
-              </span>
-            )}
-            {hasRight && isMobile && !hasLeft && (
-              <span style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {usage.right}
-              </span>
+            {(ctxText || cacheText) && (
+              <TextButton
+                band
+                disabled={!canOpen}
+                onClick={openContext}
+                title={canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain')}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {[ctxText ? t('talk.usage.title') + ' ' + ctxText : '', cacheText].filter(Boolean).join(' \u00b7 ')}
+              </TextButton>
             )}
           </>
         )}
@@ -133,6 +102,7 @@ export default function UsageLabel({ usage, isMobile, compact = false, workerId,
         <ContextUsagePanel
           meta={meta}
           anchor={anchor}
+          align="center"
           onClose={() => setAnchor(null)}
           workerId={workerId}
           onOpenDetail={onOpenDetail}

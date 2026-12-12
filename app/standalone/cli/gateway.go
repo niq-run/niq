@@ -4,7 +4,6 @@
 package cli
 
 import (
-	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/niq-run/niq/app/client/gateways"
 	"github.com/niq-run/niq/app/client/tui/picker"
+	"github.com/niq-run/niq/app/client/tui/stdin"
 	"github.com/niq-run/niq/app/standalone/contract"
 	"github.com/niq-run/niq/app/standalone/gateway"
 	"golang.org/x/term"
@@ -391,13 +391,25 @@ func localAddress() string {
 	return "<host>"
 }
 
+// readTerminalLine reads one line from the shared stdin stream. The `niq g`
+// picker pumps stdin into that stream for the life of the process, so opening a
+// fresh bufio.Reader on os.Stdin would race the pump and swallow the typed line
+// — the interactive export used to hang exactly there.
+func readTerminalLine() (string, error) {
+	line, err := stdin.Stream().ReadString('\n')
+	if err == io.EOF {
+		err = nil
+	}
+	return line, err
+}
+
 // askTokenName asks for the remote token's name. Reusing an existing name
 // rotates that token (the old export stops working), so it asks for
 // confirmation first.
 func askTokenName() (string, error) {
 	fmt.Print("token name [remote]: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err.Error() != "EOF" {
+	line, err := readTerminalLine()
+	if err != nil {
 		return "", err
 	}
 	name := helper.SafeName(strings.TrimSpace(line))
@@ -417,7 +429,7 @@ func askTokenName() (string, error) {
 	}
 	if exists {
 		fmt.Printf("token %q already exists — generate again and rotate it? [y/N]: ", name)
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		answer, _ := readTerminalLine()
 		answer = strings.ToLower(strings.TrimSpace(answer))
 		if answer != "y" && answer != "yes" {
 			return "", fmt.Errorf("cancelled — choose another name or revoke %q first", name)

@@ -37,6 +37,9 @@ export interface ContextUsageReportProps {
   // them on tap. The popover uses it on phones; a detail page has room and
   // always shows the split.
   collapsibleGroups?: boolean
+  // lastRound relabels the output row for a caller that can only show the most
+  // recent completed round (the composer's context chip).
+  lastRound?: boolean
 }
 
 // UsageGroup is one legend row: a set of breakdown keys summed together, with
@@ -52,7 +55,7 @@ interface UsageGroup {
 // buildGroups defines the rows. The worker emits fine-grained keys (per tool
 // source, per message kind); grouping the ones that belong together keeps the
 // legend scannable while `children` preserves the detail.
-function buildGroups(breakdown: UsageSection[]): UsageGroup[] {
+function buildGroups(breakdown: UsageSection[], lastRound?: boolean): UsageGroup[] {
   const all: UsageGroup[] = [
     {
       key: 'system',
@@ -113,7 +116,7 @@ function buildGroups(breakdown: UsageSection[]): UsageGroup[] {
     },
     {
       key: 'output',
-      label: 'talk.usage.output',
+      label: lastRound ? 'talk.usage.outputLast' : 'talk.usage.output',
       color: 'output',
       keys: ['output'],
     },
@@ -139,13 +142,13 @@ export function formatUsageNumber(n: number): string {
 }
 
 export default function ContextUsageReport({
-  contextWindow, used, breakdown, cache, compact, collapsibleGroups,
+  contextWindow, used, breakdown, cache, compact, collapsibleGroups, lastRound,
 }: ContextUsageReportProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
-  const groups = useMemo(() => buildGroups(breakdown), [breakdown])
+  const groups = useMemo(() => buildGroups(breakdown, lastRound), [breakdown, lastRound])
   const rows = useMemo(() => groups.map(g => {
     const tokens = sumKeys(breakdown, g.keys)
     const children = (g.children || [])

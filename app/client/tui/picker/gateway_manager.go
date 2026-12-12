@@ -2,6 +2,7 @@ package picker
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/niq-run/niq/app/client/tui/term"
 )
@@ -87,6 +88,12 @@ func RunGatewayManager(opts []GatewayOption, onSelect func(string) error, onExpo
 		case "\x00skip":
 			continue
 		case exportID:
+			// The export action prompts on the real terminal. Erase the menu
+			// first so the prompt and the redrawn menu cannot overlap, and let
+			// the next draw start from a new position instead of cursor-up
+			// arithmetic measured against the old block.
+			list.erase(os.Stdout)
+			list.drawn = false
 			path, err := onExport()
 			if err != nil {
 				list.status = term.Red(err.Error())

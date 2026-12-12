@@ -11,8 +11,9 @@ interface WorkerRowMenuProps {
   // panel hangs centred under them, like the sidebar's other dropdowns.
   anchor?: 'point' | 'center'
   slept: boolean
-  // Shown when the worker under the cursor is a mentionable talk partner;
-  // onMention prefixes the input with an @mention for that worker.
+  // Shown when the worker under the cursor is a mentionable talk partner and
+  // the selection mode leaves room for another addressee; onMention prefixes
+  // the input with an @mention for that worker.
   mentionable?: boolean
   onMention?: () => void
   // Open the worker's detail panel (right-click → view details), optionally
@@ -99,7 +100,7 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
       }}
     >
       {mentionable && (
-        <div className="btn-hover" style={{ ...item, color: colors.accent, fontWeight: 600 }} onClick={() => { onMention?.(); onClose() }}>
+        <div className="btn-hover" style={item} onClick={() => { onMention?.(); onClose() }}>
           {t('picker.mention')}
         </div>
       )}

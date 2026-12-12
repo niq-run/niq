@@ -7,7 +7,18 @@ import { formStyles, TextInput, CONTROL_H } from '../components/Form'
 import ViewHeader from '../components/ViewHeader'
 import SegmentedControl from '../components/SegmentedControl'
 import Dropdown from '../components/Dropdown'
-import BufferedInput, { envToText, textToMap } from '../components/BufferedInput'
+import SelectDropdown from '../components/SelectDropdown'
+import TextButton from '../components/TextButton'
+import Modal from '../components/Modal'
+import KeyValueList from '../components/KeyValueList'
+import { discoverModels } from '../services/api'
+
+// The provider types offered in the UI: three WIRE PROTOCOLS, not vendors.
+// DeepSeek's API is OpenAI-compatible, so it is a preset (endpoint + key), not a
+// type of its own. Older configs may still carry `deepseek` (the Go layer keeps
+// it for its defaults); the card shows whatever the config holds, this list only
+// decides what can be picked.
+export const PROVIDER_TYPES = ['openai-compatible', 'openai-responses', 'claude'] as const
 
 // ProvidersView manages the provider config (provider.json from the common
 // config layer) with the same dual view as the template editor: worker-style
@@ -24,6 +35,36 @@ import BufferedInput, { envToText, textToMap } from '../components/BufferedInput
 // Every field is the shared TextInput (page surface: a dark well on the card,
 // the reverse in light mode), and the only outlines on the page are the card
 // itself and the panel around the model list — no border around each model row.
+// AdvancedToggle mirrors the sidebar's "More options" fold: a plain line of
+// text that goes from dim to accent on hover, with no frame or background band,
+// so the advanced section reads as a quiet footnote of the card.
+function AdvancedToggle({ open, onToggle, label, colors }: {
+  open: boolean
+  onToggle: () => void
+  label: string
+  colors: any
+}) {
+  const [hover, setHover] = useState(false)
+  return (
+    <span
+      role="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        cursor: 'pointer', userSelect: 'none',
+        display: 'inline-flex', alignItems: 'center', gap: 6,
+        padding: '2px 0', fontSize: fontSizes.sm,
+        color: hover ? colors.accent : colors.textDim,
+        transition: 'color 0.12s',
+      }}
+    >
+      {label}
+    </span>
+  )
+}
+
 export default function ProvidersView() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -50,6 +91,22 @@ export default function ProvidersView() {
       return next
     })
   }
+  // The advanced section (extra headers) is folded behind a plain text toggle:
+  // it is the one part of a card most users never open.
+  const [openAdvanced, setOpenAdvanced] = useState<Set<number>>(new Set())
+  const toggleAdvanced = (i: number) => setOpenAdvanced((prev) => {
+    const next = new Set(prev)
+    if (next.has(i)) next.delete(i)
+    else next.add(i)
+    return next
+  })
+  // Destructive actions ask first: dropping a provider loses its key, models and
+  // per-model metadata in one click, and a model row can carry hand-tuned
+  // capabilities. One dialog serves both.
+  const [confirm, setConfirm] = useState<{ index: number } | null>(null)
+  // Which cards are waiting on a live model-list request.
+  const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
+  const [modelsError, setModelsError] = useState<Record<number, string>>({})
   const modelKey = (pi: number, mi: number) => pi + ':' + mi
   const toggleModel = (pi: number, mi: number) => {
     const key = modelKey(pi, mi)
@@ -184,6 +241,57 @@ export default function ProvidersView() {
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
   }
 
+  // fetchModels asks the provider for its live model list and merges it into
+  // the card. Existing rows keep their metadata (window, capabilities) so a
+  // refresh never quietly drops a deliberate choice; new names are appended.
+  const fetchModels = async (pi: number) => {
+    if (!cfg || jsonError) return
+    const p = cfg.providers[pi]
+    if (!p?.base_url) return
+    setModelsBusy((prev) => ({ ...prev, [pi]: true }))
+    setModelsError((prev) => ({ ...prev, [pi]: '' }))
+    try {
+      const res = await discoverModels({
+        name: p.name, type: p.type, base_url: p.base_url, api_key: p.api_key, headers: p.headers,
+      })
+      const found = Array.isArray(res.models) ? res.models : []
+      const existing: any[] = Array.isArray(p.models) ? p.models : []
+      const byName = new Map<string, any>()
+      for (const row of existing) {
+        const name = typeof row === 'string' ? row : row?.name
+        if (name) byName.set(name, typeof row === 'string' ? { name } : row)
+      }
+      const merged = found.map((m) => {
+        const prev = byName.get(m.name)
+        if (prev) {
+          byName.delete(m.name)
+          // Backfill metadata the row does not carry yet; never overwrite a
+          // value someone set on purpose.
+          return {
+            ...prev,
+            name: m.name,
+            ...(m.context_window && !prev.context_window ? { context_window: m.context_window } : null),
+            ...(m.max_output && !prev.max_output ? { max_output: m.max_output } : null),
+          }
+        }
+        const row: any = { name: m.name }
+        if (m.context_window) row.context_window = m.context_window
+        if (m.max_output) row.max_output = m.max_output
+        return row
+      })
+      // Anything the provider no longer lists stays, so a transient API hiccup
+      // cannot delete rows from the config.
+      const models = [...merged, ...byName.values()]
+      const patch: any = { models }
+      if (!p.model && models.length > 0) patch.model = models[0].name
+      applyConfig({ ...cfg, providers: cfg.providers.map((x: any, j: number) => (j === pi ? { ...x, ...patch } : x)) })
+      if (found.length === 0) setModelsError((prev) => ({ ...prev, [pi]: t('providers.models.emptyFromApi') }))
+    } catch (e) {
+      setModelsError((prev) => ({ ...prev, [pi]: String((e as Error)?.message || e) }))
+    }
+    setModelsBusy((prev) => ({ ...prev, [pi]: false }))
+  }
+
   const addProvider = () => {
     if (!cfg || jsonError) return
     const providers = [...(cfg.providers || []), { name: '', type: 'openai-compatible' }]
@@ -222,7 +330,7 @@ export default function ProvidersView() {
   )
   // A quiet text action inside a card: no border, so a row of them does not
   // become a row of boxes.
-  const textAction = (label: string, onClick: () => void, accent = false, title?: string) => (
+  const textAction = (label: string, onClick: () => void, accent = false, title?: string, width?: number) => (
     <span
       onClick={onClick}
       className="btn-hover"
@@ -233,6 +341,9 @@ export default function ProvidersView() {
         height: CONTROL_H, padding: '0 8px', borderRadius: 4,
         color: accent ? colors.accent : colors.textDim,
         fontSize: fontSizes.sm,
+        // A fixed width for labels that change ("Configure" / "Collapse") keeps
+        // the row's other controls from shifting when the label does.
+        ...(width ? { width, boxSizing: 'border-box' as const } : null),
       }}
     >
       {label}
@@ -288,25 +399,24 @@ export default function ProvidersView() {
         )}
         {editorTab === 'visual' && cfg && (
           <>
-            {/* Default provider: the one workers start on. Its own band above the
-                cards, so "which is active" is answered before reading any card. */}
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
-              <div style={{ width: 280 }}>
-                {field(t('providers.field.active'), (
-                  <Dropdown
-                    size="field"
-                    value={cfg.active || ''}
-                    onChange={(v) => applyConfig({ ...cfg, active: v })}
-                    allowClear
-                    clearLabel={t('providers.field.activeNone')}
-                    options={(cfg.providers || []).map((p: any, i: number) => ({
-                      value: p.name,
-                      label: p.name || `#${i + 1}`,
-                    }))}
-                  />
-                ))}
+            {/* Actions, right-aligned above the cards: which provider workers
+                start on (a dialog, since it is a single choice over a list that
+                can grow long), then adding one. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>{t('providers.field.active')}</span>
+              <div style={{ width: 240 }}>
+                <Dropdown
+                  size="field"
+                  value={cfg.active || ''}
+                  onChange={(v) => applyConfig({ ...cfg, active: v })}
+                  allowClear
+                  clearLabel={t('providers.field.activeNone')}
+                  options={(cfg.providers || []).map((p: any, i: number) => ({
+                    value: p.name,
+                    label: p.name || `#${i + 1}`,
+                  }))}
+                />
               </div>
-              <span style={{ flex: 1 }} />
               <span
                 onClick={addProvider}
                 className="btn-hover"
@@ -374,7 +484,7 @@ export default function ProvidersView() {
                     )}
                     <span style={{ flex: 1 }} />
                     <span
-                      onClick={(e) => { e.stopPropagation(); removeProvider(i) }}
+                      onClick={(e) => { e.stopPropagation(); setConfirm({ index: i }) }}
                       className="btn-hover"
                       style={{ cursor: 'pointer', color: colors.toolFailed, fontSize: fontSizes.sm, padding: '2px 8px', borderRadius: 4, userSelect: 'none' }}
                     >
@@ -413,7 +523,16 @@ export default function ProvidersView() {
                               <TextInput value={p.name || ''} onChange={(e) => updateProvider(i, { name: e.target.value })} />
                             ), 'n')}
                             {field(t('providers.field.type'), (
-                              <TextInput value={p.type || ''} onChange={(e) => updateProvider(i, { type: e.target.value })} placeholder="openai-compatible" />
+                              <SelectDropdown
+                                size="field"
+                                value={p.type || 'openai-compatible'}
+                                options={p.type && !(PROVIDER_TYPES as readonly string[]).includes(p.type)
+                                  ? [p.type, ...PROVIDER_TYPES]
+                                  : [...PROVIDER_TYPES]}
+                                placeholder="openai-compatible"
+                                onChange={(v) => updateProvider(i, { type: v })}
+                                allowClear={false}
+                              />
                             ), 't')}
                           </div>
                           {field(t('providers.field.baseUrl'), (
@@ -435,8 +554,32 @@ export default function ProvidersView() {
                           capability controls live behind the row's Configure. */}
                       <div>
                         {sectionLabel(t('providers.section.models', { count: models.length }), (
-                          textAction('+ ' + t('providers.addModel'), () => addModel(i), true)
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                            <span
+                              onClick={modelsBusy[i] ? undefined : () => void fetchModels(i)}
+                              className={modelsBusy[i] ? undefined : 'btn-hover'}
+                              title={t('providers.models.fetchHint')}
+                              style={{
+                                cursor: modelsBusy[i] ? 'default' : 'pointer', userSelect: 'none',
+                                display: 'inline-flex', alignItems: 'center', gap: 6,
+                                height: CONTROL_H, padding: '0 8px', borderRadius: 4,
+                                color: modelsBusy[i] ? colors.textDimmed : colors.accent,
+                                fontSize: fontSizes.sm, whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {modelsBusy[i] && (
+                                <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+                              )}
+                              {modelsBusy[i]
+                                ? t('providers.models.fetching')
+                                : models.length > 0 ? t('providers.models.update') : t('providers.models.fetch')}
+                            </span>
+                            {textAction('+ ' + t('providers.addModel'), () => addModel(i), true)}
+                          </span>
                         ))}
+                        {modelsError[i] && (
+                          <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs, marginBottom: 6 }}>{modelsError[i]}</div>
+                        )}
                         {models.length === 0 ? (
                           <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.models.empty')}</div>
                         ) : (
@@ -444,7 +587,6 @@ export default function ProvidersView() {
                             {models.map((m: any, j: number) => {
                               const f = modelFields(m)
                               const open = openModels.has(modelKey(i, j))
-                              const extra = (f.input_types ?? []).length > 0 || f.reasoning === false || (f.reasoning_efforts ?? []).length > 0
                               return (
                                 <div key={j} style={{ borderBottom: '1px solid ' + colors.border }}>
                                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0' }}>
@@ -474,13 +616,20 @@ export default function ProvidersView() {
                                       title={t('providers.field.maxOutput')}
                                       style={{ width: 108, flexShrink: 0 }}
                                     />
-                                    {/* A dot marks a row whose folded settings are
-                                        not the defaults, so a collapsed model never
-                                        hides a deliberate choice. */}
-                                    {extra && !open && (
-                                      <span title={t('providers.model.configured')} style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />
-                                    )}
-                                    {textAction(open ? t('providers.model.collapse') : t('providers.model.configure'), () => toggleModel(i, j), false, t('providers.model.configure'))}
+                                    <span
+                                      onClick={() => toggleModel(i, j)}
+                                      className="btn-hover"
+                                      title={t('providers.model.configure')}
+                                      style={{
+                                        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                        width: 74, flexShrink: 0, boxSizing: 'border-box',
+                                        height: CONTROL_H, padding: '0 6px', borderRadius: 4,
+                                        color: colors.textDim, fontSize: fontSizes.sm,
+                                      }}
+                                    >
+                                      {open ? t('providers.model.collapse') : t('providers.model.configure')}
+                                    </span>
                                     <span
                                       onClick={() => removeModel(i, j)}
                                       className="btn-hover"
@@ -491,12 +640,13 @@ export default function ProvidersView() {
                                     </span>
                                   </div>
                                   {open && (
-                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                      {/* The explainers live in the titles: two
-                                          long sentences per model made the folded
-                                          area read as a paragraph. */}
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
-                                        <span style={{ color: colors.textDimmed }} title={t('providers.field.inputsHint')}>{t('providers.field.inputs')}</span>
+                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                      {/* Two rows, each opening with its own small
+                                          heading: what the model accepts, then how
+                                          it thinks. The explainers live in the
+                                          titles. */}
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }} title={t('providers.field.inputsHint')}>{t('providers.field.inputsTitle')}</span>
                                         {(['image', 'audio', 'video'] as const).map((mod) => {
                                           const label = {
                                             image: 'providers.modality.image',
@@ -513,13 +663,17 @@ export default function ProvidersView() {
                                           )
                                         })}
                                       </div>
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.xs, color: colors.textDim, flexWrap: 'wrap' }}>
+                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
+                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }}>{t('providers.field.reasoningTitle')}</span>
                                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
                                           <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
                                           {t('providers.field.reasoning')}
                                         </label>
                                         {f.reasoning !== false && (
                                           <>
+                                            {/* A hairline separates "can think" from
+                                                the strengths it may be asked for. */}
+                                            <span aria-hidden style={{ width: 1, height: 12, background: colors.borderLight, flexShrink: 0 }} />
                                             <span style={{ color: colors.textDimmed }} title={t('providers.field.effortsHint')}>{t('providers.field.efforts')}</span>
                                             {EFFORTS.map((eff) => {
                                               const on = allowedEfforts(m).includes(eff)
@@ -542,47 +696,71 @@ export default function ProvidersView() {
                         )}
                       </div>
 
-                      {/* Advanced: the default context window and the header map.
-                          Rarely touched, so it sits last and stays quiet. */}
+                      {/* Advanced: only the extra request headers. Folded behind
+                          a text toggle — nothing here is needed to get a provider
+                          answering. The context window is a property of each
+                          model (and of what the provider reports), never a
+                          provider-wide number. */}
                       <div>
-                        {sectionLabel(t('providers.section.advanced'))}
-                        <div style={grid2}>
-                          {field(t('providers.field.contextWindow'), (
-                            <TextInput
-                              value={p.context_window || ''}
-                              onChange={(e) => {
-                                const n = parseInt(e.target.value, 10)
-                                updateProvider(i, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                              }}
-                              placeholder="128000"
-                            />
-                          ), 'cw')}
-                        </div>
-                        <div style={{ marginTop: 10 }}>
-                          {field(t('providers.field.headers'), (
-                            <BufferedInput
-                              value={envToText(p.headers)}
-                              onText={(text) => {
-                                const headers = textToMap(text)
-                                updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })
-                              }}
-                              as="textarea"
-                              style={{
-                                width: '100%', boxSizing: 'border-box',
-                                background: colors.bg, border: '1px solid ' + colors.border,
-                                borderRadius: 4, padding: '8px 12px', color: colors.text,
-                                fontSize: fontSizes.sm, lineHeight: 1.4, outline: 'none',
-                                fontFamily: 'monospace', resize: 'vertical', minHeight: 56,
-                              }}
-                            />
-                          ))}
-                        </div>
+                        <AdvancedToggle
+                          open={openAdvanced.has(i)}
+                          onToggle={() => toggleAdvanced(i)}
+                          label={openAdvanced.has(i) ? t('providers.advanced.hide') : t('providers.advanced.show')}
+                          colors={colors}
+                        />
+                        {openAdvanced.has(i) && (
+                          <div style={{ marginTop: 8 }}>
+                            {field(t('providers.field.headers'), (
+                              <KeyValueList
+                                value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
+                                onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
+                                keyPlaceholder={t('providers.field.headerKey')}
+                                valuePlaceholder={t('providers.field.headerValue')}
+                                addLabel={t('providers.field.headerAdd')}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
                 </div>
               )
             })}
+            {confirm && (
+              <Modal
+                onClose={() => setConfirm(null)}
+                title={t('providers.delete.title.provider')}
+                width={400}
+                footer={(
+                  <span style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <span
+                      onClick={() => setConfirm(null)}
+                      className="btn-hover"
+                      style={{ cursor: 'pointer', userSelect: 'none', padding: '5px 14px', borderRadius: 4, border: '1px solid ' + colors.border, color: colors.text, fontSize: fontSizes.sm }}
+                    >
+                      {t('providers.delete.cancel')}
+                    </span>
+                    <span
+                      onClick={() => {
+                        removeProvider(confirm.index)
+                        setConfirm(null)
+                      }}
+                      className="btn-hover"
+                      style={{ cursor: 'pointer', userSelect: 'none', padding: '5px 14px', borderRadius: 4, border: '1px solid ' + colors.toolFailed, color: colors.toolFailed, fontSize: fontSizes.sm }}
+                    >
+                      {t('providers.delete.confirm')}
+                    </span>
+                  </span>
+                )}
+              >
+                <span style={{ color: colors.text, fontSize: fontSizes.sm, lineHeight: 1.7 }}>
+                  {t('providers.delete.provider', {
+                    name: (cfg.providers?.[confirm.index]?.name as string) || t('providers.unnamed'),
+                  })}
+                </span>
+              </Modal>
+            )}
           </>
         )}
 

@@ -264,6 +264,24 @@ button.btn-round { border-radius: 50% !important; }
   animation: niq-fade-in 0.18s ease-out;
 }
 
+/* ── Model name swap: the outgoing name fades out while the incoming one
+   fades in, so a switch reads as a transition between two names rather than
+   a blank gap. Both run over the same 0.18s as the view fades. ── */
+@keyframes niq-name-swap-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes niq-name-swap-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.name-swap-in {
+  animation: niq-name-swap-in 0.18s ease-out both;
+}
+.name-swap-out {
+  animation: niq-name-swap-out 0.18s ease-out both;
+}
+
 /* ── Worker row identity: when the row actually cuts a name, the text fades
    out at its edge instead of ending on a hard ellipsis. --name-cut animates
    (through @property) so gaining and losing room reads as a fade. At 0 the

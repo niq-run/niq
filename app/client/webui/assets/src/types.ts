@@ -24,9 +24,10 @@ export interface EventPayload {
   payload: Record<string, any>
 }
 
-// WatchEntry is one capability a worker declares it responds to in its
-// worker.ready "watch": the event type (its identity) plus an optional
-// parameter schema (JSON Schema object form) and a description.
+// WatchEntry is one capability a worker declares in the contract it answers a
+// directed worker.discover with (request.completed "responds_to"): the event
+// type (its identity) plus an optional parameter schema (JSON Schema object
+// form) and a description. worker.ready carries presence only — no watch.
 export interface WatchEntry {
   event: string
   desc?: string
@@ -349,6 +350,14 @@ export interface ContextInfo {
 }
 
 // ProjectInfo is a project's definition as exposed by the control-plane API.
+// OnboardingState is the first-run guide's persisted state, served by the
+// gateway. It is shown only while both flags are false; finishing sets done,
+// dismissing sets skipped.
+export interface OnboardingState {
+  done: boolean
+  skipped: boolean
+}
+
 export interface ProjectInfo {
   id: string
   created_at?: string

@@ -113,6 +113,11 @@ func ProviderConfigPath() string {
 // gateway runs, its address has already been decided and passed as --addr.
 func ConfigPath() string { return filepath.Join(Root(), "common", "config.json") }
 
+// OnboardingPath returns the first-run guide's state: <root>/common/onboarding.json.
+// The gateway owns it (the guide is served by the control plane) and the WebUI
+// only reads the two flags back.
+func OnboardingPath() string { return filepath.Join(Root(), "common", "onboarding.json") }
+
 // VaultDir returns the shared credential store: <root>/common/vault.
 //
 // It sits next to providers/ on purpose: credentials are a user-level resource,

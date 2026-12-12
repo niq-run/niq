@@ -166,6 +166,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			Name:          m.ID,
 			Provider:      "openai",
 			ContextWindow: modelContextWindow(m),
+			MaxOutput:     modelMaxOutput(m),
 		})
 	}
 	return models, nil
@@ -554,6 +555,19 @@ type modelEntry struct {
 	// context_length. Capture both and let modelContextWindow pick a non-zero.
 	ContextWindow int `json:"context_window"`
 	ContextLength int `json:"context_length"`
+	// The output cap is reported even less often than the window. Some
+	// endpoints put it at the top level, OpenRouter nests it under
+	// top_provider. Capture every spelling; zero means the endpoint said
+	// nothing (the worker then falls back to the provider default).
+	MaxOutputTokens     int              `json:"max_output_tokens"`
+	MaxCompletionTokens int              `json:"max_completion_tokens"`
+	TopProvider         *topProviderInfo `json:"top_provider"`
+}
+
+// topProviderInfo is OpenRouter's per-model serving details, where the output
+// cap lives.
+type topProviderInfo struct {
+	MaxCompletionTokens int `json:"max_completion_tokens"`
 }
 
 // modelContextWindow returns the model's context window from whichever field
@@ -563,6 +577,21 @@ func modelContextWindow(m modelEntry) int {
 		return m.ContextWindow
 	}
 	return m.ContextLength
+}
+
+// modelMaxOutput returns the model's output cap from whichever field the
+// endpoint populated.
+func modelMaxOutput(m modelEntry) int {
+	if m.MaxOutputTokens > 0 {
+		return m.MaxOutputTokens
+	}
+	if m.MaxCompletionTokens > 0 {
+		return m.MaxCompletionTokens
+	}
+	if m.TopProvider != nil && m.TopProvider.MaxCompletionTokens > 0 {
+		return m.TopProvider.MaxCompletionTokens
+	}
+	return 0
 }
 
 func (p *Provider) toCompletionResponse(cr *chatCompletionResponse) *llm.CompletionResponse {
