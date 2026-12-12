@@ -281,9 +281,20 @@ the wrong message.
 
 After each streamed round the worker records usage from `Usage` (latest
 Input+Output snapshot, never accumulated) and compares it against
-`ContextWindow`:
+`ContextWindow`.
 
-All three triggers funnel into one auditable path: each emits the
+There is also a **pre-flight** check before a request is sent. Round usage
+describes the model that produced it, so after a switch to a model with a
+smaller window the next request would otherwise be the one that discovers the
+overflow (`ErrorContextLength`, a failed round). Instead, the request just
+assembled — system prompt + tool definitions + rendered transcript — is
+estimated and compared (plus an output reserve) against the window now in
+force. Over the hard line, `context.compress` fires before the request; if even
+a fully compacted transcript (non-transcript parts + `tailTokens` + reserve)
+would not fit, the round ends with an explicit "switch to a larger model"
+error rather than compressing in a loop.
+
+All four triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own
 state, registered under its own event type — never multiplexed into a single
 shared update event), so compaction is always reachable through the same bus
@@ -293,6 +304,9 @@ event — never a bespoke side channel.
   `context.compress`.
 - ≥ hard line (0.97) → the system emits `context.compress` itself, without
   waiting for the LLM.
+- the pre-flight estimate exceeds the window → `context.compress` is emitted
+  before the request, so the first round after a smaller-model switch never
+  pays a provider rejection.
 - opening the stream hits `ErrorContextLength` → the round ends (a non-retriable
   error: retrying cannot shrink an over-length context); `context.compress` is
   emitted, compaction completes asynchronously, and the next round starts on the

@@ -949,7 +949,7 @@ func TestRoundStampsModel(t *testing.T) {
 		ID:            "r1",
 		Provider:      prov,
 		Bus:           ch,
-		Providers:     windowSources(prov, 1000),
+		Providers:     windowSources(prov, 100000),
 		ProviderName:  "p",
 		ProviderModel: "m",
 	})
