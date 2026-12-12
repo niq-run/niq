@@ -32,9 +32,17 @@ interface ContextUsagePanelProps {
   // window, and the next question is which model is filling it.
   workerId?: string
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
+  // Where the panel sits relative to the anchor: right edges aligned (the
+  // default, for a label at the end of a line) or centred on it (a chip in a
+  // row of controls).
+  align?: 'right' | 'center'
+  // The numbers are a round's own when the label belongs to that response, but
+  // the composer's chip can only show the latest completed round: its title and
+  // rows read "last round", never "this round".
+  lastRound?: boolean
 }
 
-export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onOpenDetail }: ContextUsagePanelProps) {
+export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onOpenDetail, align = 'right', lastRound = false }: ContextUsagePanelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
@@ -73,32 +81,18 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
     >
       {/* Header: title + producing model + close */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: fontSizes.base, color: colors.text, flexShrink: 0 }}>{t('talk.usage.title')}</span>
-        {/* The producing model is the panel's own link into that worker's model
-            tab: the breakdown explains what filled the window, and the model
-            name is the thing you would reach for next. Plain text when the
-            label has no worker behind it (a tool header's usage). */}
-        {meta.model && (workerId && onOpenDetail ? (
+        <span style={{ fontSize: fontSizes.base, color: colors.text, flexShrink: 0 }}>{t(lastRound ? 'talk.usage.titleLast' : 'talk.usage.title')}</span>
+        {/* The breakdown explains the window, so the next step is the full
+            detail page's Context tab (when this label knows its worker). */}
+        {workerId && onOpenDetail && (
           <TextButton
-            size="xs"
-            tone="dim"
-            title={t('talk.usage.openModel')}
-            onClick={() => { onOpenDetail(workerId, 'model'); onClose() }}
-            style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', display: 'inline-block' }}
+            band
+            onClick={() => { onOpenDetail(workerId, 'context'); onClose() }}
+            title={t('talk.usage.openDetail')}
           >
-            {meta.model}
+            {t('talk.usage.viewDetail')}
           </TextButton>
-        ) : (
-          <span
-            title={meta.model}
-            style={{
-              fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 0,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }}
-          >
-            {meta.model}
-          </span>
-        ))}
+        )}
         <button
           onClick={onClose}
           aria-label={t('talk.usage.close')}
@@ -124,6 +118,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
         }}
         compact={isMobile}
         collapsibleGroups={isMobile}
+        lastRound={lastRound}
       />
     </div>
   )
@@ -153,7 +148,11 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
   const vw = typeof window !== 'undefined' ? window.innerWidth : 0
   const vh = typeof window !== 'undefined' ? window.innerHeight : 0
   const width = 300
-  const right = Math.max(8, Math.min(vw - anchor.right, vw - width - 8))
+  // right: the panel's right edge on the anchor's. center: its middle on the
+  // anchor's middle, clamped to the viewport.
+  const right = align === 'center'
+    ? vw - Math.max(8, Math.min((anchor.left + anchor.right) / 2 - width / 2, vw - width - 8)) - width
+    : Math.max(8, Math.min(vw - anchor.right, vw - width - 8))
   const spaceAbove = Math.max(0, anchor.top - 8)
   const spaceBelow = Math.max(0, vh - anchor.bottom - 8)
   const openAbove = spaceAbove >= spaceBelow

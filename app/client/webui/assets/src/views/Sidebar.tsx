@@ -14,7 +14,7 @@ import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadWorkerSelectMode, saveWorkerSelectMode, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 import pinSvg from '../assets/pin.svg'
@@ -33,6 +33,10 @@ type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 interface SidebarProps {
   view: ViewMode
   setView: (v: ViewMode) => void
+  // Single vs multi selection lives in App: the composer (a sibling) also
+  // needs it to decide whether a lone target can be configured.
+  workerSelectMode: WorkerSelectMode
+  onWorkerSelectModeChange: (m: WorkerSelectMode) => void
   filterWorkers: Set<string>
   onToggleFilterWorker: (id: string) => void
   workers: WorkerInfo[]
@@ -189,7 +193,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -331,11 +335,14 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     setRowMenu({ id, x: pos.x, y: pos.y, viaDots })
   }
   // Whether the worker under the right-click menu is a mentionable talk
-  // partner (the menu then offers an @mention action).
+  // partner (the menu then offers an @mention action). Mentioning picks an
+  // addressee, so it is offered in multi mode and in single mode while nothing
+  // is fixed yet; a fixed single target would make it contradictory.
+  const mentionAllowed = view !== 'talk' || workerSelectMode === 'multi' || talkWorkers.size === 0
   const rowMenuMentionable = (() => {
     if (!rowMenu) return false
     const w = workers.find(x => x.id === rowMenu.id)
-    return !!w && isTalkPartnerType(w.type)
+    return mentionAllowed && !!w && isTalkPartnerType(w.type)
   })()
   // Only reason-family workers have the detail panel's Context tab, so only
   // they get the menu's deep link to it.
@@ -607,8 +614,6 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
   // the expanded picker edits the same filter object the inline list renders.
   const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
   useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
-  const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
-  useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
   // Collapsible sections: clicking a section title hides its body so a long
   // sidebar can be folded down to the parts in use. The set persists across
   // reloads (see loadCollapsedSections).
@@ -1523,9 +1528,12 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
     const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
     return (
-      <div
+      <ContextMenuSurface
         key={'grp:' + g.id}
-        data-group-id={g.id}
+        groupId={g.id}
+        // A right-click / long-press on the group header opens the same menu as
+        // its dots: the workspace's own actions, not the rows below it.
+        onOpenMenu={(pos) => setUnitMenu({ x: pos.x, y: pos.y, workspace: g.id })}
         draggable
         onDragStart={(e) => {
           setDragGroupId(g.id)
@@ -1644,7 +1652,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
             {dotsGlyph}
           </span>
         )}
-      </div>
+      </ContextMenuSurface>
     )
   }
 
@@ -2198,7 +2206,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           filter={workerFilter}
           onFilterChange={setWorkerFilter}
           mode={workerSelectMode}
-          onModeChange={setWorkerSelectMode}
+          onModeChange={onWorkerSelectModeChange}
           tags={selectorTags}
           onOpenPicker={() => {
             setViewMenuAnchor(null)
@@ -2296,7 +2304,7 @@ export default function Sidebar({ view, setView, filterWorkers, onToggleFilterWo
           filter={workerFilter}
           onFilterChange={setWorkerFilter}
           selectMode={workerSelectMode}
-          onSelectModeChange={setWorkerSelectMode}
+          onSelectModeChange={onWorkerSelectModeChange}
           onMention={onMention}
           onOpenDetail={onOpenDetail}
           onClose={() => setShowWorkerPicker(false)}

@@ -1,13 +1,17 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type CSSProperties } from 'react'
-import { useTheme, fontSizes } from '../theme'
+import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton from './ChevronButton'
+import SelectDropdown from './SelectDropdown'
+import TextButton from './TextButton'
+import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
-import { uploadFile } from '../services/api'
+import { uploadFile, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext } from '../services/api'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
-import { isTalkPartnerType, type StagedAttachment, type WorkerInfo } from '../types'
+import { isTalkPartnerType, REASONING_EFFORTS, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo } from '../types'
+import type { UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -151,13 +155,23 @@ interface TalkInputProps {
   // Keep the composer's text and controls inside the same column as the
   // messages above (the talk view's column cap, centred mode included).
   contentWidth?: string
+  // Single-selection mode fixes one target, so that target's provider, model
+  // and thinking effort can be edited from its chip. In multi mode the target
+  // set is open and the chip stays a plain picker.
+  singleSelect?: boolean
+  // The worker single-selection fixes on, when there is one. The chip shows it
+  // even before the message has an explicit target.
+  fixedWorker?: string
   // The panel height that puts the composer's top border on the sidebar's
   // divider, reported by the sidebar. Used as the default box height (and the
   // height a double-click resets to); undefined when there is no such divider.
   defaultPanelHeight?: number
+  // Opens a worker's detail overlay: the fixed target's name links there, and
+  // the context popover's "View details" jumps into its context tab.
+  onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, defaultPanelHeight }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -420,6 +434,141 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // What the picker's checkmarks reflect: a typed mention being completed, or
   // the recipient set the chip edits (target set plus typed mentions).
   const checkedTargets = pickerFor === 'target' ? recipients : typedTargets
+
+  // ── Single-target model settings ──
+  // In single-selection mode there is exactly one fixed target, so its chip can
+  // show and edit which provider/model/effort it runs on. The worker answers
+  // over the bus, so the list can take a moment; the chip shows the model once
+  // it arrives and a spinner while it is in flight.
+  const loneTarget = singleSelect ? (fixedWorker || (recipients.length === 1 ? recipients[0] : null)) : null
+  const [modelInfo, setModelInfo] = useState<ProviderListResult | null>(null)
+  // The name being replaced: it stays painted under the incoming one for the
+  // crossfade, so a switch never shows a blank chip between names.
+  const [prevModelName, setPrevModelName] = useState('')
+  const shownModelName = modelInfo?.current?.model || ''
+  const lastModelName = useRef('')
+  useEffect(() => {
+    if (shownModelName && lastModelName.current && lastModelName.current !== shownModelName) {
+      setPrevModelName(lastModelName.current)
+      const id = window.setTimeout(() => setPrevModelName(''), 190)
+      lastModelName.current = shownModelName
+      return () => window.clearTimeout(id)
+    }
+    lastModelName.current = shownModelName
+  }, [shownModelName])
+  const [modelOpen, setModelOpen] = useState(false)
+  // Frozen viewport anchor of the popover: the model name's width changes after
+  // a switch, and a live-centred panel would slide with it.
+  const [modelPop, setModelPop] = useState<{ left: number; bottom: number } | null>(null)
+  const [modelBusy, setModelBusy] = useState(false)
+  const [modelErr, setModelErr] = useState('')
+  const [selProvider, setSelProvider] = useState('')
+  const [selModel, setSelModel] = useState('')
+  const [selEffort, setSelEffort] = useState('')
+  // Occupancy of the lone target's window, shown as a percentage at the chip's
+  // right; clicking it opens the same context popover the reply's usage line uses.
+  const [ctxStatus, setCtxStatus] = useState<WorkerContextStatus | null>(null)
+  const [ctxAnchor, setCtxAnchor] = useState<UsageAnchor | null>(null)
+  const modelRef = useRef<HTMLDivElement>(null)
+  const adoptModelList = useCallback((res: ProviderListResult) => {
+    const list = res.providers || []
+    const cur = res.current || { provider: '', model: '' }
+    const provider = cur.provider || list[0]?.name || ''
+    const opt = list.find((x) => x.name === provider)
+    setModelInfo(res)
+    setSelProvider(provider)
+    setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
+    setSelEffort(cur.effort || 'medium')
+  }, [])
+  useEffect(() => {
+    if (!loneTarget) {
+      setModelInfo(null)
+      setModelOpen(false)
+      return
+    }
+    const ac = new AbortController()
+    setModelBusy(true)
+    setModelErr('')
+    fetchWorkerProviders(loneTarget, ac.signal)
+      .then((res) => { if (!ac.signal.aborted) adoptModelList(res) })
+      .catch((e) => { if ((e as Error)?.name !== 'AbortError') setModelErr(String((e as Error)?.message || e)) })
+      .finally(() => { if (!ac.signal.aborted) setModelBusy(false) })
+    // Occupancy comes from the worker's own context snapshot; a missing window
+    // simply leaves the ring out.
+    setCtxStatus(null)
+    fetchWorkerContext(loneTarget, ac.signal)
+      .then((st) => { if (!ac.signal.aborted) setCtxStatus(st) })
+      .catch(() => { /* the readout is optional */ })
+    return () => ac.abort()
+  }, [loneTarget, adoptModelList])
+  // Outside click closes the model popover.
+  useEffect(() => {
+    if (!modelOpen) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Element | null
+      // The dropdown's option panel is portalled to the body, outside the
+      // chip: closing on its mousedown would swallow the very click that
+      // picks an option.
+      if (target?.closest?.('[role="listbox"]')) return
+      if (modelRef.current && !modelRef.current.contains(target as Node)) setModelOpen(false)
+    }
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
+  }, [modelOpen])
+  const ctxPercent = ctxStatus && ctxStatus.context_window > 0
+    ? Math.max(0, Math.min(100, ((ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0) / ctxStatus.context_window) * 100))
+    : null
+  // The panel speaks the response usage shape; the context snapshot carries
+  // the same fields.
+  const ctxMeta: UsageMeta | null = ctxStatus ? {
+    input: ctxStatus.input_tokens ?? 0,
+    output: ctxStatus.output_tokens ?? 0,
+    total: ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0,
+    cacheRead: ctxStatus.cache_read_tokens ?? 0,
+    cacheCreation: ctxStatus.cache_creation_tokens ?? 0,
+    cacheReported: ctxStatus.cache_read_tokens !== undefined,
+    cacheHitPercent: ctxStatus.cache_hit_percent ?? 0,
+    model: modelInfo?.current?.model || '',
+    contextWindow: ctxStatus.context_window,
+    contextPercent: ctxPercent ?? 0,
+    breakdown: ctxStatus.breakdown ?? [],
+  } : null
+  const modelProviders = modelInfo?.providers || []
+  const currentSel = modelInfo?.current || { provider: '', model: '' }
+  const activeProvider = modelProviders.find((x) => x.name === selProvider)
+  const providerModels = activeProvider?.models || []
+  const selDetail = activeProvider?.model_details?.find((d) => d.id === selModel)
+    ?? (selProvider === currentSel.provider && selModel === currentSel.model ? currentSel.model_detail : undefined)
+  const reasoningSupported = !selDetail || selDetail.reasoning !== false
+  const effortOptions = reasoningSupported
+    ? REASONING_EFFORTS.filter((e) => !selDetail?.reasoning_efforts?.length || selDetail.reasoning_efforts.includes(e))
+    : []
+  // Apply one change immediately: provider+model together (the backend needs the
+  // pair), or effort alone so an effort tweak does not rebuild the provider.
+  const commitModel = async (provider: string, model: string, effort?: string) => {
+    if (!loneTarget) return
+    const pairChanged = provider !== '' && model !== ''
+    setModelBusy(true)
+    setModelErr('')
+    try {
+      const res = await switchWorkerProvider(loneTarget, pairChanged ? provider : '', pairChanged ? model : '', effort)
+      if (!res.done) {
+        setModelErr(res.error || t('talk.target.refused'))
+      } else {
+        setModelInfo((prev) => prev ? {
+          ...prev,
+          current: {
+            ...prev.current,
+            ...(pairChanged ? { provider: res.provider, model: res.model } : null),
+            ...(effort ? { effort } : null),
+          },
+        } : prev)
+      }
+    } catch (e) {
+      setModelErr(String((e as Error)?.message || e))
+    }
+    setModelBusy(false)
+  }
 
   // A send with nobody addressed is refused, and saying why needs somewhere
   // visible: the Send button can carry a hover tooltip, but Enter has no hover,
@@ -811,7 +960,162 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     saveBox({ h: null, expanded: false })
   }
 
-  const targetChip = (
+  const modelFieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: colors.textDimmed }
+  const modelChip = loneTarget ? (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, marginRight: 'auto' }}>
+      {/* No frame in single mode: the fixed target reads as a line of text.
+          The worker name opens its detail overlay; the model name is the
+          provider/model/effort control. */}
+      <TextButton
+        band
+        onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}
+        title={t('badge.menu.detail')}
+        style={{ color: colors.accent, whiteSpace: 'nowrap' }}
+      >
+        @{nameOf(loneTarget)}
+      </TextButton>
+      <span ref={modelRef} style={{ position: 'relative', display: 'inline-flex', minWidth: 0 }}>
+        <TextButton
+          band
+          onClick={(e) => {
+            e.stopPropagation()
+            setCtxAnchor(null)
+            if (modelOpen) setModelPop(null)
+            else if (modelRef.current) {
+              const r = modelRef.current.getBoundingClientRect()
+              const half = isMobile ? 140 : 160
+              setModelPop({
+                left: Math.max(8 + half, Math.min((r.left + r.right) / 2, window.innerWidth - 8 - half)),
+                bottom: window.innerHeight - r.top + 6,
+              })
+            }
+            setModelOpen((v) => !v)
+          }}
+          title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
+        >
+          {modelBusy && !modelInfo ? (
+            <span className="niq-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderColor: colors.textDimmed, borderTopColor: 'transparent' }} />
+          ) : (
+            <span style={{ position: 'relative', display: 'inline-flex', minWidth: 0, overflow: 'hidden' }}>
+              <span
+                key={shownModelName}
+                className={prevModelName ? 'name-swap-in' : undefined}
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {shownModelName}
+              </span>
+              {prevModelName && (
+                <span
+                  aria-hidden
+                  className="name-swap-out"
+                  style={{
+                    position: 'absolute', left: 0, top: 0, minWidth: 0,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', pointerEvents: 'none',
+                  }}
+                >
+                  {prevModelName}
+                </span>
+              )}
+            </span>
+          )}
+        </TextButton>
+        {modelOpen && (
+          <div style={{
+            // Centred on the model name, not on the whole chip.
+            position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
+            width: isMobile ? 280 : 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.35)', cursor: 'default',
+          }}>
+            {modelProviders.length === 0 ? (
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                {modelBusy ? t('talk.target.loading') : t('talk.target.noProviders')}
+              </span>
+            ) : (
+              <>
+                <label style={modelFieldLabel}>
+                  <span>{t('wd.provider')}</span>
+                  <SelectDropdown
+                    size="field"
+                    value={selProvider}
+                    options={modelProviders.map((x) => x.name)}
+                    allowClear={false}
+                    placeholder={t('wd.provider')}
+                    onChange={(v) => {
+                      const opt = modelProviders.find((x) => x.name === v)
+                      const m = opt?.default || opt?.models?.[0] || ''
+                      setSelProvider(v)
+                      setSelModel(m)
+                      void commitModel(v, m, selEffort)
+                    }}
+                  />
+                </label>
+                <label style={modelFieldLabel}>
+                  <span>{t('wd.model')}</span>
+                  <SelectDropdown
+                    size="field"
+                    value={selModel}
+                    options={providerModels}
+                    allowClear={false}
+                    placeholder={t('wd.model')}
+                    onChange={(v) => { setSelModel(v); void commitModel(selProvider, v, selEffort) }}
+                  />
+                </label>
+                {reasoningSupported ? (
+                  <label style={modelFieldLabel}>
+                    <span>{t('wd.effort')}</span>
+                    <SelectDropdown
+                      size="field"
+                      value={selEffort}
+                      options={effortOptions}
+                      allowClear={false}
+                      placeholder={t('wd.effort')}
+                      onChange={(v) => { setSelEffort(v); void commitModel('', '', v) }}
+                    />
+                  </label>
+                ) : (
+                  <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('wd.effortUnsupported')}</span>
+                )}
+              </>
+            )}
+            {modelErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{modelErr}</span>}
+            <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              {modelBusy && (
+                <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+              )}
+            </div>
+          </div>
+        )}
+      </span>
+      {ctxPercent !== null && (
+        <TextButton
+          band
+          onClick={(e) => {
+            e.stopPropagation()
+            setModelOpen(false)
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            setCtxAnchor((prev) => prev ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+          }}
+          title={t('talk.usage.tooltipLast')}
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {Math.round(ctxPercent)}%
+        </TextButton>
+      )}
+      {ctxAnchor && ctxMeta && (
+        <ContextUsagePanel
+          meta={ctxMeta}
+          anchor={ctxAnchor}
+          align="center"
+          onClose={() => setCtxAnchor(null)}
+          workerId={loneTarget || undefined}
+          onOpenDetail={onOpenDetail}
+          lastRound
+        />
+      )}
+    </div>
+  ) : null
+  const targetChip = loneTarget ? modelChip : (
     <div style={{ position: 'relative', display: 'flex', minWidth: 0, ...(isMobile ? { flexShrink: 1 } : { marginRight: 'auto' }) }}>
         <span
           onClick={(e) => {

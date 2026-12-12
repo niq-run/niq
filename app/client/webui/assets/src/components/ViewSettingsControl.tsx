@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
 import WidthChoices from './WidthChoices'
+import TextButton from './TextButton'
 import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../views/talk/column'
 import type { ViewSettings, ViewSettingKey } from '../types'
 
@@ -53,6 +54,20 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  // The panel is centred on its trigger; this is the extra shift that keeps it
+  // inside the window when centring would push it past an edge.
+  const [shift, setShift] = useState(0)
+  useLayoutEffect(() => {
+    if (!open) { setShift(0); return }
+    const el = panelRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const margin = 8
+    const overRight = r.right - (window.innerWidth - margin)
+    const overLeft = margin - r.left
+    setShift(overRight > 0 ? -overRight : overLeft > 0 ? overLeft : 0)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -86,19 +101,15 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
     // header's (large) inherited line box and land a couple of pixels low; as a
     // shrink-wrapped flex box it simply centres on the trigger's own line.
     <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-      <span
-        onClick={() => setOpen(v => !v)}
-        title={t('talk.viewSettings')}
-        className="btn-hover"
-        // The same band as the arrow buttons beside it and the sidebar's text
-        // buttons: 24px tall, 8px horizontal inset, surface only on hover.
-        style={{ cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm, height: 24, padding: '0 8px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
-      >
+      <TextButton band onClick={() => setOpen(v => !v)} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
         {t('talk.viewSettings')}
-      </span>
+      </TextButton>
       {open && (
-        <div style={{
-          position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 80,
+        <div ref={panelRef} style={{
+          // Centred on the trigger, then nudged back inside the viewport.
+          position: 'absolute', top: '100%', left: '50%',
+          transform: `translateX(calc(-50% + ${shift}px))`,
+          marginTop: 6, zIndex: 80,
           minWidth: 288, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',

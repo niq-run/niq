@@ -604,18 +604,15 @@ export interface UsageParts {
 export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<string, string | number>) => string): UsageParts {
   const m = getUsageMeta(evt)
   if (!m) return { left: '', right: '' }
-  // Just the window's size: the ring already says "context", and the
-  // percentage is its arc. The model follows, then the token halves.
-  const windowText = m.contextWindow > 0 ? formatCompact(m.contextWindow) : ''
-  const left = [windowText, m.model].filter(Boolean).join(' \u00b7 ')
-  const right = [
-    t('talk.usage.in', { n: formatCompact(m.input) }),
-    t('talk.usage.out', { n: formatCompact(m.output) }),
-  ]
-  if (m.cacheReported) {
-    right.push(t('talk.usage.cacheRate', { pct: formatPercent(m.cacheHitPercent) }))
-  }
-  return { left, right: right.join(' · '), meta: m }
+  // One line under the reply: which model answered, how full its window is,
+  // and how much of the prompt the cache served. The token halves and the
+  // window size live in the panel the line opens.
+  const left = [
+    m.model,
+    m.contextWindow > 0 ? formatPercent(m.contextPercent) + '%' : '',
+    m.cacheReported ? t('talk.usage.cacheRate', { pct: formatPercent(m.cacheHitPercent) }) : '',
+  ].filter(Boolean).join(' \u00b7 ')
+  return { left, right: '', meta: m }
 }
 
 // ── Usage since one event (the trigger → its LLM calls) ──

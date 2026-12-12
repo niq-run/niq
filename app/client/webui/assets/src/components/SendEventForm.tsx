@@ -9,6 +9,9 @@ import { formStyles } from './Form'
 interface SendEventFormProps {
   workerId: string
   watch: WatchEntry[]
+  // False while the worker has not answered worker.discover yet: an empty list
+  // then means "still asking", not "this worker accepts nothing".
+  resolved?: boolean
 }
 
 // Render one form control from a JSON Schema. Supported types: string, number,
@@ -75,10 +78,16 @@ function controlForParam(
 // SendEventForm renders a form for one watch entry: the event type plus inputs
 // generated from its parameter schema. Sending publishes the event to the
 // worker as HIW, with the collected values as the top-level payload.
-export default function SendEventForm({ workerId, watch }: SendEventFormProps) {
+export default function SendEventForm({ workerId, watch, resolved = true }: SendEventFormProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [selected, setSelected] = useState<string>(watch[0]?.event ?? '')
+  // The contract usually arrives after this form mounts (the discover round
+  // trip): adopt its first event instead of staying on the empty initial pick.
+  useEffect(() => {
+    if (watch.length === 0 || watch.some((w) => w.event === selected)) return
+    setSelected(watch[0].event)
+  }, [watch, selected])
   const [form, setForm] = useState<Record<string, any>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -166,7 +175,7 @@ export default function SendEventForm({ workerId, watch }: SendEventFormProps) {
   }
 
   if (watch.length === 0) {
-    return <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 8, lineHeight: 1.5 }}>{t('wd.noWatch')}</div>
+    return <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, marginTop: 8, lineHeight: 1.5 }}>{t(resolved ? 'wd.noWatch' : 'wd.watchAsking')}</div>
   }
 
   return (

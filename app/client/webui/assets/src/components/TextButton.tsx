@@ -9,6 +9,9 @@ interface TextButtonProps {
   // action colour itself. dim: the quietest, for secondary links.
   tone?: 'default' | 'accent' | 'dim'
   size?: 'xs' | 'sm' | 'md'
+  // band: the 24px hover band used by header/row text controls (the same
+  // footprint as the view-settings trigger), instead of a tight inline link.
+  band?: boolean
   disabled?: boolean
   style?: CSSProperties
 }
@@ -18,7 +21,7 @@ interface TextButtonProps {
 // worker's model tab — the small actions that would turn a card into a toolbar
 // if each drew its own box. One component keeps their size, padding and hover in
 // step; a caller that needs a different rhythm passes `style`.
-export default function TextButton({ children, onClick, title, tone = 'default', size = 'sm', disabled = false, style }: TextButtonProps) {
+export default function TextButton({ children, onClick, title, tone = 'default', size = 'sm', band = false, disabled = false, style }: TextButtonProps) {
   const { colors } = useTheme()
   const color = tone === 'accent' ? colors.accent : tone === 'dim' ? colors.textDimmed : colors.textDim
   return (
@@ -38,7 +41,7 @@ export default function TextButton({ children, onClick, title, tone = 'default',
         fontSize: size === 'xs' ? fontSizes.xs : size === 'md' ? fontSizes.md : fontSizes.sm,
         color: disabled ? colors.textDimmed : color,
         borderRadius: 4,
-        padding: '1px 6px',
+        ...(band ? { height: 24, padding: '0 8px' } : { padding: '1px 6px' }),
         opacity: disabled ? 0.6 : 1,
         ...style,
       }}

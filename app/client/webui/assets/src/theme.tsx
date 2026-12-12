@@ -59,6 +59,8 @@ export interface Palette {
   textDim: string
   textDimmed: string
   accent: string
+  // Text drawn ON an accent fill (selected tabs, solid segments).
+  onAccent: string
   accentDim: string
   accentBg: string
   accentBorder: string
@@ -141,6 +143,7 @@ const darkPalette: Palette = {
   textDim: '#888',
   textDimmed: '#707070',
   accent: 'rgb(60,120,180)',
+  onAccent: '#f5f5f5',
   accentDim: 'rgba(60,120,180,0.6)',
   accentBg: 'rgba(60,120,180,0.15)',
   accentBorder: 'rgba(60,120,180,0.25)',
@@ -195,6 +198,7 @@ const lightPalette: Palette = {
   textDim: '#666',
   textDimmed: '#7c7c7c',
   accent: 'rgb(60,120,180)',
+  onAccent: '#f5f5f5',
   accentDim: 'rgba(60,120,180,0.6)',
   accentBg: 'rgba(60,120,180,0.1)',
   accentBorder: 'rgba(60,120,180,0.2)',
