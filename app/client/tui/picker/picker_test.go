@@ -252,37 +252,61 @@ func TestGatewayManagerRowStyle(t *testing.T) {
 	if strings.Contains(idle, cursorDot(true)) || !strings.Contains(idle, "active") {
 		t.Fatalf("idle row = %q", idle)
 	}
+	if !strings.Contains(idle, "remote") {
+		t.Fatalf("remote row does not name its kind: %q", idle)
+	}
+	local := gatewayOptionRow(GatewayOption{ID: "", Label: "local"}, 0, -1)
+	if !strings.Contains(local, "built-in") {
+		t.Fatalf("local row does not name its kind: %q", local)
+	}
 }
 
 // TestGatewayManagerRowsAlignment pins the manager's initial cursor and the
 // path to its last action: ids must stay aligned with rows even though the
-// separator and group label are skipped, and the first row shows a dot before
-// any key is pressed.
+// section headings, separator and empty hint are skipped.
 func TestGatewayManagerRowsAlignment(t *testing.T) {
 	opts := []GatewayOption{{ID: "", Label: "local", Active: true}, {ID: "work", Label: "work"}}
-	rows, disabled, ids := gatewayManagerRows(opts, 0)
+	creds := []ClientCredential{{Name: "laptop", CreatedAt: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}}
+	rows, disabled, ids := gatewayManagerRows(opts, creds, 1)
 	if len(rows) != len(ids) || len(rows) != len(disabled) {
 		t.Fatalf("rows=%d ids=%d disabled=%d", len(rows), len(ids), len(disabled))
 	}
-	if !strings.Contains(rows[0], cursorDot(true)) {
-		t.Fatalf("first row has no cursor dot before any key: %q", rows[0])
+	if !disabled[0] || !strings.Contains(rows[0], "[client]") {
+		t.Fatalf("client heading misplaced: row=%q disabled=%v", rows[0], disabled)
 	}
-	export := len(opts) + 2
-	if ids[export] != "\x00export" || !disabled[export-1] || !disabled[export-2] {
-		t.Fatalf("export row misplaced: ids=%q disabled=%v", ids, disabled)
+	if disabled[1] || !strings.Contains(rows[1], cursorDot(true)) {
+		t.Fatalf("first gateway has no cursor dot: %q", rows[1])
 	}
-	selectedRows, _, _ := gatewayManagerRows(opts, export)
+	export := len(opts) + len(creds) + 3
+	server := -1
+	for i, row := range rows {
+		if strings.Contains(row, "[server]") {
+			server = i
+			break
+		}
+	}
+	if ids[export] != gatewayExportID || server < 1 || !disabled[server] || !disabled[server-1] {
+		t.Fatalf("export row misplaced: ids=%q disabled=%v rows=%q", ids, disabled, rows)
+	}
+	firstCred := export - len(creds)
+	if ids[firstCred] != gatewayCredentialPrefix+"laptop" || disabled[firstCred] {
+		t.Fatalf("credential row misplaced: ids=%q disabled=%v", ids, disabled)
+	}
+	if !strings.Contains(rows[firstCred], "[laptop]") || !strings.Contains(rows[firstCred], "issued 2026-12-11") {
+		t.Fatalf("credential row = %q", rows[firstCred])
+	}
+	selectedRows, _, _ := gatewayManagerRows(opts, creds, export)
 	selected := selectedRows[export]
-	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[生成远程配置文件]")) {
+	if !strings.Contains(selected, cursorDot(true)) || !strings.Contains(selected, term.Selected("[Generate a client credential]")) {
 		t.Fatalf("export row has no visible cursor: %q", selected)
 	}
-	m := &menu{options: rows, disabled: disabled}
+	m := &menu{options: rows, disabled: disabled, cursor: 1}
 	m.refresh = func(c int) []string {
-		r, _, _ := gatewayManagerRows(opts, c)
+		r, _, _ := gatewayManagerRows(opts, creds, c)
 		return r
 	}
 	keys := []key{}
-	for i := 0; i < len(opts); i++ {
+	for i := 0; i < len(opts)+len(creds); i++ {
 		keys = append(keys, keyDown)
 	}
 	keys = append(keys, keyEnter)
@@ -292,5 +316,29 @@ func TestGatewayManagerRowsAlignment(t *testing.T) {
 	}
 	if got != export {
 		t.Fatalf("enter at %d, want the export row %d", got, export)
+	}
+}
+
+func TestGatewayManagerNoCredentials(t *testing.T) {
+	opts := []GatewayOption{{ID: "", Label: "local", Active: true}}
+	rows, disabled, ids := gatewayManagerRows(opts, nil, 1)
+	export := len(opts) + 4
+	if ids[export] != gatewayExportID {
+		t.Fatalf("export row misplaced: ids=%q", ids)
+	}
+	hint := export - 1
+	if ids[hint] != gatewaySkipID || !disabled[hint] || !strings.Contains(rows[hint], "no client credentials yet") {
+		t.Fatalf("empty hint misplaced: row=%q disabled=%v ids=%q", rows[hint], disabled, ids)
+	}
+}
+
+func TestCredentialMenuRows(t *testing.T) {
+	labels := []string{"Regenerate credential", "Revoke access", "Back"}
+	rows := credentialMenuRows(labels, 1)
+	if !strings.Contains(rows[1], cursorDot(true)) || !strings.Contains(rows[1], term.Selected("[Revoke access]")) {
+		t.Fatalf("selected credential action = %q", rows[1])
+	}
+	if strings.Contains(rows[0], cursorDot(true)) {
+		t.Fatalf("idle credential action has a cursor dot: %q", rows[0])
 	}
 }

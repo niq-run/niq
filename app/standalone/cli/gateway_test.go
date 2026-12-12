@@ -202,6 +202,10 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	if err := json.Unmarshal(b, &exported); err != nil {
 		t.Fatal(err)
 	}
+	// The entry id names the gateway host, not the client token.
+	if exported.Active != localGatewayID() || exported.Entries[0].ID != localGatewayID() {
+		t.Fatalf("entry id/active = %q/%q, want host %q", exported.Entries[0].ID, exported.Active, localGatewayID())
+	}
 	plain := exported.Entries[0].Auth.Token
 	if _, ok := tokens.Verify(plain); !ok {
 		t.Fatal("the exported token does not verify against the token store")
@@ -237,4 +241,56 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
 	}
 
+}
+
+func TestGatewayIDForHost(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"devbox", "devbox"},
+		{"Pins-MacBook-Pro.local", "Pins-MacBook-Pro"},
+		{"devbox.LOCAL", "devbox"},
+		{"dev.local.example", "dev.local.example"},
+		{"dev box", "dev_box"},
+		{"a/b", "a_b"},
+		{".local", "remote"},
+		{"", "remote"},
+	} {
+		if got := gatewayIDForHost(tc.host); got != tc.want {
+			t.Errorf("gatewayIDForHost(%q) = %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestClientCredentialHelpers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("NIQ_HOME", home)
+	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(home, "common", "tokens.json"))
+	tokens, err := gateway.LoadTokenStore(filepath.Join(home, "common", "tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"laptop", "phone"} {
+		if _, err := tokens.New(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creds, err := clientCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(creds) != 2 || creds[0].Name != "laptop" || creds[1].Name != "phone" {
+		t.Fatalf("credentials = %+v", creds)
+	}
+	if err := revokeClientCredential("laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := revokeClientCredential("laptop"); err == nil {
+		t.Fatal("revoking a missing credential succeeded")
+	}
+	creds, err = clientCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(creds) != 1 || creds[0].Name != "phone" {
+		t.Fatalf("after revoke: %+v", creds)
+	}
 }
