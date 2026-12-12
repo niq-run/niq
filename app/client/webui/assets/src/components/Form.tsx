@@ -218,10 +218,12 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
     cursor: 'pointer',
   }
   return {
-    // A secondary action: transparent with the field's own border.
-    // No background: the shared .btn-hover band is what shows on hover, and
-    // an inline 'transparent' would override it.
-    base: { ...box, color: colors.textDim },
+    // A secondary action: transparent with the field's own border. The fill is
+    // a variable so the shared .btn-hover band can paint over it: a plain
+    // 'transparent' inline background would override the hover rule, and no
+    // background at all lets a native <button> show the platform's own face
+    // (a light plate in dark mode).
+    base: { ...box, background: 'var(--btn-bg, transparent)', color: colors.textDim },
     // The row's primary action.
     accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: '#fff' },
   }
@@ -245,9 +247,9 @@ export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: C
     userSelect: 'none',
   }
   return {
-    accent: { ...box, border: '1px solid ' + colors.accent, color: colors.accent },
-    ghost: { ...box, border: '1px solid ' + colors.border, color: colors.textDim },
+    accent: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.accent, color: colors.accent },
+    ghost: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.border, color: colors.textDim },
     // A destructive action: same box, the failure tone instead of a neutral frame.
-    danger: { ...box, border: '1px solid ' + colors.toolFailed, color: colors.toolFailed },
+    danger: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.toolFailed, color: colors.toolFailed },
   }
 }

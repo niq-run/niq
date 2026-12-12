@@ -210,10 +210,13 @@ html, body {
 .project-row { transition: background 0.12s; }
 .project-row-open:hover { background: rgba(128,128,128,0.10); }
 .project-row-open:active { background: rgba(128,128,128,0.16); }
-.btn-hover:hover { background: rgba(128,128,128,0.12); }
+/* The hover band is painted through a variable as well as the background, so a
+   control whose inline fill is var(--btn-bg, transparent) (the shared outline
+   buttons) takes the band too, without the inline style winning. */
+.btn-hover:hover { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
 /* A control whose menu is open keeps the hover band: the pointer has left it
    for the panel, but the trigger must still read as the live one. */
-.btn-hover.is-active { background: rgba(128,128,128,0.12); }
+.btn-hover.is-active { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
