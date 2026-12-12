@@ -747,8 +747,11 @@ export function mcpListServers(id: string): Promise<AskResult> {
   return askWorker(id, 'mcp.server.list', {})
 }
 
-export function mcpListTools(id: string, server: string): Promise<AskResult> {
-  return askWorker(id, 'mcp.tool.list', { server })
+// mcpListTools lists one server's tools. The worker serves its cached list;
+// refresh asks it to re-fetch from the remote (slower, but picks up a server
+// whose tools or credentials changed).
+export function mcpListTools(id: string, server: string, refresh = false): Promise<AskResult> {
+  return askWorker(id, 'mcp.tool.list', refresh ? { server, refresh: true } : { server })
 }
 
 // mcpDescribeTool fetches tool definitions (input/output schemas). The event
