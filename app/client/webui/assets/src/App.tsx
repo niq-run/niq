@@ -78,9 +78,10 @@ const INPUT_MODES_KEY = 'niq.input-modes'
 const DEFAULT_INPUT_MODE = 'append'
 
 // Talk view settings are persisted to localStorage so toggles survive reloads.
-// How many single-mode conversation views stay mounted while you switch
-// between workers: each keeps its scroll position, open runs and full-screen
-// reader, and the stream stays subscribed to all of them.
+// Keep-alive for single-mode conversation views, and how many. Off for now:
+// with several views mounted the sidebar felt heavy even after hidden ones were
+// frozen, so the cache waits for a perf pass. The code stays behind this flag.
+const KEEP_TALK_VIEWS = false
 const MAX_OPEN_TALK_VIEWS = 10
 
 const VIEW_SETTINGS_KEY = 'niq.view-settings'
@@ -465,7 +466,7 @@ export default function App() {
   // switch between cached workers does not reconnect.
   const [openTalkViews, setOpenTalkViews] = useState<string[]>([])
   useEffect(() => {
-    if (!singleTalkWorker) return
+    if (!KEEP_TALK_VIEWS || !singleTalkWorker) return
     setOpenTalkViews(prev => {
       if (prev[0] === singleTalkWorker) return prev
       return [singleTalkWorker, ...prev.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
@@ -479,7 +480,7 @@ export default function App() {
   }, [workerSelectMode])
   // Which conversation views are mounted: every cached worker in single mode
   // (the active one first), or the one combined view.
-  const talkViewIds = workerSelectMode === 'single' && singleTalkWorker
+  const talkViewIds = KEEP_TALK_VIEWS && workerSelectMode === 'single' && singleTalkWorker
     ? [singleTalkWorker, ...openTalkViews.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
     : ['']
   const toggleViewSetting = (k: ViewSettingKey) => {
@@ -829,7 +830,7 @@ export default function App() {
   // now means no worker filter at all — TalkView's relevantEvents still drops
   // out-of-conversation rows locally.
   const streamTalkWorkers = useMemo(() => {
-    if (workerSelectMode !== 'single' || !singleTalkWorker) return talkWorkers
+    if (!KEEP_TALK_VIEWS || workerSelectMode !== 'single' || !singleTalkWorker) return talkWorkers
     const ids = new Set(talkWorkers)
     for (const id of openTalkViews) ids.add(id)
     return ids
@@ -923,7 +924,7 @@ export default function App() {
     // their scroll position instead of being emptied and refilled.
     const suffix = view === 'talk' ? streamKey.slice('talk-'.length + talkScopeKey.length) : ''
     const prevScope = streamScopeRef.current
-    const kept = view === 'talk' && prevScope.ids.length > 0 && prevScope.suffix === suffix
+    const kept = KEEP_TALK_VIEWS && view === 'talk' && prevScope.ids.length > 0 && prevScope.suffix === suffix
     streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix }
     if (!kept) {
       setEvents([])
