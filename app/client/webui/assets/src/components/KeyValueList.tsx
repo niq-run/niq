@@ -16,7 +16,7 @@ type Row = [string, string]
 // and an empty key is not representable in the map (it is dropped on the way
 // out), so deriving the list from the map made "add" look broken. The local rows
 // re-sync whenever the map changes from outside (a JSON edit, another card).
-export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel, showAdd = true, addNonce = 0, renderValue }: {
+export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel, showAdd = true, addNonce = 0, renderValue, emptyText }: {
   value: Record<string, string>
   onChange: (next: Record<string, string>) => void
   keyPlaceholder?: string
@@ -29,6 +29,8 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
   // Replace the value cell's input. The key is passed so a caller can shape the
   // value after its header (e.g. Authorization takes a Bearer template).
   renderValue?: (key: string, value: string, onChange: (v: string) => void, placeholder: string) => ReactNode
+  // Shown in place of the rows while the list is empty (before the first add).
+  emptyText?: ReactNode
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -67,6 +69,9 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {rows.length === 0 && emptyText ? (
+        <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{emptyText}</div>
+      ) : null}
       {rows.map(([k, v], i) => (
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <TextInput

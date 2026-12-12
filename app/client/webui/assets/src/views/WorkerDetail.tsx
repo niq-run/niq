@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
@@ -10,11 +10,25 @@ import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
 import ProgramsSection from '../components/ProgramsSection'
 import DetailRow from '../components/DetailRow'
+import Modal from '../components/Modal'
 import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
+
+// The dialog sizes itself to the active tab. A pane still waiting on the bus
+// reports that here, so the dialog holds its height instead of easing down to a
+// loading shell that is much shorter than the answer is going to be. Reports are
+// keyed by tab: a hidden pane that happens to be reloading must not pin the
+// height of the tab the human is actually looking at.
+const DetailBusyContext = createContext<(tab: WorkerDetailTab, busy: boolean) => void>(() => {})
+function useReportDetailBusy(tab: WorkerDetailTab, busy: boolean) {
+  const report = useContext(DetailBusyContext)
+  // Called on purpose during render: the parent's layout effect measures right
+  // after this render and must already know the pane has not settled yet.
+  report(tab, busy)
+}
 
 interface WorkerDetailProps {
   worker: WorkerInfo
@@ -210,6 +224,82 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     }
   }
 
+  // One shell height for the active tab, measured from its content and animated:
+  // without it the dialog resized and re-centred on every tab switch, which read
+  // as a flicker.
+  const shellRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [shellH, setShellH] = useState<number | null>(null)
+  const measuredTab = useRef<WorkerDetailTab | null>(null)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  // The scroller's own scrollHeight echoes the shell height it is given, so it
+  // can never report a shrink; the content column inside it is measured instead.
+  const contentHeight = useCallback((): number | null => {
+    const shell = shellRef.current
+    const body = bodyRef.current
+    if (!shell || !body) return null
+    const header = shell.firstElementChild as HTMLElement | null
+    const headerH = header?.getBoundingClientRect().height ?? 0
+    const inner = body.firstElementChild as HTMLElement | null
+    if (!inner) return null
+    const cs = getComputedStyle(body)
+    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+    // The card is capped at 84vh by the Modal; clamping here keeps the
+    // animation starting from the visible height instead of a huge one.
+    return Math.min(
+      Math.ceil(headerH + inner.getBoundingClientRect().height + pad),
+      Math.round(window.innerHeight * 0.84),
+    )
+  }, [])
+  // Tabs that fetch over the bus (Context, Model, Readme, Mounts) report while
+  // they wait: their loading shell is shorter than the answer, so sizing to it
+  // would bounce the dialog down and back up. Hold the height until it settles.
+  const busyRef = useRef<Map<WorkerDetailTab, boolean>>(new Map())
+  const reportBusy = useCallback((t: WorkerDetailTab, busy: boolean) => { busyRef.current.set(t, busy) }, [])
+  const measureShell = useCallback(() => {
+    if (busyRef.current.get(tabRef.current)) return
+    const next = contentHeight()
+    if (next !== null) setShellH(next)
+  }, [contentHeight])
+  // Content that arrives after the switch changes the height again; following
+  // it through a ResizeObserver lets the same transition ease to the final size
+  // instead of snapping when the reply lands.
+  useEffect(() => {
+    const inner = bodyRef.current?.firstElementChild
+    if (!inner) return
+    const ro = new ResizeObserver(() => measureShell())
+    ro.observe(inner)
+    return () => ro.disconnect()
+  }, [measureShell])
+  // Once opened, a tab's pane stays mounted (hidden while another tab is
+  // active): remounting it would re-ask the worker and force a loading dip even
+  // when the human just stepped away for a moment. The ref is filled during
+  // render so the target pane mounts on the same frame as the switch.
+  const visitedRef = useRef<Set<WorkerDetailTab>>(new Set([tab]))
+  visitedRef.current.add(tab)
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (!body) return
+    measureShell()
+    let raf = 0
+    if (measuredTab.current !== null && measuredTab.current !== tab) {
+      body.scrollTop = 0
+      // Fade the new tab in while the height eases, so the switch reads as a
+      // soft change instead of a flash of new content.
+      body.style.transition = 'none'
+      body.style.opacity = '0'
+      raf = requestAnimationFrame(() => {
+        body.style.transition = 'opacity 180ms ease'
+        body.style.opacity = '1'
+      })
+    }
+    measuredTab.current = tab
+    return () => { if (raf) cancelAnimationFrame(raf) }
+  }, [tab, measureShell])
+
+  // The params popup (the Info tab's read-only view of the declaration).
+  const [paramsOpen, setParamsOpen] = useState(false)
   // The action status line: dim while the request is in flight, green once it
   // succeeded, red on failure. Rendered from every branch of the actions card.
   const umNoteColor = umKind === 'done' ? colors.toolCompleted : umKind === 'error' ? colors.toolFailed : colors.textDimmed
@@ -218,34 +308,39 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   ) : null
 
   return (
-    // Column shell: the header is a fixed band, only the card column below it
-    // scrolls. The shell owns the height and hides overflow, so the scrollbar
-    // belongs to the content area alone and never runs past the header.
+    <DetailBusyContext.Provider value={reportBusy}>
+    {/* Column shell: the header is a fixed band, only the card column below it
+        scrolls. The shell owns the height and hides overflow, so the scrollbar
+        belongs to the content area alone and never runs past the header. One
+        surface throughout (the panel material every dialog uses): the header is
+        not a differently-coloured band. */}
     <div
+      ref={shellRef}
       style={{
-        flex: 1,
+        // Sized by the measured height below (flex-basis 0 + grow would ignore
+        // it, and a height transition would then never run).
+        flex: '0 0 auto',
         width: '100%',
         minWidth: 0,
         minHeight: 0,
+        // Explicit, measured height: the dialog then resizes with a transition
+        // instead of snapping (and re-centring) on every tab switch.
+        ...(shellH !== null ? { height: shellH } : null),
+        transition: 'height 240ms cubic-bezier(0.4, 0, 0.2, 1)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
         fontSize: fontSizes.base,
-        background: colors.bg,
+        background: colors.panelBg,
       }}
     >
-      {/* Title band: a raised surface of its own (the panel material, not the
-          page) with a soft edge below it, so the identity + tabs read as a
-          header and the cards start clearly underneath. */}
+      {/* Title band: same surface as the content, separated only by layout. */}
       <div
         style={{
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',
           gap: 28,
-          background: colors.panelBg,
-          borderBottom: '1px solid ' + colors.border,
-          boxShadow: '0 6px 14px -10px rgba(0,0,0,0.45)',
           padding: '18px 16px 12px',
           position: 'relative',
           zIndex: 1,
@@ -282,9 +377,18 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
         </div>
         {/* Top tabs: Info / Readme / Context / Model / Events / Permissions (the
             last two of those only for reason-family workers). Each tab shows
-            only its own card(s); the rest are hidden via display, and the
-            reason-only tabs wrap onto a second line on a narrow dialog. */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            only its own card(s); the rest are hidden via display. The strip
+            scrolls sideways instead of wrapping, bled to the dialog's edges so
+            the first tab's text still lines up with the title. */}
+        <div
+          className="tab-scroll"
+          style={{
+            display: 'flex', gap: 2, whiteSpace: 'nowrap',
+            overflowX: 'auto', overflowY: 'hidden',
+            margin: '0 -16px', padding: '0 16px',
+            borderBottom: '1px solid ' + colors.border,
+          }}
+        >
           {tabs.map(({ key: k, label }) => (
             <span
               key={k}
@@ -292,12 +396,15 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
               className="btn-hover"
               style={{
                 cursor: 'pointer',
-                padding: '4px 14px',
-                borderRadius: 4,
+                padding: '7px 10px',
+                flexShrink: 0,
                 userSelect: 'none',
                 fontSize: fontSizes.sm,
-                background: tab === k ? colors.accent : 'transparent',
-                color: tab === k ? colors.onAccent : colors.textDim,
+                // An underline tab, not a pill: the active one is the accent
+                // rule sitting on the strip's border.
+                borderBottom: '2px solid ' + (tab === k ? colors.accent : 'transparent'),
+                marginBottom: -1,
+                color: tab === k ? colors.text : colors.textDim,
               }}
             >
               {label}
@@ -308,7 +415,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 
       {/* The only scroll container: a column of independent cards, each a bg
           block with a gap of bare page background between them (no separators). */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
+      <div ref={bodyRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
@@ -359,30 +466,44 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                 <DetailRow label={t('wd.lifecycle')} value={lifecycle} colors={colors} />
                 <DetailRow label={t('wd.managed')} value={worker.managed ? t('wd.yes') : t('wd.no')} colors={colors} />
                 <DetailRow label={t('wd.credential')} value={worker.credential || '\u2014'} colors={colors} />
-                {worker.params && Object.keys(worker.params).length > 0 && (
-                  <div style={{ marginTop: 10 }}>
-                    <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      {t('wd.params')}
-                    </div>
-                    <CollapsibleCode code={JSON.stringify(worker.params, null, 2)} language="json" />
-                  </div>
-                )}
                 {paramsSaved && (
                   <div style={{ fontSize: fontSizes.sm, color: colors.accent, marginTop: 8, lineHeight: 1.5 }}>{paramsSaved}</div>
                 )}
               </div>
             )}
-            {onOpenEvents && (
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid ' + colors.border }}>
-                <span
-                  onClick={() => onOpenEvents(worker.id)}
-                  className="btn-hover"
-                  title={t('workers.viewEvents.tooltip', { id: worker.id })}
-                  style={{ ...buttonStyles(colors).accent, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
-                >
-                  {t('wd.viewEvents')}
-                </span>
+            {(onOpenEvents || (worker.params && Object.keys(worker.params).length > 0)) && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid ' + colors.border, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {worker.params && Object.keys(worker.params).length > 0 && (
+                  <span
+                    onClick={() => setParamsOpen(true)}
+                    className="btn-hover"
+                    title={t('wd.params')}
+                    style={{ ...buttonStyles(colors).ghost, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
+                  >
+                    {t('wd.params')}
+                  </span>
+                )}
+                {onOpenEvents && (
+                  <span
+                    onClick={() => onOpenEvents(worker.id)}
+                    className="btn-hover"
+                    title={t('workers.viewEvents.tooltip', { id: worker.id })}
+                    style={{ ...buttonStyles(colors).accent, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
+                  >
+                    {t('wd.viewEvents')}
+                  </span>
+                )}
               </div>
+            )}
+            {paramsOpen && (
+              <Modal onClose={() => setParamsOpen(false)} title={t('wd.params')} width={620} maxHeight="80vh">
+                <pre style={{
+                  margin: 0, fontSize: fontSizes.sm, lineHeight: 1.5,
+                  whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: colors.text,
+                }}>
+                  {JSON.stringify(worker.params ?? {}, null, 2)}
+                </pre>
+              </Modal>
             )}
           </div>
 
@@ -587,12 +708,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 							 not fire for every selection. A worker whose announced watch does
 							 not list worker.readme is reported as such without a round trip
 							 (an unresolved watch still tries: the answer is quick). */}
-					{tab === 'readme' && (
+					{visitedRef.current.has('readme') && (
+						<div style={{ display: tab === 'readme' ? undefined : 'none' }}>
 						<ReadmeSection
 							key={worker.id}
 							workerId={worker.id}
 							supported={watch.length === 0 || watch.some((w) => w.event === 'worker.readme')}
 						/>
+						</div>
 					)}
 
 					{/* Send the worker an event from its announced watch contract —
@@ -605,31 +728,42 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 					</div>
 
 					{/* Context accounting alone: how full the window is and what fills it. */}
-					{reasonFamily && tab === 'context' && (
-						<ContextSection key={worker.id + '-context'} workerId={worker.id} />
+					{reasonFamily && visitedRef.current.has('context') && (
+						<div style={{ display: tab === 'context' ? undefined : 'none' }}>
+							<ContextSection key={worker.id + '-context'} workerId={worker.id} />
+						</div>
 					)}
 
 					{/* Model / Provider: which model the worker runs on, and the switch.
 								Its own tab so the accounting above stays a read-only report
 								instead of carrying a form. */}
-					{reasonFamily && tab === 'model' && (
-						<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
+					{reasonFamily && visitedRef.current.has('model') && (
+						<div style={{ display: tab === 'model' ? undefined : 'none' }}>
+							<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
+						</div>
 					)}
 
 					{/* Programs mounted on this reason worker (declared in its
 							 params), with attach/detach over the bus. */}
-					{reasonFamily && tab === 'programs' && (
-						<ProgramsSection key={worker.id + '-programs'} workerId={worker.id} params={worker.params} />
+					{reasonFamily && visitedRef.current.has('programs') && (
+						<div style={{ display: tab === 'programs' ? undefined : 'none' }}>
+							<ProgramsSection key={worker.id + '-programs'} workerId={worker.id} params={worker.params} />
+						</div>
 					)}
 
 					{/* Mounts — the workspace counterpart: the worker's mounted
 							 directories are its read/write boundary; list, mount and
 								 unmount them here. It has its own tab, so it is always
 								 open while it is on screen. */}
-					{isWorkspace && tab === 'mounts' && <MountsSection key={worker.id} workerId={worker.id} />}
+					{isWorkspace && visitedRef.current.has('mounts') && (
+						<div style={{ display: tab === 'mounts' ? undefined : 'none' }}>
+							<MountsSection key={worker.id} workerId={worker.id} />
+						</div>
+					)}
         </div>
       </div>
     </div>
+    </DetailBusyContext.Provider>
   )
 }
 
@@ -640,9 +774,10 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
   const { colors, dark } = useTheme()
   const { t } = useI18n()
   const [text, setText] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(supported)
   const [error, setError] = useState('')
   const [nonce, setNonce] = useState(0) // refresh trigger
+  useReportDetailBusy('readme', loading)
 
   useEffect(() => {
     if (!supported) return
@@ -731,9 +866,10 @@ function ContextSection({ workerId }: { workerId: string }) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [status, setStatus] = useState<WorkerContextStatus | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [nonce, setNonce] = useState(0) // refresh trigger
+  useReportDetailBusy('context', loading)
 
   useEffect(() => {
     const ac = new AbortController()
@@ -831,9 +967,10 @@ function ProviderSection({ workerId }: { workerId: string }) {
   const [selProvider, setSelProvider] = useState('')
   const [selModel, setSelModel] = useState('')
   const [selEffort, setSelEffort] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState('')
+  useReportDetailBusy('model', loading)
 
   // A quiet reload (after a switch) keeps the form on screen: flipping
   // `loading` unmounts it, and the shrunken scroll content drags the drawer
@@ -962,7 +1099,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
 
       {!loading && !error && providers.length > 0 && (
         <>
-          <Field label={t('wd.provider')} style={{ marginBottom: 10, maxWidth: 260 }}>
+          <Field label={t('wd.provider')} style={{ marginBottom: 10 }}>
             <SelectInput
               value={selProvider}
               options={providers.map((p) => p.name)}
@@ -971,7 +1108,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
             />
           </Field>
 
-          <Field label={t('wd.model')} style={{ marginBottom: 10, maxWidth: 260 }}>
+          <Field label={t('wd.model')} style={{ marginBottom: 10 }}>
             <SelectInput
               value={selModel}
               options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
@@ -983,7 +1120,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
           <div style={{ marginBottom: 10 }}>
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.effort')}</div>
             {reasoningSupported ? (
-              <div style={{ maxWidth: 260 }}>
+              <div>
                 <SelectInput value={selEffort} options={effortOptions} placeholder={t('wd.effort')} onChange={setSelEffort} />
               </div>
             ) : (
@@ -1027,10 +1164,11 @@ function MountsSection({ workerId }: { workerId: string }) {
   const [mounts, setMounts] = useState<string[]>([])
   const [primary, setPrimary] = useState('')
   const [path, setPath] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<'' | 'add' | 'remove'>('')
   const [busyPath, setBusyPath] = useState('')
   const [error, setError] = useState('')
+  useReportDetailBusy('mounts', loading)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)

@@ -670,7 +670,7 @@ export default function McpWorkerPanel({
 
               <Field
                 label={t('mcp.server.headers')}
-                hint={useDecl ? t('mcp.server.headers.declHint') : t('mcp.server.headers.keepHint')}
+                hint={useDecl ? t('mcp.server.headers.declHint') : undefined}
                 right={
                   <TextButton
                     band
@@ -689,6 +689,7 @@ export default function McpWorkerPanel({
                   valuePlaceholder="Bearer ${vault://name}"
                   showAdd={false}
                   addNonce={headerAdd[r.key] || 0}
+                  emptyText={t('mcp.server.headers.empty')}
                   renderValue={(key, value, onChange, placeholder) => (
                     <SecretInput
                       value={value}

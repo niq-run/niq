@@ -66,8 +66,12 @@ const SIDEBAR_COLLAPSE_MS = 240
 // Trimming on input focus used to exist "so typing stays crisp"; it threw away
 // the conversation the reader had paged in, and the view jumped every time the
 // box was clicked. The list is bounded anyway — typing does not need it.
-const TRIM_HIGH = 400
-const TRIM_LOW = 200
+//
+// A trim costs a scrollHeight collapse, so the window is generous: at 600 it
+// takes a long quiet stretch of live events to earn one, and the 300 left
+// behind still holds several page-sized chunks of context.
+const TRIM_HIGH = 600
+const TRIM_LOW = 300
 
 // Per-reason-worker input mode, persisted to localStorage. The default is
 // append (level 2): the gentle mode that supplements the ongoing thought
@@ -1023,6 +1027,31 @@ export default function App() {
     let retry = 0
     let retryTimer = 0
 
+    // Housekeeping queries the UI sends while a detail panel is open (the
+    // worker contract, a readme) and their replies. TalkView already hides their
+    // rows, but leaving them in the list made opening a detail append events in
+    // an unfiltered conversation; crossing the trim threshold then re-paged the
+    // timeline under the reader (a visible jump). Keep them out of the talk
+    // list entirely; the events view still receives them for debugging.
+    const talkStream = streamKey.startsWith('talk-')
+    const uiQueryIds = new Set<string>()
+    const isUiHousekeeping = (evt: EventPayload): boolean => {
+      if (evt.worker_id === WEBUI_WORKER_ID &&
+        (evt.transient === true || evt.type === 'worker.discover' || evt.type === 'worker.readme')) {
+        if (evt.request_id) {
+          uiQueryIds.add(evt.request_id)
+          // Replies land within a second; keep the set from growing over a long
+          // session.
+          if (uiQueryIds.size > 200) {
+            const oldest = uiQueryIds.values().next().value
+            if (oldest) uiQueryIds.delete(oldest)
+          }
+        }
+        return true
+      }
+      return !!evt.request_id && uiQueryIds.has(evt.request_id)
+    }
+
     const connect = () => {
       if (disposed) return
       const src = new EventSource(url)
@@ -1109,6 +1138,7 @@ export default function App() {
           return
         }
         if (seenRef.current.has(evt.id)) return
+        if (talkStream && isUiHousekeeping(evt)) return
         // Round-watchdog bookkeeping (see isWatchdogNoise): delivered live but
         // never persisted, and never worth showing. Drop it before it reaches
         // the timeline so both views stay free of mechanism noise.
@@ -2267,13 +2297,11 @@ export default function App() {
         return (
           <Modal
             onClose={() => setDetailOverlayId(null)}
-            width={780}
-            // Tall enough for the Info tab's whole card column: at 660px the
-            // page opened already scrolled, which hid the fields below the
-            // fold for no reason. maxHeight has to rise with it, or the Modal
-            // clamps the height back to its 80vh default.
-            height="min(92vh, 780px)"
-            maxHeight="92vh"
+            // The same footprint as the create-unit dialog: this is a read
+            // panel with a few forms, not a page, and the old 780×780 box was
+            // mostly empty space.
+            width={520}
+            maxHeight="84vh"
             zIndex={300}
             bare
           >

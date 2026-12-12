@@ -267,6 +267,11 @@ button.btn-round { border-radius: 50% !important; }
   animation: niq-fade-in 0.18s ease-out;
 }
 
+/* The detail dialog's tab strip scrolls sideways; its scrollbar would cut a
+   second line under the tabs, so it is hidden (the content still scrolls). */
+.tab-scroll { scrollbar-width: none; }
+.tab-scroll::-webkit-scrollbar { height: 0; display: none; }
+
 /* ── Model name swap: the outgoing name fades out while the incoming one
    fades in, so a switch reads as a transition between two names rather than
    a blank gap. Both run over the same 0.18s as the view fades. ── */

@@ -52,6 +52,14 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
+  // App caps the live window (a big top-trim) on an append while the reader is
+  // following. Refilling that history immediately would undo the trim and push
+  // the list straight back over the same threshold, so the automatic backfill
+  // stays off until the reader deliberately scrolls up.
+  const trimSuppressRef = useRef(false)
+  const prevRelevantLenRef = useRef(relevantEvents.length)
+  const prevRelevantLastRef = useRef(relevantEvents[relevantEvents.length - 1]?.id)
+  const lastScrollTopRef = useRef(0)
   // While the container scrolls itself (smooth jump to bottom / to an event),
   // the scroll events it produces must not be read as the reader moving.
   const programmaticUntilRef = useRef(0)
@@ -204,6 +212,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const maybeLoadMore = () => {
     const sc = scrollRef.current
     if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current) return
+    // A trim just dropped history on purpose; do not immediately page it back.
+    // The exception is a trimmed window that does not even fill the screen (a
+    // run that folds to one chip): leaving it that way would show blank space
+    // and offer no scrollbar to page history back in.
+    if (trimSuppressRef.current && sc.scrollHeight > sc.clientHeight + 1) return
     // Count the visible blocks, not raw events or pixels: a folded run is one
     // block even when it contains thousands of events.
     const blocks = sc.querySelectorAll('[data-block-key]').length
@@ -246,6 +259,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
+    // A genuine upward movement is the reader asking for history, so the
+    // backfill may resume; the cap's own clamp/pin lands at the bottom and is
+    // not such a gesture.
+    if (el.scrollTop < lastScrollTopRef.current - 1 && !isAtEnd(el)) trimSuppressRef.current = false
+    lastScrollTopRef.current = el.scrollTop
     // Absorb the reader's own movement into the anchor as it happens, so a
     // page that lands mid-gesture (touch momentum especially) is still measured
     // against the position they just came to.
@@ -290,6 +308,18 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useLayoutEffect(() => {
     const a = prependAnchorRef.current
     if (a && !settleScrollAnchor(scrollRef.current, a)) prependAnchorRef.current = null
+  })
+
+  // The live-window cap trims history off the top while the reader follows: the
+  // array shrinks but still ends on the same newest event. Note that so the
+  // backfill below does not immediately refill what the cap just dropped.
+  useLayoutEffect(() => {
+    const len = relevantEvents.length
+    const last = relevantEvents[len - 1]?.id
+    if (len === 0) trimSuppressRef.current = false
+    else if (len < prevRelevantLenRef.current && last === prevRelevantLastRef.current) trimSuppressRef.current = true
+    prevRelevantLenRef.current = len
+    prevRelevantLastRef.current = last
   })
 
   // Then re-evaluate the top of the timeline: a live append, a landed page or a

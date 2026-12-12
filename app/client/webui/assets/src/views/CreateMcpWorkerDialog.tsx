@@ -253,6 +253,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
               valuePlaceholder="Bearer ${vault://name}"
               showAdd={false}
               addNonce={headerAdd[s.key] || 0}
+              emptyText={t('mcp.server.headers.empty')}
               renderValue={(key, value, onChange, placeholder) => (
                 <SecretInput
                   value={value}
