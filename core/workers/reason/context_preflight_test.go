@@ -35,43 +35,86 @@ func estimatedPrompt(t *testing.T, w *BaseReasonWorker) (prompt, transcriptToken
 	return sumPromptTokens(w.contextBreakdown(c)), w.transcript.EstimatedTokens()
 }
 
-// TestContextPreflightDecisions pins the three outcomes of the pre-send check:
-// a request that fits is left alone, one that does not fit is compressed first,
-// and one that could not fit even after shrinking the transcript is reported
-// instead of looped.
+// TestContextPreflightDecisions pins the outcomes of the pre-send check: a
+// request that fits is left alone, one whose prompt fits but leaves little for
+// the reply is clamped instead of refused, one whose prompt does not fit is
+// compressed first, and one that could not fit even after shrinking the
+// transcript is reported instead of looped.
 func TestContextPreflightDecisions(t *testing.T) {
 	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel()})
 
 	w.mu.Lock()
 	// Fits comfortably.
 	w.contextWindow = 100000 // hard line = 97000
-	over, shrink := w.contextPreflightLocked(80000)
+	over, shrink, cap := w.contextPreflightLocked(80000)
 	w.mu.Unlock()
-	if over || shrink {
-		t.Fatalf("80000 in a 100000 window: over=%v shrink=%v, want false,false", over, shrink)
+	if over || shrink || cap != 0 {
+		t.Fatalf("80000 in a 100000 window: over=%v shrink=%v cap=%d, want false,false,0", over, shrink, cap)
 	}
 
-	// Over the line, but the transcript can still be folded into its tail.
+	// The prompt fits, the output reserve does not: clamp, do not compress.
+	w.mu.Lock()
+	w.contextWindow = 85000 // hard line = 82450
+	over, shrink, cap = w.contextPreflightLocked(80000)
+	w.mu.Unlock()
+	if over || shrink || cap != 2450 {
+		t.Fatalf("80000 in a 85000 window: over=%v shrink=%v cap=%d, want false,false,2450", over, shrink, cap)
+	}
+
+	// The prompt itself is over the line, and the transcript can still be
+	// folded into its tail.
 	seedTranscript(w, 12, 20000) // ~60000 tokens
 	prompt, transcriptTokens := estimatedPrompt(t, w)
 	w.mu.Lock()
-	w.contextWindow = 65000 // hard line = 63050
-	over, shrink = w.contextPreflightLocked(prompt)
+	w.contextWindow = prompt // hard line is below the prompt
+	over, shrink, cap = w.contextPreflightLocked(prompt)
 	w.mu.Unlock()
-	if !over || !shrink {
-		t.Fatalf("%d in a 65000 window with a %d-token transcript: over=%v shrink=%v, want true,true",
-			prompt, transcriptTokens, over, shrink)
+	if !over || !shrink || cap != 0 {
+		t.Fatalf("%d in a %d window with a %d-token transcript: over=%v shrink=%v cap=%d, want true,true,0",
+			prompt, prompt, transcriptTokens, over, shrink, cap)
 	}
 
 	// Over the line, and the non-transcript part alone (system prompt, tools,
-	// output reserve) already exceeds it: compression would be a no-op.
+	// minimal output) already exceeds it: compression would be a no-op.
 	fresh := NewBaseReasonWorker(Config{ID: "r2", Bus: newTestChannel()})
 	seedTranscript(fresh, 1, 100)
 	fresh.mu.Lock()
 	defer fresh.mu.Unlock()
 	fresh.contextWindow = 20000 // hard line = 19400
-	if over, shrink := fresh.contextPreflightLocked(18000); !over || shrink {
-		t.Fatalf("18000 in a 20000 window with a tiny transcript: over=%v shrink=%v, want true,false", over, shrink)
+	// 100 tokens left is below the minimal output, and the system prompt + tools
+	// + that minimum already exceed the line, so folding the transcript cannot help.
+	if over, shrink, cap := fresh.contextPreflightLocked(19300); !over || shrink || cap != 0 {
+		t.Fatalf("19300 in a 20000 window with a tiny transcript: over=%v shrink=%v cap=%d, want true,false,0", over, shrink, cap)
+	}
+}
+
+// TestPreflightClampsOutputCap: a prompt that fits but leaves less than the
+// preferred output reserve is sent with a clamped cap, not compressed or
+// refused. This is the small-window case (a big system prompt in an 8k window)
+// where refusing used to break a perfectly sendable request.
+func TestPreflightClampsOutputCap(t *testing.T) {
+	w := NewBaseReasonWorker(Config{ID: "r1", Bus: newTestChannel(), Provider: &staticProvider{}})
+	prompt, _ := estimatedPrompt(t, w)
+	w.mu.Lock()
+	// The line leaves ~1500 tokens after the prompt: no room for the full
+	// reserve, plenty for a reply.
+	w.contextWindow = int(float64(prompt+1500) / w.budgetHard)
+	limit := int(float64(w.contextWindow) * w.budgetHard)
+	w.mu.Unlock()
+
+	_, req := w.prepareReasoning()
+	if req == nil {
+		t.Fatal("a fitting prompt must still produce a request")
+	}
+	if req.Context.MaxTokens == nil {
+		t.Fatal("expected the output cap to be clamped")
+	}
+	cap := *req.Context.MaxTokens
+	if cap < preflightMinOutput || cap >= preflightOutputReserve {
+		t.Fatalf("clamped cap = %d, want between %d and the %d reserve", cap, preflightMinOutput, preflightOutputReserve)
+	}
+	if prompt+cap > limit {
+		t.Fatalf("prompt %d + cap %d exceeds the line %d", prompt, cap, limit)
 	}
 }
 

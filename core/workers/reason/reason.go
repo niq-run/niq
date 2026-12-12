@@ -156,8 +156,16 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// old model. The request built above is measured against the window now in
 	// force, and when it cannot fit we shrink BEFORE the call instead of letting
 	// the provider reject it with ErrorContextLength.
+	//
+	// A prompt that fits but leaves less than the preferred output reserve is
+	// not a failure: the reserve is a preference, so the cap is clamped to what
+	// the window still has room for and the round goes ahead.
 	prompt := sumPromptTokens(w.roundBreakdown)
-	if over, shrinkable := w.contextPreflightLocked(prompt); over {
+	over, shrinkable, outputCap := w.contextPreflightLocked(prompt)
+	if outputCap > 0 {
+		c.MaxTokens = &outputCap
+	}
+	if over {
 		w.isReasoning = false
 		w.budgetReminded = false
 		if shrinkable {
@@ -198,18 +206,27 @@ func sumPromptTokens(sections []contextSection) int {
 // still let a near-full request overflow.
 const preflightOutputReserve = 4096
 
-// contextPreflightLocked reports whether a request of promptTokens would not
-// fit the selected model's window, and whether compressing the transcript
-// could still make it fit.
+// preflightMinOutput is the smallest clamped output cap worth sending. Below it
+// the window has no room for a usable reply, so the round is treated as not
+// fitting (compress or report) instead of shipping a request that can barely
+// answer.
+const preflightMinOutput = 512
+
+// contextPreflightLocked judges a request of promptTokens against the selected
+// model's window. It returns whether the request cannot go out as-is, whether
+// compressing the transcript could still make it fit, and -- when the prompt
+// fits but the preferred output reserve does not -- the output cap to clamp to.
 //
 // over is judged by the hard budget line (the same 0.97 used for round usage),
-// which also absorbs the estimator's error. shrinkable is false when even a
+// which also absorbs the estimator's error. Only the prompt is a hard
+// requirement: the output cap is adjustable, so a prompt that fits is never
+// refused over the reserve, it is clamped. shrinkable is false when even a
 // perfectly compacted transcript (tailTokens, the compressor's retained tail)
-// plus the non-transcript parts and the output reserve would still exceed the
-// line — compacting then is a no-op that only loops. Caller holds w.mu.
-func (w *BaseReasonWorker) contextPreflightLocked(promptTokens int) (over, shrinkable bool) {
+// plus the non-transcript parts and a minimal output would still exceed the
+// line -- compacting then is a no-op that only loops. Caller holds w.mu.
+func (w *BaseReasonWorker) contextPreflightLocked(promptTokens int) (over, shrinkable bool, outputCap int) {
 	if w.contextWindow <= 0 {
-		return false, false
+		return false, false, 0
 	}
 	reserve := w.maxOutput
 	if reserve <= 0 {
@@ -217,17 +234,20 @@ func (w *BaseReasonWorker) contextPreflightLocked(promptTokens int) (over, shrin
 	}
 	limit := int(float64(w.contextWindow) * w.budgetHard)
 	if promptTokens+reserve <= limit {
-		return false, false
+		return false, false, 0
 	}
 	transcriptTokens := w.transcript.EstimatedTokens()
 	nonTranscript := promptTokens - transcriptTokens
 	if nonTranscript < 0 {
 		nonTranscript = 0
 	}
-	if nonTranscript+w.tailTokens+reserve > limit {
-		return true, false
+	if promptTokens < limit && limit-promptTokens >= preflightMinOutput {
+		return false, false, limit - promptTokens
 	}
-	return true, transcriptTokens > w.tailTokens
+	if nonTranscript+w.tailTokens+preflightMinOutput > limit {
+		return true, false, 0
+	}
+	return true, transcriptTokens > w.tailTokens, 0
 }
 
 // modelSupportsImages reports whether the currently selected provider/model is
