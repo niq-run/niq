@@ -3,8 +3,9 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo, type McpServerInfo, type McpToolInfo } from '../types'
 import { getWorkerTypeColor } from '../components/talk-utils'
-import McpHeaderDialog from '../components/McpHeaderDialog'
 import KeyValueList from '../components/KeyValueList'
+import SecretInput from '../components/SecretInput'
+import TagInput from '../components/TagInput'
 import SegmentedControl from '../components/SegmentedControl'
 import TextButton from '../components/TextButton'
 import { Field, TextInput } from '../components/Form'
@@ -14,7 +15,7 @@ import {
   mcpServersParam,
   mcpWriteParams,
   isValidMcpURL,
-  splitList,
+  headerSecretValue,
   type DeclaredMcpServer,
 } from '../components/mcp-utils'
 import {
@@ -101,7 +102,11 @@ export default function McpWorkerPanel({
   const [busy, setBusy] = useState('')
   const [nonce, setNonce] = useState(0)
 
-  const useDecl = decl.fixed || !online
+  // `fixed` is a declaration param (build-time): keep a local copy so the panel
+  // reflects a just-saved switch before the next worker-list poll.
+  const [fixed, setFixed] = useState(decl.fixed)
+  useEffect(() => { setFixed(decl.fixed) }, [decl.fixed])
+  const useDecl = fixed || !online
   // A declared-but-stopped worker cannot be restarted into existence: its edits
   // wait for the start button.
   const canRestart = online && !(!!worker.managed && worker.state === 'stopped')
@@ -150,11 +155,10 @@ export default function McpWorkerPanel({
 
   // ── draft ──
   const [editing, setEditing] = useState(false)
+  const [draftFixed, setDraftFixed] = useState(decl.fixed)
   const [draftExpose, setDraftExpose] = useState(decl.expose)
-  const [draftAllowed, setDraftAllowed] = useState('')
+  const [draftAllowed, setDraftAllowed] = useState<string[]>([])
   const [draftServers, setDraftServers] = useState<DraftServer[]>([])
-  // Which draft row's headers are picking a credential, if any.
-  const [secretFor, setSecretFor] = useState<number | null>(null)
 
   // The declaration's servers, with their headers — the only place headers are
   // visible, since mcp.server.list does not report them.
@@ -166,8 +170,9 @@ export default function McpWorkerPanel({
   const startEditing = () => {
     setError('')
     setNote('')
+    setDraftFixed(fixed)
     setDraftExpose(expose)
-    setDraftAllowed(allowedTools.join(', '))
+    setDraftAllowed([...allowedTools])
     setDraftServers(
       servers.map((s) => {
         const protocol = s.protocol || 'streamable-http'
@@ -229,6 +234,7 @@ export default function McpWorkerPanel({
     try {
       await updateWorkerParams(worker.id, next)
       paramsRef.current = next
+      if ('fixed' in patch) setFixed(patch.fixed === true)
       if ('servers' in patch && Array.isArray(patch.servers)) setServers(patch.servers as McpServerInfo[])
       if (typeof patch.expose === 'string') setExpose(patch.expose)
       if ('allowed_tools' in patch) {
@@ -284,10 +290,20 @@ export default function McpWorkerPanel({
       }
       seen.add(name)
     }
-    const allowedList = splitList(draftAllowed)
+    // A fixed worker cannot add servers at runtime, so an empty set would make
+    // it a no-op forever.
+    if (draftFixed && rows.length === 0) {
+      setError(t('mcp.create.errFixedNoServer'))
+      return
+    }
+    const allowedList = draftAllowed.map((x) => x.trim()).filter(Boolean)
     const allowedChanged = allowedList.join('\n') !== allowedTools.join('\n')
+    // `fixed` selects which events the worker registers, so changing it is a
+    // declaration change + restart, not a bus operation — even on a running
+    // dynamic worker.
+    const fixedChanged = draftFixed !== fixed
 
-    if (useDecl) {
+    if (useDecl || fixedChanged) {
       // The declaration rewrite is the whole change; a missing headers key means
       // "no headers", because the server list is replaced wholesale.
       const out = rows.map((r) => {
@@ -299,7 +315,7 @@ export default function McpWorkerPanel({
           ...(Object.keys(h).length > 0 ? { headers: h } : {}),
         }
       })
-      if (await declareAndApply({ expose: draftExpose, servers: out, allowed_tools: allowedList })) {
+      if (await declareAndApply({ fixed: draftFixed, expose: draftExpose, servers: out, allowed_tools: allowedList })) {
         setEditing(false)
       }
       return
@@ -422,6 +438,13 @@ export default function McpWorkerPanel({
     }
   }
 
+  // Tool names seen in this session; offered as one-click chips in the allowlist
+  // editor so a name does not have to be retyped from the tool list.
+  const toolSuggestions = useMemo(
+    () => Array.from(new Set(Object.values(toolsByServer).flat().map((tool) => tool.name))).sort(),
+    [toolsByServer],
+  )
+
   const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
   const shownExpose = editing ? draftExpose : expose
 
@@ -498,47 +521,55 @@ export default function McpWorkerPanel({
 
       {/* Settings: how the worker exposes its tools, and what it may expose. */}
       <Section title={t('mcp.settings')} colors={colors}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <Chip colors={colors}>{decl.fixed ? t('mcp.mode.fixed') : t('mcp.mode.dynamic')}</Chip>
-          <span style={hintStyle(colors)}>{decl.fixed ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}</span>
-        </div>
+        <Field label={t('mcp.mode.label')} hint={(editing ? draftFixed : fixed) ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}>
+          <SegmentedControl<'dynamic' | 'fixed'>
+            value={(editing ? draftFixed : fixed) ? 'fixed' : 'dynamic'}
+            size="md"
+            disabled={!editing}
+            onChange={(m) => setDraftFixed(m === 'fixed')}
+            options={[
+              { value: 'dynamic', label: t('mcp.mode.dynamic') },
+              { value: 'fixed', label: t('mcp.mode.fixed') },
+            ]}
+            ariaLabel={t('mcp.mode.label')}
+          />
+        </Field>
 
         <Field
           label={t('mcp.exposure')}
           hint={shownExpose === 'ready' ? t('mcp.expose.readyHint') : t('mcp.expose.agenticHint')}
         >
-          {editing ? (
-            <SegmentedControl<'agentic' | 'ready'>
-              value={draftExpose === 'ready' ? 'ready' : 'agentic'}
-              size="sm"
-              onChange={(m) => setDraftExpose(m)}
-              options={[
-                { value: 'agentic', label: t('mcp.expose.agentic') },
-                { value: 'ready', label: t('mcp.expose.ready') },
-              ]}
-              ariaLabel={t('mcp.exposure')}
-            />
-          ) : (
-            <Chip colors={colors}>{shownExpose === 'ready' ? t('mcp.expose.ready') : t('mcp.expose.agentic')}</Chip>
-          )}
+          <SegmentedControl<'agentic' | 'ready'>
+            value={shownExpose === 'ready' ? 'ready' : 'agentic'}
+            size="md"
+            disabled={!editing}
+            onChange={(m) => setDraftExpose(m)}
+            options={[
+              { value: 'agentic', label: t('mcp.expose.agentic') },
+              { value: 'ready', label: t('mcp.expose.ready') },
+            ]}
+            ariaLabel={t('mcp.exposure')}
+          />
         </Field>
 
-        <Field label={t('mcp.allowedTools')} hint={t('mcp.allowedTools.placeholder')}>
+        <Field label={t('mcp.allowedTools')}>
           {editing ? (
-            <TextInput
+            <TagInput
               value={draftAllowed}
-              onChange={(e) => setDraftAllowed(e.target.value)}
-              placeholder={t('mcp.allowedTools.placeholder')}
+              onChange={setDraftAllowed}
+              suggestions={toolSuggestions}
+              placeholder={t('mcp.allowedTools.tagPlaceholder')}
             />
+          ) : allowedTools.length > 0 ? (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {allowedTools.map((tool) => <Chip key={tool} colors={colors}>{tool}</Chip>)}
+            </div>
           ) : (
-            <span style={{ color: colors.text, fontSize: fontSizes.sm }}>
-              {allowedTools.length > 0 ? allowedTools.join(', ') : t('mcp.allowedTools.all')}
-            </span>
+            <span style={{ color: colors.text, fontSize: fontSizes.sm }}>{t('mcp.allowedTools.all')}</span>
           )}
         </Field>
 
-        {useDecl && <div style={hintStyle(colors)}>{t('mcp.decl.note')}</div>}
-        <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.localNote')}</div>
+        {useDecl && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.decl.note')}</div>}
       </Section>
 
       {/* Servers: read-only roster, or the editable draft. */}
@@ -690,17 +721,20 @@ export default function McpWorkerPanel({
               <Field
                 label={t('mcp.server.headers')}
                 hint={useDecl ? t('mcp.server.headers.declHint') : t('mcp.server.headers.keepHint')}
-                right={
-                  <TextButton size="xs" tone="accent" onClick={() => setSecretFor(r.key)}>
-                    {t('mcp.server.insertSecret')}
-                  </TextButton>
-                }
               >
                 <KeyValueList
                   value={r.headers}
                   onChange={(h) => patchDraft(r.key, { headers: h })}
                   keyPlaceholder="Authorization"
                   valuePlaceholder="Bearer ${vault://name}"
+                  renderValue={(key, value, onChange, placeholder) => (
+                    <SecretInput
+                      value={value}
+                      onChange={onChange}
+                      placeholder={placeholder}
+                      compose={(ref) => headerSecretValue(key, ref)}
+                    />
+                  )}
                 />
               </Field>
             </div>
@@ -710,17 +744,6 @@ export default function McpWorkerPanel({
         {editing && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.servers.editHint')}</div>}
       </Section>
 
-      {secretFor !== null && (
-        <McpHeaderDialog
-          onClose={() => setSecretFor(null)}
-          onInsert={(name, value) => {
-            setDraftServers((prev) =>
-              prev.map((x) => (x.key === secretFor ? { ...x, headers: { ...x.headers, [name]: value } } : x)),
-            )
-            setSecretFor(null)
-          }}
-        />
-      )}
     </div>
   )
 }

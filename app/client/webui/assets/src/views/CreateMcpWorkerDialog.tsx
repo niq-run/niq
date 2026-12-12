@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
-import { isValidMcpURL, splitList } from '../components/mcp-utils'
+import { isValidMcpURL, headerSecretValue, splitList } from '../components/mcp-utils'
 import { buttonStyles, Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
 import SegmentedControl from '../components/SegmentedControl'
 import KeyValueList from '../components/KeyValueList'
+import SecretInput from '../components/SecretInput'
+import TagInput from '../components/TagInput'
 import TextButton from '../components/TextButton'
-import McpHeaderDialog from '../components/McpHeaderDialog'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
@@ -48,9 +49,8 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   const [tags, setTags] = useState('')
   const [fixed, setFixed] = useState(false)
   const [expose, setExpose] = useState<'agentic' | 'ready'>('agentic')
-  const [allowed, setAllowed] = useState('')
+  const [allowed, setAllowed] = useState<string[]>([])
   const [servers, setServers] = useState<DraftServer[]>([emptyServer()])
-  const [secretFor, setSecretFor] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
 
@@ -68,7 +68,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     setTags('')
     setFixed(false)
     setExpose('agentic')
-    setAllowed('')
+    setAllowed([])
     setServers([emptyServer()])
     setNote('')
   }
@@ -116,7 +116,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
       return
     }
 
-    const allowedTools = splitList(allowed)
+    const allowedTools = allowed.map((x) => x.trim()).filter(Boolean)
     const params: Record<string, unknown> = { fixed, expose, servers: list }
     if (allowedTools.length > 0) params.allowed_tools = allowedTools
 
@@ -212,11 +212,11 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
         />
       </Field>
 
-      <Field label={t('mcp.create.allowedTools')} hint={t('mcp.create.allowedToolsHint')}>
-        <TextInput
+      <Field label={t('mcp.create.allowedTools')}>
+        <TagInput
           value={allowed}
-          onChange={(e) => setAllowed(e.target.value)}
-          placeholder={t('mcp.create.allowedToolsPlaceholder')}
+          onChange={setAllowed}
+          placeholder={t('mcp.allowedTools.tagPlaceholder')}
         />
       </Field>
 
@@ -268,20 +268,20 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
             />
           </Field>
 
-          <Field
-            label={t('mcp.server.headers')}
-            hint={t('mcp.server.headers.hint')}
-            right={
-              <TextButton size="xs" tone="accent" onClick={() => setSecretFor(s.key)}>
-                {t('mcp.server.insertSecret')}
-              </TextButton>
-            }
-          >
+          <Field label={t('mcp.server.headers')} hint={t('mcp.server.headers.hint')}>
             <KeyValueList
               value={s.headers}
               onChange={(h) => patchServer(s.key, { headers: h })}
               keyPlaceholder="Authorization"
               valuePlaceholder="Bearer ${vault://name}"
+              renderValue={(key, value, onChange, placeholder) => (
+                <SecretInput
+                  value={value}
+                  onChange={onChange}
+                  placeholder={placeholder}
+                  compose={(ref) => headerSecretValue(key, ref)}
+                />
+              )}
             />
           </Field>
         </div>
@@ -294,17 +294,6 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
       <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginTop: 10 }}>{t('mcp.localNote')}</div>
       {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
 
-      {secretFor !== null && (
-        <McpHeaderDialog
-          onClose={() => setSecretFor(null)}
-          onInsert={(name, value) => {
-            setServers((prev) =>
-              prev.map((x) => (x.key === secretFor ? { ...x, headers: { ...x.headers, [name]: value } } : x)),
-            )
-            setSecretFor(null)
-          }}
-        />
-      )}
     </Modal>
   )
 }

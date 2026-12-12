@@ -21,7 +21,7 @@ const METRICS: Record<SegmentedSize, { height: number; padding: string; fontSize
   lg: { height: 34, padding: '0 18px', fontSize: fontSizes.md },
 }
 
-export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', pad, wrap = false, style }: {
+export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', pad, wrap = false, style, disabled = false }: {
   value: T
   options: ReadonlyArray<SegmentedOption<T>>
   onChange: (v: T) => void
@@ -41,6 +41,10 @@ export default function SegmentedControl<T extends string>({ value, options, onC
   // left-to-right run any more.
   wrap?: boolean
   style?: React.CSSProperties
+  // A read-only readout: the chosen segment keeps the selected styling, clicks
+  // do nothing. Used where a value is shown with the same geometry as when it
+  // is edited.
+  disabled?: boolean
 }) {
   const { colors } = useTheme()
   const m = METRICS[size]
@@ -79,8 +83,9 @@ export default function SegmentedControl<T extends string>({ value, options, onC
             key={o.value}
             role="tab"
             aria-selected={on}
+            aria-disabled={disabled || undefined}
             title={o.title}
-            onClick={() => onChange(o.value)}
+            onClick={disabled ? undefined : () => onChange(o.value)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -98,7 +103,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               zIndex: on ? 1 : 0,
               background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : colors.trackBg,
               boxSizing: 'border-box',
-              cursor: 'pointer',
+              cursor: disabled ? 'default' : 'pointer',
               userSelect: 'none',
               whiteSpace: 'nowrap',
               overflow: 'hidden',

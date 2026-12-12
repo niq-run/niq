@@ -80,3 +80,10 @@ export function isValidMcpURL(url: string): boolean {
 export function splitList(text: string): string[] {
   return text.split(',').map((x) => x.trim()).filter(Boolean)
 }
+
+// headerSecretValue shapes a picked credential for an MCP header. Authorization
+// is the one that conventionally carries a scheme, so it becomes a Bearer
+// template; every other header takes the reference as the whole value.
+export function headerSecretValue(header: string, ref: string): string {
+  return header.trim().toLowerCase() === 'authorization' ? `Bearer \${${ref}}` : ref
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
 import { TextInput, CONTROL_H } from './Form'
 import { useI18n } from '../i18n'
@@ -13,12 +13,15 @@ type Row = [string, string]
 // and an empty key is not representable in the map (it is dropped on the way
 // out), so deriving the list from the map made "add" look broken. The local rows
 // re-sync whenever the map changes from outside (a JSON edit, another card).
-export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel }: {
+export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel, renderValue }: {
   value: Record<string, string>
   onChange: (next: Record<string, string>) => void
   keyPlaceholder?: string
   valuePlaceholder?: string
   addLabel?: string
+  // Replace the value cell's input. The key is passed so a caller can shape the
+  // value after its header (e.g. Authorization takes a Bearer template).
+  renderValue?: (key: string, value: string, onChange: (v: string) => void, placeholder: string) => ReactNode
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -55,12 +58,23 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
             placeholder={keyPlaceholder}
             style={{ flex: '0 0 40%', minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
           />
-          <TextInput
-            value={v}
-            onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [row[0], e.target.value] : row) as Row))}
-            placeholder={valuePlaceholder}
-            style={{ flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
-          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {renderValue ? (
+              renderValue(
+                k,
+                v,
+                (next) => commit(rows.map((row, idx) => (idx === i ? [row[0], next] : row) as Row)),
+                valuePlaceholder,
+              )
+            ) : (
+              <TextInput
+                value={v}
+                onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [row[0], e.target.value] : row) as Row))}
+                placeholder={valuePlaceholder}
+                style={{ fontFamily: 'monospace', fontSize: fontSizes.sm }}
+              />
+            )}
+          </div>
           <span
             onClick={() => commit(rows.filter((_, idx) => idx !== i))}
             className="btn-hover"
