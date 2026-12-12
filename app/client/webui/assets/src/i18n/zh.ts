@@ -29,7 +29,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.view.openPicker': '打开完整列表',
   'sidebar.workerSelector.view.reset': '重置筛选',
   'sidebar.workerSelector.groupBy.label': '分组',
-  'sidebar.workerSelector.groupBy.flat': '不分组',
+  'sidebar.workerSelector.groupBy.flat': '频率',
   'sidebar.workerSelector.big.workspace': '任务模式',
   'sidebar.workerSelector.big.workspaceHint': '编程场景：围绕工作区目录，新建和切换任务类工作单元',
   'sidebar.workerSelector.big.resident': '常驻模式',

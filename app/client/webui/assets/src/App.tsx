@@ -894,17 +894,16 @@ export default function App() {
 
     // A streamKey change normally clears the timeline immediately: the
     // incoming stream has a different scope, so no stale rows may flash before
-    // history arrives. The one exception is a pure widening in talk view (a
-    // new conversation view joins the subscription): the old rows are all
-    // still in scope, and keeping them lets the views that were already open
-    // keep their scroll position instead of being emptied and refilled.
+    // history arrives. The exception is a change of the talk worker set alone
+    // (a cached conversation joins or leaves the subscription): every view
+    // filters rows by its own worker set, so rows the stream no longer covers
+    // are simply not rendered, while keeping them lets the open views keep
+    // their scroll position instead of being emptied and refilled.
     const suffix = view === 'talk' ? streamKey.slice('talk-'.length + talkScopeKey.length) : ''
     const prevScope = streamScopeRef.current
-    const widened = view === 'talk' && prevScope.ids.length > 0 &&
-      prevScope.suffix === suffix &&
-      prevScope.ids.every(id => talkScope.includes(id))
+    const kept = view === 'talk' && prevScope.ids.length > 0 && prevScope.suffix === suffix
     streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix }
-    if (!widened) {
+    if (!kept) {
       setEvents([])
       eventsRef.current = []
       seenRef.current.clear()

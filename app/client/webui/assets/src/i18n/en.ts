@@ -29,7 +29,7 @@ export const en = {
   'sidebar.workerSelector.view.openPicker': 'open full list',
   'sidebar.workerSelector.view.reset': 'reset filters',
   'sidebar.workerSelector.groupBy.label': 'grouping',
-  'sidebar.workerSelector.groupBy.flat': 'flat',
+  'sidebar.workerSelector.groupBy.flat': 'frequency',
   'sidebar.workerSelector.big.workspace': 'Task mode',
   'sidebar.workerSelector.big.workspaceHint': 'For coding: work inside a workspace directory, creating and switching task workers',
   'sidebar.workerSelector.big.resident': 'Resident mode',
