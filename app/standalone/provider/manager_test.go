@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,16 +103,26 @@ func TestBindingTracksSelectionAndBuilds(t *testing.T) {
 // TestManagerRunRefreshes: the poll loop picks up a file change without anyone
 // calling Refresh by hand.
 func TestManagerRunRefreshes(t *testing.T) {
+	// The poll loop reads the config from another goroutine, so the swap below
+	// has to be synchronized: a plain pointer write would be a data race.
+	var mu sync.Mutex
 	cfg := &Config{Providers: []Entry{{Name: "a", Type: "deepseek", Model: "m1"}}}
-	m := NewManager(staticLoader(&cfg), nil)
+	loader := func() (*Config, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return cfg, nil
+	}
+	m := NewManager(loader, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go m.Run(ctx, 10*time.Millisecond)
 
+	mu.Lock()
 	cfg = &Config{Providers: []Entry{
 		{Name: "a", Type: "deepseek", Model: "m1"},
 		{Name: "b", Type: "deepseek", Model: "m2"},
 	}}
+	mu.Unlock()
 	deadline := time.Now().Add(2 * time.Second)
 	for len(m.List()) != 2 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
