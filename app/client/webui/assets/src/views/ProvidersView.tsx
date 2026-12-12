@@ -265,10 +265,18 @@ export default function ProvidersView() {
         const prev = byName.get(m.name)
         if (prev) {
           byName.delete(m.name)
-          return { ...prev, name: m.name }
+          // Backfill metadata the row does not carry yet; never overwrite a
+          // value someone set on purpose.
+          return {
+            ...prev,
+            name: m.name,
+            ...(m.context_window && !prev.context_window ? { context_window: m.context_window } : null),
+            ...(m.max_output && !prev.max_output ? { max_output: m.max_output } : null),
+          }
         }
         const row: any = { name: m.name }
         if (m.context_window) row.context_window = m.context_window
+        if (m.max_output) row.max_output = m.max_output
         return row
       })
       // Anything the provider no longer lists stays, so a transient API hiccup
