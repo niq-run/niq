@@ -459,6 +459,24 @@ export default function App() {
   // The worker a single-selection sidebar has fixed on, if exactly one.
   const singleTalkWorker = workerSelectMode === 'single' && talkWorkers.size === 1 ? [...talkWorkers][0] : ''
   useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
+  // One draft per worker in single mode: switching conversations swaps the
+  // composer's text, so a half-written message follows the worker it was meant
+  // for (and comes back when you return). Multi mode keeps the one shared draft.
+  const talkDraftsRef = useRef<Record<string, string>>({})
+  const draftOwnerRef = useRef('')
+  useLayoutEffect(() => {
+    if (workerSelectMode !== 'single') {
+      if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = input
+      draftOwnerRef.current = ''
+      return
+    }
+    const prev = draftOwnerRef.current
+    const next = singleTalkWorker
+    if (prev === next) return
+    if (prev) talkDraftsRef.current[prev] = input
+    draftOwnerRef.current = next
+    setInput(next ? talkDraftsRef.current[next] ?? '' : '')
+  }, [workerSelectMode, singleTalkWorker, input])
   // Single mode shows one conversation at a time, but switching back should
   // land where you left. Up to MAX_OPEN_TALK_VIEWS worker views stay mounted
   // (hidden) with their own scroll position, open runs and full-screen reader,
@@ -1307,6 +1325,8 @@ export default function App() {
       // talking to.
       setTargets(msgTargets)
       setInput('')
+      // The draft was sent: do not bring it back when this worker is reselected.
+      if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = ''
       setAttachments([])
       setSending(false)
     }).catch(() => {
