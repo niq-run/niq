@@ -14,7 +14,7 @@ import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 import pinSvg from '../assets/pin.svg'
@@ -25,6 +25,15 @@ import pinwSvg from '../assets/pinw.svg'
 // mode's catch-all cannot move the workspace mode's.
 const UNBOUND_GROUP_ID = '__unbound__'
 const UNTAGGED_GROUP_ID = '__untagged__'
+// The flat (resident) list's two folds: the workers kept at hand, and the
+// ones filed as temporary (a row drag across the boundary moves it).
+const RESIDENT_GROUP_ID = '__resident__'
+const TEMPORARY_GROUP_ID = '__temporary__'
+// The filing lives in the workers' ordinary tags, so it persists with the
+// project and needs no new storage: the WebUI reads these two tags for the
+// folds, and writing one (drag, row menu) is a normal metadata edit.
+const RESIDENT_TAG = WEBUI_TAG_PREFIX + 'resident'
+const TEMPORARY_TAG = WEBUI_TAG_PREFIX + 'temporary'
 
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
@@ -233,6 +242,40 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // ../pinnedWorkers. The tick forces a re-render when the sets change.
   const [prefTick, setPrefTick] = useState(0)
   const sleptIds = getSleptWorkers()
+  // The flat list's filing comes from the workers' own tags (RESIDENT_TAG /
+  // TEMPORARY_TAG). Without either tag the defaults keep the first reason
+  // worker at hand (normally it is the only worker when a project is first
+  // opened) and everyone else temporary.
+  const firstReasonId = workers.find((w) => isReasonFamilyType(w.type))?.id ?? ''
+  // Optimistic filing while the tag write is in flight: id → resident?
+  const [pendingFold, setPendingFold] = useState<Record<string, boolean>>({})
+  // The server's tags are the source of truth: once the refreshed list lands,
+  // the optimistic entries are no longer needed.
+  useEffect(() => { setPendingFold({}) }, [workers])
+  const isResident = (id: string) => {
+    if (id in pendingFold) return pendingFold[id]
+    const tags = workers.find((w) => w.id === id)?.tags ?? []
+    if (tags.includes(RESIDENT_TAG)) return true
+    if (tags.includes(TEMPORARY_TAG)) return false
+    return id === firstReasonId
+  }
+  const setTemporary = async (id: string, on: boolean) => {
+    const w = workers.find((x) => x.id === id)
+    if (!w) return
+    const tags = (w.tags ?? []).filter((tag) => tag !== RESIDENT_TAG && tag !== TEMPORARY_TAG)
+    tags.push(on ? TEMPORARY_TAG : RESIDENT_TAG)
+    setPendingFold((prev) => ({ ...prev, [id]: !on }))
+    try {
+      await updateWorkerMeta(id, { label: w.label ?? '', tags, description: w.description ?? '' })
+      onRefreshWorkers?.()
+    } catch {
+      setPendingFold((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+    }
+  }
   // "Pin to top" is now just a shortcut for the drag: move the row to the head
   // of the list. There is no pinned section or marker any more.
   const moveWorkerToTop = (id: string) => {
@@ -255,17 +298,69 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const workerGrabRef = useRef<{ offsetY: number } | null>(null)
   const workerPointerYRef = useRef(0)
   const workerSavedStyleRef = useRef<{ el: HTMLElement; transition: string; transform: string; zIndex: string; position: string } | null>(null)
-  const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
-  // Viewport top of a row's LAYOUT position (transforms ignored).
-  const layoutTopOf = (el: HTMLElement) => {
-    const op = el.offsetParent as HTMLElement | null
-    return (op?.getBoundingClientRect().top ?? 0) + el.offsetTop
+  // The row-drag step is kept in a ref so the auto-scroll loop below always
+  // runs the latest render's closure (fresh filing, fresh bounds).
+  const rowDragAtRef = useRef<(sc: HTMLElement, y: number) => void>(() => {})
+  // Auto-scroll while a row is dragged near the list's edges: a long list can
+  // then be crossed (and the fold at its bottom reached) without having to
+  // shove the pointer out of the window.
+  const autoScrollRef = useRef<{ raf: number; dy: number; sc: HTMLElement } | null>(null)
+  const stopAutoScroll = () => {
+    const st = autoScrollRef.current
+    if (!st) return
+    cancelAnimationFrame(st.raf)
+    autoScrollRef.current = null
   }
+  const startAutoScroll = (sc: HTMLElement, dy: number) => {
+    const cur = autoScrollRef.current
+    if (cur && cur.sc === sc && cur.dy === dy) return
+    stopAutoScroll()
+    const step = () => {
+      const st = autoScrollRef.current
+      if (!st) return
+      const before = sc.scrollTop
+      sc.scrollTop = before + st.dy
+      if (sc.scrollTop === before) { stopAutoScroll(); return }
+      // Keep the dragged row under the (stationary) pointer and let the
+      // boundary/reorder tests see the freshly scrolled layout.
+      rowDragAtRef.current(sc, workerPointerYRef.current)
+      st.raf = requestAnimationFrame(step)
+    }
+    autoScrollRef.current = { raf: requestAnimationFrame(step), dy, sc }
+  }
+  useEffect(() => () => stopAutoScroll(), [])
+  const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
+  // Viewport top of a row's LAYOUT position (our FLIP/drag transforms
+  // ignored). offsetTop cannot be used for this: the scroll container is not
+  // the offsetParent, so it reports the position as if the list were not
+  // scrolled, and every hit test would be off by scrollTop. The rect is the
+  // real position; subtracting the applied translateY gives back the layout
+  // one, even mid-animation.
+  const layoutTopOf = (el: HTMLElement) => {
+    let top = el.getBoundingClientRect().top
+    const tr = getComputedStyle(el).transform
+    if (tr && tr !== 'none') {
+      try { top -= new DOMMatrixReadOnly(tr).m42 } catch { /* keep the rect */ }
+    }
+    return top
+  }
+  // The resident fold headers are captured with the rows: they shift by a row
+  // whenever a row changes fold, and animating them is what keeps the crossing
+  // continuous instead of a header jump.
+  const flipSelector = '[data-worker-list] [data-worker-row], [data-worker-list] [data-resident-header]'
+  const flipKeyOf = (el: Element) =>
+    el.getAttribute('data-worker-row') ?? 'hdr:' + (el.getAttribute('data-resident-header') ?? '')
+  // Positions are kept in the scroller's content coordinates (viewport top +
+  // scrollTop): the browser can adjust the scroll offset mid-drag (native drag
+  // auto-scroll), and a raw viewport comparison would then animate every row by
+  // the scroll delta.
   const captureWorkerTops = () => {
     const tops = new Map<string, number>()
-    document.querySelectorAll('[data-worker-list] [data-worker-row]').forEach((el) => {
-      const id = el.getAttribute('data-worker-row')
-      if (id) tops.set(id, el.getBoundingClientRect().top)
+    const sc = document.querySelector('[data-worker-list]')
+    const st = sc?.scrollTop ?? 0
+    document.querySelectorAll(flipSelector).forEach((el) => {
+      const id = flipKeyOf(el)
+      if (id) tops.set(id, el.getBoundingClientRect().top + st)
     })
     workerFlipRef.current = tops
   }
@@ -285,11 +380,22 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // The row's own group is its box: dragging reorders inside it, it never
     // crosses a workspace boundary (that would be a different action).
     const groupEl = row.closest('[data-group-wrapper]')
+    const groupId = groupEl?.getAttribute('data-group-wrapper') ?? ''
     const groupRows = rows.filter((r) => r.closest('[data-group-wrapper]') === groupEl)
     const firstRow = groupRows[0]
     const lastRow = groupRows[groupRows.length - 1]
-    const topBound = firstRow ? layoutTopOf(firstRow) : list?.getBoundingClientRect().top ?? -Infinity
-    const bottomBound = lastRow ? layoutTopOf(lastRow) : Infinity
+    // Resident folds: the header is part of the box, so the dragged row may
+    // follow the pointer all the way across it. Other groups keep the rows as
+    // their box (their headers are never crossed).
+    const foldBox = (groupId === RESIDENT_GROUP_ID || groupId === TEMPORARY_GROUP_ID) && groupEl
+      ? groupEl.getBoundingClientRect()
+      : null
+    // In a fold the box is the header + rows, and the row may travel its full
+    // extent: dragging down it can cover the header below exactly as dragging
+    // up covers the one above (the boundary is the header's midpoint). Without
+    // this the downward drag stopped a row short and then jumped.
+    const topBound = foldBox ? foldBox.top : firstRow ? layoutTopOf(firstRow) : list?.getBoundingClientRect().top ?? -Infinity
+    const bottomBound = foldBox ? foldBox.bottom : lastRow ? layoutTopOf(lastRow) : Infinity
     const desired = Math.min(Math.max(topBound, pointerY - grab.offsetY), Math.max(topBound, bottomBound))
     row.style.position = 'relative'
     row.style.transition = 'none'
@@ -306,6 +412,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     workerSavedStyleRef.current = null
     workerGrabRef.current = null
+    stopAutoScroll()
     setDragPinId(null)
   }
   // Reconcile the FLIP after the reorder render (prefTick). Runs every render
@@ -314,8 +421,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const prev = workerFlipRef.current
     if (!prev) return
     workerFlipRef.current = null
-    document.querySelectorAll('[data-worker-list] [data-worker-row]').forEach((el) => {
-      const id = el.getAttribute('data-worker-row')
+    const sc = document.querySelector('[data-worker-list]')
+    const st = sc?.scrollTop ?? 0
+    document.querySelectorAll(flipSelector).forEach((el) => {
+      const id = flipKeyOf(el)
       const row = el as HTMLElement
       if (!id) return
       if (id === dragPinId) {
@@ -324,7 +433,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       }
       const before = prev.get(id)
       if (before === undefined) return
-      const dy = before - row.getBoundingClientRect().top
+      const dy = before - (row.getBoundingClientRect().top + st)
       if (Math.abs(dy) < 1) return
       row.style.transition = 'none'
       row.style.transform = `translateY(${dy}px)`
@@ -1109,7 +1218,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       const groups = new Map<string, WorkerInfo[]>()
       const untagged: WorkerInfo[] = []
       for (const w of selectorList) {
-        const tag = w.tags?.[0]?.split('/')[0]
+        // The WebUI's own bookkeeping tags (the resident/temporary filing)
+        // are not part of the worker's taxonomy, so they never name a group.
+        const tag = groupingTags(w)[0]?.split('/')[0]
         if (!tag) { untagged.push(w); continue }
         const rows = groups.get(tag)
         if (rows) rows.push(w)
@@ -1149,6 +1260,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // While a query is active every group opens: a folded group would hide the
   // very rows the search matched.
   const searchActive = workerFilter.query.trim() !== ''
+  // Resident mode is the flat list: the ordinary workers stay at the top with
+  // no header of their own, and the ones filed as "less used" fold into a
+  // collapsible group below (drag a row across the edge to move it either way).
+  const residentMode = (workerFilter.groupBy ?? 'none') === 'none'
+  const temporaryList = residentMode ? selectorList.filter((w) => !isResident(w.id)) : []
+  const residentList = residentMode ? selectorList.filter((w) => isResident(w.id)) : selectorList
+  // Both folds are always shown in resident mode (once there is a list to
+  // file), even empty: a fold that only appears mid-drag would be
+  // undiscoverable.
+  const residentShown = residentMode && (selectorList.length > 0 || !!dragPinId)
+  const residentCollapsed = collapsedWorkspaceGroups.has(RESIDENT_GROUP_ID) && !searchActive
+  const temporaryCollapsed = collapsedWorkspaceGroups.has(TEMPORARY_GROUP_ID) && !searchActive
+  // A drag does NOT unfold anything: a collapsed fold is a wall, so a row can
+  // only be filed into a fold that is open. (The general slot walk in rowDragAt
+  // is what crosses fold headers; with more than two folds it keeps working.)
+  const residentOpen = !residentCollapsed
+  const temporaryOpen = !temporaryCollapsed
   const selectorRowCount = selectorGroups === null
     ? selectorList.length
     : selectorGroups.reduce((n, g) => n + g.rows.length, 0)
@@ -1705,6 +1833,135 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     )
   }
 
+  // One fold header of the flat list: same row metrics as every other selector
+  // row, with the workspace headers' chevron and hover band.
+  const residentGroupHeader = (groupId: string, label: string, open: boolean) => {
+    const hovered = hoverId === groupId
+    return (
+      <div
+        data-resident-header={groupId}
+        onClick={() => setCollapsedWorkspaceGroups((prev) => {
+          const next = new Set(prev)
+          if (next.has(groupId)) next.delete(groupId)
+          else next.add(groupId)
+          return next
+        })}
+        onMouseEnter={() => setHoverId(groupId)}
+        onMouseLeave={() => setHoverId(null)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: `${workerItemPadY}px ${contentPadX}px`,
+          position: 'sticky', top: 0, zIndex: 1,
+          background: hovered ? colors.bgLight : colors.inputBg,
+          transition: 'background 0.12s',
+          color: colors.textDimmed,
+          fontSize: fontSizes.sm, lineHeight: optLine,
+          userSelect: 'none', minWidth: 0, cursor: 'pointer',
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+          {label}
+        </span>
+        {/* The chevron sits right after the name, as on the workspace group
+            headers, not at the row's far edge. */}
+        <span
+          style={{
+            width: 16, height: 16, flexShrink: 0,
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            opacity: hovered || !open ? 1 : 0,
+            transition: 'opacity 0.12s',
+          }}
+        >
+          <span
+            style={{
+              width: 6, height: 6,
+              borderRight: '1.5px solid ' + colors.textDimmed,
+              borderBottom: '1.5px solid ' + colors.textDimmed,
+              transform: open ? 'rotate(45deg)' : 'rotate(-45deg)',
+              transition: 'transform 0.12s',
+            }}
+          />
+        </span>
+        <span style={{ flex: 1 }} />
+      </div>
+    )
+  }
+
+  // One step of a row drag: follow the pointer and swap the row with a
+  // neighbour once the pointer passes that neighbour's midpoint. Called from
+  // dragover and from the auto-scroll loop.
+  //
+  // The resident list's two folds are not a wall: a swap across their boundary
+  // is allowed and simply records which fold the row now belongs to, so the
+  // drag flows like one list (with the same make-room animation) instead of
+  // stopping at a header. Other group boundaries (workspaces, tags) stay
+  // uncrossable, as a move there would mean something else.
+  const rowDragAt = (sc: HTMLElement, y: number) => {
+    if (!dragPinId) return
+    workerPointerYRef.current = y
+    followDraggedWorker(y)
+    const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
+    const row = rows.find((r) => r.getAttribute('data-worker-row') === dragPinId)
+    if (!row) return
+    const mid = (el: HTMLElement) => layoutTopOf(el) + el.offsetHeight / 2
+    const groupOf = (el: HTMLElement) => el.closest('[data-group-wrapper]')?.getAttribute('data-group-wrapper') ?? ''
+    const foldOf = (g: string) => (g === RESIDENT_GROUP_ID || g === TEMPORARY_GROUP_ID ? g : '')
+    // Slots in visual order: the rows, and in the resident list the fold
+    // headers too. A header is then just another neighbour to pass (its
+    // midpoint is the boundary), not a separate special case.
+    const slots = residentMode
+      ? [...sc.querySelectorAll<HTMLElement>('[data-worker-row], [data-resident-header]')]
+      : rows
+    const slotIdx = slots.indexOf(row)
+    if (slotIdx < 0) return
+    const visible = rows.map((r) => r.getAttribute('data-worker-row')!).filter(Boolean)
+    // Walk every neighbour the pointer has passed in this event, not just one:
+    // the row lands where the pointer is and all the slots it displaced animate
+    // with FLIP, so crossing a boundary is one smooth step rather than a
+    // several-event crawl (dragover repeats slowly while the pointer is still).
+    // After the move the pointer sits between two midpoints, so the next event
+    // asks for nothing: no oscillation.
+    let fold = foldOf(groupOf(row))
+    let target: string | null = null
+    let before = false
+    const down = y > mid(row)
+    const step = down ? 1 : -1
+    for (let k = slotIdx; k + step >= 0 && k + step < slots.length; k += step) {
+      const n = slots[k + step]
+      if (down ? y <= mid(n) : y >= mid(n)) break
+      if (n.hasAttribute('data-resident-header')) {
+        // Headers are slots like rows: passing one flips the row's fold. The
+        // top header is the start of the list, not a boundary, and a collapsed
+        // fold is a wall (its rows are hidden, so there is nothing to drop
+        // into). Only two folds exist today; the loop itself is what would
+        // carry a third one.
+        const hid = n.getAttribute('data-resident-header') ?? ''
+        if (!residentMode || !fold || hid === RESIDENT_GROUP_ID) break
+        if (collapsedWorkspaceGroups.has(hid) && !searchActive) break
+        fold = fold === RESIDENT_GROUP_ID ? TEMPORARY_GROUP_ID : RESIDENT_GROUP_ID
+        continue
+      }
+      const ng = groupOf(n)
+      // Workspace/tag groups stay walls; the resident folds are one list.
+      if (ng !== groupOf(row) && !(residentMode && fold && foldOf(ng))) break
+      target = n.getAttribute('data-worker-row')
+      before = !down
+    }
+    const sourceFold = foldOf(groupOf(row))
+    if (fold !== sourceFold) {
+      captureWorkerTops()
+      setTemporary(dragPinId, fold === TEMPORARY_GROUP_ID)
+      if (target) moveWorkerOrder(dragPinId, target, before, visible)
+      setPrefTick((x) => x + 1)
+      return
+    }
+    if (!target) return
+    captureWorkerTops()
+    moveWorkerOrder(dragPinId, target, before, visible)
+    setPrefTick((x) => x + 1)
+  }
+  rowDragAtRef.current = rowDragAt
+
   return (
     <>
       {isMobile && open && (
@@ -1962,7 +2219,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               padding. */}
           <div
             data-worker-list=""
-            style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', margin: '0 -' + contentPadX + 'px' }}
+            // overflowAnchor off: scroll anchoring would nudge the scroll offset
+            // when a dragged row changes the list's height above the viewport,
+            // which reads as the list jumping mid-drag (and skews the FLIP).
+            style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overflowAnchor: 'none', margin: '0 -' + contentPadX + 'px' }}
             // Live reorder, one neighbour step per event, for both the group
             // headers and the worker rows. The dragged item swaps with its
             // next/previous neighbour only after the pointer is past that
@@ -2004,31 +2264,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               if (!dragPinId) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
-              workerPointerYRef.current = e.clientY
-              followDraggedWorker(e.clientY)
               const sc = e.currentTarget as HTMLElement
-              const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
-              const idx = rows.findIndex((r) => r.getAttribute('data-worker-row') === dragPinId)
-              if (idx < 0) return
-              const rowMid = (el: HTMLElement) => layoutTopOf(el) + el.offsetHeight / 2
-              const groupOf = (el: HTMLElement) => el.closest('[data-group-wrapper]')?.getAttribute('data-group-wrapper') ?? ''
-              const y = e.clientY
-              let target: string | null = null
-              let before = false
-              const nextId = idx < rows.length - 1 ? rows[idx + 1].getAttribute('data-worker-row') : null
-              const prevId = idx > 0 ? rows[idx - 1].getAttribute('data-worker-row') : null
-              if (nextId && groupOf(rows[idx + 1]) === groupOf(rows[idx]) && y > rowMid(rows[idx + 1])) {
-                target = nextId
-                before = false
-              } else if (prevId && groupOf(rows[idx - 1]) === groupOf(rows[idx]) && y < rowMid(rows[idx - 1])) {
-                target = prevId
-                before = true
-              }
-              if (!target) return
-              const visible = rows.map((r) => r.getAttribute('data-worker-row')!).filter(Boolean)
-              captureWorkerTops()
-              moveWorkerOrder(dragPinId, target, before, visible)
-              setPrefTick((x) => x + 1)
+              rowDragAtRef.current(sc, e.clientY)
+              // Near either edge of the list, scroll it while the pointer stays
+              // put, so a long list can be crossed in one drag.
+              const r = sc.getBoundingClientRect()
+              const edge = 36
+              const dy = e.clientY < r.top + edge ? -14 : e.clientY > r.bottom - edge ? 14 : 0
+              if (dy) startAutoScroll(sc, dy)
+              else stopAutoScroll()
             }}
             onDrop={(e) => {
               if (dragGroupId) {
@@ -2041,7 +2285,25 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             }}
           >
           {selectorGroups === null
-            ? selectorList.map((w, rowIdx) => selectorRowNode(w, rowIdx === selectorList.length - 1))
+            ? (
+              <>
+                {residentShown && (
+                  <div key={'grp:' + RESIDENT_GROUP_ID} data-group-wrapper={RESIDENT_GROUP_ID} style={{ position: 'relative' }}>
+                    {residentGroupHeader(RESIDENT_GROUP_ID, t('sidebar.workerSelector.resident'), residentOpen)}
+                    {residentOpen && residentList.map((w) => selectorRowNode(w, false))}
+                  </div>
+                )}
+                {residentShown && (
+                  <div key={'grp:' + TEMPORARY_GROUP_ID} data-group-wrapper={TEMPORARY_GROUP_ID} style={{ position: 'relative' }}>
+                    {residentGroupHeader(TEMPORARY_GROUP_ID, t('sidebar.workerSelector.temporary'), temporaryOpen)}
+                    {temporaryOpen && temporaryList.map((w, ri) => selectorRowNode(
+                      w,
+                      ri === temporaryList.length - 1,
+                    ))}
+                  </div>
+                )}
+              </>
+            )
             : selectorGroups.map((g, gi) => (
               // Grouped rows. Reordering is handled once on the scroller above;
               // the wrapper only exists to key the group and host the FLIP
@@ -2372,6 +2634,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
           onRename={() => startRename(rowMenu.id)}
+          {...(residentMode ? {
+            temporary: !isResident(rowMenu.id),
+            onToggleTemporary: () => setTemporary(rowMenu.id, isResident(rowMenu.id)),
+          } : {})}
           onMoveTop={() => moveWorkerToTop(rowMenu.id)}
           onToggleSleep={() => toggleSlept(rowMenu.id)}
           onClose={() => setRowMenu(null)}

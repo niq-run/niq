@@ -26,6 +26,11 @@ interface WorkerRowMenuProps {
   onContext?: () => void
   // Rename (备注名): turns the row's name into an inline input.
   onRename?: () => void
+  // Resident list only: whether this worker is filed as temporary, and the
+  // action that moves it to the other fold (the menu's counterpart to
+  // dragging the row across the boundary).
+  temporary?: boolean
+  onToggleTemporary?: () => void
   // The picker still offers a real pin (it has a pinned group). The sidebar
   // has no pinned section any more: there the same slot is a plain "move to
   // top", a shortcut for dragging.
@@ -41,7 +46,7 @@ interface WorkerRowMenuProps {
 // (sleep) for a worker row. The view entries read exactly like the talk badge
 // menu's, so right-clicking the same worker means the same thing in both places.
 // Closes on outside click / Escape.
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
@@ -122,6 +127,11 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
       {onRename && (
         <div className="btn-hover" style={item} onClick={() => { onRename(); onClose() }}>
           {t('sidebar.rename')}
+        </div>
+      )}
+      {onToggleTemporary && (
+        <div className="btn-hover" style={item} onClick={() => { onToggleTemporary(); onClose() }}>
+          {temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary')}
         </div>
       )}
       {onTogglePin && (
