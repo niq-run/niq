@@ -3,7 +3,7 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import { isValidMcpURL } from '../components/mcp-utils'
-import { buttonStyles, Field, TextInput } from '../components/Form'
+import { buttonStyles, CONTROL_H, Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
 import KeyValueList from '../components/KeyValueList'
 import SecretInput from '../components/SecretInput'
@@ -237,8 +237,9 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
             label={t('mcp.server.headers')}
             right={
               <TextButton
-                frame
+                band
                 tone="accent"
+                style={{ height: CONTROL_H }}
                 onClick={() => setHeaderAdd((prev) => ({ ...prev, [s.key]: (prev[s.key] || 0) + 1 }))}
               >
                 + {t('providers.field.headerAdd')}

@@ -8,7 +8,7 @@ import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import SecretInput from '../components/SecretInput'
 import TagInput from '../components/TagInput'
 import TextButton from '../components/TextButton'
-import { Field, TextInput } from '../components/Form'
+import { CONTROL_H, Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
 import {
   mcpDeclared,
@@ -28,6 +28,7 @@ import {
 import {
   mcpListServers,
   mcpListTools,
+  mcpDescribeTool,
   mcpAddServer,
   mcpUpdateServer,
   mcpRemoveServer,
@@ -341,6 +342,11 @@ export default function McpWorkerPanel({
   const [toolsByServer, setToolsByServer] = useState<Record<string, McpToolInfo[]>>({})
   const [toolsBusy, setToolsBusy] = useState('')
   const [toolsErr, setToolsErr] = useState<Record<string, string>>({})
+  // Tool definitions are fetched one at a time (mcp.tool.desc), only when the
+  // caller expands that tool: the list itself is names and short descriptions.
+  const [descByServer, setDescByServer] = useState<Record<string, Record<string, McpToolInfo>>>({})
+  const [descBusy, setDescBusy] = useState<Record<string, boolean>>({})
+  const [descErr, setDescErr] = useState<Record<string, string>>({})
 
   const loadTools = async (name: string) => {
     if (toolsBusy === name) return
@@ -351,6 +357,9 @@ export default function McpWorkerPanel({
       if (!r.ok) throw new Error(r.error || 'mcp.tool.list failed')
       const tools = Array.isArray(r.result) ? (r.result as McpToolInfo[]) : []
       setToolsByServer((prev) => ({ ...prev, [name]: tools }))
+      // A refreshed list may carry new schemas: drop the old definitions so an
+      // expanded tool fetches the current one.
+      setDescByServer((prev) => ({ ...prev, [name]: {} }))
       // A successful tools/list means the worker has a live MCP session for
       // this server. The server list is only a snapshot fetched on open or
       // refresh, so fold that fact back into it: otherwise the status text
@@ -362,6 +371,26 @@ export default function McpWorkerPanel({
       setToolsErr((prev) => ({ ...prev, [name]: errText(e) }))
     } finally {
       setToolsBusy('')
+    }
+  }
+
+  const loadDesc = async (server: string, tool: string) => {
+    const key = server + '\n' + tool
+    if (descBusy[key] || descByServer[server]?.[tool]) return
+    setDescBusy((prev) => ({ ...prev, [key]: true }))
+    setDescErr((prev) => ({ ...prev, [key]: '' }))
+    try {
+      const r = await mcpDescribeTool(worker.id, server, tool)
+      if (!r.ok) throw new Error(r.error || 'mcp.tool.desc failed')
+      const info = (r.result && typeof r.result === 'object' ? r.result : {}) as McpToolInfo
+      setDescByServer((prev) => ({
+        ...prev,
+        [server]: { ...(prev[server] || {}), [tool]: info },
+      }))
+    } catch (e) {
+      setDescErr((prev) => ({ ...prev, [key]: errText(e) }))
+    } finally {
+      setDescBusy((prev) => ({ ...prev, [key]: false }))
     }
   }
 
@@ -540,22 +569,45 @@ export default function McpWorkerPanel({
                               <span style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1.5 }}>{tool.description}</span>
                             )}
                           </div>
-                          {!!tool.schema && (
-                            <details style={{ marginTop: 2 }}>
-                              <summary style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                                {t('mcp.tools.schema')}
-                              </summary>
-                              <pre style={preStyle(colors)}>{JSON.stringify(tool.schema, null, 2)}</pre>
-                            </details>
-                          )}
-                          {!!tool.response && (
-                            <details style={{ marginTop: 2 }}>
-                              <summary style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                                {t('mcp.tools.response')}
-                              </summary>
-                              <pre style={preStyle(colors)}>{JSON.stringify(tool.response, null, 2)}</pre>
-                            </details>
-                          )}
+                          {(() => {
+                            const dkey = s.name + '\n' + tool.name
+                            const desc = descByServer[s.name]?.[tool.name]
+                            return (
+                              <details
+                                style={{ marginTop: 2 }}
+                                onToggle={(e) => {
+                                  if (e.currentTarget.open) void loadDesc(s.name, tool.name)
+                                }}
+                              >
+                                <summary style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                                  {t('mcp.tools.definition')}
+                                </summary>
+                                {descBusy[dkey] ? (
+                                  <div style={hintStyle(colors)}>{t('mcp.tools.descLoading')}</div>
+                                ) : descErr[dkey] ? (
+                                  <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{descErr[dkey]}</div>
+                                ) : desc ? (
+                                  <>
+                                    {!!desc.schema && (
+                                      <>
+                                        <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 6 }}>{t('mcp.tools.schema')}</div>
+                                        <pre style={preStyle(colors)}>{JSON.stringify(desc.schema, null, 2)}</pre>
+                                      </>
+                                    )}
+                                    {!!desc.response && (
+                                      <>
+                                        <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 6 }}>{t('mcp.tools.response')}</div>
+                                        <pre style={preStyle(colors)}>{JSON.stringify(desc.response, null, 2)}</pre>
+                                      </>
+                                    )}
+                                    {!desc.schema && !desc.response && (
+                                      <div style={hintStyle(colors)}>{t('mcp.tools.noSchema')}</div>
+                                    )}
+                                  </>
+                                ) : null}
+                              </details>
+                            )
+                          })()}
                         </div>
                       ))
                     )}
@@ -621,8 +673,9 @@ export default function McpWorkerPanel({
                 hint={useDecl ? t('mcp.server.headers.declHint') : t('mcp.server.headers.keepHint')}
                 right={
                   <TextButton
-                    frame
+                    band
                     tone="accent"
+                    style={{ height: CONTROL_H }}
                     onClick={() => setHeaderAdd((prev) => ({ ...prev, [r.key]: (prev[r.key] || 0) + 1 }))}
                   >
                     + {t('providers.field.headerAdd')}

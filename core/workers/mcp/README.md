@@ -16,7 +16,8 @@ remote session, and the result comes back as `request.completed` /
 | Event | Purpose |
 |---|---|
 | `mcp.server.list` | List the effective servers (name, url, protocol, status, cached tool count). |
-| `mcp.tool.list` | List one server's tools (`{ server }`): name, description, input schema. |
+| `mcp.tool.list` | List one server's tools (`{ server }`): name and one-line description only. |
+| `mcp.tool.desc` | Describe one tool (`{ server, tool }`): input schema and, when declared, output schema. |
 | `mcp.tool.call` | Call a remote tool (`{ server, tool, arguments }`). |
 | `mcp.server.add` | Add a server at runtime, prime its tools (connect + list), persist (`{ name, url, headers?, protocol?, allowed_tools? }`). |
 | `mcp.server.remove` | Remove a server, disconnect, withdraw its tools, persist (`{ name }`). |
@@ -24,9 +25,12 @@ remote session, and the result comes back as `request.completed` /
 | `worker.readme` | Return this worker's usage guide plus a snapshot of its servers (the agent-facing "skill card"). |
 
 Discovery is always progressive: `mcp.server.list` → `mcp.tool.list(server)` →
-`mcp.tool.call(server, tool, args)`. There is no exposure mode and no per-tool
-extension surface, so the LLM namespace stays constant however many tools the
-remotes expose. Server management is always available; a worker's server set is
+`mcp.tool.desc(server, tool)` → `mcp.tool.call(server, tool, args)`. The list is
+names and short descriptions only: a fully described registry is often too
+large for a prompt, so a tool's schema is fetched one at a time and only for the
+tool about to be called. There is no exposure mode and no per-tool extension
+surface, so the LLM namespace stays constant however many tools the remotes
+expose. Server management is always available; a worker's server set is
 configuration.
 
 ## Configuration
@@ -121,7 +125,7 @@ demand.
   are serialized per client, so a slow call costs nothing but its goroutine.
 - The only extensions are the discovery/management events plus `worker.readme`;
   remote tools are never registered individually. `setTools` only fills the
-  cache used by `mcp.tool.list` and the allowlist filter.
+  cache used by `mcp.tool.list`, `mcp.tool.desc` and the allowlist filter.
 - Remote tool names never become bus event names, so they cannot collide with a
   management or discovery extension.
 - Broadcast delivery needs subscriptions (`worker.discover`, `worker.ready`,

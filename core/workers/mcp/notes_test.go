@@ -70,7 +70,8 @@ func TestNotesCoverEveryEvent(t *testing.T) {
 		{EvtServerAdd, []string{"# mcp.server.add", "name (required) and url (required)", "privileged"}},
 		{EvtServerRemove, []string{"# mcp.server.remove", "withdraw its tools"}},
 		{EvtServerUpdate, []string{"# mcp.server.update", "headers replace"}},
-		{EvtToolList, []string{"# mcp.tool.list", "## Workflow", "mcp.tool.call"}},
+		{EvtToolList, []string{"# mcp.tool.list", "## Workflow", "mcp.tool.desc"}},
+		{EvtToolDesc, []string{"# mcp.tool.desc", "input JSON schema", "one tool at a time"}},
 		{EvtToolCall, []string{"# mcp.tool.call", "input schema", "reconnects on the next call"}},
 	}
 	for _, tc := range cases {
@@ -89,7 +90,7 @@ func TestNotesAreServerAgnostic(t *testing.T) {
 	ch := &recordingChannel{}
 	w := New(WorkerConfig{ID: "mcp", Bus: ch})
 
-	for _, evt := range []event.EventType{EvtToolList, EvtToolCall} {
+	for _, evt := range []event.EventType{EvtToolList, EvtToolDesc, EvtToolCall} {
 		plain := noteOf(t, w, ch, string(evt), nil)
 		selected := noteOf(t, w, ch, string(evt), map[string]any{"server": "github"})
 		if selected != plain {
@@ -116,7 +117,7 @@ func TestDiscoverIndexListsSurface(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e["event"].(string))
 	}
-	for _, want := range []string{"mcp.server.list", "mcp.tool.list", "mcp.tool.call", "worker.readme"} {
+	for _, want := range []string{"mcp.server.list", "mcp.tool.list", "mcp.tool.desc", "mcp.tool.call", "worker.readme"} {
 		found := false
 		for _, n := range names {
 			if n == want {

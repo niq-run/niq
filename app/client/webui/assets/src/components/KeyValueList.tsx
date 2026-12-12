@@ -93,13 +93,16 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
             )}
           </div>
           <TextButton
-            frame
             title={t('providers.field.headerRemove')}
             onClick={() => commit(rows.filter((_, idx) => idx !== i))}
             style={{
               width: CONTROL_H,
               height: CONTROL_H,
               padding: 0,
+              boxSizing: 'border-box',
+              justifyContent: 'center',
+              border: '1px solid ' + colors.border,
+              borderRadius: 4,
               color: colors.textDim,
               flexShrink: 0,
             }}
@@ -108,7 +111,7 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
       ))}
       {showAdd && (
         <div>
-          <TextButton frame tone="accent" onClick={() => commit([...rows, ['', '']])}>
+          <TextButton tone="accent" onClick={() => commit([...rows, ['', '']])}>
             + {addLabel ?? t('providers.field.headerAdd')}
           </TextButton>
         </div>

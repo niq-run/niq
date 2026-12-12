@@ -15,6 +15,7 @@ func (w *Worker) registerNotes() {
 		EvtServerRemove: staticNote(serverRemoveHelp),
 		EvtServerUpdate: staticNote(serverUpdateHelp),
 		EvtToolList:     staticNote(toolListHelp),
+		EvtToolDesc:     staticNote(toolDescHelp),
 		EvtToolCall:     staticNote(toolCallHelp),
 	})
 }
@@ -32,7 +33,8 @@ List the remote MCP servers this worker fronts: name, url, protocol, status
 Request: {} — no arguments.
 
 Start here when you do not know which servers are available, then:
-- mcp.tool.list {server} — that server's tools and input schemas;
+- mcp.tool.list {server} — that server's tool names and short descriptions;
+- mcp.tool.desc {server, tool} — one tool's input/output schema;
 - mcp.tool.call {server, tool, arguments} — call one.`
 
 const serverAddHelp = `# mcp.server.add
@@ -86,8 +88,9 @@ its tools. Persisted.
 
 const toolListHelp = `# mcp.tool.list
 
-List one server's tools: name, description, input schema, and (when declared)
-the output schema a caller can plan its parse against.
+List one server's tools: name and one-line description only. The schemas are
+deliberately left out — a registry of fully described tools is often far too
+large for a prompt. Fetch the one you need with mcp.tool.desc.
 
 ` + "```json" + `
 {"server": "<name from mcp.server.list>"}
@@ -96,8 +99,9 @@ the output schema a caller can plan its parse against.
 ## Workflow
 
 1. mcp.server.list {} — which servers exist.
-2. mcp.tool.list {server} — which tools it exposes and how to call them.
-3. mcp.tool.call {server, tool, arguments} — call one.
+2. mcp.tool.list {server} — which tools it exposes.
+3. mcp.tool.desc {server, tool} — how to call the tool you picked.
+4. mcp.tool.call {server, tool, arguments} — call it.
 
 ## Notes
 
@@ -105,6 +109,23 @@ the output schema a caller can plan its parse against.
   narrow the surface.
 - The list is cached from the server; a reconnect or mcp.server.update
   refreshes it.`
+
+const toolDescHelp = `# mcp.tool.desc
+
+Return one tool's full definition: name, description, input JSON schema, and
+the declared output schema when the server publishes one.
+
+` + "```json" + `
+{"server": "<name from mcp.server.list>", "tool": "<name from mcp.tool.list>"}
+` + "```" + `
+
+## Notes
+
+- Ask for one tool at a time, right before calling it; do not describe the whole
+  registry.
+- An unknown tool, or one filtered out by an allowed_tools allowlist, fails.
+- The definition comes from the cached tool list; a reconnect or
+  mcp.server.update refreshes it.`
 
 const toolCallHelp = `# mcp.tool.call
 

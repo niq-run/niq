@@ -21,6 +21,7 @@ const (
 	EvtServerRemove event.EventType = "mcp.server.remove"
 	EvtServerUpdate event.EventType = "mcp.server.update"
 	EvtToolList     event.EventType = "mcp.tool.list"
+	EvtToolDesc     event.EventType = "mcp.tool.desc"
 	EvtToolCall     event.EventType = "mcp.tool.call"
 )
 
@@ -155,12 +156,21 @@ func (w *Worker) registerExtensions() {
 	}, w.handleServerList)
 	w.serve(baseworker.Extension{
 		Event:       EvtToolList,
-		Response:    baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "schema": map[string]any{"type": "object", "description": "the tool's input schema"}, "response": map[string]any{"type": "object", "description": "the tool's declared output schema, when the server declares one"}})),
-		Description: "List the tools exposed by one MCP server (provide server).",
+		Response:    baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}})),
+		Description: "List the tools exposed by one MCP server (provide server). Names and one-line descriptions only; use mcp.tool.desc for the full definition.",
 		Parameters: obj(map[string]any{
 			"server": map[string]any{"type": "string", "description": "server name from mcp.server.list"},
 		}),
 	}, w.handleToolList)
+	w.serve(baseworker.Extension{
+		Event:       EvtToolDesc,
+		Response:    baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "schema": map[string]any{"type": "object", "description": "the tool's input schema"}, "response": map[string]any{"type": "object", "description": "the tool's declared output schema, when the server declares one"}}),
+		Description: "Describe one tool: its input schema and declared output schema. Provide server and tool (from mcp.tool.list).",
+		Parameters: obj(map[string]any{
+			"server": map[string]any{"type": "string"},
+			"tool":   map[string]any{"type": "string"},
+		}),
+	}, w.handleToolDesc)
 	w.serve(baseworker.Extension{
 		Event:       EvtToolCall,
 		Response:    baseworker.StringSchema("the remote tool's content as text; when the server returns structured output, its JSON follows the text"),
@@ -334,9 +344,13 @@ tools onto the bus, so you can reach external MCP tool providers.
 
 1. mcp.server.list — list the configured servers (name, url, protocol, status,
    tool count).
-2. mcp.tool.list { "server": "<name>" } — list one server's tools: name,
-   description and JSON-schema parameters.
-3. mcp.tool.call { "server": "<name>", "tool": "<tool>", "arguments": { ... } }
+2. mcp.tool.list { "server": "<name>" } — list one server's tools by name and
+   one-line description. Deliberately no schemas: a whole registry of full
+   definitions is usually too large for a prompt.
+3. mcp.tool.desc { "server": "<name>", "tool": "<tool>" } — the chosen tool's
+   input schema (and its declared output schema, when present). Call this only
+   for the tool you are about to invoke.
+4. mcp.tool.call { "server": "<name>", "tool": "<tool>", "arguments": { ... } }
    — invoke a tool. The result arrives in the request.completed payload (text,
    usually JSON for structured results).
 
@@ -405,17 +419,55 @@ func (w *Worker) handleToolList(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", err.Error())
 		return
 	}
+	// The list is deliberately lightweight: name and one-line description only.
+	// A registry of fully described tools is often far too large for a prompt,
+	// so the schema half is fetched one tool at a time with mcp.tool.desc.
 	list := make([]map[string]any, 0, len(info))
 	for _, t := range info {
-		entry := map[string]any{"name": t.Name, "description": t.Description, "schema": t.Schema}
-		// The result shape, when the remote server declares one: the caller
-		// needs it to interpret the reply (and a PTC script to parse it).
-		if t.OutputSchema != nil {
-			entry["response"] = t.OutputSchema
-		}
-		list = append(list, entry)
+		list = append(list, map[string]any{"name": t.Name, "description": t.Description})
 	}
 	w.reply(tc, list, "")
+}
+
+func (w *Worker) handleToolDesc(ctx context.Context, evt event.Event) {
+	tc := baseworker.ParseToolCall(evt)
+	if tc.CallID == "" {
+		return
+	}
+	server := argString(tc.Args, "server")
+	tool := argString(tc.Args, "tool")
+	if !w.toolAllowed(server, tool) {
+		w.reply(tc, "", fmt.Sprintf("tool %q is not allowed by config", tool))
+		return
+	}
+
+	// Cache-first: mcp.tool.list already fetched the definitions, so a desc on
+	// a listed tool costs nothing. A miss (a desc before any list, or a stale
+	// cache) re-lists once and filters through the allowlist like tool.list.
+	info, ok := w.cachedTool(server, tool)
+	if !ok {
+		listed, err := w.toolsFor(ctx, server)
+		if err != nil {
+			w.reply(tc, "", err.Error())
+			return
+		}
+		for _, t := range listed {
+			if t.Name == tool {
+				info, ok = t, true
+				break
+			}
+		}
+	}
+	if !ok {
+		w.reply(tc, "", fmt.Sprintf("unknown tool %q on server %q", tool, server))
+		return
+	}
+
+	entry := map[string]any{"name": info.Name, "description": info.Description, "schema": info.Schema}
+	if info.OutputSchema != nil {
+		entry["response"] = info.OutputSchema
+	}
+	w.reply(tc, entry, "")
 }
 
 func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
@@ -613,6 +665,19 @@ func (w *Worker) toolsForCached(server string) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.tools[server])
+}
+
+// cachedTool returns one tool from a server's cached list. Caller must not hold
+// w.mu.
+func (w *Worker) cachedTool(server, name string) (toolInfo, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, t := range w.tools[server] {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return toolInfo{}, false
 }
 
 // allowlistLocked returns the allowlist in force for one server: its own list,

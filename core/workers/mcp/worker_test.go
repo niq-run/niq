@@ -21,7 +21,7 @@ func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
 		have[string(e.Event)] = true
 	}
 	for _, evt := range []string{
-		string(EvtServerList), string(EvtToolList), string(EvtToolCall),
+		string(EvtServerList), string(EvtToolList), string(EvtToolDesc), string(EvtToolCall),
 		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
 		string(event.TypeWorkerReadme),
 	} {
@@ -126,6 +126,82 @@ func TestSetToolsOnlyCaches(t *testing.T) {
 		if strings.HasPrefix(string(e.Event), "mcp.srv.") {
 			t.Fatalf("tool extension %s must not be registered", e.Event)
 		}
+	}
+}
+
+// TestToolListIsCompactAndDescCarriesSchemas pins the discovery shape: the
+// list is name + one-line description (a full registry is too large for a
+// prompt), and the schemas are fetched one tool at a time with mcp.tool.desc.
+func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	listEvt := event.New(EvtToolList, "caller", map[string]any{"server": "test"})
+	listEvt.RequestId = "list"
+	w.handleToolList(context.Background(), listEvt)
+	list, ok := waitReply(t, ch.sent, "list").Payload["result"].([]map[string]any)
+	if !ok || len(list) == 0 {
+		t.Fatalf("tool.list = %#v", list)
+	}
+	entry := list[0]
+	if _, present := entry["schema"]; present {
+		t.Fatalf("tool.list leaked a schema: %#v", entry)
+	}
+	if _, present := entry["response"]; present {
+		t.Fatalf("tool.list leaked an output schema: %#v", entry)
+	}
+	if entry["name"] != "echo" || entry["description"] == "" {
+		t.Fatalf("tool.list entry = %#v, want name + description", entry)
+	}
+
+	descEvt := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "echo"})
+	descEvt.RequestId = "desc"
+	w.handleToolDesc(context.Background(), descEvt)
+	desc := waitReply(t, ch.sent, "desc").Payload
+	if desc["name"] != "echo" {
+		t.Fatalf("tool.desc = %#v", desc)
+	}
+	if _, ok := desc["schema"].(map[string]any); !ok {
+		t.Fatalf("tool.desc schema = %#v", desc["schema"])
+	}
+	if _, ok := desc["response"].(map[string]any); !ok {
+		t.Fatalf("tool.desc response = %#v", desc["response"])
+	}
+}
+
+// TestToolDescRejectsUnknownTool keeps the new layer honest: describing a tool
+// the server does not expose fails, and an allowlist filters it just like
+// tool.list.
+func TestToolDescRejectsUnknownTool(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL, AllowedTools: []string{"echo"}}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	unknown := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "nope"})
+	unknown.RequestId = "unknown"
+	w.handleToolDesc(context.Background(), unknown)
+	reply := waitFailed(t, ch.sent, "unknown")
+	if err, _ := reply.Payload["error"].(string); err == "" {
+		t.Fatalf("unknown tool reply = %#v, want an error", reply.Payload)
 	}
 }
 
@@ -278,6 +354,26 @@ func (c *replyStream) Receive(context.Context) (<-chan event.Event, error) {
 	return ch, nil
 }
 func (c *replyStream) Close() error { return nil }
+
+// waitFailed waits for the request.failed answering callID.
+func waitFailed(t *testing.T, sent <-chan event.Event, callID string) event.Event {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case evt := <-sent:
+			if evt.RequestId != callID {
+				continue
+			}
+			if evt.Type != event.TypeRequestFailed {
+				t.Fatalf("reply for %s = %s %#v, want a failure", callID, evt.Type, evt.Payload)
+			}
+			return evt
+		case <-deadline:
+			t.Fatalf("no failure reply for %s", callID)
+		}
+	}
+}
 
 // waitReply waits for the request.completed answering callID.
 func waitReply(t *testing.T, sent <-chan event.Event, callID string) event.Event {

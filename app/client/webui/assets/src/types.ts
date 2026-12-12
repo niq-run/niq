@@ -272,8 +272,9 @@ export interface McpServerInfo {
   tools?: number
 }
 
-// McpToolInfo is one tool as mcp.tool.list reports it: name, description and
-// the JSON-schema of its arguments ("response" is the optional result schema).
+// McpToolInfo is one tool. mcp.tool.list reports name + description only;
+// mcp.tool.desc adds the JSON-schema of its arguments ("response" is the
+// optional result schema).
 export interface McpToolInfo {
   name: string
   description?: string

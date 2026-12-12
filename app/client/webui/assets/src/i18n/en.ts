@@ -623,6 +623,9 @@ export const en = {
   'mcp.server.tools.hide': 'hide tools',
   'mcp.tools.loading': 'loading tools…',
   'mcp.tools.none': 'This server reports no tools.',
+  'mcp.tools.definition': 'definition',
+  'mcp.tools.descLoading': 'loading definition…',
+  'mcp.tools.noSchema': 'This tool declares no argument schema.',
   'mcp.tools.schema': 'input schema',
   'mcp.tools.refresh': 'refresh tools',
   'mcp.err.nameUrl': 'name and url are required',
@@ -649,7 +652,6 @@ export const en = {
   'mcp.create.errServerFields': 'each server needs both a name and a url',
   'mcp.create.errServerUrl': 'server "{name}" needs an http(s) url',
   'mcp.create.errDuplicate': 'server name "{name}" is used twice',
-  'mcp.create.errFixedNoServer': 'a fixed worker needs at least one server — it cannot add servers at runtime',
 
   // ── MCP detail editing (explicit edit → save) ──
   'mcp.edit': 'edit',

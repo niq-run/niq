@@ -612,6 +612,9 @@ export const zh: Record<StringKey, string> = {
   'mcp.server.tools.hide': '收起工具列表',
   'mcp.tools.loading': '正在加载工具…',
   'mcp.tools.none': '该 server 未提供任何工具。',
+  'mcp.tools.definition': '参数与返回',
+  'mcp.tools.descLoading': '正在读取定义…',
+  'mcp.tools.noSchema': '该工具未声明参数 schema。',
   'mcp.tools.schema': '入参 schema',
   'mcp.tools.refresh': '刷新工具',
   'mcp.err.nameUrl': '名称和 URL 均为必填',
@@ -638,7 +641,6 @@ export const zh: Record<StringKey, string> = {
   'mcp.create.errServerFields': '每个 server 都需要名称和 URL',
   'mcp.create.errServerUrl': 'server “{name}” 需要 http(s) 地址',
   'mcp.create.errDuplicate': 'server 名称 “{name}” 重复',
-  'mcp.create.errFixedNoServer': '固定模式至少需要一个 server —— 它无法在运行时添加 server',
 
   // ── MCP 详情编辑（显式编辑 → 保存）──
   'mcp.edit': '编辑',
