@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -562,5 +563,61 @@ func TestMigrateProgramsMovesStateToParams(t *testing.T) {
 		if _, ok := snap["programs"]; ok {
 			t.Fatalf("%s snapshot still carries programs", id)
 		}
+	}
+}
+
+// TestEnsureProjectSerializesConcurrentCallers pins the cross-process contract:
+// the gateway proxy and the project's own process both migrate the same
+// directory at startup. Interleaved read-modify-write of workers.json /
+// identities.json used to surface as a transient read error (a 404 "project
+// not found" from the proxy) and could drop an identity. Every caller must
+// succeed and the files must be intact.
+func TestEnsureProjectSerializesConcurrentCallers(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{
+		"id": "race", "schema_version": 2, "created_at": "2026-01-01T00:00:00Z",
+	})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		// Inline grants are the part that seeds identities.json; keeping them
+		// makes the concurrent callers genuinely write the same files.
+		"workers": []any{
+			map[string]any{"id": "a", "type": "reason", "placement": "in-process",
+				"publish": []any{map[string]any{"type": "*", "target": "*"}}},
+			map[string]any{"id": "b", "type": "mcp", "placement": "in-process",
+				"subscriptions": []any{map[string]any{"type": "worker.input", "source": "*"}}},
+		},
+	})
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- EnsureProject(dir)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent EnsureProject: %v", err)
+		}
+	}
+
+	// The declarations survived, both workers got an identity, and the lock is
+	// not left behind.
+	active := readMap(t, filepath.Join(dir, "workers.json"))
+	if got := len(active["workers"].([]any)); got != 2 {
+		t.Fatalf("workers.json has %d workers, want 2", got)
+	}
+	for _, id := range []string{"a", "b"} {
+		if identityOf(t, dir, id) == nil {
+			t.Fatalf("identity for %q was lost", id)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, migrateLockName)); !os.IsNotExist(err) {
+		t.Fatalf("migration lock left behind (stat err = %v)", err)
 	}
 }

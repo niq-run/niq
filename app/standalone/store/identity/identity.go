@@ -119,9 +119,26 @@ func (s *Store) persistLocked() error {
 	if err != nil {
 		return fmt.Errorf("identity store: marshal: %w", err)
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0644); err != nil {
+	// A unique temp name, not path+".tmp": the gateway and the project process
+	// both merge identities during startup, and a shared temp file lets one
+	// rename pull the file out from under the other.
+	f, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("identity store: temp for %s: %w", s.path, err)
+	}
+	tmp := f.Name()
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("identity store: write %s: %w", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("identity store: write %s: %w", tmp, err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("identity store: chmod %s: %w", s.path, err)
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
 		_ = os.Remove(tmp)

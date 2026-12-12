@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
@@ -29,10 +30,64 @@ import (
 
 const schemaVersion = 2
 
+// Migration is triggered by every read (a store that skipped it would hand a
+// legacy file to the runtime), and two processes read the same project at once
+// by design: the gateway proxy loads the project while the project's own
+// process is starting and migrating. The steps are idempotent but they rewrite
+// the same files, so they must not interleave.
+const (
+	migrateLockName  = ".migrate.lock"
+	migrateLockWait  = 20 * time.Second
+	migrateLockStale = 2 * time.Minute
+)
+
 // EnsureProject converts dir's project.json/identities.json to the schema-2
 // layout if needed. It is idempotent and leaves project.json.bak /
 // identities.json.bak behind for inspection.
+//
+// It holds a per-directory lock for the whole conversion: concurrent callers
+// (another process, another goroutine) would otherwise race on the
+// read-modify-write of workers.json / identities.json and surface a transient
+// "project not found" from a read that happened mid-migration.
 func EnsureProject(dir string) error {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		// No project directory: nothing to migrate (and creating a lock here
+		// would bring a phantom project into existence).
+		return nil
+	}
+	unlock, err := lockProject(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return ensureProjectLocked(dir)
+}
+
+// lockProject takes the per-project migration lock. A lock is a directory,
+// which is atomic to create on every supported OS; a crashed holder is
+// reclaimed once its lock is older than migrateLockStale.
+func lockProject(dir string) (func(), error) {
+	lock := filepath.Join(dir, migrateLockName)
+	deadline := time.Now().Add(migrateLockWait)
+	for {
+		if err := os.Mkdir(lock, 0o755); err == nil {
+			return func() { _ = os.Remove(lock) }, nil
+		} else if !os.IsExist(err) {
+			return nil, fmt.Errorf("migrate: lock %s: %w", dir, err)
+		}
+		if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > migrateLockStale {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("migrate: %s is being migrated by another process", dir)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// ensureProjectLocked is EnsureProject without the lock. Caller holds it.
+func ensureProjectLocked(dir string) error {
 	projectPath := filepath.Join(dir, "project.json")
 	raw, err := os.ReadFile(projectPath)
 	if os.IsNotExist(err) {
@@ -612,9 +667,31 @@ func writeJSON(path string, v any) error {
 		return fmt.Errorf("migrate: marshal %s: %w", path, err)
 	}
 	raw = append(raw, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0644); err != nil {
+	return writeFileAtomic(path, raw)
+}
+
+// writeFileAtomic writes raw through a uniquely named temp file in the target
+// directory, then renames it into place. A fixed temp name (path+".tmp") is a
+// cross-process trap: two writers open the same file and the first rename
+// removes it out from under the second.
+func writeFileAtomic(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("migrate: temp for %s: %w", path, err)
+	}
+	tmp := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("migrate: write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("migrate: write %s: %w", path, err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("migrate: chmod %s: %w", path, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
