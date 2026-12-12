@@ -10,6 +10,7 @@ import Dropdown from '../components/Dropdown'
 import SelectDropdown from '../components/SelectDropdown'
 import TextButton from '../components/TextButton'
 import Modal from '../components/Modal'
+import SecretPicker from '../components/SecretPicker'
 import KeyValueList from '../components/KeyValueList'
 import { discoverModels } from '../services/api'
 
@@ -104,6 +105,8 @@ export default function ProvidersView() {
   // per-model metadata in one click, and a model row can carry hand-tuned
   // capabilities. One dialog serves both.
   const [confirm, setConfirm] = useState<{ index: number } | null>(null)
+  // Which provider card is picking a credential reference for its API key.
+  const [secretFor, setSecretFor] = useState<number | null>(null)
   // Which cards are waiting on a live model-list request.
   const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
   const [modelsError, setModelsError] = useState<Record<number, string>>({})
@@ -540,7 +543,14 @@ export default function ProvidersView() {
                           ))}
                           <div style={grid2}>
                             {field(t('providers.field.apiKey'), (
-                              <TextInput value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="sk-… 或 ${VAR}" />
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <TextInput value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="vault://acme/key · env://ACME_KEY" />
+                                </div>
+                                <TextButton band tone="accent" size="xs" style={{ flexShrink: 0 }} onClick={() => setSecretFor(i)} title={t('providers.field.pickSecretHint')}>
+                                  {t('providers.field.pickSecret')}
+                                </TextButton>
+                              </div>
                             ), 'k')}
                             {field(t('providers.field.model'), (
                               <TextInput value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} />
@@ -727,6 +737,16 @@ export default function ProvidersView() {
                 </div>
               )
             })}
+            {secretFor !== null && (
+              <SecretPicker
+                onClose={() => setSecretFor(null)}
+                onPick={(ref) => {
+                  updateProvider(secretFor, { api_key: ref })
+                  setSecretFor(null)
+                }}
+              />
+            )}
+
             {confirm && (
               <Modal
                 onClose={() => setConfirm(null)}

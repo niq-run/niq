@@ -5,6 +5,34 @@ import (
 	"fmt"
 )
 
+// ProviderInfo describes one selectable provider: its name, default model, and
+// the model list with metadata. It is the wire shape the provider.list
+// extension returns.
+type ProviderInfo struct {
+	Name         string      `json:"name"`
+	Default      string      `json:"default"`
+	Models       []string    `json:"models"`
+	ModelDetails []ModelInfo `json:"model_details,omitempty"`
+}
+
+// Binding is one worker's view of the provider catalog: the global list, its
+// own current selection, and a way to build a client for that selection.
+//
+// The binding holds metadata only. NewClient is called by the worker before
+// every LLM request, so the client is built from the current configuration and
+// credentials at request time instead of being cached for the worker's
+// lifetime.
+type Binding interface {
+	// List enumerates the available providers and their models.
+	List() []ProviderInfo
+	// Current reports this worker's selected provider and model.
+	Current() (name, model string)
+	// Use changes the selection, rejecting an unknown provider/model.
+	Use(name, model string) error
+	// NewClient builds a client for the current selection.
+	NewClient() (LLMProvider, error)
+}
+
 // LLMProvider is the core abstraction for calling language models.
 type LLMProvider interface {
 	// Complete performs a non-streaming completion.

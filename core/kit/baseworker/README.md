@@ -42,6 +42,19 @@ a declaration can override or append (`readme`, `readme_append`) with `{{key}}`
 params. `ObjectSchema`, `ArraySchema` and `StringSchema` keep declared
 request/response shapes consistent — they document, they do not validate.
 
+## Credentials
+
+Every worker can be handed a read-only credential handle: `SetVault(v)` stores a
+`Vault` capability whose only operation is `Resolve(value)` — a `vault://NAME`,
+`env://NAME` or `file:///path` reference, or an inline `${...}` placeholder,
+expanded to the secret. The handle is global (a user-level resource shared by
+every project), injected at construction; the interface says nothing about
+storage, so a keychain or database backend can replace the file store without
+touching worker code, and a future permission model can narrow the same handle.
+A worker decides *when* to resolve: a per-request transport every call, a
+per-build path once. Creating a credential is a management action, not something
+a worker does; `Vault()` returns nil for a host that wired none.
+
 ## Durable changes and declaration edits
 Persisting means `Snapshot()`, which takes the worker's own lock — the lock a
 handler already holds when it changes state. So `NotifyDurableChange` is a

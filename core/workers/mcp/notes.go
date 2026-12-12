@@ -44,13 +44,15 @@ Add and connect a remote MCP server at runtime. The change is persisted and the
 server's tools become callable; mcp.tool.list then shows them.
 
 ` + "```json" + `
-{"name": "github", "url": "https://api.example.com/mcp", "protocol": "streamable-http", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}
+{"name": "github", "url": "https://api.example.com/mcp", "protocol": "streamable-http", "headers": {"Authorization": "Bearer ${env://GITHUB_TOKEN}"}}
 ` + "```" + `
 
 - name (required) and url (required) — identity and endpoint.
 - protocol (optional) — remote transport.
-- headers (optional) — values may reference ${ENV_VAR}; the project resolves
-  them.
+- headers (optional) — values are credential references, not secrets: env://NAME /
+  vault://NAME / file://PATH as the whole value, or inside a template such as
+  "Bearer ${env://GITHUB_TOKEN}". Values are stored as declared; a missing
+  reference is rejected when the declaration is written.
 
 Notes:
 - The name must be unique; adding an existing name fails.
@@ -75,7 +77,7 @@ Change a configured server's endpoint or credentials, reconnect it, and re-list
 its tools. Persisted.
 
 ` + "```json" + `
-{"name": "github", "url": "https://new.example.com/mcp", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}
+{"name": "github", "url": "https://new.example.com/mcp", "headers": {"Authorization": "Bearer ${env://GITHUB_TOKEN}"}}
 ` + "```" + `
 
 - name (required) — which server to update.

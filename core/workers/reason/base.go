@@ -34,6 +34,7 @@ package reason
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -74,8 +75,11 @@ type Config struct {
 	EventConverters []EventConverter
 	Transcript      transcript.Transcript
 
-	Provider        llm.LLMProvider
-	ProviderSources ProviderSources
+	// Provider is a single static provider (tests, embedded workers). Providers
+	// is the runtime binding over the global catalog; when set it wins, and each
+	// LLM request builds a fresh client from it.
+	Provider  llm.LLMProvider
+	Providers llm.Binding
 	// ProviderName / ProviderModel record the initially active provider for
 	// status reporting (provider.current carries the current choice). Empty
 	// when unknown.
@@ -206,15 +210,6 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		cfg.ReasoningEffort = &d
 	}
 
-	// The initial provider is the explicit single Provider, falling back to
-	// ProviderSources.Default() when a runtime-switchable source is configured.
-	initialProvider := cfg.Provider
-	if cfg.ProviderSources != nil {
-		if d := cfg.ProviderSources.Default(); d != nil {
-			initialProvider = d
-		}
-	}
-
 	toolListBuilder := DefaultToolListBuilder
 	if cfg.ToolListBuilder != nil {
 		toolListBuilder = cfg.ToolListBuilder
@@ -231,8 +226,8 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 
 	w := &BaseReasonWorker{
 		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
-		llmProvider:      initialProvider,
-		providerSources:  cfg.ProviderSources,
+		staticProvider:   cfg.Provider,
+		providers:        cfg.Providers,
 		providerName:     cfg.ProviderName,
 		providerModel:    cfg.ProviderModel,
 		transcript:       cfg.Transcript,
@@ -296,10 +291,19 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 // context.compress) lives in pkg/worker/reason and is built on exactly
 // these.
 
-// LLMProvider returns the currently active LLM provider. A worker's context
-// strategy reads it lazily each call (e.g. for summarization) so it follows
-// provider switches without rebinding.
-func (w *BaseReasonWorker) LLMProvider() llm.LLMProvider { return w.llmProvider }
+// newClient builds a client for the current selection. It is called before
+// every LLM request: the binding reads the current configuration metadata and
+// the factory resolves credentials, so a rotated secret or an edited endpoint
+// applies on the next request.
+func (w *BaseReasonWorker) newClient() (llm.LLMProvider, error) {
+	if w.providers != nil {
+		return w.providers.NewClient()
+	}
+	if w.staticProvider != nil {
+		return w.staticProvider, nil
+	}
+	return nil, errors.New("no LLM provider configured")
+}
 
 // CurrentTraceID returns the trace id of the event currently being processed.
 func (w *BaseReasonWorker) CurrentTraceID() string { return w.currentTraceID }
@@ -472,8 +476,7 @@ func (w *BaseReasonWorker) Stop() error {
 // falling back to the configured default — without it, a switch would be lost
 // on every restart.
 type reasonState struct {
-	Transcript json.RawMessage    `json:"transcript"`
-	Provider   *providerSelection `json:"provider,omitempty"`
+	Transcript json.RawMessage `json:"transcript"`
 	// ReasoningEffort is the desired thinking intensity (canonical string). It is
 	// always persisted so a runtime provider.switch effort survives a restart and
 	// overrides the config seed — the same "runtime edits win over config" rule
@@ -509,13 +512,8 @@ type reasonState struct {
 	ContextUsage *contextUsage `json:"context_usage,omitempty"`
 }
 
-type providerSelection struct {
-	Name  string `json:"name"`
-	Model string `json:"model"`
-}
-
-// Snapshot captures the worker's durable execution state: the transcript, the
-// tool calls it is still awaiting, and its current provider/model selection.
+// Snapshot captures the worker's durable execution state: the transcript and
+// the tool calls it is still awaiting.
 func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -535,11 +533,6 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	state.Requests = requests
 	state.ToolCallSeq = w.toolCallSeq
 	state.ContextUsage = w.contextUsage
-	// Only persist a selection the worker actually made; a worker left on its
-	// configured default stays on it (and picks up config changes to it).
-	if w.providerName != "" && w.providerModel != "" {
-		state.Provider = &providerSelection{Name: w.providerName, Model: w.providerModel}
-	}
 	// Thinking intensity is always persisted (see reasonState.ReasoningEffort).
 	if w.reasoningEffort != nil {
 		s := string(*w.reasoningEffort)
@@ -547,8 +540,8 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	}
 	// Programs: a single attribute (config seeds it; runtime edits mutate it).
 	// Always persist the current value so restore unconditionally overrides
-	// config — no "edited" flag, unlike Provider. The applied set and its pending
-	// ledger travel together, so a restart owes exactly the same apply.
+	// config. The applied set and its pending ledger travel together, so a
+	// restart owes exactly the same apply.
 	state.ProgramState = w.programs.copy()
 	// Self-description: always persist the current value, including empty (the
 	// worker may have deliberately cleared its identity or focus).
@@ -642,18 +635,6 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 			log.Printf("[reason %s] restore: unknown reasoning effort %q; keeping default", w.ID(), *s.ReasoningEffort)
 		}
 	}
-	// Re-applying the selection rebuilds the provider, so the worker really
-	// uses it rather than only reporting it. A stale selection (the provider or
-	// model is no longer configured) is not fatal: note it and stay on the
-	// provider resolved at construction, which is always usable.
-	if s.Provider != nil && s.Provider.Name != "" && s.Provider.Model != "" {
-		if err := w.setActiveProvider(s.Provider.Name, s.Provider.Model); err != nil {
-			log.Printf("[reason %s] restore: persisted provider %s model %s unavailable (%v); keeping %s model %s",
-				w.ID(), s.Provider.Name, s.Provider.Model, err, w.providerName, w.providerModel)
-			return nil
-		}
-		log.Printf("[reason %s] restore: resumed provider %s model %s", w.ID(), s.Provider.Name, s.Provider.Model)
-	}
 	return nil
 }
 
@@ -673,8 +654,8 @@ type BaseReasonWorker struct {
 	baseworker.BaseWorker
 	mu sync.Mutex
 
-	llmProvider     llm.LLMProvider
-	providerSources ProviderSources
+	staticProvider  llm.LLMProvider
+	providers       llm.Binding
 	providerName    string // active provider name (status reporting)
 	providerModel   string // active provider model (status reporting)
 	transcript      transcript.Transcript

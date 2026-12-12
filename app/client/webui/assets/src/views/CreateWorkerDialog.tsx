@@ -571,10 +571,10 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
                 style={{ ...input, resize: 'vertical', minHeight: 96, fontFamily: 'monospace' }}
                 value={mcpServersText}
                 onChange={e => setMcpServersText(e.target.value)}
-                placeholder={'[{"name":"github","url":"https://api.githubcopilot.com/mcp","protocol":"streamable-http","headers":{"Authorization":"Bearer ${GITHUB_TOKEN}"}}]'}
+                placeholder={'[{"name":"github","url":"https://api.githubcopilot.com/mcp","protocol":"streamable-http","headers":{"Authorization":"Bearer ${env://GITHUB_TOKEN}"}}]'}
               />
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                {'Each entry: name, url, optional protocol / headers. Header values may reference ${ENV_VAR}.'}
+                {'Each entry: name, url, optional protocol / headers. Header values may reference secrets as env://NAME, vault://NAME or file:///path (inline as ${env://NAME}).'}
               </div>
             </div>
             <div style={field}>

@@ -159,11 +159,11 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 // and a provider error on a genuinely text-only model is caught by normal error
 // handling. Only an explicit modality list that excludes image turns the gate off.
 func (w *BaseReasonWorker) modelSupportsImages() bool {
-	if w.providerSources == nil {
+	if w.providers == nil {
 		return true
 	}
 	model := w.providerModel
-	for _, info := range w.providerSources.List() {
+	for _, info := range w.providers.List() {
 		if info.Name != w.providerName {
 			continue
 		}
@@ -236,7 +236,11 @@ func sanitizeImages(msgs []llm.Message) []llm.Message {
 func (w *BaseReasonWorker) openStream(reasonCtx context.Context, req *llm.CompletionRequest, traceID string) (*llm.EventStream, error) {
 	var stream *llm.EventStream
 	err := retry(reasonCtx, 5, func() (bool, error) {
-		s, callErr := w.llmProvider.CompleteStream(reasonCtx, req)
+		client, buildErr := w.newClient()
+		if buildErr != nil {
+			return w.decideLLMError(reasonCtx, traceID, buildErr)
+		}
+		s, callErr := client.CompleteStream(reasonCtx, req)
 		if callErr == nil {
 			stream = s
 			w.resetRateLimitBackoff()

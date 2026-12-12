@@ -30,7 +30,7 @@ type Config struct {
 	ID              string
 	EventConverters []reason.EventConverter
 	Provider        llm.LLMProvider
-	ProviderSources reason.ProviderSources
+	Providers       llm.Binding
 	ProviderName    string
 	ProviderModel   string
 	Programs        []program.Program
@@ -95,7 +95,7 @@ func NewWorker(cfg Config) *Worker {
 		ID:               cfg.ID,
 		Bus:              cfg.Bus,
 		Provider:         cfg.Provider,
-		ProviderSources:  cfg.ProviderSources,
+		Providers:        cfg.Providers,
 		ProviderName:     cfg.ProviderName,
 		ProviderModel:    cfg.ProviderModel,
 		Programs:         cfg.Programs,

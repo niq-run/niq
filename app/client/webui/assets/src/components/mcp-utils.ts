@@ -77,7 +77,7 @@ export function isValidMcpURL(url: string): boolean {
 }
 
 // parseHeaders turns KEY=VALUE lines into a header map; blank lines and
-// #comments are skipped. Values may carry ${ENV_VAR} references, resolved
+// #comments are skipped. Values may carry credential references (env://NAME, vault://NAME, file:///path, inline as ${env://NAME}), resolved
 // worker-side against the project environment.
 export function parseHeaders(text: string): Record<string, string> | undefined {
   const out: Record<string, string> = {}

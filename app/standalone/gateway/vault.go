@@ -5,7 +5,7 @@ import (
 	"errors"
 	stdhttp "net/http"
 
-	"github.com/niq-run/niq/app/standalone/vault"
+	"github.com/niq-run/niq/app/standalone/secret"
 )
 
 // vaultEntry is one row in the management list. It carries NO value: a UI that
@@ -45,7 +45,7 @@ func (c *Gateway) handleListVault(w stdhttp.ResponseWriter, _ *stdhttp.Request) 
 // which the router hands back whole; it is validated as a name, not as a path.
 func (c *Gateway) handlePutVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	name := r.PathValue("name")
-	if err := vault.ValidateName(name); err != nil {
+	if err := secret.ValidateName(name); err != nil {
 		stdhttp.Error(w, err.Error(), 400)
 		return
 	}
@@ -71,12 +71,12 @@ func (c *Gateway) handlePutVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 // shared.
 func (c *Gateway) handleDeleteVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	name := r.PathValue("name")
-	if err := vault.ValidateName(name); err != nil {
+	if err := secret.ValidateName(name); err != nil {
 		stdhttp.Error(w, err.Error(), 400)
 		return
 	}
 	if err := c.vault.Delete(name); err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
+		if errors.Is(err, secret.ErrNotFound) {
 			stdhttp.Error(w, err.Error(), 404)
 			return
 		}

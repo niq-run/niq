@@ -84,7 +84,7 @@ the third belongs to whoever runs it.
    directory roster).
 4. Spawning a third-party process is a real capability decision: ` + "`command`" + ` is
    executed as-is (no shell), and the remaining arguments become the child's
-   environment. Prefer ` + "`env:VAR`" + ` references over literal secrets — the
+   environment. Prefer ` + "`env://VAR`" + ` references over literal secrets — the
    declaration and the event log are both readable.
 
 ## Notes

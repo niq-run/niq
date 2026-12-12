@@ -3,11 +3,12 @@ package builtin
 import (
 	"time"
 
-	providerpkg "github.com/niq-run/niq/app/standalone/provider"
-	"github.com/niq-run/niq/app/standalone/vault"
+	"github.com/niq-run/niq/app/standalone/secret"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
+	llm "github.com/niq-run/niq/core/itfs/llm"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 	"github.com/niq-run/niq/core/runtime/workerctl"
 )
@@ -31,9 +32,10 @@ type BuildContext struct {
 	// Manager is the instance manager, for a builder that persists state at
 	// runtime (`Checkpoint`).
 	Manager *workerctl.Manager
-	// ProviderLoad reads provider.json. It is injected (store.LoadProvider in
-	// production) so builders never resolve the config path or read the file.
-	ProviderLoad providerpkg.Loader
+	// NewProviderBinding builds one reason worker's binding over the global
+	// provider catalog. The binding holds the worker's selection and reads
+	// metadata from the assembly's Manager; it never reads provider.json itself.
+	NewProviderBinding func(name, model string) (llm.Binding, error)
 	// ProgramsRoot is the default mount for a project's programs.
 	ProgramsRoot string
 	// EventStore is the history a worker reads back (`history`).
@@ -41,10 +43,11 @@ type BuildContext struct {
 	// WorkerBackend is the control plane the host worker drives: the same
 	// instance the assembly uses for recovery and shutdown.
 	WorkerBackend coreworker.Backend
-	// Secrets resolves `env:` / `file:` (and, later, `vault:`) credential
-	// references for a builder. Injected so a dedicated provider can replace the
-	// default without changing worker code; nil means the env/file default.
-	Secrets vault.Provider
+	// Vault is the credential capability handed to every worker. It is the same
+	// handle for all of them: the store is global (a user resource, shared across
+	// projects), and there is no per-worker scoping yet. A worker reads on its own
+	// timing and never sees the store itself.
+	Vault baseworker.Vault
 	// RecordActivity persists a worker's "last active" stamp — a small index
 	// write, not a state snapshot. Any worker type may call it when it considers
 	// itself used; nil means the stamp stays in memory until some other snapshot
@@ -55,4 +58,14 @@ type BuildContext struct {
 	// can document and pre-validate spawn params without importing the app registry.
 	TypeNames func() []string
 	TypeSpecs func(typ string) ([]ParamSpec, bool)
+}
+
+// Resolver returns the credential handle, defaulting to the env/file fallback
+// when the host wired none (tests, embedded use). Builders use this instead of
+// reading Vault directly, so a worker never has to fork on "is there a store".
+func (ctx BuildContext) Resolver() baseworker.Vault {
+	if ctx.Vault != nil {
+		return ctx.Vault
+	}
+	return secret.Fallback{}
 }

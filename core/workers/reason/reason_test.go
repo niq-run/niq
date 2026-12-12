@@ -636,11 +636,13 @@ func (p *summarizeProvider) prompt() string {
 // windowSources reports one provider whose model declares the given context
 // window. A test needs a window the way production gets one: derived from the
 // selected model's metadata (a worker has no window knob of its own).
-func windowSources(prov llm.LLMProvider, window int) ProviderSources {
-	return &fakeSources{
-		infos: []ProviderInfo{{Name: "p", Default: "m",
+func windowSources(prov llm.LLMProvider, window int) *fakeBinding {
+	return &fakeBinding{
+		infos: []llm.ProviderInfo{{Name: "p", Default: "m",
 			ModelDetails: []llm.ModelInfo{{ID: "m", ContextWindow: window}}}},
 		provs: map[string]llm.LLMProvider{"p": prov},
+		name:  "p",
+		model: "m",
 	}
 }
 
@@ -652,7 +654,7 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 			Usage:   &llm.Usage{InputTokens: 900, OutputTokens: 10},
 			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}}}
 	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
-		ProviderSources: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
 	w.handleContextBudget(context.Background(), llm.Message{Usage: &llm.Usage{InputTokens: 900, OutputTokens: 10}})
@@ -677,7 +679,7 @@ func TestSoftBudgetInjectsReminder(t *testing.T) {
 func TestSoftBudgetReminderStaysAfterToolResult(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused"}
 	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
-		ProviderSources: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
 	// Mirror finishReasoning's order: assistant tool_call, then the placeholders
@@ -732,7 +734,7 @@ func TestHardBudgetEmitsMetaRequest(t *testing.T) {
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: ch,
-		ProviderSources: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97, TailTokens: 2})
 
 	seed := func(n int) {
@@ -878,27 +880,27 @@ func TestIsImageInputType(t *testing.T) {
 func TestModelSupportsImages(t *testing.T) {
 	cases := []struct {
 		name   string
-		infos  []ProviderInfo
+		infos  []llm.ProviderInfo
 		model  string
 		expect bool
 	}{
 		{
 			name: "unknown modalities assume supports",
-			infos: []ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
+			infos: []llm.ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
 				ModelDetails: []llm.ModelInfo{{ID: "m1", Name: "m1"}}}},
 			model:  "m1",
 			expect: true,
 		},
 		{
 			name: "explicit image modality supports",
-			infos: []ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
+			infos: []llm.ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
 				ModelDetails: []llm.ModelInfo{{ID: "m1", Name: "m1", InputTypes: []string{"text", "image"}}}}},
 			model:  "m1",
 			expect: true,
 		},
 		{
 			name: "explicit text-only does not support",
-			infos: []ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
+			infos: []llm.ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"},
 				ModelDetails: []llm.ModelInfo{{ID: "m1", Name: "m1", InputTypes: []string{"text"}}}}},
 			model:  "m1",
 			expect: false,
@@ -915,11 +917,11 @@ func TestModelSupportsImages(t *testing.T) {
 			// Declare the sources as the interface type so the "no provider
 			// sources" case is a genuine nil interface, not a typed-nil pointer
 			// (which the worker's != nil checks would treat as present).
-			var sources ProviderSources
+			var sources llm.Binding
 			if tc.infos != nil {
-				sources = &fakeSources{infos: tc.infos, provs: map[string]llm.LLMProvider{}}
+				sources = &fakeBinding{infos: tc.infos, provs: map[string]llm.LLMProvider{}, name: "a", model: "m1"}
 			}
-			w := NewBaseReasonWorker(Config{ID: "r1", ProviderSources: sources, Bus: newTestChannel()})
+			w := NewBaseReasonWorker(Config{ID: "r1", Providers: sources, Bus: newTestChannel()})
 			if w.providerName == "" {
 				w.providerName = "a"
 			}
@@ -944,12 +946,12 @@ func TestRoundStampsModel(t *testing.T) {
 	}}
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
-		ID:              "r1",
-		Provider:        prov,
-		Bus:             ch,
-		ProviderSources: windowSources(prov, 1000),
-		ProviderName:    "p",
-		ProviderModel:   "m",
+		ID:            "r1",
+		Provider:      prov,
+		Bus:           ch,
+		Providers:     windowSources(prov, 1000),
+		ProviderName:  "p",
+		ProviderModel: "m",
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := w.Start(ctx); err != nil {

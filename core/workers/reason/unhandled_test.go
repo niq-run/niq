@@ -360,7 +360,7 @@ func TestTryReasonQueuesContextEdit(t *testing.T) {
 func TestBudgetReminderQueuesFollowup(t *testing.T) {
 	prov := &summarizeProvider{summarized: "unused"}
 	w := NewBaseReasonWorker(Config{ID: "r1", Provider: prov, Bus: newTestChannel(),
-		ProviderSources: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
+		Providers: windowSources(prov, 1000), ProviderName: "p", ProviderModel: "m",
 		BudgetSoft: 0.85, BudgetHard: 0.97})
 
 	w.mu.Lock()

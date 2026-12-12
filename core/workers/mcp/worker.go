@@ -2,7 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -41,11 +41,17 @@ type WorkerConfig struct {
 	// {{key}} placeholders resolved by baseworker).
 	Params map[string]any
 
-	// OnDurableChange, when set, is called after the server set changes and
-	// must survive a restart, so the assembly layer can checkpoint this worker.
-	// Baseworker machinery (coalesced, delivered off the event loop); nil
-	// leaves signalling off.
-	OnDurableChange func()
+	// Vault is the worker's credential handle (baseworker.Vault): Resolve when a
+	// request is built, Seal when a header is written. Nil means the host wired
+	// none, and header values fall back to `${env://VAR}` over the process env.
+	Vault baseworker.Vault
+
+	// PatchConfig writes this worker's own declaration (a merge patch of params).
+	// Runtime server/expose changes go here, not into state: the declaration is
+	// the single source of truth, and its write path seals credentials. Nil
+	// means the host has no declaration store (tests, embedded): the change
+	// stays in memory for this process.
+	PatchConfig func(patch map[string]any) error
 }
 
 // Worker is the built-in "mcp" worker: agentic discovery + proxy of remote MCP.
@@ -72,7 +78,8 @@ func New(cfg WorkerConfig) *Worker {
 		tools:      make(map[string][]toolInfo),
 		toolEvents: make(map[string][]event.EventType),
 	}
-	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetConfigPatcher(cfg.PatchConfig)
+	w.SetVault(cfg.Vault)
 	w.SetPresence(baseworker.Presence{
 		Type:        "mcp",
 		Description: "MCP proxy: list configured servers and their tools, and call remote MCP tools.",
@@ -90,11 +97,11 @@ func idOrDefault(id, def string) string {
 }
 
 // seedStaticServers installs the configured baseline as the initial client set.
-// Runtime changes are signalled with NotifyDurableChange and persisted by the
-// host through Snapshot, so there is no separate store to keep in sync.
+// Runtime changes go back into the declaration through PatchConfig, so the
+// params are the one source of truth and no runtime copy is persisted.
 func (w *Worker) seedStaticServers() {
 	for _, s := range w.cfg.Servers {
-		w.clients[s.Name] = newServerClient(s)
+		w.clients[s.Name] = newServerClient(s, w.resolveValue)
 	}
 }
 
@@ -275,60 +282,16 @@ func (w *Worker) Stop() error {
 	return nil
 }
 
-// snapshotState is the persisted form carried by the workerctl snapshot/restore.
-// Expose rides along because the mode can change between runs: the restored
-// state must carry the surface the servers were last exposed with.
-type snapshotState struct {
-	Servers []ServerConfig `json:"servers"`
-	Expose  string         `json:"expose,omitempty"`
-}
+// Snapshot returns no state: servers and the exposure mode are configuration
+// (params), written through PatchConfig, so the state file must not carry a
+// second, conflicting copy — and never a credential.
+func (w *Worker) Snapshot() ([]byte, error) { return nil, nil }
 
-func (w *Worker) Snapshot() ([]byte, error) {
-	if w.cfg.Fixed {
-		// Config-authoritative: servers and expose both come from params, so
-		// there is no runtime state to carry across a restart.
-		return nil, nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	// Always marshal, even when empty: an explicit empty set must be
-	// distinguishable from "no snapshot", so removing every server survives a
-	// restart instead of falling back to the static baseline.
-	return json.Marshal(snapshotState{Servers: w.sortedServers(), Expose: w.cfg.Expose})
-}
-
+// Restore ignores any snapshot. Older builds persisted the server set (headers
+// included) in the worker's state; that model is gone and those installs are
+// moved into params by an operator-run migration instead of code that has to
+// live here forever. A stale state file is therefore inert, not authoritative.
 func (w *Worker) Restore(state []byte) error {
-	if w.cfg.Fixed || len(state) == 0 {
-		return nil
-	}
-	var s snapshotState
-	if err := json.Unmarshal(state, &s); err != nil {
-		return fmt.Errorf("mcp: restore: %w", err)
-	}
-	w.mu.Lock()
-	for _, c := range w.clients {
-		c.Close()
-	}
-	// The persisted mode is authoritative over the constructor's config, so a
-	// switched mode survives the restart. Unknown/absent values keep the config.
-	if validExpose(s.Expose) {
-		w.cfg.Expose = s.Expose
-	}
-	// Withdraw the tools bound by the instance being replaced.
-	var stale []event.EventType
-	for _, evts := range w.toolEvents {
-		stale = append(stale, evts...)
-	}
-	w.clients = make(map[string]*serverClient, len(s.Servers))
-	w.tools = make(map[string][]toolInfo)
-	w.toolEvents = make(map[string][]event.EventType)
-	for _, sc := range s.Servers {
-		w.clients[sc.Name] = newServerClient(sc)
-	}
-	w.mu.Unlock()
-	if len(stale) > 0 {
-		w.Unregister(stale...)
-	}
 	return nil
 }
 
@@ -422,7 +385,10 @@ server's tools into callable capabilities.
 
 ## Notes
 
-- Header values may reference ${ENV_VAR}; the project resolves them from its env.
+- Header values are credential REFERENCES, not secrets: env://NAME, vault://NAME or
+  file://PATH as the whole value, or inside a template such as
+  "Bearer ${env://GITHUB_TOKEN}". The host resolves them when a request is sent,
+  so a rotated secret applies without a restart.
 - A call that fails on a dropped session reconnects on the next call.
 - The tool surface may be narrowed by the worker's config (an allowed_tools
   allowlist); tools absent from mcp.tool.list are not callable.`
@@ -549,25 +515,25 @@ func (w *Worker) handleServerAdd(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", fmt.Sprintf("server %q already exists", sc.Name))
 		return
 	}
-	cl := newServerClient(sc)
+	cl := newServerClient(sc, w.resolveValue)
 	w.clients[sc.Name] = cl
 	w.mu.Unlock()
 
 	// Prime the tool cache (and, in ready mode, the dynamic watch contract). On
 	// failure, roll back (the server may be offline) and surface the error.
 	if _, err := w.toolsFor(ctx, sc.Name); err != nil {
-		w.mu.Lock()
-		// Only withdraw the client WE added: a concurrent remove already
-		// dropped it (and closed it), and a later add may own the name now.
-		if w.clients[sc.Name] == cl {
-			delete(w.clients, sc.Name)
-		}
-		w.mu.Unlock()
-		cl.Close()
+		w.dropClient(sc.Name, cl)
 		w.reply(tc, "", err.Error())
 		return
 	}
-	w.NotifyDurableChange()
+	// The declaration is the source of truth: persist the new set (the control
+	// plane seals again, idempotently) and only then report success. A failed
+	// write rolls the in-memory addition back.
+	if err := w.persistServers(); err != nil {
+		w.dropClient(sc.Name, cl)
+		w.reply(tc, "", err.Error())
+		return
+	}
 	w.reply(tc, fmt.Sprintf("added server %s (%d tools)", sc.Name, w.toolsForCached(sc.Name)), "")
 }
 
@@ -579,19 +545,26 @@ func (w *Worker) handleServerRemove(ctx context.Context, evt event.Event) {
 	name := argString(tc.Args, "name")
 	w.mu.Lock()
 	cl, ok := w.clients[name]
-	if ok {
-		delete(w.clients, name)
-		w.setTools(name, nil)
-	}
 	w.mu.Unlock()
 	if !ok {
 		w.reply(tc, "", fmt.Sprintf("unknown server %q", name))
 		return
 	}
+	// Persist the set WITHOUT this server first: a failed write leaves both the
+	// declaration and the running worker unchanged.
+	if err := w.persistServers(name); err != nil {
+		w.reply(tc, "", err.Error())
+		return
+	}
+	w.mu.Lock()
+	if w.clients[name] == cl {
+		delete(w.clients, name)
+		w.setTools(name, nil)
+	}
+	w.mu.Unlock()
 	// Close off the lock: disconnecting is a network round trip, and the event
 	// loop no longer has to wait for it either.
 	cl.Close()
-	w.NotifyDurableChange()
 	w.reply(tc, fmt.Sprintf("removed server %s", name), "")
 }
 
@@ -601,6 +574,11 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 		return
 	}
 	name := argString(tc.Args, "name")
+
+	headers, hasHeaders := map[string]string(nil), false
+	if hm, ok := tc.Args["headers"].(map[string]any); ok {
+		headers, hasHeaders = stringMap(hm), true
+	}
 
 	w.mu.Lock()
 	cl, ok := w.clients[name]
@@ -616,15 +594,27 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	if p := argString(tc.Args, "protocol"); p != "" {
 		sc.Protocol = p
 	}
-	if hm, ok := tc.Args["headers"].(map[string]any); ok {
-		sc.Headers = stringMap(hm)
+	if hasHeaders {
+		sc.Headers = headers
 	}
-	w.clients[name] = newServerClient(sc)
+	next := newServerClient(sc, w.resolveValue)
+	w.clients[name] = next
 	w.setTools(name, nil) // stale until re-listed against the new endpoint
 	w.mu.Unlock()
+
+	// Persist before dropping the old client: a failed declaration write must
+	// leave the running worker on the endpoint it actually has.
+	if err := w.persistServers(); err != nil {
+		w.mu.Lock()
+		if w.clients[name] == next {
+			w.clients[name] = cl
+		}
+		w.mu.Unlock()
+		w.reply(tc, "", err.Error())
+		return
+	}
 	cl.Close()
 
-	w.NotifyDurableChange()
 	// Re-list against the new endpoint off the reply path, then register the refreshed tools;
 	// best-effort — an unreachable server simply has no tools until it recovers.
 	go func() {
@@ -652,13 +642,20 @@ func (w *Worker) handleExpose(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", fmt.Sprintf("unknown expose mode %q (want %s or %s)", mode, ExposeAgentic, ExposeReady))
 		return
 	}
+	// Persist first: the mode lives in the declaration, and a failed write must
+	// not switch the surface the worker actually serves.
+	if err := w.patchConfig(map[string]any{"expose": mode}); err != nil {
+		w.reply(tc, "", err.Error())
+		return
+	}
 	w.applyExpose(mode)
 	w.reply(tc, map[string]any{"mode": mode}, "")
 }
 
-// applyExpose switches the exposed capability surface and makes the change
-// durable. Withdrawing ready-mode tools happens under the lock; registering
-// them again requires re-listing, so it is primed off the event path.
+// applyExpose switches the exposed capability surface. The declaration was
+// already written by the caller; withdrawing ready-mode tools happens under the
+// lock, and registering them again requires re-listing, so it is primed off the
+// event path.
 func (w *Worker) applyExpose(mode string) {
 	w.mu.Lock()
 	changed := w.cfg.Expose != mode
@@ -672,7 +669,6 @@ func (w *Worker) applyExpose(mode string) {
 		return
 	}
 
-	w.NotifyDurableChange()
 	if mode == ExposeReady && started {
 		go w.primeReadyTools(w.ctx())
 	}
@@ -855,13 +851,65 @@ func (w *Worker) handleDirectCall(ctx context.Context, evt event.Event, server, 
 	w.reply(tc, result, "")
 }
 
-func (w *Worker) sortedServers() []ServerConfig {
-	names := sortedKeys(w.clients)
-	out := make([]ServerConfig, 0, len(names))
-	for _, n := range names {
-		out = append(out, w.clients[n].cfg)
+// patchConfig writes this worker's declaration. A host that injected no
+// declaration store (tests, embedded use) simply keeps the change in memory:
+// ErrConfigUnavailable is not an error here.
+func (w *Worker) patchConfig(patch map[string]any) error {
+	err := w.PatchConfig(patch)
+	if errors.Is(err, baseworker.ErrConfigUnavailable) {
+		return nil
+	}
+	return err
+}
+
+// persistServers writes the current server set into the declaration. Skipping a
+// name lets a removal persist the set it is about to have without mutating
+// memory first.
+func (w *Worker) persistServers(skip ...string) error {
+	return w.patchConfig(map[string]any{"servers": w.serversArg(skip...)})
+}
+
+// serversArg renders the current servers in the params shape. Header values are
+// references (they were sealed on the way in); this never writes a secret.
+func (w *Worker) serversArg(skip ...string) []any {
+	skipped := make(map[string]bool, len(skip))
+	for _, n := range skip {
+		skipped[n] = true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]any, 0, len(w.clients))
+	for _, name := range sortedKeys(w.clients) {
+		if skipped[name] {
+			continue
+		}
+		sc := w.clients[name].cfg
+		m := map[string]any{"name": sc.Name, "url": sc.URL}
+		if sc.Protocol != "" {
+			m["protocol"] = sc.Protocol
+		}
+		if len(sc.Headers) > 0 {
+			headers := make(map[string]any, len(sc.Headers))
+			for k, v := range sc.Headers {
+				headers[k] = v
+			}
+			m["headers"] = headers
+		}
+		out = append(out, m)
 	}
 	return out
+}
+
+// dropClient removes the client this goroutine added, unless a concurrent
+// remove/update already replaced it, then closes it.
+func (w *Worker) dropClient(name string, cl *serverClient) {
+	w.mu.Lock()
+	if w.clients[name] == cl {
+		delete(w.clients, name)
+		w.setTools(name, nil)
+	}
+	w.mu.Unlock()
+	cl.Close()
 }
 
 // reply answers a tool call: result is a value (a list of servers/tools, an
@@ -872,6 +920,16 @@ func (w *Worker) reply(tc baseworker.ToolCall, result any, errStr string) {
 		return
 	}
 	w.ReplyCompleted(tc.CallerID, tc.CallID, result, tc.TraceID)
+}
+
+// resolveValue expands one header value through the injected credential handle.
+// It is passed to the HTTP transport, which calls it per request: editing a
+// vault entry applies to the next call without reconnecting.
+func (w *Worker) resolveValue(value string) string {
+	if v := w.Vault(); v != nil {
+		return v.Resolve(value)
+	}
+	return resolveEnv(value)
 }
 
 func serverFromArgs(args map[string]any) (ServerConfig, error) {

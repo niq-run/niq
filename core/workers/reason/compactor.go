@@ -56,10 +56,10 @@ func compactTranscript(w *BaseReasonWorker, ctx context.Context, directive strin
 		directive = FallbackCompactDirective
 	}
 
-	prov := w.LLMProvider()
-	if prov == nil {
+	prov, err := w.newClient()
+	if err != nil {
 		t.AbortEdit()
-		return false, fmt.Errorf("no LLM provider available for summarization")
+		return false, fmt.Errorf("no LLM provider available for summarization: %w", err)
 	}
 	digest, err := summarize(ctx, prov, projection, directive, previousDigest)
 	if err != nil {

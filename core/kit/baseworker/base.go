@@ -101,6 +101,11 @@ type BaseWorker struct {
 	// store (embedded use, tests); PatchConfig then reports
 	// ErrConfigUnavailable and the worker decides whether that is fatal.
 	patchConfig func(patch map[string]any) error
+
+	// vault is the worker's scoped credential handle (see vault.go). Injected by
+	// the assembly at construction; immutable afterwards, so copies made after
+	// injection share the same handle.
+	vault Vault
 }
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side

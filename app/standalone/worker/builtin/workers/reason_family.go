@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	providerpkg "github.com/niq-run/niq/app/standalone/provider"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -26,7 +25,7 @@ type reasonFamilyIn struct {
 	subAllow         []event.EventPattern
 	programs         []programpkg.Program
 	events           []reason.EventConverter
-	providerSources  reason.ProviderSources
+	providers        llm.Binding
 	pname, pmodel    string
 	budgetSoft       float64
 	budgetHard       float64
@@ -50,12 +49,8 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	if id == "" {
 		return nil, fmt.Errorf("%s: id is required", typ)
 	}
-	if ctx.ProviderLoad == nil {
-		return nil, fmt.Errorf("%s: provider config is not wired", typ)
-	}
-	providerCfg, err := ctx.ProviderLoad()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", typ, err)
+	if ctx.NewProviderBinding == nil {
+		return nil, fmt.Errorf("%s: provider catalog is not wired", typ)
 	}
 	p := cfg.Params
 
@@ -63,11 +58,6 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	// Endpoint and credentials live on that entry — a worker carries neither.
 	provider, _ := p["provider"].(string)
 	model, _ := p["model"].(string)
-	if provider != "" {
-		if _, ok := providerpkg.Find(providerCfg, provider); !ok {
-			return nil, fmt.Errorf("%s: provider %q is not configured in provider.json", typ, provider)
-		}
-	}
 
 	// SubscribeAllow: only broadcast delivery needs listing. Directed events
 	// (tool calls, their request.* replies, timer.timeout, management
@@ -118,15 +108,35 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	var patchConfig func(map[string]any) error
 	if ctx.WorkerBackend != nil {
 		patchConfig = func(patch map[string]any) error {
-			label, _ := patch["label"].(string)
-			_, err := ctx.WorkerBackend.Update(context.Background(), id,
-				coreworker.WorkerPatch{Label: &label})
+			var wp coreworker.WorkerPatch
+			// Display metadata and construction params are separate fields on a
+			// declaration, so the patch is split here: the worker hands over a
+			// flat map and the control plane stays the one that knows the shape.
+			if label, ok := patch["label"].(string); ok {
+				wp.Label = &label
+			}
+			params := map[string]any{}
+			for _, k := range []string{"provider", "model"} {
+				if v, ok := patch[k]; ok {
+					params[k] = v
+				}
+			}
+			if len(params) > 0 {
+				wp.Params = params
+			}
+			_, err := ctx.WorkerBackend.Update(context.Background(), id, wp)
 			return err
 		}
 	}
 
-	providerSources := providerpkg.NewProviderSources(ctx.ProviderLoad, provider, model)
-	pname, pmodel := providerpkg.InitialProviderInfo(providerCfg, provider, model)
+	// The binding is this worker's selection over the global catalog. It holds
+	// metadata only: every LLM request builds a client from the current entry,
+	// so a rotated credential or an edited endpoint applies immediately.
+	binding, err := ctx.NewProviderBinding(provider, model)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", typ, err)
+	}
+	pname, pmodel := binding.Current()
 
 	return &reasonFamilyIn{
 		id:               id,
@@ -134,7 +144,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		subAllow:         subAllow,
 		programs:         programs,
 		events:           events,
-		providerSources:  providerSources,
+		providers:        binding,
 		pname:            pname,
 		pmodel:           pmodel,
 		budgetSoft:       budgetSoft,

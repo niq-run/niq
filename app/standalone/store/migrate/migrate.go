@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -58,6 +59,11 @@ func EnsureProject(dir string) error {
 			// Drop spawn params the reason family no longer accepts (goal/brief/
 			// instruction/keep_tail), so an already-migrated project keeps starting.
 			if err := stripRetiredParams(dir); err != nil {
+				return err
+			}
+			// A reason worker's provider selection used to ride its state
+			// snapshot; the declaration is its home now.
+			if err := migrateProviderSelection(dir); err != nil {
 				return err
 			}
 			// Identity data used to live inline in workers.json. Move it to the
@@ -143,6 +149,9 @@ func EnsureProject(dir string) error {
 	}
 	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
 		return fmt.Errorf("migrate: write identities: %w", err)
+	}
+	if err := migrateProviderSelection(dir); err != nil {
+		return err
 	}
 
 	// root_secret moves from id/ to the project root. The bytes are unchanged,
@@ -872,4 +881,120 @@ func readWorkerSet(path string) (map[string]any, error) {
 		return nil, fmt.Errorf("migrate: parse %s: %w", path, err)
 	}
 	return set, nil
+}
+
+// migrateProviderSelection moves a reason-family worker's runtime provider
+// selection out of its state snapshot and into the declaration
+// (params.provider / params.model), where it now belongs. A declaration that
+// already names a provider wins; the state entry is then removed so there is
+// one authority. Idempotent: a second run finds nothing to move.
+func migrateProviderSelection(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := w["type"].(string)
+			if typ != "reason" && typ != "coding" {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			if p, _ := params["provider"].(string); p != "" {
+				continue // already declared: the declaration is authoritative
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			sel, err := readStateSelection(statePath)
+			if err != nil {
+				return err
+			}
+			if sel == nil {
+				continue
+			}
+			params["provider"] = sel.Name
+			if m, _ := params["model"].(string); m == "" && sel.Model != "" {
+				params["model"] = sel.Model
+			}
+			w["params"] = params
+			if err := stripStateSelection(statePath); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: reason provider selections moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+type stateSelection struct {
+	Name  string `json:"name"`
+	Model string `json:"model"`
+}
+
+// readStateSelection returns the provider selection a legacy reason snapshot
+// carries, or nil when there is none.
+func readStateSelection(path string) (*stateSelection, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file struct {
+		Snapshot map[string]any `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	entry, ok := file.Snapshot["provider"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	sel := stateSelection{}
+	sel.Name, _ = entry["name"].(string)
+	sel.Model, _ = entry["model"].(string)
+	if sel.Name == "" {
+		return nil, nil
+	}
+	return &sel, nil
+}
+
+// stripStateSelection removes the moved selection from a state file, preserving
+// everything else (transcript, requests, ...).
+func stripStateSelection(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return nil
+	}
+	delete(snapshot, "provider")
+	file["snapshot"] = snapshot
+	return writeJSON(path, file)
 }

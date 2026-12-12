@@ -114,7 +114,7 @@ func TestSpawnLiftsPlacementAndLaunchFields(t *testing.T) {
 		"command":   []any{"npx", "-y", "server-filesystem"},
 		"cwd":       "/tmp",
 		"label":     "文件系统",
-		"params":    map[string]any{"TOKEN": "env:TOKEN", "servers": []any{}},
+		"params":    map[string]any{"TOKEN": "env://TOKEN", "servers": []any{}},
 	})
 	if !ok {
 		t.Fatalf("spawn failed: %+v", reply.Payload)
@@ -129,7 +129,7 @@ func TestSpawnLiftsPlacementAndLaunchFields(t *testing.T) {
 	if len(spec.Command) != 3 || spec.Command[0] != "npx" {
 		t.Fatalf("command = %#v", spec.Command)
 	}
-	if spec.Params["TOKEN"] != "env:TOKEN" || spec.Cwd != "/tmp" {
+	if spec.Params["TOKEN"] != "env://TOKEN" || spec.Cwd != "/tmp" {
 		t.Fatalf("params/cwd = %#v %q", spec.Params, spec.Cwd)
 	}
 	if spec.Label != "文件系统" {

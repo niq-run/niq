@@ -2,20 +2,16 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// TestFixedModeRegistersOnlyDiscovery verifies a fixed worker offers listing and
-// calling but no runtime server mutation or mode switch.
 func TestFixedModeRegistersOnlyDiscovery(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady, Fixed: true})
 	have := map[event.EventType]bool{}
@@ -36,34 +32,26 @@ func TestFixedModeRegistersOnlyDiscovery(t *testing.T) {
 
 // TestFixedModeIgnoresSnapshot verifies a fixed worker keeps its configured
 // servers and produces no snapshot (config is authoritative).
-func TestFixedModeIgnoresSnapshot(t *testing.T) {
+// TestFixedModeIgnoresLegacyState verifies a fixed worker keeps its configured
+// servers and never adopts a legacy snapshot (it never wrote one).
+// TestSnapshotIsEmpty pins the storage contract for every mode: servers and the
+// exposure mode are configuration, so nothing is persisted as worker state.
+func TestSnapshotIsEmpty(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Fixed: true,
+		ID: "mcp", Bus: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
-	snap, err := json.Marshal(snapshotState{
-		Servers: []ServerConfig{{Name: "b", URL: "https://b"}},
-		Expose:  ExposeReady,
-	})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
+	if snap, err := w.Snapshot(); err != nil || snap != nil {
+		t.Fatalf("Snapshot = %q, %v; want nil,nil", snap, err)
 	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
+	// A stale snapshot from an older build is inert.
+	if err := w.Restore([]byte(`{"servers":[{"name":"b","url":"https://b"}]}`)); err != nil {
+		t.Fatalf("Restore: %v", err)
 	}
 	if _, ok := w.clients["b"]; ok {
-		t.Fatal("fixed mode must ignore a restored server set")
-	}
-	if _, ok := w.clients["a"]; !ok {
-		t.Fatal("fixed mode must keep the configured server")
-	}
-	if out, err := w.Snapshot(); err != nil || out != nil {
-		t.Fatalf("fixed snapshot = %q, %v; want nil,nil", out, err)
+		t.Fatal("a stale snapshot must not add a server")
 	}
 }
-
-// TestReadmeStatesAllowedTools verifies the readme's Current section reflects
-// the configured duty: the allowlist (or "all") and the mode.
 func TestReadmeStatesAllowedTools(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Fixed: true, Expose: ExposeReady,
 		AllowedTools: []string{"search", "fetch_content"}})
@@ -109,25 +97,81 @@ func TestNewSeedsStaticServers(t *testing.T) {
 	}
 }
 
-func TestRestoreReplacesStaticBaseline(t *testing.T) {
-	// A restored snapshot is authoritative; the constructor's static baseline
-	// must not survive it.
+// TestRestoreAdoptsLegacyWithoutShadowingConfig: a legacy state file must not
+// override the declaration. Servers the config already defines win; only the
+// ones it lacks are adopted, and Start later migrates them into params.
+func TestUpdatePersistsDeclaration(t *testing.T) {
+	var patch map[string]any
+	fail := true
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: channel{},
+		Servers: []ServerConfig{{Name: "gh", URL: "https://old"}},
+		PatchConfig: func(p map[string]any) error {
+			if fail {
+				return errors.New("control plane unavailable")
+			}
+			patch = p
+			return nil
+		},
+	})
+
+	evt := event.New(EvtServerUpdate, "caller", map[string]any{"name": "gh", "url": "https://new"})
+	evt.RequestId = "req-1"
+	w.handleServerUpdate(context.Background(), evt)
+	if got := w.clients["gh"].cfg.URL; got != "https://old" {
+		t.Fatalf("url after a failed write = %q, want the old endpoint", got)
+	}
+
+	fail = false
+	w.handleServerUpdate(context.Background(), evt)
+	if got := w.clients["gh"].cfg.URL; got != "https://new" {
+		t.Fatalf("url = %q, want the new endpoint", got)
+	}
+	if patch == nil {
+		t.Fatal("update was not written to the declaration")
+	}
+	servers := patch["servers"].([]any)
+	if servers[0].(map[string]any)["url"] != "https://new" {
+		t.Fatalf("persisted = %v", servers)
+	}
+}
+
+// TestExposePersistsDeclaration verifies a mode switch is declared before it is
+// applied, so a failed write does not change the surface the worker serves.
+func TestExposePersistsDeclaration(t *testing.T) {
+	var patches []map[string]any
+	fail := true
 	w := New(WorkerConfig{
 		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers: []ServerConfig{{Name: "static", URL: "https://static"}},
+		PatchConfig: func(p map[string]any) error {
+			if fail {
+				return errors.New("control plane unavailable")
+			}
+			patches = append(patches, p)
+			return nil
+		},
 	})
-	snap, err := json.Marshal(snapshotState{Servers: []ServerConfig{{Name: "dyn", URL: "https://dyn"}}})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
+
+	evt := event.New(EvtExpose, "caller", map[string]any{"mode": ExposeReady})
+	evt.RequestId = "req-1"
+	w.handleExpose(context.Background(), evt)
+	w.mu.Lock()
+	got := w.cfg.Expose
+	w.mu.Unlock()
+	if got != ExposeAgentic {
+		t.Fatalf("mode after a failed write = %q, want the old mode", got)
 	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
+
+	fail = false
+	w.handleExpose(context.Background(), evt)
+	w.mu.Lock()
+	got = w.cfg.Expose
+	w.mu.Unlock()
+	if got != ExposeReady {
+		t.Fatalf("mode = %q, want ready", got)
 	}
-	if _, ok := w.clients["dyn"]; !ok {
-		t.Fatal("restored server not loaded")
-	}
-	if _, ok := w.clients["static"]; ok {
-		t.Fatal("static baseline incorrectly survived the restore")
+	if len(patches) != 1 || patches[0]["expose"] != ExposeReady {
+		t.Fatalf("patches = %v", patches)
 	}
 }
 
@@ -153,7 +197,7 @@ func TestRegistrationIncludesAgenticAndManagement(t *testing.T) {
 func TestReadyModeRegistersAndUnregistersTools(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
 	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
 	w.setTools("srv", []toolInfo{
 		{Name: "doThing", Description: "does a thing", Schema: map[string]any{"type": "object"}},
 	})
@@ -213,7 +257,7 @@ func hasExtension(w *Worker, evt string) bool {
 func TestReadmeTextDescribesWorker(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
 	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
 	w.setTools("srv", []toolInfo{{Name: "doThing"}})
 	w.mu.Unlock()
 
@@ -243,7 +287,7 @@ func TestReadmeTextFixedMode(t *testing.T) {
 func TestExposeSwitchWithdrawsTools(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
 	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
 	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
 	w.mu.Unlock()
 
@@ -295,89 +339,68 @@ func TestHandleExposeSetsAndReadsMode(t *testing.T) {
 
 // TestRestoreAppliesPersistedExpose verifies a switched mode rides the snapshot
 // and overrides the constructor config on restore.
-func TestRestoreAppliesPersistedExpose(t *testing.T) {
+// TestRestoreAdoptsLegacyExpose verifies a mode persisted by an older build is
+// adopted and flagged for migration into the declaration.
+func TestSnapshotCarriesNothing(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	snap, err := json.Marshal(snapshotState{Expose: ExposeReady})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
-	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	w.mu.Lock()
-	got := w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("restored expose = %q, want %q", got, ExposeReady)
+	w.clients["z"] = newServerClient(ServerConfig{Name: "z", URL: "https://z"}, nil)
+	w.clients["a"] = newServerClient(ServerConfig{Name: "a", URL: "https://a"}, nil)
+	if snap, err := w.Snapshot(); err != nil || snap != nil {
+		t.Fatalf("Snapshot = %q, %v; want nil,nil", snap, err)
 	}
 }
 
-// TestSnapshotIsSortedAndRoundTrips verifies the snapshot is statically ordered
-// and that Restore rehydrates the same set.
-func TestSnapshotIsSortedAndRoundTrips(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	w.clients["z"] = newServerClient(ServerConfig{Name: "z", URL: "https://z"})
-	w.clients["a"] = newServerClient(ServerConfig{Name: "a", URL: "https://a"})
-
-	snap, err := w.Snapshot()
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	var s snapshotState
-	if err := json.Unmarshal(snap, &s); err != nil {
-		t.Fatalf("unmarshal snapshot: %v", err)
-	}
-	want := []ServerConfig{{Name: "a", URL: "https://a"}, {Name: "z", URL: "https://z"}}
-	if !reflect.DeepEqual(s.Servers, want) {
-		t.Fatalf("snapshot servers = %+v, want %+v", s.Servers, want)
-	}
-
-	next := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	if err := next.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	if got := next.sortedServers(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("restored = %+v, want %+v", got, want)
-	}
-}
-
-// TestSnapshotKeepsExplicitEmptySet verifies an empty set is persisted as state
-// (not as "no snapshot"), so removing the last server survives a restart
-// instead of resurrecting the static baseline.
-func TestSnapshotKeepsExplicitEmptySet(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	snap, err := w.Snapshot()
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	if len(snap) == 0 {
-		t.Fatal("empty set must still produce a state blob")
-	}
-	next := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers: []ServerConfig{{Name: "static", URL: "https://static"}},
+// TestPersistServersWritesParamsAsGiven is the declaration write: the params
+// patch carries the current servers with their header values untouched (a
+// reference stays a reference; a literal is not converted on write).
+func TestPersistServersWritesParamsAsGiven(t *testing.T) {
+	var got map[string]any
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: channel{},
+		PatchConfig: func(patch map[string]any) error {
+			got = patch
+			return nil
+		},
 	})
-	if err := next.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
+	sc := ServerConfig{Name: "gh", URL: "https://gh", Headers: map[string]string{"Authorization": "Bearer ${env://GH_TOKEN}"}}
+	w.mu.Lock()
+	w.clients["gh"] = newServerClient(sc, nil)
+	w.mu.Unlock()
+	if err := w.persistServers(); err != nil {
+		t.Fatalf("persist: %v", err)
 	}
-	if len(next.clients) != 0 {
-		t.Fatalf("restored clients = %v, want empty (static baseline must not return)", next.clients)
+	servers, ok := got["servers"].([]any)
+	if !ok || len(servers) != 1 {
+		t.Fatalf("patch = %#v", got)
+	}
+	entry := servers[0].(map[string]any)
+	headers := entry["headers"].(map[string]any)
+	if headers["Authorization"] != "Bearer ${env://GH_TOKEN}" {
+		t.Fatalf("header = %v, want the reference unchanged", headers["Authorization"])
+	}
+
+	// A host with no declaration store degrades to in-memory only.
+	plain := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	if err := plain.persistServers(); err != nil {
+		t.Fatalf("no store must not be an error: %v", err)
 	}
 }
 
-// TestRemoveSignalsDurableChange verifies a runtime remove drops the server and
-// raises the baseworker durable-change signal the host turns into a checkpoint.
-func TestRemoveSignalsDurableChange(t *testing.T) {
-	var calls atomic.Int32
+// TestRemovePersistsDeclaration verifies a runtime remove writes the remaining
+// set into the declaration instead of signalling a state checkpoint.
+func TestRemovePersistsDeclaration(t *testing.T) {
+	var patches []map[string]any
 	w := New(WorkerConfig{
 		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers:         []ServerConfig{{Name: "a", URL: "https://a"}},
-		OnDurableChange: func() { calls.Add(1) },
+		Servers: []ServerConfig{
+			{Name: "a", URL: "https://a"},
+			{Name: "b", URL: "https://b"},
+		},
+		PatchConfig: func(patch map[string]any) error {
+			patches = append(patches, patch)
+			return nil
+		},
 	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	w.StartDurableLoop(ctx)
 
 	evt := event.New(EvtServerRemove, "caller", map[string]any{"name": "a"})
 	evt.RequestId = "req-1"
@@ -386,18 +409,14 @@ func TestRemoveSignalsDurableChange(t *testing.T) {
 	if _, ok := w.clients["a"]; ok {
 		t.Fatal("server not removed from clients")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for calls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	if len(patches) != 1 {
+		t.Fatalf("patches = %v, want one declaration write", patches)
 	}
-	if calls.Load() == 0 {
-		t.Fatal("durable-change signal not delivered")
+	servers := patches[0]["servers"].([]any)
+	if len(servers) != 1 || servers[0].(map[string]any)["name"] != "b" {
+		t.Fatalf("persisted servers = %v, want only b", servers)
 	}
 }
-
-// TestReadyToolsCarryOutputSchema verifies MCP structured output is republished
-// as the capability's Response, so peers (and the directory roster) can see the
-// result shape before calling — without it a PTC script cannot be planned.
 func TestReadyToolsCarryOutputSchema(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
 	w.mu.Lock()

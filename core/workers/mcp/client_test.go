@@ -82,7 +82,7 @@ func TestServerClientListAndCall(t *testing.T) {
 	ts := newTestMCPServer(t, "")
 	defer ts.Close()
 
-	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL})
+	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL}, nil)
 	defer cl.Close()
 	if err := cl.EnsureConnected(context.Background()); err != nil {
 		t.Fatalf("connect: %v", err)
@@ -110,11 +110,41 @@ func TestServerClientListAndCall(t *testing.T) {
 	}
 }
 
+// TestServerClientResolvesHeadersPerRequest is why the header transport holds a
+// resolver instead of resolving once: a rotated secret must reach the next
+// request without rebuilding the worker or reconnecting the session.
+func TestServerClientResolvesHeadersPerRequest(t *testing.T) {
+	token := "first"
+	var seen []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	cl := newServerClient(
+		ServerConfig{Name: "test", URL: ts.URL, Headers: map[string]string{"Authorization": "Bearer ${env://MCP_ROTATING}"}},
+		func(v string) string { return strings.ReplaceAll(v, "${env://MCP_ROTATING}", token) },
+	)
+	for _, want := range []string{"first", "second"} {
+		token = want
+		req, _ := http.NewRequest(http.MethodGet, ts.URL, nil)
+		resp, err := cl.httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		resp.Body.Close()
+	}
+	if len(seen) != 2 || seen[0] != "Bearer first" || seen[1] != "Bearer second" {
+		t.Fatalf("headers seen = %v, want the credential re-resolved per request", seen)
+	}
+}
+
 func TestServerClientHeaders(t *testing.T) {
 	ts := newTestMCPServer(t, "Bearer sekret")
 	defer ts.Close()
 
-	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL, Headers: map[string]string{"Authorization": "Bearer sekret"}})
+	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL, Headers: map[string]string{"Authorization": "Bearer sekret"}}, nil)
 	defer cl.Close()
 	if _, err := cl.ListTools(context.Background()); err != nil {
 		t.Fatalf("list with auth header: %v", err)
@@ -125,7 +155,7 @@ func TestServerClientRejectsMissingAuth(t *testing.T) {
 	ts := newTestMCPServer(t, "Bearer sekret")
 	defer ts.Close()
 
-	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL})
+	cl := newServerClient(ServerConfig{Name: "test", URL: ts.URL}, nil)
 	defer cl.Close()
 	if _, err := cl.ListTools(context.Background()); err == nil {
 		t.Fatal("expected error without auth header when server requires it")

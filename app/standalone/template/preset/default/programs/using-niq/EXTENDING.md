@@ -45,7 +45,7 @@ identity label, `id` is how peers address it, and `placement` decides who runs i
 - **`managed-process`** — the host launches and supervises the OS process. The
   child receives `NIQ_BUS_URL`, `NIQ_WORKER_ID`, `NIQ_WORKER_CREDENTIAL` and
   `NIQ_STATE_DIR`; `params` become the child's environment (flat string values,
-  `env:VAR` for secrets). This is the practical shape when the reason worker is
+  `env://VAR` for secrets). This is the practical shape when the reason worker is
   adding a capability for the user.
 - **`unmanaged-process`** — the host only declares the identity and issues a
   durable credential; the worker dials in on its own. Use it when the user owns
@@ -60,7 +60,7 @@ Example of a managed capability:
   "id": "weather",
   "placement": "managed-process",
   "command": ["npx", "-y", "@acme/weather-worker"],
-  "params": {"WEATHER_API_KEY": "env:WEATHER_API_KEY"},
+  "params": {"WEATHER_API_KEY": "env://WEATHER_API_KEY"},
   "description": "Weather lookups for the user's locations"
 }
 ```

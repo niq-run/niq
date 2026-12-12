@@ -398,3 +398,74 @@ func TestPresenceGrantRepair(t *testing.T) {
 		t.Fatalf("reason worker ACL changed: %v", got)
 	}
 }
+
+// TestMigrateProviderSelectionMovesSnapshotToParams: a reason worker's runtime
+// provider choice used to live in its state snapshot. The declaration is
+// authoritative now, so the migration moves it into params and drops it from
+// the snapshot, leaving one authority.
+func TestMigrateProviderSelectionMovesSnapshotToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{"whoami": "x"}},
+			map[string]any{"id": "r2", "type": "reason", "params": map[string]any{"provider": "declared", "model": "m0"}},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"transcript": map[string]any{"messages": []any{}},
+			"provider":   map[string]any{"name": "deepseek", "model": "m1"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r2", "state.json"), map[string]any{
+		"snapshot": map[string]any{"provider": map[string]any{"name": "old", "model": "m9"}},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		byID[w["id"].(string)] = w
+	}
+	p1 := byID["r1"]["params"].(map[string]any)
+	if p1["provider"] != "deepseek" || p1["model"] != "m1" {
+		t.Fatalf("r1 params = %v, want deepseek/m1", p1)
+	}
+	// A declared selection wins; the snapshot does not overwrite it.
+	p2 := byID["r2"]["params"].(map[string]any)
+	if p2["provider"] != "declared" || p2["model"] != "m0" {
+		t.Fatalf("r2 params = %v, want the declaration untouched", p2)
+	}
+
+	// The moved snapshot no longer carries a provider; the rest is preserved.
+	stateRaw, err := os.ReadFile(filepath.Join(dir, "workers", "r1", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(stateRaw, &state); err != nil {
+		t.Fatal(err)
+	}
+	snap := state["snapshot"].(map[string]any)
+	if _, ok := snap["provider"]; ok {
+		t.Fatalf("snapshot still carries a provider: %v", snap)
+	}
+	if _, ok := snap["transcript"]; !ok {
+		t.Fatalf("snapshot lost unrelated state: %v", snap)
+	}
+}

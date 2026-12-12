@@ -15,9 +15,15 @@ import (
 type ServerConfig struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
-	// Headers are extra HTTP request headers (e.g. Authorization). Values may
-	// reference environment variables as ${VAR}; resolved at parse time. For
-	// now stored plaintext (a vault is planned); the key stays out of code.
+	// Headers are extra HTTP request headers (e.g. Authorization). Values are
+	// kept as declared — a credential REFERENCE, never the secret itself:
+	//   "Authorization": "Bearer ${env://GITHUB_TOKEN}"   // inline placeholder
+	//   "Authorization": "env://github/token"             // whole-string ref
+	//   "Authorization": "Bearer ${vault://github/token}" // reference inside a template
+	// The host's resolver expands them when a request is built, so a rotated
+	// vault entry or a changed environment variable applies without a restart.
+	// A literal is accepted for a server with no auth, and runtime add/update
+	// seals a literal header into the vault instead of persisting it here.
 	Headers map[string]string `json:"headers,omitempty"`
 	// Protocol is carried through and shown by mcp.server.list; the client
 	// currently always speaks Streamable HTTP.
@@ -50,8 +56,8 @@ type Config struct {
 // flat — params.expose / params.fixed / params.servers — matching the other
 // workers' flat key style. The legacy nested params.mcp.{...} form is still
 // accepted for existing projects, with the flat keys winning on a conflict.
-// ${VAR} in header values is resolved against the process environment (project
-// env is injected into the niq process).
+// Header values are kept as declared; the worker's resolver expands them per
+// request, so the secret never has to be written into the config.
 func ParseConfig(params map[string]any) (Config, error) {
 	cfg := Config{Expose: ExposeAgentic}
 	m := params
@@ -97,7 +103,7 @@ func ParseConfig(params map[string]any) (Config, error) {
 		if hm, ok := sm["headers"].(map[string]any); ok {
 			sc.Headers = make(map[string]string, len(hm))
 			for k, v := range hm {
-				sc.Headers[k] = resolveEnv(valueString(v))
+				sc.Headers[k] = valueString(v)
 			}
 		}
 		if sc.Name == "" || sc.URL == "" {
@@ -136,7 +142,10 @@ func stringList(v any) []string {
 	return nil
 }
 
-// resolveEnv expands ${VAR} references in a value using the process env.
+// resolveEnv is the fallback resolver for a host that injects none: it expands
+// `${env://VAR}` against the process environment, the only form this worker used to
+// understand. The assembly passes the shared vault resolver instead, which also
+// handles `env:` / `vault:` / `file:`.
 func resolveEnv(v string) string {
 	if !strings.Contains(v, "${") {
 		return v

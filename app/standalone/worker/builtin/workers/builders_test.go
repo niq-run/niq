@@ -227,10 +227,10 @@ func newTestEngineWith(t *testing.T, dir string, registry corebus.IdentityRegist
 	types := builtin.NewRegistry()
 	mgr := workerctl.New(workerctl.Config{Build: types.Build})
 	bc := builtin.BuildContext{
-		Bus:          bus,
-		Listener:     listener,
-		Manager:      mgr,
-		ProviderLoad: func() (*providerpkg.Config, error) { return &providerpkg.Config{}, nil },
+		Bus:                bus,
+		Listener:           listener,
+		Manager:            mgr,
+		NewProviderBinding: testProviderManager().NewBinding,
 	}
 	Register(bc, types)
 	return &testEngine{types: types, bc: bc, mgr: mgr}
@@ -305,13 +305,13 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 	providers := &providerpkg.Config{Providers: []providerpkg.Entry{
 		{Name: "known", Type: "deepseek", APIKey: "k", Model: "m1"},
 	}}
-	bc := builtin.BuildContext{ProviderLoad: func() (*providerpkg.Config, error) { return providers, nil }}
+	bc := builtin.BuildContext{NewProviderBinding: testProviderManager(providers.Providers...).NewBinding}
 	_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
 		ID:     "r1",
 		Params: map[string]any{"provider": "typo-name", "model": "m1"},
 	}, "reason")
-	if err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("unknown provider: err = %v, want a 'not configured' error", err)
+	if err == nil || !strings.Contains(err.Error(), "unknown provider") {
+		t.Fatalf("unknown provider: err = %v, want an 'unknown provider' error", err)
 	}
 
 	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
@@ -367,4 +367,11 @@ func (s *memIdentityStore) All() ([]corebus.Identity, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerID < out[j].WorkerID })
 	return out, nil
+}
+
+// testProviderManager builds a manager over the given entries, for builders
+// that need a provider catalog.
+func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
+	cfg := &providerpkg.Config{Providers: entries}
+	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
 }

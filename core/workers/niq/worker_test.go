@@ -398,7 +398,7 @@ func TestDialPersistsTarget(t *testing.T) {
 func TestDialPersistsCredentialReference(t *testing.T) {
 	b, _ := newBackend(t, Config{
 		ID: "niq-a", RemoteURL: "http://a", RemoteWorkerID: "id-a",
-		RemoteCredential:  "env:FAR_TOKEN",
+		RemoteCredential:  "env://FAR_TOKEN",
 		ResolveCredential: func(raw string) string { return "resolved-" + raw },
 	})
 	h := &host{}
@@ -413,7 +413,7 @@ func TestDialPersistsCredentialReference(t *testing.T) {
 	if _, ok := h.patches[0]["remote_credential"]; ok {
 		t.Fatalf("patch = %+v, must not restate the credential", h.patches[0])
 	}
-	if tgt := b.currentTarget(); tgt.credRaw != "env:FAR_TOKEN" || tgt.cred != "resolved-env:FAR_TOKEN" {
+	if tgt := b.currentTarget(); tgt.credRaw != "env://FAR_TOKEN" || tgt.cred != "resolved-env://FAR_TOKEN" {
 		t.Fatalf("target = %+v, want the reference kept and resolved for dialing", tgt)
 	}
 }

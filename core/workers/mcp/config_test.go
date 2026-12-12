@@ -37,8 +37,10 @@ func TestParseConfigFlatServersAndHeadersEnv(t *testing.T) {
 	if s.Name != "files" || s.URL != "https://mcp.example/files" {
 		t.Fatalf("server = %+v", s)
 	}
-	if got := s.Headers["Authorization"]; got != "Bearer sekret" {
-		t.Fatalf("authorization header = %q, want resolved ${ENV}", got)
+	// Parsing keeps the reference as declared: the secret is resolved per
+	// request by the host, not baked into the config.
+	if got := s.Headers["Authorization"]; got != "Bearer ${MCP_TOKEN}" {
+		t.Fatalf("authorization header = %q, want the unresolved template", got)
 	}
 }
 

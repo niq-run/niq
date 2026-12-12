@@ -24,19 +24,22 @@ type toolInfo struct {
 	OutputSchema any
 }
 
-// headersTransport adds request headers on top of a base RoundTripper.
-// MCP Streamable HTTP auth goes through these (Authorization stored via
-// ${ENV} refs / plaintext for now).
+// headersTransport adds request headers on top of a base RoundTripper. MCP
+// Streamable HTTP auth goes through these; values are credential references,
+// resolved per REQUEST (not once at connect): editing a vault entry or changing
+// an environment variable takes effect on the next call, without rebuilding the
+// worker or reconnecting the session.
 type headersTransport struct {
 	base    http.RoundTripper
 	headers http.Header
+	resolve func(string) string
 }
 
 func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	for k, vs := range t.headers {
 		for _, v := range vs {
-			req.Header.Add(k, v)
+			req.Header.Add(k, t.resolve(v))
 		}
 	}
 	return t.base.RoundTrip(req)
@@ -60,14 +63,17 @@ type serverClient struct {
 	session *mcp.ClientSession
 }
 
-func newServerClient(cfg ServerConfig) *serverClient {
+func newServerClient(cfg ServerConfig, resolve func(string) string) *serverClient {
+	if resolve == nil {
+		resolve = resolveEnv
+	}
 	rt := http.RoundTripper(http.DefaultTransport)
 	if len(cfg.Headers) > 0 {
 		h := http.Header{}
 		for k, v := range cfg.Headers {
 			h.Set(k, v)
 		}
-		rt = &headersTransport{base: http.DefaultTransport, headers: h}
+		rt = &headersTransport{base: http.DefaultTransport, headers: h, resolve: resolve}
 	}
 	return &serverClient{
 		cfg:        cfg,

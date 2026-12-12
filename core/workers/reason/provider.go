@@ -2,8 +2,9 @@
 // switch between, exposed to the bus through the extension mechanism.
 //
 // Two halves meet here:
-//   - the sources model (ProviderSources / ProviderInfo) and the selection
-//     logic (setActiveProvider / resolveContextWindow), and
+//   - the binding (llm.Binding: the global catalog plus this worker's
+//     selection) and the selection logic (setActiveProvider /
+//     resolveContextWindow), and
 //   - the extensions that make providers controllable over the bus:
 //     provider.switch / provider.list / provider.current (each its own event
 //     type).
@@ -23,38 +24,6 @@ import (
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
-
-// ProviderInfo describes one selectable provider a reason worker can switch to
-// at runtime: its name, the default model, and the full model list. Models is
-// the list of model IDs (for display); ModelDetails carries the same models
-// with metadata such as ContextWindow when known.
-// The json tags are the wire format: these travel in the provider.list snapshot
-// and are read by the WebUI, so they use the same snake_case naming as
-// llm.ModelInfo rather than Go field names.
-type ProviderInfo struct {
-	Name         string          `json:"name"`
-	Default      string          `json:"default"`
-	Models       []string        `json:"models"`
-	ModelDetails []llm.ModelInfo `json:"model_details,omitempty"`
-}
-
-// ProviderSources is the runtime selection point for a reason worker's LLM
-// provider. A worker can be given many providers (instead of a single baked-in
-// one) and switch the active provider/model later via provider.switch without
-// depending on any concrete provider or config package.
-type ProviderSources interface {
-	// Default returns the initially active provider. It may be nil when no
-	// provider is configured.
-	Default() llm.LLMProvider
-
-	// Build constructs a provider bound to name and an explicit model. An
-	// empty model selects the provider's default model. An unknown provider
-	// name or an invalid model is an error.
-	Build(name, model string) (llm.LLMProvider, error)
-
-	// List enumerates the available providers and their models.
-	List() []ProviderInfo
-}
 
 // The provider management extensions use their own event types rather than
 // multiplexing into a single shared update event — these are reason-worker
@@ -114,19 +83,16 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 }
 
 // setActiveProvider switches this worker's active LLM provider. It must be
-// called with w.mu held. The provider is built from the configured sources.
-// The default LLM-summary compactor reads the active provider lazily (via
-// LLMProvider on every call), so no rebinding is needed here when the provider
-// is switched.
+// called with w.mu held. The binding validates the selection against the global
+// catalog; no client is built here — every request builds one from the current
+// metadata and credentials.
 func (w *BaseReasonWorker) setActiveProvider(name, model string) error {
-	if w.providerSources == nil {
-		return errors.New("no provider sources configured on this worker")
+	if w.providers == nil {
+		return errors.New("no provider binding configured on this worker")
 	}
-	prov, err := w.providerSources.Build(name, model)
-	if err != nil {
+	if err := w.providers.Use(name, model); err != nil {
 		return err
 	}
-	w.llmProvider = prov
 	w.providerName = name
 	w.providerModel = model
 	w.resolveContextWindow()
@@ -151,10 +117,10 @@ func (w *BaseReasonWorker) setActiveProvider(name, model string) error {
 // not something a worker overrides.
 func (w *BaseReasonWorker) resolveContextWindow() {
 	w.contextWindow = 0
-	if w.providerSources == nil {
+	if w.providers == nil {
 		return
 	}
-	for _, info := range w.providerSources.List() {
+	for _, info := range w.providers.List() {
 		if info.Name != w.providerName {
 			continue
 		}
@@ -179,10 +145,10 @@ func (w *BaseReasonWorker) resolveContextWindow() {
 // Expects w.mu held.
 func (w *BaseReasonWorker) resolveMaxOutput() {
 	w.maxOutput = 0
-	if w.providerSources == nil {
+	if w.providers == nil {
 		return
 	}
-	for _, info := range w.providerSources.List() {
+	for _, info := range w.providers.List() {
 		if info.Name != w.providerName {
 			continue
 		}
@@ -204,10 +170,10 @@ func (w *BaseReasonWorker) resolveMaxOutput() {
 // unknown (no sources and no configured model), which callers omit rather than
 // guess. Expects w.mu held.
 func (w *BaseReasonWorker) activeModel() string {
-	if w.providerSources == nil {
+	if w.providers == nil {
 		return w.providerModel
 	}
-	for _, info := range w.providerSources.List() {
+	for _, info := range w.providers.List() {
 		if info.Name != w.providerName {
 			continue
 		}
@@ -251,9 +217,20 @@ func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
 				"provider and model are required together", evt.TraceID)
 			return
 		}
+		oldName, oldModel := w.providers.Current()
 		if err := w.setActiveProvider(providerArg, modelArg); err != nil {
 			log.Printf("[reason %s] set provider=%s model=%s err=%v", w.ID(), providerArg, modelArg, err)
 			w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+			return
+		}
+		// The selection is configuration: write it to the declaration. A failed
+		// write reverts the in-memory switch so the worker and its declaration
+		// never disagree.
+		effName, effModel := w.providers.Current()
+		err := w.PatchConfig(map[string]any{"provider": effName, "model": effModel})
+		if err != nil && !errors.Is(err, baseworker.ErrConfigUnavailable) {
+			_ = w.setActiveProvider(oldName, oldModel)
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist provider selection: "+err.Error(), evt.TraceID)
 			return
 		}
 		providerChanged = true
@@ -278,9 +255,11 @@ func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
 	if providerChanged {
 		w.applyProgramsLocked()
 	}
-	// Both kinds of change are durable state (the selection / the effort ride in
-	// the snapshot).
-	w.NotifyDurableChange()
+	// The selection went to the declaration above; the thinking effort still
+	// rides the state snapshot, so only that half signals a checkpoint.
+	if hasEffort {
+		w.NotifyDurableChange()
+	}
 
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.selectionSummary(providerChanged, hasEffort), evt.TraceID)
 }
@@ -357,10 +336,10 @@ func (w *BaseReasonWorker) currentSnapshot() map[string]any {
 // false when no provider sources are configured or the selected model is not
 // listed (then capabilities are simply unknown).
 func (w *BaseReasonWorker) activeModelInfo() (llm.ModelInfo, bool) {
-	if w.providerSources == nil {
+	if w.providers == nil {
 		return llm.ModelInfo{}, false
 	}
-	for _, info := range w.providerSources.List() {
+	for _, info := range w.providers.List() {
 		if info.Name != w.providerName {
 			continue
 		}
@@ -387,7 +366,7 @@ func (w *BaseReasonWorker) activeModelInfo() (llm.ModelInfo, bool) {
 // (ClampReasoningEffort), so a stored preference never sends an impossible value
 // and is not lost across a switch.
 //
-// It does a single capability lookup, because ProviderSources.List may hit a
+// It does a single capability lookup, because Binding.List may hit a
 // provider's model-list API when models are discovered rather than declared.
 func (w *BaseReasonWorker) effectiveReasoningEffort() *llm.ReasoningEffort {
 	if w.reasoningEffort == nil {
@@ -406,11 +385,11 @@ func (w *BaseReasonWorker) effectiveReasoningEffort() *llm.ReasoningEffort {
 }
 
 // availableProviders returns the configured LLM providers and their models
-// (nil when no ProviderSources — a single fixed provider). Served via the
+// (nil when no binding — a single fixed provider). Served via the
 // provider.list / provider.current snapshots.
-func (w *BaseReasonWorker) availableProviders() []ProviderInfo {
-	if w.providerSources != nil {
-		return w.providerSources.List()
+func (w *BaseReasonWorker) availableProviders() []llm.ProviderInfo {
+	if w.providers != nil {
+		return w.providers.List()
 	}
 	return nil
 }
