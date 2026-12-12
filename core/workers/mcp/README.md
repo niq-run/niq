@@ -18,46 +18,16 @@ remote session, and the result comes back as `request.completed` /
 | `mcp.server.list` | List the effective servers (name, url, protocol, status, cached tool count). |
 | `mcp.tool.list` | List one server's tools (`{ server }`): name, description, input schema. |
 | `mcp.tool.call` | Call a remote tool (`{ server, tool, arguments }`). |
-| `mcp.server.add` | Add a server at runtime, prime its tools (connect + list), persist (`{ name, url, headers?, protocol? }`). |
+| `mcp.server.add` | Add a server at runtime, prime its tools (connect + list), persist (`{ name, url, headers?, protocol?, allowed_tools? }`). |
 | `mcp.server.remove` | Remove a server, disconnect, withdraw its tools, persist (`{ name }`). |
-| `mcp.server.update` | Change a server's url/headers/protocol, drop the old session, re-list (async), persist (`{ name, ... }`). |
-| `mcp.expose` | Read (`{}`) or switch (`{ mode }`) the exposure mode. |
-| `worker.readme` | Return this worker's usage guide plus a snapshot of the current mode, allowed tools and servers (the agent-facing "skill card"). |
+| `mcp.server.update` | Change a server's url/headers/protocol/allowed_tools, drop the old session, re-list (async), persist (`{ name, ... }`). |
+| `worker.readme` | Return this worker's usage guide plus a snapshot of its servers (the agent-facing "skill card"). |
 
-`mcp.server.add/remove/update` and `mcp.expose` are **only registered in dynamic
-mode** (see below); `worker.readme`, `mcp.server.list`, `mcp.tool.list` and
-`mcp.tool.call` are always registered.
-
-## Exposure modes
-
-`expose` selects the discovery surface:
-
-- **`agentic` (default)** — one small, fixed surface: `mcp.server.list` →
-  `mcp.tool.list(server)` → `mcp.tool.call(server, tool, args)`. The LLM
-  namespace stays constant regardless of how many tools the remotes expose;
-  tools are discovered on demand.
-- **`ready`** — every cached remote tool is additionally registered as its own
-  extension, `mcp.<server>.<tool>`, so peers discover them flat in
-  `worker.ready`. At start the worker primes all servers' tool lists off the
-  start path and re-announces; add/update/tool.list refresh and re-announce.
-
-`mcp.expose { mode }` switches at runtime. Switching to `agentic` withdraws every
-per-tool extension (the cached lists are kept) and re-announces; switching to
-`ready` re-primes and re-announces. The mode is written into the declaration
-(`params.expose`), so it survives a restart with the rest of the config.
-
-## Fixed mode (config-only tool provider)
-
-`fixed: true` turns the worker into a static tool provider:
-
-- servers and expose come from config only;
-- `mcp.server.add/remove/update` and `mcp.expose` are not registered — no runtime
-  mutation, no mode switching;
-- no runtime mutation is offered, so there is nothing to write back: the config
-  is authoritative across restarts.
-
-Typical fixed setup: `fixed: true` + `expose: "ready"` — connect at start,
-flatten the configured servers' tools into the ready contract, done.
+Discovery is always progressive: `mcp.server.list` → `mcp.tool.list(server)` →
+`mcp.tool.call(server, tool, args)`. There is no exposure mode and no per-tool
+extension surface, so the LLM namespace stays constant however many tools the
+remotes expose. Server management is always available; a worker's server set is
+configuration.
 
 ## Configuration
 
@@ -68,8 +38,6 @@ Config lives in the worker's `params` map (flat, like the other workers):
   "type": "mcp",
   "id": "mcp",
   "params": {
-    "fixed": false,          // optional; true = config-only fixed tool provider
-    "expose": "agentic",     // agentic (default) | ready
     "servers": [
       {
         "name": "github",
@@ -105,39 +73,39 @@ Config lives in the worker's `params` map (flat, like the other workers):
   value may be shared, and a worker does not own what it merely references.
 
 - `servers[].allowed_tools`, when set, restricts that server's tool surface to
-  those names: others are dropped from `mcp.tool.list` and the ready contract,
-  and `mcp.tool.call` rejects them. Unset or empty = all tools on that server.
-  The legacy worker-level `allowed_tools` remains as a fallback for servers that
-  declare none.
+  those names: others are dropped from `mcp.tool.list` and `mcp.tool.call`
+  rejects them. Unset or empty = all tools on that server. The legacy
+  worker-level `allowed_tools` remains as a fallback for servers that declare
+  none.
 - `readme` / `readme_append` (generic worker params) override or extend the
   `worker.readme` guide for this declaration, with `{{key}}` resolved from the
   params (e.g. `"readme": "You provide {{tool_name}} for this project"`). This
   is how a configured instance states its concrete duty instead of the generic
   type guide.
-- The legacy nested `params.mcp = { expose, fixed, servers, allowed_tools }`
-  form is still accepted; flat keys win on a conflict.
+- The legacy nested `params.mcp = { servers, allowed_tools }` form is still
+  accepted; flat keys win on a conflict. Retired `expose` / `fixed` keys are
+  ignored (and stripped by the project migration).
 - `protocol` is carried through and shown by `mcp.server.list`, but the client
   always speaks **Streamable HTTP** today.
 
 ## Persistence
 
-The **declaration is the source of truth**: servers and the exposure mode live
-in the worker's `params` (`servers`, `expose`), never in the worker's state.
+The **declaration is the source of truth**: servers live in the worker's
+`params` (`servers`), never in the worker's state.
 
-- `mcp.server.add/remove/update` and `mcp.expose` write through `PatchConfig`
+- `mcp.server.add/remove/update` write through `PatchConfig`
   (the assembly's control plane), which validates the merge, seals any literal
   credential, and persists. The write happens **before** the in-memory change is
   reported as done, and a failed write rolls the change back.
-- The worker seals headers itself on the way in (`Vault.Seal`), so a declaration
-  written by the worker never carries a literal; the control plane's sealer is
-  the second line of defence for declarations written elsewhere (UI, templates).
+- Header values are credential references; the control plane validates the merge
+  and persists the declaration as written (see the header reference notes above).
 - `Snapshot()` returns **nil** and `Restore()` ignores its input: there is no
   runtime copy to persist, so the state file can never carry a credential. An
   older build's snapshot is inert; those installs move their servers into
   `params` with a one-off operator migration rather than code kept here.
 
-Cached tool lists are **not** persisted: they are derivative, re-fetched at
-start (`ready`) or on demand (`agentic`).
+Cached tool lists are **not** persisted: they are derivative, re-fetched on
+demand.
 
 ## Discovery and dispatch
 
@@ -151,14 +119,11 @@ start (`ready`) or on demand (`agentic`).
   must not wait behind it. Concurrent calls to one server share its session,
   which the SDK multiplexes by JSON-RPC id; connecting and dropping a session
   are serialized per client, so a slow call costs nothing but its goroutine.
-- In `ready` mode, `setTools` binds one extension per tool
-  (`mcp.<server>.<tool>`) with the tool's description/schema, tracked per server
-  in `toolEvents`; `setTools(server, nil)` withdraws exactly that server's
-  extensions. Withdrawal needs no registry surgery beyond
-  `BaseWorker.Unregister`.
-- Reserved events: a remote tool whose sanitized event name would collide with a
-  built-in one (`mcp.server.add`, `mcp.tool.call`, `mcp.expose`, …) is skipped and
-  logged, so it can never clobber a management or discovery extension.
+- The only extensions are the discovery/management events plus `worker.readme`;
+  remote tools are never registered individually. `setTools` only fills the
+  cache used by `mcp.tool.list` and the allowlist filter.
+- Remote tool names never become bus event names, so they cannot collide with a
+  management or discovery extension.
 - Broadcast delivery needs subscriptions (`worker.discover`, `worker.ready`,
   `worker.gone` by default); tool invocations are directed and reach the worker
   regardless.
@@ -182,10 +147,10 @@ start (`ready`) or on demand (`agentic`).
 
 | File | Responsibility |
 |---|---|
-| `worker.go` | the worker: config, lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`), the event loop, discovery/management/expose handlers, the tool cache and its extension bindings |
-| `config.go` | `ServerConfig` / `Config`, `ParseConfig` (flat keys + legacy nested form), expose modes; headers kept as references |
+| `worker.go` | the worker: config, lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`), the event loop, discovery/management handlers and the tool cache |
+| `config.go` | `ServerConfig` / `Config`, `ParseConfig` (flat keys + legacy nested form); headers kept as references |
 | `client.go` | the `serverClient` wrapper over the official go-sdk: Streamable HTTP transport with per-request header resolution, `ListTools` / `CallTool`, result rendering |
-| `worker_test.go` | lifecycle, snapshot/restore, expose switching, ready-mode registration/withdrawal, fixed mode, header sealing |
+| `worker_test.go` | lifecycle, snapshot/restore, declaration writes, allowlist filtering, async dispatch |
 | `config_test.go` | flat/legacy parsing, defaults, validation |
 | `client_test.go` | the SDK client wrapper against a local test server |
 

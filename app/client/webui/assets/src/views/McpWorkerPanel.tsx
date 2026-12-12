@@ -7,7 +7,6 @@ import KeyValueList from '../components/KeyValueList'
 import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import SecretInput from '../components/SecretInput'
 import TagInput from '../components/TagInput'
-import SegmentedControl from '../components/SegmentedControl'
 import TextButton from '../components/TextButton'
 import { Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
@@ -32,8 +31,6 @@ import {
   mcpAddServer,
   mcpUpdateServer,
   mcpRemoveServer,
-  mcpReadExpose,
-  mcpSetExpose,
   startWorker,
   restartWorker,
   updateWorkerParams,
@@ -41,8 +38,7 @@ import {
 
 // DraftServer is one server being edited. `orig` is the existing server's name
 // (undefined for a newly added row); the o* fields are what the draft started
-// from, so saving replays only what actually changed. Headers are the same map
-// the declaration carries — the row editor edits values, not a text blob.
+// from, so saving replays only what actually changed.
 interface DraftServer {
   key: number
   orig?: string
@@ -65,16 +61,10 @@ function headersKey(headers: Record<string, string>): string {
   return JSON.stringify(Object.keys(headers).sort().map((k) => [k, headers[k]]))
 }
 
-// McpWorkerPanel is one mcp worker: its exposure mode and its server set.
-//
-// Every detail is edited through one explicit EDIT → SAVE flow (nothing applies
-// on a bare click). Saving takes one of two paths, per worker:
-//   - the declaration (params) + restart for a FIXED worker — it registers no
-//     management events at all — and for an OFFLINE worker, which cannot answer;
-//   - live bus events (mcp.server.add/remove/update, mcp.expose), replayed as a
-//     diff of the draft, for a running dynamic worker.
-// The allowlist is always build-time input: it is written to the declaration and
-// applied on the worker's next restart.
+// McpWorkerPanel is one mcp worker: its server set. Every detail is edited
+// through one explicit EDIT → SAVE flow. A running worker takes the live bus
+// events (add/remove/update); an offline one has only its declaration to edit,
+// applied on the next start.
 export default function McpWorkerPanel({
   worker,
   isMobile,
@@ -96,29 +86,22 @@ export default function McpWorkerPanel({
   const paramsRef = useRef<Record<string, unknown>>(mcpWriteParams(worker.params))
 
   const [servers, setServers] = useState<McpServerInfo[]>(decl.servers)
-  const [expose, setExpose] = useState(decl.expose)
   const [loading, setLoading] = useState(online)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState('')
   const [nonce, setNonce] = useState(0)
 
-  // `fixed` is a declaration param (build-time): keep a local copy so the panel
-  // reflects a just-saved switch before the next worker-list poll.
-  const [fixed, setFixed] = useState(decl.fixed)
-  useEffect(() => { setFixed(decl.fixed) }, [decl.fixed])
-  const useDecl = fixed || !online
+  // An offline worker cannot answer on the bus: its edits go straight to the
+  // declaration and wait for the next start.
+  const useDecl = !online
   // A declared-but-stopped worker cannot be restarted into existence: its edits
   // wait for the start button.
   const canRestart = online && !(!!worker.managed && worker.state === 'stopped')
 
-  // Live server set, plus the live exposure mode for a dynamic worker (it can be
-  // switched at runtime, so the declaration may be stale). In fixed mode
-  // mcp.expose is not registered at all, so the declaration is authoritative.
   useEffect(() => {
     if (!online) {
       setServers(decl.servers)
-      setExpose(decl.expose)
       setLoading(false)
       return
     }
@@ -131,13 +114,6 @@ export default function McpWorkerPanel({
         if (cancelled) return
         if (!list.ok) throw new Error(list.error || 'mcp.server.list failed')
         setServers(Array.isArray(list.result) ? (list.result as McpServerInfo[]) : [])
-        if (!decl.fixed) {
-          const cur = await mcpReadExpose(worker.id).catch(() => null)
-          if (!cancelled && cur?.ok) {
-            const mode = (cur.result as { mode?: unknown } | undefined)?.mode
-            if (typeof mode === 'string' && mode) setExpose(mode)
-          }
-        }
       } catch (e) {
         if (!cancelled) setError(errText(e))
       } finally {
@@ -151,17 +127,15 @@ export default function McpWorkerPanel({
     // decl is deliberately not a dependency: its identity changes on every
     // worker-list poll while its meaningful values do not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worker.id, online, decl.fixed, nonce, reloadSignal])
+  }, [worker.id, online, nonce, reloadSignal])
 
   // ── draft ──
   const [editing, setEditing] = useState(false)
-  const [draftFixed, setDraftFixed] = useState(decl.fixed)
-  const [draftExpose, setDraftExpose] = useState(decl.expose)
   const [draftServers, setDraftServers] = useState<DraftServer[]>([])
   const [importOpen, setImportOpen] = useState(false)
+  // A per-card counter that asks the header editor to append one empty row.
+  const [headerAdd, setHeaderAdd] = useState<Record<number, number>>({})
 
-  // The declaration's servers, with their headers — the only place headers are
-  // visible, since mcp.server.list does not report them.
   const declaredServers = (): DeclaredMcpServer[] => mcpServersParam(paramsRef.current)
   const declaredServer = (name: string): DeclaredMcpServer | undefined =>
     declaredServers().find((d) => d.name === name)
@@ -169,8 +143,6 @@ export default function McpWorkerPanel({
   const startEditing = () => {
     setError('')
     setNote('')
-    setDraftFixed(fixed)
-    setDraftExpose(expose)
     setDraftServers(
       servers.map((s) => {
         const protocol = s.protocol || 'streamable-http'
@@ -225,7 +197,7 @@ export default function McpWorkerPanel({
 
   // declareAndApply merges a params patch into the declaration, persists it and
   // (unless told otherwise) restarts the worker, since params are build-time
-  // input. This is the only editing path a fixed worker has.
+  // input. This is the only editing path an offline worker has.
   const declareAndApply = async (
     patch: Record<string, unknown>,
     opts: { restart?: boolean } = {},
@@ -238,9 +210,7 @@ export default function McpWorkerPanel({
     try {
       await updateWorkerParams(worker.id, next)
       paramsRef.current = next
-      if ('fixed' in patch) setFixed(patch.fixed === true)
       if ('servers' in patch && Array.isArray(patch.servers)) setServers(patch.servers as McpServerInfo[])
-      if (typeof patch.expose === 'string') setExpose(patch.expose)
       let restarted = false
       if (opts.restart !== false && canRestart) {
         try {
@@ -252,7 +222,6 @@ export default function McpWorkerPanel({
       }
       setNote(restarted ? t('mcp.decl.savedRestarted') : t('mcp.decl.saved'))
       onRefresh?.()
-      // Re-read the live list once a restarted worker is back on the bus.
       setTimeout(() => setNonce((n) => n + 1), restarted ? 2000 : 300)
       return true
     } catch (e) {
@@ -291,18 +260,8 @@ export default function McpWorkerPanel({
       }
       seen.add(name)
     }
-    // A fixed worker cannot add servers at runtime, so an empty set would make
-    // it a no-op forever.
-    if (draftFixed && rows.length === 0) {
-      setError(t('mcp.create.errFixedNoServer'))
-      return
-    }
-    // `fixed` selects which events the worker registers, so changing it is a
-    // declaration change + restart, not a bus operation — even on a running
-    // dynamic worker.
-    const fixedChanged = draftFixed !== fixed
 
-    if (useDecl || fixedChanged) {
+    if (useDecl) {
       // The declaration rewrite is the whole change; a missing headers key means
       // "no headers", because the server list is replaced wholesale.
       const out = rows.map((r) => {
@@ -316,18 +275,12 @@ export default function McpWorkerPanel({
           ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
         }
       })
-      if (await declareAndApply({ fixed: draftFixed, expose: draftExpose, servers: out })) {
-        setEditing(false)
-      }
+      if (await declareAndApply({ servers: out })) setEditing(false)
       return
     }
 
     setBusy('save')
     try {
-      if (draftExpose !== expose) {
-        const r = await mcpSetExpose(worker.id, draftExpose)
-        if (!r.ok) throw new Error(r.error || 'mcp.expose failed')
-      }
       // Removals first, so a later add can reuse the freed name.
       for (const s of servers) {
         if (seen.has(s.name)) continue
@@ -364,15 +317,14 @@ export default function McpWorkerPanel({
           name,
           url: r.url.trim(),
           protocol: r.protocol,
-          // The headers are always sent as the full map, so an emptied list
-          // clears them.
+          // The full maps/lists are sent, so an emptied header list or allowlist
+          // clears it.
           headers: r.headers,
           allowed_tools: allowed,
         })
         if (!res.ok) throw new Error(res.error || 'mcp.server.update failed')
       }
 
-      setExpose(draftExpose)
       setEditing(false)
       setNote(t('mcp.saved'))
       onRefresh?.()
@@ -443,7 +395,6 @@ export default function McpWorkerPanel({
   }
 
   const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
-  const shownExpose = editing ? draftExpose : expose
 
   const cardStyle = {
     border: '1px solid ' + colors.detailBorder,
@@ -515,42 +466,6 @@ export default function McpWorkerPanel({
 
       {error && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5, wordBreak: 'break-word' }}>{error}</div>}
       {note && <div style={{ color: colors.toolCompleted, fontSize: fontSizes.sm, lineHeight: 1.5 }}>{note}</div>}
-
-      {/* Settings: how the worker exposes its tools, and what it may expose. */}
-      <Section title={t('mcp.settings')} colors={colors}>
-        <Field label={t('mcp.mode.label')} hint={(editing ? draftFixed : fixed) ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}>
-          <SegmentedControl<'dynamic' | 'fixed'>
-            value={(editing ? draftFixed : fixed) ? 'fixed' : 'dynamic'}
-            size="md"
-            disabled={!editing}
-            onChange={(m) => setDraftFixed(m === 'fixed')}
-            options={[
-              { value: 'dynamic', label: t('mcp.mode.dynamic') },
-              { value: 'fixed', label: t('mcp.mode.fixed') },
-            ]}
-            ariaLabel={t('mcp.mode.label')}
-          />
-        </Field>
-
-        <Field
-          label={t('mcp.exposure')}
-          hint={shownExpose === 'ready' ? t('mcp.expose.readyHint') : t('mcp.expose.agenticHint')}
-        >
-          <SegmentedControl<'agentic' | 'ready'>
-            value={shownExpose === 'ready' ? 'ready' : 'agentic'}
-            size="md"
-            disabled={!editing}
-            onChange={(m) => setDraftExpose(m)}
-            options={[
-              { value: 'agentic', label: t('mcp.expose.agentic') },
-              { value: 'ready', label: t('mcp.expose.ready') },
-            ]}
-            ariaLabel={t('mcp.exposure')}
-          />
-        </Field>
-
-        {useDecl && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.decl.note')}</div>}
-      </Section>
 
       {/* Servers: read-only roster, or the editable draft. */}
       <Section
@@ -625,9 +540,6 @@ export default function McpWorkerPanel({
                               <span style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1.5 }}>{tool.description}</span>
                             )}
                           </div>
-                          {/* Both halves of the tool contract: the arguments
-                              (schema) and, when the server declares one, the
-                              structured result (response / outputSchema). */}
                           {!!tool.schema && (
                             <details style={{ marginTop: 2 }}>
                               <summary style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs }}>
@@ -707,12 +619,23 @@ export default function McpWorkerPanel({
               <Field
                 label={t('mcp.server.headers')}
                 hint={useDecl ? t('mcp.server.headers.declHint') : t('mcp.server.headers.keepHint')}
+                right={
+                  <TextButton
+                    frame
+                    tone="accent"
+                    onClick={() => setHeaderAdd((prev) => ({ ...prev, [r.key]: (prev[r.key] || 0) + 1 }))}
+                  >
+                    + {t('providers.field.headerAdd')}
+                  </TextButton>
+                }
               >
                 <KeyValueList
                   value={r.headers}
                   onChange={(h) => patchDraft(r.key, { headers: h })}
                   keyPlaceholder="Authorization"
                   valuePlaceholder="Bearer ${vault://name}"
+                  showAdd={false}
+                  addNonce={headerAdd[r.key] || 0}
                   renderValue={(key, value, onChange, placeholder) => (
                     <SecretInput
                       value={value}

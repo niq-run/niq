@@ -14,8 +14,6 @@ export interface DeclaredMcpServer extends McpServerInfo {
 }
 
 export interface DeclaredMcp {
-  fixed: boolean
-  expose: string
   servers: DeclaredMcpServer[]
   allowedTools: string[]
 }
@@ -34,8 +32,6 @@ function mcpMergedParams(params?: Record<string, unknown>): Record<string, unkno
 export function mcpDeclared(params?: Record<string, unknown>): DeclaredMcp {
   const merged = mcpMergedParams(params)
   return {
-    fixed: merged.fixed === true,
-    expose: typeof merged.expose === 'string' && merged.expose ? merged.expose : 'agentic',
     servers: mcpServersParam(merged),
     allowedTools: Array.isArray(merged.allowed_tools) ? (merged.allowed_tools as unknown[]).map(String) : [],
   }

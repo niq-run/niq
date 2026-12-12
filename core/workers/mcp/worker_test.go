@@ -3,39 +3,41 @@ package mcp
 import (
 	"context"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-func TestFixedModeRegistersOnlyDiscovery(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady, Fixed: true})
-	have := map[event.EventType]bool{}
+// TestRegistrationIncludesDiscoveryAndManagement: a worker always offers
+// progressive discovery plus runtime server management. There is no mode.
+func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	have := map[string]bool{}
 	for _, e := range w.Extensions() {
-		have[e.Event] = true
+		have[string(e.Event)] = true
 	}
-	for _, want := range []event.EventType{EvtServerList, EvtToolList, EvtToolCall} {
-		if !have[want] {
-			t.Errorf("missing discovery extension %s", want)
+	for _, evt := range []string{
+		string(EvtServerList), string(EvtToolList), string(EvtToolCall),
+		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
+		string(event.TypeWorkerReadme),
+	} {
+		if !have[evt] {
+			t.Errorf("missing extension %s", evt)
 		}
 	}
-	for _, no := range []event.EventType{EvtServerAdd, EvtServerRemove, EvtServerUpdate, EvtExpose} {
-		if have[no] {
-			t.Errorf("fixed mode must not register %s", no)
+	for _, gone := range []string{"mcp.expose"} {
+		if have[gone] {
+			t.Errorf("retired extension %s must not be registered", gone)
 		}
 	}
 }
 
-// TestFixedModeIgnoresSnapshot verifies a fixed worker keeps its configured
-// servers and produces no snapshot (config is authoritative).
-// TestFixedModeIgnoresLegacyState verifies a fixed worker keeps its configured
-// servers and never adopts a legacy snapshot (it never wrote one).
-// TestSnapshotIsEmpty pins the storage contract for every mode: servers and the
-// exposure mode are configuration, so nothing is persisted as worker state.
+// TestSnapshotIsEmpty pins the storage contract: servers are configuration,
+// so the worker's state blob is always empty and a stale one is inert.
 func TestSnapshotIsEmpty(t *testing.T) {
 	w := New(WorkerConfig{
 		ID: "mcp", Bus: channel{},
@@ -44,7 +46,6 @@ func TestSnapshotIsEmpty(t *testing.T) {
 	if snap, err := w.Snapshot(); err != nil || snap != nil {
 		t.Fatalf("Snapshot = %q, %v; want nil,nil", snap, err)
 	}
-	// A stale snapshot from an older build is inert.
 	if err := w.Restore([]byte(`{"servers":[{"name":"b","url":"https://b"}]}`)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -52,20 +53,23 @@ func TestSnapshotIsEmpty(t *testing.T) {
 		t.Fatal("a stale snapshot must not add a server")
 	}
 }
+
+// TestReadmeStatesAllowedTools verifies the readme reports the worker-level
+// fallback allowlist (per-server lists live on each server).
 func TestReadmeStatesAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Fixed: true, Expose: ExposeReady,
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{},
 		AllowedTools: []string{"search", "fetch_content"}})
 	text := w.readmeText()
-	if !strings.Contains(text, "allowed tools: search, fetch_content") {
-		t.Fatalf("readme missing the allowlist:\n%s", text)
+	if !strings.Contains(text, "default allowed tools") || !strings.Contains(text, "search, fetch_content") {
+		t.Fatalf("readme missing the fallback allowlist:\n%s", text)
 	}
-	if !strings.Contains(text, "mode: fixed") || !strings.Contains(text, "exposure: ready") {
-		t.Fatalf("readme missing the mode/exposure:\n%s", text)
+	if strings.Contains(text, "exposure:") || strings.Contains(text, "mode: fixed") {
+		t.Fatalf("readme still describes a retired mode:\n%s", text)
 	}
 
 	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
-	if got := all.readmeText(); !strings.Contains(got, "allowed tools: all") {
-		t.Fatalf("readme without an allowlist = %q, want 'allowed tools: all'", got)
+	if got := all.readmeText(); strings.Contains(got, "default allowed tools") {
+		t.Fatalf("readme without an allowlist = %q, want no line", got)
 	}
 }
 
@@ -86,7 +90,7 @@ func TestFilterAllowedTools(t *testing.T) {
 	if w.toolAllowed("srv", "b") || !w.toolAllowed("srv", "a") {
 		t.Fatal("srv toolAllowed mismatch")
 	}
-	if !w.toolAllowed("srv", "a") || w.toolAllowed("srv", "global") {
+	if w.toolAllowed("srv", "global") {
 		t.Fatal("a server list must override the worker-level fallback")
 	}
 
@@ -108,9 +112,26 @@ func TestFilterAllowedTools(t *testing.T) {
 	}
 }
 
+// TestSetToolsOnlyCaches: the tool list is data for tool.list/call, not a set
+// of per-tool bus extensions (the ready surface is gone).
+func TestSetToolsOnlyCaches(t *testing.T) {
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	w.mu.Lock()
+	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
+	w.mu.Unlock()
+	if got := w.toolsForCached("srv"); got != 1 {
+		t.Fatalf("cached tools = %d, want 1", got)
+	}
+	for _, e := range w.Extensions() {
+		if strings.HasPrefix(string(e.Event), "mcp.srv.") {
+			t.Fatalf("tool extension %s must not be registered", e.Event)
+		}
+	}
+}
+
 func TestNewSeedsStaticServers(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
+		ID: "mcp", Bus: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
 	if _, ok := w.clients["a"]; !ok {
@@ -118,9 +139,9 @@ func TestNewSeedsStaticServers(t *testing.T) {
 	}
 }
 
-// TestRestoreAdoptsLegacyWithoutShadowingConfig: a legacy state file must not
-// override the declaration. Servers the config already defines win; only the
-// ones it lacks are adopted, and Start later migrates them into params.
+// TestUpdatePersistsDeclaration verifies a runtime update writes the new
+// endpoint into the declaration, and that a failed write leaves the running
+// worker on its old endpoint.
 func TestUpdatePersistsDeclaration(t *testing.T) {
 	var patch map[string]any
 	fail := true
@@ -157,223 +178,8 @@ func TestUpdatePersistsDeclaration(t *testing.T) {
 	}
 }
 
-// TestExposePersistsDeclaration verifies a mode switch is declared before it is
-// applied, so a failed write does not change the surface the worker serves.
-func TestExposePersistsDeclaration(t *testing.T) {
-	var patches []map[string]any
-	fail := true
-	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		PatchConfig: func(p map[string]any) error {
-			if fail {
-				return errors.New("control plane unavailable")
-			}
-			patches = append(patches, p)
-			return nil
-		},
-	})
-
-	evt := event.New(EvtExpose, "caller", map[string]any{"mode": ExposeReady})
-	evt.RequestId = "req-1"
-	w.handleExpose(context.Background(), evt)
-	w.mu.Lock()
-	got := w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeAgentic {
-		t.Fatalf("mode after a failed write = %q, want the old mode", got)
-	}
-
-	fail = false
-	w.handleExpose(context.Background(), evt)
-	w.mu.Lock()
-	got = w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("mode = %q, want ready", got)
-	}
-	if len(patches) != 1 || patches[0]["expose"] != ExposeReady {
-		t.Fatalf("patches = %v", patches)
-	}
-}
-
-func TestRegistrationIncludesAgenticAndManagement(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	have := map[string]bool{}
-	for _, e := range w.Extensions() {
-		have[string(e.Event)] = true
-	}
-	for _, evt := range []string{
-		string(EvtServerList), string(EvtToolList), string(EvtToolCall),
-		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
-		string(EvtExpose), string(event.TypeWorkerReadme),
-	} {
-		if !have[evt] {
-			t.Errorf("missing extension %s", evt)
-		}
-	}
-}
-
-// TestReadyModeRegistersAndUnregistersTools verifies ready mode binds one
-// extension per cached tool and withdraws it when the tools go away.
-func TestReadyModeRegistersAndUnregistersTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
-	w.setTools("srv", []toolInfo{
-		{Name: "doThing", Description: "does a thing", Schema: map[string]any{"type": "object"}},
-	})
-	w.mu.Unlock()
-
-	evtName := string(toolEventName("srv", "doThing"))
-	if !hasExtension(w, evtName) {
-		t.Fatal("ready mode did not register mcp.srv.doThing")
-	}
-	// The registered extension is what peers discover in worker.ready.
-	found := false
-	for _, e := range w.WatchEntries(false) {
-		if e["event"] == evtName {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("registered tool not announced in ready")
-	}
-
-	w.mu.Lock()
-	w.setTools("srv", nil)
-	w.mu.Unlock()
-	if hasExtension(w, evtName) {
-		t.Fatal("removed tool extension survived")
-	}
-	for _, e := range w.WatchEntries(false) {
-		if e["event"] == evtName {
-			t.Fatal("removed tool still announced")
-		}
-	}
-}
-
-// TestAgenticModeDoesNotRegisterPerTool verifies the default mode keeps a fixed
-// capability surface even when tool lists are cached.
-func TestAgenticModeDoesNotRegisterPerTool(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	w.mu.Lock()
-	w.setTools("srv", []toolInfo{{Name: "doThing"}})
-	w.mu.Unlock()
-	if hasExtension(w, string(toolEventName("srv", "doThing"))) {
-		t.Fatal("agentic mode must not register per-tool extensions")
-	}
-}
-
-func hasExtension(w *Worker, evt string) bool {
-	for _, e := range w.Extensions() {
-		if string(e.Event) == evt {
-			return true
-		}
-	}
-	return false
-}
-
-// TestReadmeTextDescribesWorker verifies the agent-facing guide carries the
-// workflow and a snapshot of the current mode and servers.
-func TestReadmeTextDescribesWorker(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
-	w.setTools("srv", []toolInfo{{Name: "doThing"}})
-	w.mu.Unlock()
-
-	text := w.readmeText()
-	for _, want := range []string{
-		"mcp.server.list", "mcp.tool.list", "mcp.tool.call",
-		"exposure: ready", "mode: dynamic", "mcp.server.add", "srv",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("readme missing %q", want)
-		}
-	}
-}
-
-// TestReadmeTextFixedMode verifies the guide reflects a fixed worker (no
-// management events).
-func TestReadmeTextFixedMode(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Fixed: true})
-	text := w.readmeText()
-	if !strings.Contains(text, "mode: fixed") || !strings.Contains(text, "management: disabled") {
-		t.Fatalf("fixed readme = %q", text)
-	}
-}
-
-// TestExposeSwitchWithdrawsTools verifies switching to agentic withdraws the
-// ready-mode tool extensions while keeping the cached tool list.
-func TestExposeSwitchWithdrawsTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
-	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
-	w.mu.Unlock()
-
-	evtName := string(toolEventName("srv", "doThing"))
-	if !hasExtension(w, evtName) {
-		t.Fatal("tool extension not registered in ready mode")
-	}
-
-	w.applyExpose(ExposeAgentic)
-	if hasExtension(w, evtName) {
-		t.Fatal("tool extension survived the switch to agentic")
-	}
-	w.mu.Lock()
-	mode, cached := w.cfg.Expose, len(w.tools["srv"])
-	w.mu.Unlock()
-	if mode != ExposeAgentic {
-		t.Fatalf("mode = %q, want %q", mode, ExposeAgentic)
-	}
-	if cached != 1 {
-		t.Fatalf("tool cache = %d, want 1 (kept for a later re-registration)", cached)
-	}
-}
-
-// TestHandleExposeSetsAndReadsMode verifies the mcp.expose entry point: a mode
-// sets it, and omitting mode reads it back without changing it.
-func TestHandleExposeSetsAndReadsMode(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-
-	set := event.New(EvtExpose, "caller", map[string]any{"mode": ExposeReady})
-	set.RequestId = "r1"
-	w.handleExpose(context.Background(), set)
-	w.mu.Lock()
-	got := w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("mode after set = %q, want %q", got, ExposeReady)
-	}
-
-	read := event.New(EvtExpose, "caller", map[string]any{})
-	read.RequestId = "r2"
-	w.handleExpose(context.Background(), read)
-	w.mu.Lock()
-	got = w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("mode after read = %q, want %q", got, ExposeReady)
-	}
-}
-
-// TestRestoreAppliesPersistedExpose verifies a switched mode rides the snapshot
-// and overrides the constructor config on restore.
-// TestRestoreAdoptsLegacyExpose verifies a mode persisted by an older build is
-// adopted and flagged for migration into the declaration.
-func TestSnapshotCarriesNothing(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	w.clients["z"] = newServerClient(ServerConfig{Name: "z", URL: "https://z"}, nil)
-	w.clients["a"] = newServerClient(ServerConfig{Name: "a", URL: "https://a"}, nil)
-	if snap, err := w.Snapshot(); err != nil || snap != nil {
-		t.Fatalf("Snapshot = %q, %v; want nil,nil", snap, err)
-	}
-}
-
-// TestPersistServersWritesParamsAsGiven is the declaration write: the params
-// patch carries the current servers with their header values untouched (a
-// reference stays a reference; a literal is not converted on write).
+// TestPersistServersWritesParamsAsGiven: the params patch carries the current
+// servers with their header values untouched and their per-server allowlists.
 func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 	var got map[string]any
 	w := New(WorkerConfig{
@@ -383,7 +189,11 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 			return nil
 		},
 	})
-	sc := ServerConfig{Name: "gh", URL: "https://gh", Headers: map[string]string{"Authorization": "Bearer ${env://GH_TOKEN}"}}
+	sc := ServerConfig{
+		Name: "gh", URL: "https://gh",
+		Headers:      map[string]string{"Authorization": "Bearer ${env://GH_TOKEN}"},
+		AllowedTools: []string{"search"},
+	}
 	w.mu.Lock()
 	w.clients["gh"] = newServerClient(sc, nil)
 	w.mu.Unlock()
@@ -399,6 +209,9 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 	if headers["Authorization"] != "Bearer ${env://GH_TOKEN}" {
 		t.Fatalf("header = %v, want the reference unchanged", headers["Authorization"])
 	}
+	if allowed, _ := entry["allowed_tools"].([]any); len(allowed) != 1 || allowed[0] != "search" {
+		t.Fatalf("allowed_tools = %v", entry["allowed_tools"])
+	}
 
 	// A host with no declaration store degrades to in-memory only.
 	plain := New(WorkerConfig{ID: "mcp", Bus: channel{}})
@@ -412,7 +225,7 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 func TestRemovePersistsDeclaration(t *testing.T) {
 	var patches []map[string]any
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
+		ID: "mcp", Bus: channel{},
 		Servers: []ServerConfig{
 			{Name: "a", URL: "https://a"},
 			{Name: "b", URL: "https://b"},
@@ -436,35 +249,6 @@ func TestRemovePersistsDeclaration(t *testing.T) {
 	servers := patches[0]["servers"].([]any)
 	if len(servers) != 1 || servers[0].(map[string]any)["name"] != "b" {
 		t.Fatalf("persisted servers = %v, want only b", servers)
-	}
-}
-func TestReadyToolsCarryOutputSchema(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.setTools("srv", []toolInfo{
-		{Name: "typed", Description: "typed tool", Schema: map[string]any{"type": "object"},
-			OutputSchema: map[string]any{"type": "object", "properties": map[string]any{
-				"ok": map[string]any{"type": "boolean"},
-			}}},
-		{Name: "plain", Description: "no output schema", Schema: map[string]any{"type": "object"}},
-	})
-	w.mu.Unlock()
-
-	byEvent := map[string]map[string]any{}
-	for _, e := range w.WatchEntries(false) {
-		ev, _ := e["event"].(string)
-		byEvent[ev] = e
-	}
-	typed, ok := byEvent[string(toolEventName("srv", "typed"))]
-	if !ok {
-		t.Fatalf("typed tool not exposed; events: %v", byEvent)
-	}
-	ret, ok := typed["response"].(map[string]any)
-	if !ok || ret["type"] != "object" {
-		t.Fatalf("typed.response = %#v, want the declared output schema", typed["response"])
-	}
-	if _, present := byEvent[string(toolEventName("srv", "plain"))]["response"]; present {
-		t.Fatal("a tool without outputSchema must not advertise a response schema")
 	}
 }
 
@@ -545,7 +329,7 @@ func TestToolCallDoesNotBlockTheEventLoop(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch, Expose: ExposeAgentic,
+		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	// Start so the handlers run on the worker's run context and Stop tears the

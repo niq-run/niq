@@ -34,37 +34,28 @@ type ServerConfig struct {
 	AllowedTools []string `json:"allowed_tools,omitempty"`
 }
 
-// Expose modes select which extension surface the worker publishes.
-const (
-	ExposeAgentic = "agentic" // default: mcp.server.list / mcp.tool.list / mcp.tool.call
-	ExposeReady   = "ready"   // additionally register one mcp.<server>.<tool> extension per tool
-)
-
 // Config is the mcp worker's construction config (from params).
+//
+// A worker is always runtime-manageable and always progressive (agentic):
+// tools are discovered on demand through mcp.server.list / mcp.tool.list /
+// mcp.tool.call. There is no fixed/dynamic or exposure mode to configure.
 type Config struct {
-	Expose string // ExposeAgentic | ExposeReady
-	// Fixed makes the worker a config-only tool provider: servers and expose
-	// come from params, runtime server mutation and mode switching are not
-	// offered, and no runtime state is persisted. This is the "just connect at
-	// start and expose fixed tools" mode.
-	Fixed   bool
 	Servers []ServerConfig
 	// AllowedTools is the legacy worker-wide allowlist. A server's own
 	// AllowedTools wins; this list is the fallback for servers that declare none.
-	// Tools outside the effective list are filtered from the cached list — so
-	// they disappear from mcp.tool.list and, in ready mode, from the announced
-	// capabilities — and mcp.tool.call rejects them.
+	// Tools outside the effective list are filtered from the cached list and
+	// mcp.tool.call rejects them.
 	AllowedTools []string
 }
 
 // ParseConfig extracts the mcp worker config from worker Params. The config is
-// flat — params.expose / params.fixed / params.servers — matching the other
-// workers' flat key style. The legacy nested params.mcp.{...} form is still
-// accepted for existing projects, with the flat keys winning on a conflict.
-// Header values are kept as declared; the worker's resolver expands them per
-// request, so the secret never has to be written into the config.
+// flat — params.servers / params.allowed_tools — matching the other workers'
+// flat key style. The legacy nested params.mcp.{...} form is still accepted for
+// existing projects, with the flat keys winning on a conflict. Header values
+// are kept as declared; the worker's resolver expands them per request, so the
+// secret never has to be written into the config.
 func ParseConfig(params map[string]any) (Config, error) {
-	cfg := Config{Expose: ExposeAgentic}
+	cfg := Config{}
 	m := params
 	if raw, ok := params["mcp"]; ok && raw != nil {
 		nested, ok := raw.(map[string]any)
@@ -76,22 +67,13 @@ func ParseConfig(params map[string]any) (Config, error) {
 		for k, v := range nested {
 			m[k] = v
 		}
-		for _, k := range []string{"expose", "fixed", "servers", "allowed_tools"} {
+		for _, k := range []string{"servers", "allowed_tools"} {
 			if v, ok := params[k]; ok {
 				m[k] = v
 			}
 		}
 	}
-	if e, ok := m["expose"].(string); ok && e != "" {
-		cfg.Expose = e
-	}
-	if f, ok := m["fixed"].(bool); ok {
-		cfg.Fixed = f
-	}
 	cfg.AllowedTools = stringList(m["allowed_tools"])
-	if !validExpose(cfg.Expose) {
-		return Config{}, fmt.Errorf("mcp: unknown expose %q (want %q or %q)", cfg.Expose, ExposeAgentic, ExposeReady)
-	}
 	sl, ok := m["servers"].([]any)
 	if !ok {
 		return cfg, nil
@@ -119,9 +101,6 @@ func ParseConfig(params map[string]any) (Config, error) {
 	}
 	return cfg, nil
 }
-
-// validExpose reports whether s is a known expose mode.
-func validExpose(s string) bool { return s == ExposeAgentic || s == ExposeReady }
 
 func valueString(v any) string {
 	if s, ok := v.(string); ok {

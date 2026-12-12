@@ -36,7 +36,6 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 		"directory": {},
 		"history":   {"max_list_events": 10, "max_list_item_bytes": 1024},
 		"mcp": {
-			"expose": "agentic", "fixed": true,
 			"servers":       []any{map[string]any{"name": "gh", "url": "https://x"}},
 			"allowed_tools": []any{"search"},
 		},

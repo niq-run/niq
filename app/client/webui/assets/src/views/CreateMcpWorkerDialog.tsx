@@ -2,28 +2,28 @@ import { useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
-import { isValidMcpURL, splitList } from '../components/mcp-utils'
+import { isValidMcpURL } from '../components/mcp-utils'
 import { buttonStyles, Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
-import SegmentedControl from '../components/SegmentedControl'
 import KeyValueList from '../components/KeyValueList'
 import SecretInput from '../components/SecretInput'
-import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import TagInput from '../components/TagInput'
 import TextButton from '../components/TextButton'
+import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import Modal from '../components/Modal'
 import { isValidWorkerId } from '../ids'
 
 interface CreateMcpWorkerDialogProps {
   open: boolean
   onClose: () => void
+  // Tag suggestions from existing workers, offered as one-click chips.
+  tagSuggestions?: string[]
   // onCreated receives the new worker's id so the caller can select it.
   onCreated: (id: string) => void
 }
 
 // One server being composed in the form. `key` is UI-only (a stable React key);
-// the worker itself only ever sees name/url/protocol/headers. Headers are the
-// same map the declaration carries, edited row by row.
+// the worker itself only ever sees name/url/protocol/headers/allowed_tools.
 interface DraftServer {
   key: number
   name: string
@@ -40,19 +40,16 @@ function emptyServer(): DraftServer {
 
 // CreateMcpWorkerDialog is the MCP view's own creation form. It is deliberately
 // NOT the generic worker form: an mcp worker's meaningful inputs are its server
-// set and its exposure, so the form composes several servers directly instead of
-// asking for a JSON blob. It always creates a managed worker (mcp is a built-in
-// in-process worker type).
-export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: CreateMcpWorkerDialogProps) {
+// set, so the form composes several servers directly instead of asking for a
+// JSON blob (or accepting one via the import dialog).
+export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = [], onCreated }: CreateMcpWorkerDialogProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [id, setId] = useState('')
   const [description, setDescription] = useState('')
-  const [tags, setTags] = useState('')
-  const [fixed, setFixed] = useState(false)
-  const [expose, setExpose] = useState<'agentic' | 'ready'>('agentic')
-
+  const [tags, setTags] = useState<string[]>([])
   const [servers, setServers] = useState<DraftServer[]>([emptyServer()])
+  const [headerAdd, setHeaderAdd] = useState<Record<number, number>>({})
   const [importOpen, setImportOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -68,9 +65,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   const reset = () => {
     setId('')
     setDescription('')
-    setTags('')
-    setFixed(false)
-    setExpose('agentic')
+    setTags([])
     setServers([emptyServer()])
     setNote('')
   }
@@ -88,7 +83,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     // Only rows the user actually started filling count; a half-filled row is
     // an error rather than silently dropped.
     const filled = servers.filter(
-      (s) => s.name.trim() || s.url.trim() || Object.keys(s.headers).length > 0,
+      (s) => s.name.trim() || s.url.trim() || Object.keys(s.headers).length > 0 || s.allowedTools.length > 0,
     )
     const list: Record<string, unknown>[] = []
     const seen = new Set<string>()
@@ -118,18 +113,10 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
         ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
       })
     }
-    // A fixed worker is config-only: it cannot add servers at runtime, so an
-    // empty server set would make it a no-op forever.
-    if (fixed && list.length === 0) {
-      setNote(t('mcp.create.errFixedNoServer'))
-      return
-    }
 
-    const params: Record<string, unknown> = { fixed, expose, servers: list }
-
+    const params: Record<string, unknown> = { servers: list }
     const body: Record<string, unknown> = { type: 'mcp', id: workerID, placement: 'in-process', params }
-    const tagList = splitList(tags)
-    if (tagList.length > 0) body.tags = tagList
+    if (tags.length > 0) body.tags = tags
     if (description.trim()) body.description = description.trim()
 
     setBusy(true)
@@ -187,35 +174,12 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
           placeholder={t('mcp.create.descriptionPlaceholder')}
         />
       </Field>
-      <Field label={t('mcp.create.tags')} hint={t('mcp.create.tagsHint')}>
-        <TextInput value={tags} onChange={(e) => setTags(e.target.value)} placeholder="tools/github, tools/search" />
-      </Field>
-
-      {/* Mode: dynamic (manageable at runtime) vs fixed (config-only). */}
-      <Field label={t('mcp.mode.label')} hint={fixed ? t('mcp.mode.fixedHint') : t('mcp.mode.dynamicHint')}>
-        <SegmentedControl<'dynamic' | 'fixed'>
-          value={fixed ? 'fixed' : 'dynamic'}
-          size="sm"
-          onChange={(m) => setFixed(m === 'fixed')}
-          options={[
-            { value: 'dynamic', label: t('mcp.mode.dynamic') },
-            { value: 'fixed', label: t('mcp.mode.fixed') },
-          ]}
-          ariaLabel={t('mcp.mode.label')}
-        />
-      </Field>
-
-      {/* Exposure: how the tools surface on the bus. Applies in both modes. */}
-      <Field label={t('mcp.exposure')} hint={expose === 'agentic' ? t('mcp.expose.agenticHint') : t('mcp.expose.readyHint')}>
-        <SegmentedControl<'agentic' | 'ready'>
-          value={expose}
-          size="sm"
-          onChange={setExpose}
-          options={[
-            { value: 'agentic', label: t('mcp.expose.agentic') },
-            { value: 'ready', label: t('mcp.expose.ready') },
-          ]}
-          ariaLabel={t('mcp.exposure')}
+      <Field label={t('mcp.create.tags')}>
+        <TagInput
+          value={tags}
+          onChange={setTags}
+          suggestions={tagSuggestions}
+          placeholder={t('unit.create.tags.placeholder')}
         />
       </Field>
 
@@ -269,12 +233,25 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
             />
           </Field>
 
-          <Field label={t('mcp.server.headers')}>
+          <Field
+            label={t('mcp.server.headers')}
+            right={
+              <TextButton
+                frame
+                tone="accent"
+                onClick={() => setHeaderAdd((prev) => ({ ...prev, [s.key]: (prev[s.key] || 0) + 1 }))}
+              >
+                + {t('providers.field.headerAdd')}
+              </TextButton>
+            }
+          >
             <KeyValueList
               value={s.headers}
               onChange={(h) => patchServer(s.key, { headers: h })}
               keyPlaceholder="Authorization"
               valuePlaceholder="Bearer ${vault://name}"
+              showAdd={false}
+              addNonce={headerAdd[s.key] || 0}
               renderValue={(key, value, onChange, placeholder) => (
                 <SecretInput
                   value={value}

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/kit/baseworker"
 )
 
 // recordingChannel captures sends so a test can inspect replies.
@@ -57,12 +56,11 @@ func noteOf(t *testing.T, w *Worker, ch *recordingChannel, cap string, params ma
 	return text
 }
 
-// TestNotesCoverEveryFixedEvent verifies each server/tool management event has
-// a usage guide (config-only workers still register the same guides; only the
-// events themselves are absent).
-func TestNotesCoverEveryFixedEvent(t *testing.T) {
+// TestNotesCoverEveryEvent verifies each server/tool management event has a
+// usage guide.
+func TestNotesCoverEveryEvent(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch, Expose: ExposeAgentic})
+	w := New(WorkerConfig{ID: "mcp", Bus: ch})
 
 	cases := []struct {
 		event event.EventType
@@ -74,7 +72,6 @@ func TestNotesCoverEveryFixedEvent(t *testing.T) {
 		{EvtServerUpdate, []string{"# mcp.server.update", "headers replace"}},
 		{EvtToolList, []string{"# mcp.tool.list", "## Workflow", "mcp.tool.call"}},
 		{EvtToolCall, []string{"# mcp.tool.call", "input schema", "reconnects on the next call"}},
-		{EvtExpose, []string{"# mcp.expose", "## Modes", "agentic"}},
 	}
 	for _, tc := range cases {
 		text := noteOf(t, w, ch, string(tc.event), nil)
@@ -90,7 +87,7 @@ func TestNotesCoverEveryFixedEvent(t *testing.T) {
 // is the same whatever server or tool the caller has in mind.
 func TestNotesAreServerAgnostic(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch, Expose: ExposeAgentic})
+	w := New(WorkerConfig{ID: "mcp", Bus: ch})
 
 	for _, evt := range []event.EventType{EvtToolList, EvtToolCall} {
 		plain := noteOf(t, w, ch, string(evt), nil)
@@ -102,12 +99,10 @@ func TestNotesAreServerAgnostic(t *testing.T) {
 	}
 }
 
-// TestDiscoverIndexAndReadyTool verifies the thin index lists the mcp surface,
-// and a ready-mode tool with no note still carries its declared schema in cap
-// mode.
-func TestDiscoverIndexAndReadyTool(t *testing.T) {
+// TestDiscoverIndexListsSurface verifies the thin index lists the mcp surface.
+func TestDiscoverIndexListsSurface(t *testing.T) {
 	ch := &recordingChannel{}
-	w := New(WorkerConfig{ID: "mcp", Bus: ch, Fixed: true})
+	w := New(WorkerConfig{ID: "mcp", Bus: ch})
 
 	before := len(ch.sent)
 	evt := event.New(event.TypeWorkerDiscover, "caller", map[string]any{})
@@ -134,35 +129,5 @@ func TestDiscoverIndexAndReadyTool(t *testing.T) {
 	}
 	if len(ch.sent) != before+1 {
 		t.Fatalf("unexpected extra replies")
-	}
-
-	// A flattened ready-mode remote tool: no note, but the entry carries the
-	// remote contract.
-	w.Register(baseworker.Extension{
-		Event:       "mcp.srv.echo",
-		Description: "Echo a message.",
-		Parameters: map[string]any{"type": "object", "properties": map[string]any{
-			"text": map[string]any{"type": "string"},
-		}},
-		Response: map[string]any{"type": "string"},
-	}, func(event.Event) {})
-
-	entry := discoverEntry(t, w, ch, "mcp.srv.echo", nil)
-	if entry["desc"] != "Echo a message." {
-		t.Fatalf("desc = %v", entry["desc"])
-	}
-	if _, ok := entry["parameters"].(map[string]any); !ok {
-		t.Fatalf("parameters missing: %+v", entry)
-	}
-	if _, present := entry["notes"]; present {
-		t.Fatal("a tool without a note must not carry notes")
-	}
-}
-
-// TestMetaCapabilitiesAreReserved verifies a remote ready-mode tool can never
-// overwrite the worker's own meta capabilities.
-func TestMetaCapabilitiesAreReserved(t *testing.T) {
-	if !reservedEvent(event.TypeWorkerReadme) {
-		t.Fatal("worker.readme is not reserved")
 	}
 }

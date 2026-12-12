@@ -739,7 +739,7 @@ async function askWorker(
 //
 // An mcp worker's whole surface is ordinary bus events (mcp.server.list /
 // mcp.server.add / mcp.server.update / mcp.server.remove / mcp.tool.list /
-// mcp.expose), so the UI manages it through the generic ask path above.
+// mcp.tool.call), so the UI manages it through the generic ask path above.
 // Mutations connect to the remote server before replying, hence the longer
 // timeout than a pure read.
 
@@ -769,11 +769,3 @@ export function mcpRemoveServer(id: string, name: string): Promise<AskResult> {
   return askWorker(id, 'mcp.server.remove', { name }, { timeoutMs: 30000 })
 }
 
-// mcpReadExpose reads the live exposure mode; mcpSetExpose switches it.
-export function mcpReadExpose(id: string): Promise<AskResult> {
-  return askWorker(id, 'mcp.expose', {})
-}
-
-export function mcpSetExpose(id: string, mode: string): Promise<AskResult> {
-  return askWorker(id, 'mcp.expose', { mode }, { timeoutMs: 30000 })
-}

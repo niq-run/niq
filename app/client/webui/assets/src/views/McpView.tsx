@@ -122,6 +122,7 @@ export default function McpView({ workers, isMobile, onRefresh }: McpViewProps) 
 
       <CreateMcpWorkerDialog
         open={showCreate}
+        tagSuggestions={Array.from(new Set(workers.flatMap((w) => w.tags ?? []))).sort()}
         onClose={() => setShowCreate(false)}
         onCreated={(id) => {
           setShowCreate(false)
@@ -185,9 +186,8 @@ function RailRow({ worker, selected, onSelect }: { worker: WorkerInfo; selected:
         </div>
       )}
       <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-        <Chip colors={colors}>{decl.fixed ? t('mcp.mode.fixed') : t('mcp.mode.dynamic')}</Chip>
-        {/* The declared server count only: the live set (and exposure) belong to
-            the panel, which asks the worker. */}
+        {/* The declared server count only: the live set belongs to the panel,
+            which asks the worker. */}
         {decl.servers.length > 0 && <Chip colors={colors}>{t('mcp.serverCount', { n: decl.servers.length })}</Chip>}
       </div>
     </div>

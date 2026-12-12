@@ -6,10 +6,8 @@ import (
 )
 
 // registerNotes attaches the optional prose that discover({"cap": ...})
-// renders as "notes". Every fixed event gets a static usage guide: the way an
-// MCP event is used does not depend on which server or tool is involved. Ready-
-// mode tools have no note; their entry carries the remote tool's own
-// description and argument schema.
+// renders as "notes". Every event gets a static usage guide: the way an MCP
+// event is used does not depend on which server or tool is involved.
 func (w *Worker) registerNotes() {
 	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
 		EvtServerList:   staticNote(serverListHelp),
@@ -18,7 +16,6 @@ func (w *Worker) registerNotes() {
 		EvtServerUpdate: staticNote(serverUpdateHelp),
 		EvtToolList:     staticNote(toolListHelp),
 		EvtToolCall:     staticNote(toolCallHelp),
-		EvtExpose:       staticNote(exposeHelp),
 	})
 }
 
@@ -70,8 +67,7 @@ Remove a configured server, disconnect it, and withdraw its tools. Persisted.
 {"name": "github"}
 ` + "```" + `
 
-- name (required) — the server to remove. An unknown name fails.
-- In ready exposure mode its mcp.<server>.<tool> capabilities disappear with it.`
+- name (required) — the server to remove. An unknown name fails.`
 
 const serverUpdateHelp = `# mcp.server.update
 
@@ -105,9 +101,6 @@ the output schema a caller can plan its parse against.
 
 ## Notes
 
-- In ready exposure mode each tool is also its own capability
-  (mcp.<server>.<tool>, names sanitized), so discovery is optional for a tool
-  you already know.
 - Tools absent from this list are not callable; an allowed_tools allowlist may
   narrow the surface.
 - The list is cached from the server; a reconnect or mcp.server.update
@@ -134,19 +127,3 @@ Call one tool on a remote MCP server.
 - A dropped session reconnects on the next call.
 - Tools hidden by an allowed_tools allowlist are rejected as not allowed by
   config.`
-
-const exposeHelp = `# mcp.expose
-
-Read or switch the exposure mode. Persisted.
-
-- {} — read the current mode.
-- {"mode": "agentic"} or {"mode": "ready"} — switch.
-
-## Modes
-
-- agentic — fixed discovery surface: mcp.server.list, mcp.tool.list,
-  mcp.tool.call. Remote tools are not individual capabilities.
-- ready — the discovery surface plus one capability per remote tool
-  (mcp.<server>.<tool>, names sanitized), so callers can invoke them directly.
-
-Fixed-mode workers do not register this event.`

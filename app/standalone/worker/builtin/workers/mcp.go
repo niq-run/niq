@@ -41,8 +41,6 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		return mcp.New(mcp.WorkerConfig{
 			ID:           id,
 			Bus:          ch,
-			Expose:       mcf.Expose,
-			Fixed:        mcf.Fixed,
 			Servers:      mcf.Servers,
 			AllowedTools: mcf.AllowedTools,
 			Params:       cfg.Params,
@@ -71,7 +69,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 
 // ── spawn contract ──
 var spawnParamsMCP = []builtin.ParamSpec{
-	{Name: "expose"}, {Name: "fixed"}, {Name: "servers"}, {Name: "allowed_tools"},
+	{Name: "servers"}, {Name: "allowed_tools"},
 	{Name: "mcp"}, {Name: "readme"}, {Name: "readme_append"},
 }
 

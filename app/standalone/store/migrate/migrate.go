@@ -71,6 +71,11 @@ func EnsureProject(dir string) error {
 			if err := migratePrograms(dir); err != nil {
 				return err
 			}
+			// MCP lost its fixed/exposure modes: drop the retired keys so an
+			// edited declaration passes the (now smaller) spawn contract.
+			if err := stripMCPModes(dir); err != nil {
+				return err
+			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			if err := migrateInlineIdentities(dir); err != nil {
@@ -161,6 +166,9 @@ func EnsureProject(dir string) error {
 	if err := migratePrograms(dir); err != nil {
 		return err
 	}
+	if err := stripMCPModes(dir); err != nil {
+		return err
+	}
 
 	// root_secret moves from id/ to the project root. The bytes are unchanged,
 	// so existing remote tokens keep verifying.
@@ -216,6 +224,11 @@ func EnsureTemplates(dir string) error {
 		if err := json.Unmarshal(raw, &tmpl); err != nil {
 			log.Printf("[migrate] template %s: parse: %v", path, err)
 			continue
+		}
+		if stripMCPModesSet(tmpl) {
+			if err := writeJSON(path, tmpl); err != nil {
+				return err
+			}
 		}
 		if version, ok := number(tmpl["schema_version"]); ok && int(version) >= schemaVersion {
 			continue
@@ -1196,4 +1209,53 @@ func stripStatePrograms(path string) error {
 	delete(snapshot, "programs")
 	file["snapshot"] = snapshot
 	return writeJSON(path, file)
+}
+
+// stripMCPModes removes the retired fixed/expose params from mcp workers in a
+// project's declaration files.
+func stripMCPModes(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		if stripMCPModesSet(set) {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: removed mcp fixed/expose params", dir)
+		}
+	}
+	return nil
+}
+
+// stripMCPModesSet drops the fixed/expose params of every mcp worker (including
+// the legacy nested params.mcp form) and reports whether anything changed.
+func stripMCPModesSet(set map[string]any) bool {
+	workers, _ := set["workers"].([]any)
+	changed := false
+	for _, raw := range workers {
+		w, ok := raw.(map[string]any)
+		if !ok || w["type"] != "mcp" {
+			continue
+		}
+		params, _ := w["params"].(map[string]any)
+		if params == nil {
+			continue
+		}
+		strip := func(m map[string]any) {
+			for _, k := range []string{"expose", "fixed"} {
+				if _, ok := m[k]; ok {
+					delete(m, k)
+					changed = true
+				}
+			}
+		}
+		strip(params)
+		if nested, ok := params["mcp"].(map[string]any); ok {
+			strip(nested)
+		}
+	}
+	return changed
 }
