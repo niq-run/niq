@@ -70,14 +70,14 @@ Config lives in the worker's `params` map (flat, like the other workers):
   "params": {
     "fixed": false,          // optional; true = config-only fixed tool provider
     "expose": "agentic",     // agentic (default) | ready
-    "allowed_tools": ["search", "create_issue"],  // optional; only these tool names are exposed/callable
     "servers": [
       {
         "name": "github",
         "url": "https://api.githubcopilot.com/mcp",
         "protocol": "streamable-http",   // informative; the client speaks Streamable HTTP
         // a credential REFERENCE, never the secret:
-        "headers": { "Authorization": "Bearer ${env://GITHUB_TOKEN}" }
+        "headers": { "Authorization": "Bearer ${env://GITHUB_TOKEN}" },
+        "allowed_tools": ["search", "create_issue"]   // optional, per server
       }
     ]
   }
@@ -104,9 +104,11 @@ Config lives in the worker's `params` map (flat, like the other workers):
   write-path side effect). Removing a server does not delete a credential: a
   value may be shared, and a worker does not own what it merely references.
 
-- `allowed_tools`, when set, restricts the exposed tool surface to those tool
-  names (from `tools/list`): others are dropped from `mcp.tool.list` and the
-  ready contract, and `mcp.tool.call` rejects them. Unset or empty = all tools.
+- `servers[].allowed_tools`, when set, restricts that server's tool surface to
+  those names: others are dropped from `mcp.tool.list` and the ready contract,
+  and `mcp.tool.call` rejects them. Unset or empty = all tools on that server.
+  The legacy worker-level `allowed_tools` remains as a fallback for servers that
+  declare none.
 - `readme` / `readme_append` (generic worker params) override or extend the
   `worker.readme` guide for this declaration, with `{{key}}` resolved from the
   params (e.g. `"readme": "You provide {{tool_name}} for this project"`). This

@@ -50,9 +50,11 @@ interface DraftServer {
   url: string
   protocol: string
   headers: Record<string, string>
+  allowedTools: string[]
   oURL: string
   oProtocol: string
   oHeaders: string
+  oAllowed: string
 }
 
 let draftKey = 1
@@ -95,7 +97,6 @@ export default function McpWorkerPanel({
 
   const [servers, setServers] = useState<McpServerInfo[]>(decl.servers)
   const [expose, setExpose] = useState(decl.expose)
-  const [allowedTools, setAllowedTools] = useState<string[]>(decl.allowedTools)
   const [loading, setLoading] = useState(online)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -118,7 +119,6 @@ export default function McpWorkerPanel({
     if (!online) {
       setServers(decl.servers)
       setExpose(decl.expose)
-      setAllowedTools(decl.allowedTools)
       setLoading(false)
       return
     }
@@ -157,27 +157,26 @@ export default function McpWorkerPanel({
   const [editing, setEditing] = useState(false)
   const [draftFixed, setDraftFixed] = useState(decl.fixed)
   const [draftExpose, setDraftExpose] = useState(decl.expose)
-  const [draftAllowed, setDraftAllowed] = useState<string[]>([])
   const [draftServers, setDraftServers] = useState<DraftServer[]>([])
   const [importOpen, setImportOpen] = useState(false)
 
   // The declaration's servers, with their headers — the only place headers are
   // visible, since mcp.server.list does not report them.
   const declaredServers = (): DeclaredMcpServer[] => mcpServersParam(paramsRef.current)
-  const declaredHeaders = (name: string): Record<string, string> => ({
-    ...(declaredServers().find((d) => d.name === name)?.headers || {}),
-  })
+  const declaredServer = (name: string): DeclaredMcpServer | undefined =>
+    declaredServers().find((d) => d.name === name)
 
   const startEditing = () => {
     setError('')
     setNote('')
     setDraftFixed(fixed)
     setDraftExpose(expose)
-    setDraftAllowed([...allowedTools])
     setDraftServers(
       servers.map((s) => {
         const protocol = s.protocol || 'streamable-http'
-        const headers = declaredHeaders(s.name)
+        const declared = declaredServer(s.name)
+        const headers = { ...(declared?.headers || {}) }
+        const allowedTools = [...(declared?.allowedTools || [])]
         return {
           key: draftKey++,
           orig: s.name,
@@ -185,9 +184,11 @@ export default function McpWorkerPanel({
           url: s.url,
           protocol,
           headers,
+          allowedTools,
           oURL: s.url,
           oProtocol: protocol,
           oHeaders: headersKey(headers),
+          oAllowed: allowedTools.join('\n'),
         }
       }),
     )
@@ -213,9 +214,11 @@ export default function McpWorkerPanel({
         url: '',
         protocol: 'streamable-http',
         headers: {},
+        allowedTools: [],
         oURL: '',
         oProtocol: 'streamable-http',
         oHeaders: '[]',
+        oAllowed: '',
       },
     ])
   }
@@ -238,9 +241,6 @@ export default function McpWorkerPanel({
       if ('fixed' in patch) setFixed(patch.fixed === true)
       if ('servers' in patch && Array.isArray(patch.servers)) setServers(patch.servers as McpServerInfo[])
       if (typeof patch.expose === 'string') setExpose(patch.expose)
-      if ('allowed_tools' in patch) {
-        setAllowedTools(Array.isArray(patch.allowed_tools) ? (patch.allowed_tools as unknown[]).map(String) : [])
-      }
       let restarted = false
       if (opts.restart !== false && canRestart) {
         try {
@@ -271,7 +271,7 @@ export default function McpWorkerPanel({
     setNote('')
 
     const rows = draftServers.filter(
-      (r) => r.name.trim() || r.url.trim() || Object.keys(r.headers).length > 0,
+      (r) => r.name.trim() || r.url.trim() || Object.keys(r.headers).length > 0 || r.allowedTools.length > 0,
     )
     const seen = new Set<string>()
     for (const r of rows) {
@@ -297,8 +297,6 @@ export default function McpWorkerPanel({
       setError(t('mcp.create.errFixedNoServer'))
       return
     }
-    const allowedList = draftAllowed.map((x) => x.trim()).filter(Boolean)
-    const allowedChanged = allowedList.join('\n') !== allowedTools.join('\n')
     // `fixed` selects which events the worker registers, so changing it is a
     // declaration change + restart, not a bus operation — even on a running
     // dynamic worker.
@@ -309,14 +307,16 @@ export default function McpWorkerPanel({
       // "no headers", because the server list is replaced wholesale.
       const out = rows.map((r) => {
         const h = r.headers
+        const allowed = r.allowedTools.map((x) => x.trim()).filter(Boolean)
         return {
           name: r.name.trim(),
           url: r.url.trim(),
           protocol: r.protocol,
           ...(Object.keys(h).length > 0 ? { headers: h } : {}),
+          ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
         }
       })
-      if (await declareAndApply({ fixed: draftFixed, expose: draftExpose, servers: out, allowed_tools: allowedList })) {
+      if (await declareAndApply({ fixed: draftFixed, expose: draftExpose, servers: out })) {
         setEditing(false)
       }
       return
@@ -337,17 +337,29 @@ export default function McpWorkerPanel({
       for (const r of rows) {
         const name = r.name.trim()
         const hasHeaders = Object.keys(r.headers).length > 0
-        if (!r.orig) {
+        const allowed = r.allowedTools.map((x) => x.trim()).filter(Boolean)
+        const allowedChanged = allowed.join('\n') !== r.oAllowed
+        // A renamed existing server is a remove + add: the old name was removed
+        // above, and `mcp.server.update` can only address the current name.
+        if (!r.orig || name !== r.orig) {
           const res = await mcpAddServer(worker.id, {
             name,
             url: r.url.trim(),
             protocol: r.protocol,
             ...(hasHeaders ? { headers: r.headers } : {}),
+            ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
           })
           if (!res.ok) throw new Error(res.error || 'mcp.server.add failed')
           continue
         }
-        if (r.url.trim() === r.oURL && r.protocol === r.oProtocol && headersKey(r.headers) === r.oHeaders) continue
+        if (
+          r.url.trim() === r.oURL &&
+          r.protocol === r.oProtocol &&
+          headersKey(r.headers) === r.oHeaders &&
+          !allowedChanged
+        ) {
+          continue
+        }
         const res = await mcpUpdateServer(worker.id, {
           name,
           url: r.url.trim(),
@@ -355,23 +367,14 @@ export default function McpWorkerPanel({
           // The headers are always sent as the full map, so an emptied list
           // clears them.
           headers: r.headers,
+          allowed_tools: allowed,
         })
         if (!res.ok) throw new Error(res.error || 'mcp.server.update failed')
       }
 
-      // The allowlist is build-time only: write it to the declaration and let
-      // the next restart apply it. No restart is forced here — the live server
-      // set/exposure we just changed lives in the declaration, and a restart
-      // racing an unfinished checkpoint could roll it back.
-      if (allowedChanged) {
-        const next = { ...paramsRef.current, allowed_tools: allowedList }
-        await updateWorkerParams(worker.id, next)
-        paramsRef.current = next
-      }
       setExpose(draftExpose)
-      setAllowedTools(allowedList)
       setEditing(false)
-      setNote(allowedChanged ? t('mcp.savedAllowlistRestart') : t('mcp.saved'))
+      setNote(t('mcp.saved'))
       onRefresh?.()
       setNonce((n) => n + 1)
     } catch (e) {
@@ -438,13 +441,6 @@ export default function McpWorkerPanel({
       setLifeBusy(false)
     }
   }
-
-  // Tool names seen in this session; offered as one-click chips in the allowlist
-  // editor so a name does not have to be retyped from the tool list.
-  const toolSuggestions = useMemo(
-    () => Array.from(new Set(Object.values(toolsByServer).flat().map((tool) => tool.name))).sort(),
-    [toolsByServer],
-  )
 
   const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
   const shownExpose = editing ? draftExpose : expose
@@ -553,23 +549,6 @@ export default function McpWorkerPanel({
           />
         </Field>
 
-        <Field label={t('mcp.allowedTools')}>
-          {editing ? (
-            <TagInput
-              value={draftAllowed}
-              onChange={setDraftAllowed}
-              suggestions={toolSuggestions}
-              placeholder={t('mcp.allowedTools.tagPlaceholder')}
-            />
-          ) : allowedTools.length > 0 ? (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {allowedTools.map((tool) => <Chip key={tool} colors={colors}>{tool}</Chip>)}
-            </div>
-          ) : (
-            <span style={{ color: colors.text, fontSize: fontSizes.sm }}>{t('mcp.allowedTools.all')}</span>
-          )}
-        </Field>
-
         {useDecl && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.decl.note')}</div>}
       </Section>
 
@@ -600,7 +579,9 @@ export default function McpWorkerPanel({
                   : s.status || ''
             const isOpen = openServer === s.name
             const tools = toolsByServer[s.name]
-            const headerCount = Object.keys(declaredHeaders(s.name)).length
+            const declared = declaredServer(s.name)
+            const headerCount = Object.keys(declared?.headers || {}).length
+            const allowedCount = declared?.allowedTools?.length || 0
             return (
               <div key={s.name} style={cardStyle}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -612,6 +593,9 @@ export default function McpWorkerPanel({
                   )}
                   {headerCount > 0 && (
                     <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.server.headersCount', { n: headerCount })}</span>
+                  )}
+                  {allowedCount > 0 && (
+                    <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.server.allowedToolsCount', { n: allowedCount })}</span>
                   )}
                   <span style={{ marginLeft: 'auto' }}>
                     <TextButton band tone={isOpen ? 'accent' : 'default'} onClick={() => toggleTools(s.name)}>
@@ -693,11 +677,9 @@ export default function McpWorkerPanel({
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '0 14px' }}>
-                <Field label={t('mcp.server.name')} hint={r.orig ? t('mcp.server.nameLocked') : undefined}>
+                <Field label={t('mcp.server.name')}>
                   <TextInput
                     value={r.name}
-                    disabled={!!r.orig}
-                    style={r.orig ? { opacity: 0.7 } : undefined}
                     onChange={(e) => patchDraft(r.key, { name: e.target.value })}
                     placeholder="github"
                   />
@@ -744,6 +726,15 @@ export default function McpWorkerPanel({
                   )}
                 />
               </Field>
+
+              <Field label={t('mcp.server.allowedTools')} hint={t('mcp.server.allowedToolsHint')}>
+                <TagInput
+                  value={r.allowedTools}
+                  onChange={(tools) => patchDraft(r.key, { allowedTools: tools })}
+                  suggestions={(toolsByServer[r.orig || r.name] || []).map((tool) => tool.name)}
+                  placeholder={t('mcp.server.allowedToolsPlaceholder')}
+                />
+              </Field>
             </div>
           ))}
 
@@ -763,9 +754,11 @@ export default function McpWorkerPanel({
                 url: s.url,
                 protocol: s.protocol || 'streamable-http',
                 headers: s.headers || {},
+                allowedTools: s.allowedTools || [],
                 oURL: '',
                 oProtocol: s.protocol || 'streamable-http',
                 oHeaders: '[]',
+                oAllowed: (s.allowedTools || []).join('\n'),
               })),
             ])
           }}

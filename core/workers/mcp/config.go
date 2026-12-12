@@ -28,6 +28,10 @@ type ServerConfig struct {
 	// Protocol is carried through and shown by mcp.server.list; the client
 	// currently always speaks Streamable HTTP.
 	Protocol string `json:"protocol,omitempty"`
+	// AllowedTools, when non-empty, restricts THIS server's tool surface to
+	// these names. It is the per-server form; the worker-level AllowedTools is
+	// a legacy fallback used when a server declares none.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 }
 
 // Expose modes select which extension surface the worker publishes.
@@ -45,10 +49,11 @@ type Config struct {
 	// start and expose fixed tools" mode.
 	Fixed   bool
 	Servers []ServerConfig
-	// AllowedTools, when non-empty, restricts the exposed tool surface to this
-	// set of tool names (from tools/list). Tools outside it are filtered from the
-	// cached list — so they disappear from mcp.tool.list and, in ready mode, from
-	// the announced capabilities — and mcp.tool.call rejects them.
+	// AllowedTools is the legacy worker-wide allowlist. A server's own
+	// AllowedTools wins; this list is the fallback for servers that declare none.
+	// Tools outside the effective list are filtered from the cached list — so
+	// they disappear from mcp.tool.list and, in ready mode, from the announced
+	// capabilities — and mcp.tool.call rejects them.
 	AllowedTools []string
 }
 
@@ -100,6 +105,7 @@ func ParseConfig(params map[string]any) (Config, error) {
 		sc.Name, _ = sm["name"].(string)
 		sc.URL, _ = sm["url"].(string)
 		sc.Protocol, _ = sm["protocol"].(string)
+		sc.AllowedTools = stringList(sm["allowed_tools"])
 		if hm, ok := sm["headers"].(map[string]any); ok {
 			sc.Headers = make(map[string]string, len(hm))
 			for k, v := range hm {

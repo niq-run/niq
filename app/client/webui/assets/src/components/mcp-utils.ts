@@ -10,6 +10,7 @@ import type { McpServerInfo } from '../types'
 // them; runtime management cannot, since the list never reports them.
 export interface DeclaredMcpServer extends McpServerInfo {
   headers?: Record<string, string>
+  allowedTools?: string[]
 }
 
 export interface DeclaredMcp {
@@ -52,11 +53,15 @@ export function mcpServersParam(params?: Record<string, unknown>): DeclaredMcpSe
         s.headers && typeof s.headers === 'object' && !Array.isArray(s.headers)
           ? (s.headers as Record<string, string>)
           : undefined
+      const allowedTools = Array.isArray(s.allowed_tools)
+        ? (s.allowed_tools as unknown[]).map(String)
+        : undefined
       return {
         name: String(s.name),
         url: typeof s.url === 'string' ? s.url : '',
         protocol: typeof s.protocol === 'string' ? s.protocol : undefined,
         headers,
+        allowedTools,
       }
     })
 }
@@ -87,6 +92,7 @@ export interface ImportedMcpServer {
   url: string
   protocol?: string
   headers?: Record<string, string>
+  allowedTools?: string[]
 }
 
 // parseMcpServersJSON accepts the shapes providers actually publish: Claude /
@@ -117,6 +123,9 @@ export function parseMcpServersJSON(text: string): { servers: ImportedMcpServer[
       url,
       protocol: typeof raw.protocol === 'string' ? raw.protocol : undefined,
       headers,
+      allowedTools: Array.isArray(raw.allowed_tools)
+        ? (raw.allowed_tools as unknown[]).map(String)
+        : undefined,
     })
   }
   const obj = doc as Record<string, any>

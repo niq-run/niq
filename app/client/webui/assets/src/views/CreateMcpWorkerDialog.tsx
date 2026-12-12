@@ -30,11 +30,12 @@ interface DraftServer {
   url: string
   protocol: string
   headers: Record<string, string>
+  allowedTools: string[]
 }
 
 let draftKey = 1
 function emptyServer(): DraftServer {
-  return { key: draftKey++, name: '', url: '', protocol: 'streamable-http', headers: {} }
+  return { key: draftKey++, name: '', url: '', protocol: 'streamable-http', headers: {}, allowedTools: [] }
 }
 
 // CreateMcpWorkerDialog is the MCP view's own creation form. It is deliberately
@@ -50,7 +51,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   const [tags, setTags] = useState('')
   const [fixed, setFixed] = useState(false)
   const [expose, setExpose] = useState<'agentic' | 'ready'>('agentic')
-  const [allowed, setAllowed] = useState<string[]>([])
+
   const [servers, setServers] = useState<DraftServer[]>([emptyServer()])
   const [importOpen, setImportOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -70,7 +71,6 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
     setTags('')
     setFixed(false)
     setExpose('agentic')
-    setAllowed([])
     setServers([emptyServer()])
     setNote('')
   }
@@ -109,7 +109,14 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
       }
       seen.add(name)
       const hasHeaders = Object.keys(s.headers).length > 0
-      list.push({ name, url, protocol: s.protocol, ...(hasHeaders ? { headers: s.headers } : {}) })
+      const allowed = s.allowedTools.map((x) => x.trim()).filter(Boolean)
+      list.push({
+        name,
+        url,
+        protocol: s.protocol,
+        ...(hasHeaders ? { headers: s.headers } : {}),
+        ...(allowed.length > 0 ? { allowed_tools: allowed } : {}),
+      })
     }
     // A fixed worker is config-only: it cannot add servers at runtime, so an
     // empty server set would make it a no-op forever.
@@ -118,9 +125,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
       return
     }
 
-    const allowedTools = allowed.map((x) => x.trim()).filter(Boolean)
     const params: Record<string, unknown> = { fixed, expose, servers: list }
-    if (allowedTools.length > 0) params.allowed_tools = allowedTools
 
     const body: Record<string, unknown> = { type: 'mcp', id: workerID, placement: 'in-process', params }
     const tagList = splitList(tags)
@@ -214,14 +219,6 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
         />
       </Field>
 
-      <Field label={t('mcp.create.allowedTools')}>
-        <TagInput
-          value={allowed}
-          onChange={setAllowed}
-          placeholder={t('mcp.allowedTools.tagPlaceholder')}
-        />
-      </Field>
-
       {/* The server set: several per worker, composed one card at a time. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: colors.textMuted }}>{t('mcp.create.servers')}</span>
@@ -291,6 +288,14 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
               )}
             />
           </Field>
+
+          <Field label={t('mcp.server.allowedTools')} hint={t('mcp.server.allowedToolsHint')}>
+            <TagInput
+              value={s.allowedTools}
+              onChange={(tools) => patchServer(s.key, { allowedTools: tools })}
+              placeholder={t('mcp.server.allowedToolsPlaceholder')}
+            />
+          </Field>
         </div>
       ))}
 
@@ -314,6 +319,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
                   url: s.url,
                   protocol: s.protocol || 'streamable-http',
                   headers: s.headers || {},
+                  allowedTools: s.allowedTools || [],
                 })),
               ]
             })

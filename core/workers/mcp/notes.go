@@ -44,7 +44,7 @@ Add and connect a remote MCP server at runtime. The change is persisted and the
 server's tools become callable; mcp.tool.list then shows them.
 
 ` + "```json" + `
-{"name": "github", "url": "https://api.example.com/mcp", "protocol": "streamable-http", "headers": {"Authorization": "Bearer ${env://GITHUB_TOKEN}"}}
+{"name": "github", "url": "https://api.example.com/mcp", "protocol": "streamable-http", "headers": {"Authorization": "Bearer ${env://GITHUB_TOKEN}"}, "allowed_tools": ["search"]}
 ` + "```" + `
 
 - name (required) and url (required) — identity and endpoint.
@@ -53,6 +53,8 @@ server's tools become callable; mcp.tool.list then shows them.
   vault://NAME / file://PATH as the whole value, or inside a template such as
   "Bearer ${env://GITHUB_TOKEN}". Values are stored as declared; a missing
   reference is rejected when the declaration is written.
+- allowed_tools (optional) — the allowlist for THIS server; empty = all of its
+  tools.
 
 Notes:
 - The name must be unique; adding an existing name fails.
@@ -81,8 +83,9 @@ its tools. Persisted.
 ` + "```" + `
 
 - name (required) — which server to update.
-- url / protocol / headers (optional) — only the fields you provide change;
-  headers replace the previous map rather than merging.
+- url / protocol / headers / allowed_tools (optional) — only the fields you
+  provide change; headers replace the previous map and allowed_tools replaces
+  the previous list rather than merging.
 - The server reconnects and its tool cache refreshes in the background.`
 
 const toolListHelp = `# mcp.tool.list

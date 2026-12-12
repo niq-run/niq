@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
-import { TextInput, CONTROL_H } from './Form'
+import { TextInput } from './Form'
+import TextButton from './TextButton'
 import { useI18n } from '../i18n'
 
 type Row = [string, string]
@@ -75,28 +76,17 @@ export default function KeyValueList({ value, onChange, keyPlaceholder = 'KEY', 
               />
             )}
           </div>
-          <span
-            onClick={() => commit(rows.filter((_, idx) => idx !== i))}
-            className="btn-hover"
+          <TextButton
             title={t('providers.field.headerRemove')}
-            style={{
-              cursor: 'pointer', color: colors.textDim, userSelect: 'none', flexShrink: 0,
-              height: CONTROL_H, width: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              borderRadius: 4,
-            }}
-          >✕</span>
+            onClick={() => commit(rows.filter((_, idx) => idx !== i))}
+            style={{ color: colors.textDim, flexShrink: 0 }}
+          >✕</TextButton>
         </div>
       ))}
       <div>
-        <span
-          onClick={() => commit([...rows, ['', '']])}
-          className="btn-hover"
-          style={{
-            cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
-            height: CONTROL_H, padding: '0 8px', borderRadius: 4,
-            color: colors.accent, fontSize: fontSizes.sm,
-          }}
-        >+ {addLabel ?? t('providers.field.headerAdd')}</span>
+        <TextButton tone="accent" onClick={() => commit([...rows, ['', '']])}>
+          + {addLabel ?? t('providers.field.headerAdd')}
+        </TextButton>
       </div>
     </div>
   )

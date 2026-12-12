@@ -753,14 +753,14 @@ export function mcpListTools(id: string, server: string): Promise<AskResult> {
 
 export function mcpAddServer(
   id: string,
-  body: { name: string; url: string; protocol?: string; headers?: Record<string, string> },
+  body: { name: string; url: string; protocol?: string; headers?: Record<string, string>; allowed_tools?: string[] },
 ): Promise<AskResult> {
   return askWorker(id, 'mcp.server.add', body, { timeoutMs: 30000 })
 }
 
 export function mcpUpdateServer(
   id: string,
-  body: { name: string; url?: string; protocol?: string; headers?: Record<string, string> },
+  body: { name: string; url?: string; protocol?: string; headers?: Record<string, string>; allowed_tools?: string[] },
 ): Promise<AskResult> {
   return askWorker(id, 'mcp.server.update', body, { timeoutMs: 30000 })
 }

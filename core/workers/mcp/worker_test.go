@@ -69,20 +69,41 @@ func TestReadmeStatesAllowedTools(t *testing.T) {
 	}
 }
 
-// TestFilterAllowedTools verifies the allowed_tools allowlist filters the tool
-// surface (and callability), and that unset means everything passes.
+// TestFilterAllowedTools verifies a server's allowlist filters that server's
+// tool surface (and callability), and that the worker-level list is only a
+// fallback for servers that declare none.
 func TestFilterAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"a", "c"}})
-	got := w.filterAllowed([]toolInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}})
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"global"}})
+	w.mu.Lock()
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv", AllowedTools: []string{"a", "c"}}, nil)
+	w.clients["other"] = newServerClient(ServerConfig{Name: "other", URL: "https://other"}, nil)
+	w.mu.Unlock()
+
+	got := w.filterAllowed("srv", []toolInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "global"}})
 	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
-		t.Fatalf("filtered = %+v, want [a c]", got)
+		t.Fatalf("srv filtered = %+v, want [a c]", got)
 	}
-	if w.toolAllowed("b") || !w.toolAllowed("a") {
-		t.Fatal("toolAllowed mismatch")
+	if w.toolAllowed("srv", "b") || !w.toolAllowed("srv", "a") {
+		t.Fatal("srv toolAllowed mismatch")
+	}
+	if !w.toolAllowed("srv", "a") || w.toolAllowed("srv", "global") {
+		t.Fatal("a server list must override the worker-level fallback")
+	}
+
+	// A server with no own list falls back to the worker-level one.
+	fallback := w.filterAllowed("other", []toolInfo{{Name: "global"}, {Name: "x"}})
+	if len(fallback) != 1 || fallback[0].Name != "global" {
+		t.Fatalf("fallback filtered = %+v, want [global]", fallback)
+	}
+	if !w.toolAllowed("other", "global") || w.toolAllowed("other", "x") {
+		t.Fatal("fallback toolAllowed mismatch")
 	}
 
 	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
-	if len(all.filterAllowed([]toolInfo{{Name: "x"}})) != 1 || !all.toolAllowed("anything") {
+	all.mu.Lock()
+	all.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
+	all.mu.Unlock()
+	if len(all.filterAllowed("srv", []toolInfo{{Name: "x"}})) != 1 || !all.toolAllowed("srv", "anything") {
 		t.Fatal("unset allowlist must not filter")
 	}
 }

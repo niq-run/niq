@@ -109,3 +109,21 @@ func TestParseConfigValidation(t *testing.T) {
 		t.Fatal("expected error for non-object params.mcp")
 	}
 }
+
+// TestParseConfigServerAllowedTools: the allowlist is per server, with the
+// worker-level list kept only as a fallback.
+func TestParseConfigServerAllowedTools(t *testing.T) {
+	cfg, err := ParseConfig(map[string]any{
+		"servers": []any{map[string]any{
+			"name": "gh", "url": "https://gh",
+			"allowed_tools": []any{"search", "create_issue"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	got := cfg.Servers[0].AllowedTools
+	if len(got) != 2 || got[0] != "search" || got[1] != "create_issue" {
+		t.Fatalf("server allowed_tools = %v", got)
+	}
+}

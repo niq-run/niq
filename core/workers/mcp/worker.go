@@ -182,12 +182,13 @@ func (w *Worker) registerExtensions() {
 		w.serve(baseworker.Extension{
 			Event:       EvtServerAdd,
 			Response:    baseworker.StringSchema("confirmation naming the server"),
-			Description: "Add an MCP server at runtime (persisted). Provide name, url, and optional headers/protocol.",
+			Description: "Add an MCP server at runtime (persisted). Provide name, url, and optional headers/protocol/allowed_tools.",
 			Parameters: obj(map[string]any{
-				"name":     map[string]any{"type": "string"},
-				"url":      map[string]any{"type": "string"},
-				"headers":  map[string]any{"type": "object"},
-				"protocol": map[string]any{"type": "string"},
+				"name":          map[string]any{"type": "string"},
+				"url":           map[string]any{"type": "string"},
+				"headers":       map[string]any{"type": "object"},
+				"protocol":      map[string]any{"type": "string"},
+				"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			}),
 		}, w.handleServerAdd)
 		w.serve(baseworker.Extension{
@@ -201,12 +202,13 @@ func (w *Worker) registerExtensions() {
 		w.serve(baseworker.Extension{
 			Event:       EvtServerUpdate,
 			Response:    baseworker.StringSchema("confirmation naming the server"),
-			Description: "Update an MCP server's url/headers/protocol at runtime (persisted). Provide name and the fields to change.",
+			Description: "Update an MCP server's url/headers/protocol/allowed_tools at runtime (persisted). Provide name and the fields to change.",
 			Parameters: obj(map[string]any{
-				"name":     map[string]any{"type": "string"},
-				"url":      map[string]any{"type": "string"},
-				"headers":  map[string]any{"type": "object"},
-				"protocol": map[string]any{"type": "string"},
+				"name":          map[string]any{"type": "string"},
+				"url":           map[string]any{"type": "string"},
+				"headers":       map[string]any{"type": "object"},
+				"protocol":      map[string]any{"type": "string"},
+				"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			}),
 		}, w.handleServerUpdate)
 		w.serve(baseworker.Extension{
@@ -390,8 +392,8 @@ server's tools into callable capabilities.
   "Bearer ${env://GITHUB_TOKEN}". The host resolves them when a request is sent,
   so a rotated secret applies without a restart.
 - A call that fails on a dropped session reconnects on the next call.
-- The tool surface may be narrowed by the worker's config (an allowed_tools
-  allowlist); tools absent from mcp.tool.list are not callable.`
+- The tool surface may be narrowed per server (allowed_tools on a server); tools
+  absent from mcp.tool.list are not callable.`
 
 // readmeText is the guide plus a short snapshot of the current state, so an
 // agent can see the mode and the available servers without an extra call.
@@ -471,7 +473,7 @@ func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
 	}
 	server := argString(tc.Args, "server")
 	tool := argString(tc.Args, "tool")
-	if !w.toolAllowed(tool) {
+	if !w.toolAllowed(server, tool) {
 		w.reply(tc, "", fmt.Sprintf("tool %q is not allowed by config", tool))
 		return
 	}
@@ -594,6 +596,9 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	if p := argString(tc.Args, "protocol"); p != "" {
 		sc.Protocol = p
 	}
+	if raw, ok := tc.Args["allowed_tools"]; ok {
+		sc.AllowedTools = stringList(raw)
+	}
 	if hasHeaders {
 		sc.Headers = headers
 	}
@@ -696,7 +701,6 @@ func (w *Worker) toolsFor(ctx context.Context, server string) ([]toolInfo, error
 	if err != nil {
 		return nil, err
 	}
-	info = w.filterAllowed(info)
 	w.mu.Lock()
 	// The server may have been removed while we were listing; never resurrect
 	// tools for a server that is no longer present.
@@ -704,6 +708,7 @@ func (w *Worker) toolsFor(ctx context.Context, server string) ([]toolInfo, error
 		w.mu.Unlock()
 		return nil, fmt.Errorf("server %q removed", server)
 	}
+	info = w.filterAllowedLocked(server, info)
 	w.setTools(server, info)
 	w.mu.Unlock()
 	return info, nil
@@ -715,15 +720,27 @@ func (w *Worker) toolsForCached(server string) int {
 	return len(w.tools[server])
 }
 
-// filterAllowed drops tools not in the configured allowlist (all pass when it
-// is unset). Applied to the freshly listed tools so the cache — and thus the
-// ready surface and mcp.tool.list — only ever holds allowed tools.
-func (w *Worker) filterAllowed(info []toolInfo) []toolInfo {
-	if len(w.cfg.AllowedTools) == 0 {
+// allowlistLocked returns the allowlist in force for one server: its own list,
+// falling back to the worker-level list (the legacy form) when the server
+// declares none. Caller holds w.mu.
+func (w *Worker) allowlistLocked(server string) []string {
+	if cl, ok := w.clients[server]; ok && len(cl.cfg.AllowedTools) > 0 {
+		return cl.cfg.AllowedTools
+	}
+	return w.cfg.AllowedTools
+}
+
+// filterAllowedLocked drops tools not in the server's allowlist (all pass when
+// it is unset). Applied to the freshly listed tools so the cache — and thus the
+// ready surface and mcp.tool.list — only ever holds allowed tools. Caller holds
+// w.mu.
+func (w *Worker) filterAllowedLocked(server string, info []toolInfo) []toolInfo {
+	allowList := w.allowlistLocked(server)
+	if len(allowList) == 0 {
 		return info
 	}
-	allow := make(map[string]bool, len(w.cfg.AllowedTools))
-	for _, n := range w.cfg.AllowedTools {
+	allow := make(map[string]bool, len(allowList))
+	for _, n := range allowList {
 		allow[n] = true
 	}
 	out := make([]toolInfo, 0, len(info))
@@ -735,12 +752,23 @@ func (w *Worker) filterAllowed(info []toolInfo) []toolInfo {
 	return out
 }
 
-// toolAllowed reports whether a tool name is callable under the allowlist.
-func (w *Worker) toolAllowed(name string) bool {
-	if len(w.cfg.AllowedTools) == 0 {
+// filterAllowed is filterAllowedLocked for callers outside the event loop.
+func (w *Worker) filterAllowed(server string, info []toolInfo) []toolInfo {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.filterAllowedLocked(server, info)
+}
+
+// toolAllowed reports whether a tool is callable on one server under that
+// server's allowlist (or the worker-level fallback).
+func (w *Worker) toolAllowed(server, name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	allowList := w.allowlistLocked(server)
+	if len(allowList) == 0 {
 		return true
 	}
-	for _, n := range w.cfg.AllowedTools {
+	for _, n := range allowList {
 		if n == name {
 			return true
 		}
@@ -895,6 +923,13 @@ func (w *Worker) serversArg(skip ...string) []any {
 			}
 			m["headers"] = headers
 		}
+		if len(sc.AllowedTools) > 0 {
+			allowed := make([]any, 0, len(sc.AllowedTools))
+			for _, name := range sc.AllowedTools {
+				allowed = append(allowed, name)
+			}
+			m["allowed_tools"] = allowed
+		}
 		out = append(out, m)
 	}
 	return out
@@ -937,6 +972,7 @@ func serverFromArgs(args map[string]any) (ServerConfig, error) {
 	sc.Name = argString(args, "name")
 	sc.URL = argString(args, "url")
 	sc.Protocol = argString(args, "protocol")
+	sc.AllowedTools = stringList(args["allowed_tools"])
 	if hm, ok := args["headers"].(map[string]any); ok {
 		sc.Headers = stringMap(hm)
 	}
