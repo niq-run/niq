@@ -683,6 +683,7 @@ export const zh: Record<StringKey, string> = {
   'wd.readme.unsupported': '该 worker 不提供 worker.readme',
   'wd.permissions': '订阅发布许可',
   'wd.viewEvents': '查看该工作单元的事件',
+  'wd.eventPick': '事件类型',
   'wd.eventSentPreview': '已发送事件：',
   'wd.eventResponse': '响应',
   'wd.eventWaiting': '等待响应…',

@@ -694,6 +694,7 @@ export const en = {
   'wd.readme.unsupported': 'this worker does not provide worker.readme',
   'wd.permissions': 'Permissions',
   'wd.viewEvents': "View this worker's events",
+  'wd.eventPick': 'event type',
   'wd.eventSentPreview': 'Sent event:',
   'wd.eventResponse': 'Response',
   'wd.eventWaiting': 'waiting for response…',

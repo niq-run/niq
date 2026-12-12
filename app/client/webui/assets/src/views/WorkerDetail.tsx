@@ -8,12 +8,11 @@ import { formatCompact } from '../components/talk-utils'
 import ContextUsageReport from '../components/ContextUsageReport'
 import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
-import SelectDropdown from '../components/SelectDropdown'
 import DetailRow from '../components/DetailRow'
 import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
-import { buttonStyles, Field, TextInput, TextArea } from '../components/Form'
+import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
 
 interface WorkerDetailProps {
@@ -954,42 +953,33 @@ function ProviderSection({ workerId }: { workerId: string }) {
 
       {!loading && !error && providers.length > 0 && (
         <>
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.provider')}</div>
-            <div style={{ maxWidth: 260 }}>
-              <SelectDropdown
-                value={selProvider}
-                options={providers.map((p) => p.name)}
-                placeholder={t('wd.provider')}
-                onChange={pickProvider}
-                allowClear={false}
-              />
-            </div>
-          </div>
+          <Field label={t('wd.provider')} style={{ marginBottom: 10, maxWidth: 260 }}>
+            <SelectInput
+              value={selProvider}
+              options={providers.map((p) => p.name)}
+              placeholder={t('wd.provider')}
+              onChange={pickProvider}
+            />
+          </Field>
 
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.model')}</div>
-            <div style={{ maxWidth: 260 }}>
-              <SelectDropdown
-                value={selModel}
-                options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
-                placeholder={t('wd.model')}
-                onChange={setSelModel}
-                allowClear={false}
-              />
-            </div>
-          </div>
+          <Field label={t('wd.model')} style={{ marginBottom: 10, maxWidth: 260 }}>
+            <SelectInput
+              value={selModel}
+              options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
+              placeholder={t('wd.model')}
+              onChange={setSelModel}
+            />
+          </Field>
 
           <div style={{ marginBottom: 10 }}>
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.effort')}</div>
             {reasoningSupported ? (
               <div style={{ maxWidth: 260 }}>
-                <SelectDropdown
+                <SelectInput
                   value={selEffort}
                   options={effortOptions}
                   placeholder={t('wd.effort')}
                   onChange={setSelEffort}
-                  allowClear={false}
                 />
               </div>
             ) : (
