@@ -105,3 +105,24 @@ export function formatHeaders(headers?: Record<string, string>): string {
 export function splitList(text: string): string[] {
   return text.split(',').map((x) => x.trim()).filter(Boolean)
 }
+
+// insertHeaderLine adds one header to the KEY=VALUE editor text, replacing an
+// existing line with the same (case-insensitive) key. The value is inserted
+// verbatim, so a caller composing a template (e.g. `Bearer ${vault://x}`) keeps
+// full control over its shape.
+export function insertHeaderLine(text: string, name: string, value: string): string {
+  const line = name + '=' + value
+  const lines = text.split('\n')
+  const i = lines.findIndex((l) => {
+    const eq = l.indexOf('=')
+    return eq > 0 && l.slice(0, eq).trim().toLowerCase() === name.trim().toLowerCase()
+  })
+  if (i >= 0) {
+    lines[i] = line
+  } else {
+    // Drop trailing blank lines so the new row lands directly after the last one.
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+    lines.push(line)
+  }
+  return lines.join('\n')
+}

@@ -153,10 +153,13 @@ export function Row({ children, style }: { children: ReactNode; style?: CSSPrope
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, ...style }}>{children}</div>
 }
 
-export function Field({ label, hint, colors, children }: { label: string; hint?: string; colors: Palette; children: ReactNode }) {
+export function Field({ label, hint, colors, right, children }: { label: string; hint?: string; colors: Palette; right?: ReactNode; children: ReactNode }) {
   return (
     <div style={{ marginBottom: 8 }}>
-      <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{label}</label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+        <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed }}>{label}</label>
+        {right && <span style={{ marginLeft: 'auto' }}>{right}</span>}
+      </div>
       {children}
       {hint && <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 3, lineHeight: 1.5 }}>{hint}</div>}
     </div>

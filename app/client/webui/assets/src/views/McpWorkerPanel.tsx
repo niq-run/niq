@@ -3,12 +3,14 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo, type McpServerInfo, type McpToolInfo } from '../types'
 import { getWorkerTypeColor } from '../components/talk-utils'
+import McpHeaderDialog from '../components/McpHeaderDialog'
 import {
   mcpDeclared,
   mcpServersParam,
   mcpWriteParams,
   parseHeaders,
   formatHeaders,
+  insertHeaderLine,
   isValidMcpURL,
   splitList,
   type DeclaredMcpServer,
@@ -149,6 +151,8 @@ export default function McpWorkerPanel({
   const [draftExpose, setDraftExpose] = useState(decl.expose)
   const [draftAllowed, setDraftAllowed] = useState('')
   const [draftServers, setDraftServers] = useState<DraftServer[]>([])
+  // Which draft row's headers are picking a credential, if any.
+  const [secretFor, setSecretFor] = useState<number | null>(null)
 
   // The declaration's servers, with their headers — the only place headers are
   // visible, since mcp.server.list does not report them.
@@ -660,6 +664,7 @@ export default function McpWorkerPanel({
                 colors={colors}
                 label={t('mcp.server.headers')}
                 hint={useDecl ? t('mcp.server.headers.declHint') : t('mcp.server.headers.keepHint')}
+                right={<Action colors={colors} label={t('mcp.server.insertSecret')} onClick={() => setSecretFor(r.key)} />}
               >
                 <textarea
                   style={{ ...inputStyle(colors), minHeight: 48, resize: 'vertical', fontFamily: monoFont }}
@@ -674,6 +679,18 @@ export default function McpWorkerPanel({
         {editing && draftServers.length === 0 && <div style={hintStyle(colors)}>{t('mcp.servers.none')}</div>}
         {editing && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.servers.editHint')}</div>}
       </Section>
+
+      {secretFor !== null && (
+        <McpHeaderDialog
+          onClose={() => setSecretFor(null)}
+          onInsert={(name, value) => {
+            setDraftServers((prev) =>
+              prev.map((x) => (x.key === secretFor ? { ...x, headers: insertHeaderLine(x.headers, name, value) } : x)),
+            )
+            setSecretFor(null)
+          }}
+        />
+      )}
     </div>
   )
 }
