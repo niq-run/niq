@@ -97,7 +97,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
 
   const lastScrollSignal = useRef(scrollToBottomSignal)
   useEffect(() => {
-    if (scrollToBottomSignal === lastScrollSignal.current) return
+    // Only a real signal jumps: a caller that hands the pulse to the shown
+    // view alone passes undefined to the hidden ones, and that must not read
+    // as "a new signal" (it would pin a hidden conversation to its tail).
+    if (scrollToBottomSignal === undefined || scrollToBottomSignal === lastScrollSignal.current) return
     lastScrollSignal.current = scrollToBottomSignal
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])

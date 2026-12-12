@@ -52,6 +52,9 @@ interface ResponseBlockProps {
   // The streaming tail is not a real event yet (its synthetic timestamp moves
   // with every delta), so it hides the clock until the response commits.
   showTimestamp?: boolean
+  // False while the owning conversation view is cached but hidden: the
+  // full-screen reader keeps its state but must not cover the visible view.
+  viewShown?: boolean
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -303,7 +306,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true }: {
   text: string
   // When the response landed; shown in the footer, at the end of the copy row.
   // Undefined while streaming, when there is no final time yet.
@@ -315,6 +318,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
   dark: boolean
   colors: any
   t: (k: any, vars?: Record<string, string | number>) => string
+  // See ResponseBlockProps.viewShown.
+  viewShown?: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -419,7 +424,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs }: 
           onClose={() => setMenu(null)} t={t} colors={colors}
         />
       )}
-      {full && (
+      {full && viewShown && (
         <FullscreenResponse
           text={text} dark={dark} colors={colors} t={t}
           onClose={() => setFull(false)}
@@ -492,7 +497,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -510,7 +515,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} />
       </div>
     )
   }
@@ -569,7 +574,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} />
     </div>
   )
 }

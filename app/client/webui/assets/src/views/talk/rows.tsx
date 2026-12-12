@@ -311,6 +311,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
         turnUsage={turnUsage}
+        viewShown={ctx.viewShown}
       />
     </div>
   )

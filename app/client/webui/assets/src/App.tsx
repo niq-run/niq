@@ -78,6 +78,11 @@ const INPUT_MODES_KEY = 'niq.input-modes'
 const DEFAULT_INPUT_MODE = 'append'
 
 // Talk view settings are persisted to localStorage so toggles survive reloads.
+// How many single-mode conversation views stay mounted while you switch
+// between workers: each keeps its scroll position, open runs and full-screen
+// reader, and the stream stays subscribed to all of them.
+const MAX_OPEN_TALK_VIEWS = 10
+
 const VIEW_SETTINGS_KEY = 'niq.view-settings'
 const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   thinkingExpanded: true,
@@ -431,6 +436,30 @@ export default function App() {
   // The worker a single-selection sidebar has fixed on, if exactly one.
   const singleTalkWorker = workerSelectMode === 'single' && talkWorkers.size === 1 ? [...talkWorkers][0] : ''
   useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
+  // Single mode shows one conversation at a time, but switching back should
+  // land where you left. Up to MAX_OPEN_TALK_VIEWS worker views stay mounted
+  // (hidden) with their own scroll position, open runs and full-screen reader,
+  // most recently used first. The stream stays subscribed to all of them, so a
+  // switch between cached workers does not reconnect.
+  const [openTalkViews, setOpenTalkViews] = useState<string[]>([])
+  useEffect(() => {
+    if (!singleTalkWorker) return
+    setOpenTalkViews(prev => {
+      if (prev[0] === singleTalkWorker) return prev
+      return [singleTalkWorker, ...prev.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
+    })
+  }, [singleTalkWorker])
+  // Leaving single mode drops the cache (its views are not rendered anyway) so
+  // hidden conversations cannot grow without bound.
+  useEffect(() => {
+    if (workerSelectMode === 'single') return
+    setOpenTalkViews(prev => (prev.length ? [] : prev))
+  }, [workerSelectMode])
+  // Which conversation views are mounted: every cached worker in single mode
+  // (the active one first), or the one combined view.
+  const talkViewIds = workerSelectMode === 'single' && singleTalkWorker
+    ? [singleTalkWorker, ...openTalkViews.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
+    : ['']
   const toggleViewSetting = (k: ViewSettingKey) => {
     setViewSettings(vs => {
       const next = { ...vs, [k]: !vs[k] }
@@ -769,13 +798,21 @@ export default function App() {
 
   // The talk view's conversation scope: the workers the user picked in the
   // sidebar (worker_id OR target OR recipient — the same envelope semantics as
-  // TalkView's relevantEvents and the backend's workerMatchesAny). An empty
-  // selection is NOT "every talk partner": expanding it to the whole roster
-  // made the server build one `worker IN (…)` branch per worker, which overran
-  // SQLite's bind-variable limit once a project had enough workers and broke
-  // the stream. No selection now means no worker filter at all — TalkView's
-  // relevantEvents still drops out-of-conversation rows locally.
-  const talkScope = useMemo(() => [...talkWorkers].sort(), [talkWorkers])
+  // TalkView's relevantEvents and the backend's workerMatchesAny). In single
+  // mode every open conversation view stays in scope, so switching between
+  // them does not reconnect the stream. An empty selection is NOT "every talk
+  // partner": expanding it to the whole roster made the server build one
+  // `worker IN (…)` branch per worker, which overran SQLite's bind-variable
+  // limit once a project had enough workers and broke the stream. No selection
+  // now means no worker filter at all — TalkView's relevantEvents still drops
+  // out-of-conversation rows locally.
+  const streamTalkWorkers = useMemo(() => {
+    if (workerSelectMode !== 'single' || !singleTalkWorker) return talkWorkers
+    const ids = new Set(talkWorkers)
+    for (const id of openTalkViews) ids.add(id)
+    return ids
+  }, [workerSelectMode, singleTalkWorker, talkWorkers, openTalkViews])
+  const talkScope = useMemo(() => [...streamTalkWorkers].sort(), [streamTalkWorkers])
 
   // The history query for the talk timeline. Shared by the load-more pager and
   // the turn-usage backfill so both walk the same slice of the store.
@@ -804,6 +841,10 @@ export default function App() {
   // their stream was torn down while the request was in flight.
   const streamKeyRef = useRef(streamKey)
   streamKeyRef.current = streamKey
+  // The scope the timeline currently holds, so a stream change that only ADDS
+  // a conversation (another cached single-mode view) can keep its events: the
+  // new stream is a superset, so nothing on screen can be stale.
+  const streamScopeRef = useRef<{ ids: string[]; suffix: string }>({ ids: [], suffix: '' })
 
   // The stream handler runs below the notifications hook's declaration order,
   // so it reaches it through a ref: a terminal response (a reply that asked
@@ -851,23 +892,30 @@ export default function App() {
     }
     const url = projectBase + `/api/stream?${params}`
 
-    // Any streamKey change clears the timeline immediately — the incoming
-    // stream has a different scope, so no stale rows may flash before history
-    // arrives. This covers entering/leaving the events view and its filter
-    // changes alike: switching back to talk from a filtered events stream
-    // must rebuild the full timeline, not keep the filtered leftovers
-    // (otherwise the tail shows stale rows and whole stretches in between
-    // are missing).
-    setEvents([])
-    eventsRef.current = []
-    seenRef.current.clear()
-    // A rebuilt timeline remounts its scroller pinned to the bottom.
-    activeFollowingRef.current = true
-    setDeliveries({})
-    deliveriesRef.current = {}
-    setSelectedEventId(null)
-    setDetailEvt(null)
-    setDetailStack([])
+    // A streamKey change normally clears the timeline immediately: the
+    // incoming stream has a different scope, so no stale rows may flash before
+    // history arrives. The one exception is a pure widening in talk view (a
+    // new conversation view joins the subscription): the old rows are all
+    // still in scope, and keeping them lets the views that were already open
+    // keep their scroll position instead of being emptied and refilled.
+    const suffix = view === 'talk' ? streamKey.slice('talk-'.length + talkScopeKey.length) : ''
+    const prevScope = streamScopeRef.current
+    const widened = view === 'talk' && prevScope.ids.length > 0 &&
+      prevScope.suffix === suffix &&
+      prevScope.ids.every(id => talkScope.includes(id))
+    streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix }
+    if (!widened) {
+      setEvents([])
+      eventsRef.current = []
+      seenRef.current.clear()
+      // A rebuilt timeline remounts its scroller pinned to the bottom.
+      activeFollowingRef.current = true
+      setDeliveries({})
+      deliveriesRef.current = {}
+      setSelectedEventId(null)
+      setDetailEvt(null)
+      setDetailStack([])
+    }
 
     // Page backwards from the watermark to fill history. Issued once the stream
     // advertises its watermark. History is merged into the current timeline
@@ -1917,44 +1965,73 @@ export default function App() {
         // composer and the view header stay put, so the input box does not
         // blink on every worker switch. Mirrors the events view, which re-keys
         // the same way on its filter stream.
+        // In single mode each open conversation keeps its own mounted view
+        // (hidden when not shown), so switching back restores its scroll
+        // position, open runs and full-screen reader instead of remounting.
+        // Multi mode keeps the one combined view, re-keyed on the stream scope
+        // as before.
         ) : view === 'talk' ? (
-          <div key={streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <TalkView
-              events={events}
-              talkWorkers={talkWorkers}
-              onTraceClick={handleTraceClick}
-              onLoadMore={loadMore}
-              hasOlder={!noMore}
-              onMention={handleMention}
-              onOpenDetail={openWorkerDetail}
-              onAddFilter={addFilterWorker}
-              onFocusWorker={filterOnlyWorker}
-              deliveries={deliveries}
-              humanId={WEBUI_WORKER_ID}
-              workerTypes={workerTypes}
-              workerLabels={workerLabels}
-              thinkingExpanded={viewSettings.thinkingExpanded}
-              collapseEvents={viewSettings.collapseEvents}
-              streamingMode={viewSettings.streamingMode}
-              responseOnly={viewSettings.responseOnly}
-              viewSettings={viewSettings}
-              onToggleViewSetting={toggleViewSetting}
-              onFontScale={setFontScale}
-              onTalkWidth={setTalkWidth}
-              onFullscreenFontScale={setFullscreenFontScale}
-              onFullscreenWidth={setFullscreenWidth}
-              isMobile={isMobile}
-              sidebarHidden={sidebarHidden}
-              onShowSidebar={() => setSidebarHidden(false)}
-              onDecide={handleDecide}
-              pendingApprovals={pendingApprovalCount}
-              onOpenApprovals={() => selectView('approvals')}
-              scrollToBottomSignal={sendPulse}
-              onFollowChange={setActiveFollowing}
-              fetchOlder={fetchTalkOlder}
-            />
+          <div key={workerSelectMode === 'single' ? 'talk-single' : streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+              {[...talkViewIds].sort().map((id) => {
+                const scoped = id ? new Set([id]) : talkWorkers
+                const shown = id === talkViewIds[0]
+                return (
+                  <div
+                    key={id || 'all'}
+                    style={{
+                      position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+                      // visibility, not display: a hidden view keeps its layout and
+                      // therefore its scroll position.
+                      visibility: shown ? 'visible' : 'hidden',
+                      pointerEvents: shown ? 'auto' : 'none',
+                    }}
+                  >
+                    <TalkView
+                      events={events}
+                      talkWorkers={scoped}
+                      onTraceClick={handleTraceClick}
+                      onLoadMore={loadMore}
+                      hasOlder={!noMore}
+                      onMention={handleMention}
+                      onOpenDetail={openWorkerDetail}
+                      onAddFilter={addFilterWorker}
+                      onFocusWorker={filterOnlyWorker}
+                      deliveries={deliveries}
+                      humanId={WEBUI_WORKER_ID}
+                      workerTypes={workerTypes}
+                      workerLabels={workerLabels}
+                      thinkingExpanded={viewSettings.thinkingExpanded}
+                      collapseEvents={viewSettings.collapseEvents}
+                      streamingMode={viewSettings.streamingMode}
+                      responseOnly={viewSettings.responseOnly}
+                      viewSettings={viewSettings}
+                      onToggleViewSetting={toggleViewSetting}
+                      onFontScale={setFontScale}
+                      onTalkWidth={setTalkWidth}
+                      onFullscreenFontScale={setFullscreenFontScale}
+                      onFullscreenWidth={setFullscreenWidth}
+                      isMobile={isMobile}
+                      sidebarHidden={sidebarHidden}
+                      onShowSidebar={() => setSidebarHidden(false)}
+                      onDecide={handleDecide}
+                      pendingApprovals={pendingApprovalCount}
+                      onOpenApprovals={() => selectView('approvals')}
+                      // A hidden view must not steer the visible one: only the
+                      // shown conversation reports follow state or takes the
+                      // jump-to-bottom pulse.
+                      scrollToBottomSignal={shown ? sendPulse : undefined}
+                      onFollowChange={shown ? setActiveFollowing : undefined}
+                      fetchOlder={fetchTalkOlder}
+                      active={shown}
+                    />
+                  </div>
+                )
+              })}
+            </div>
 
             <TalkInput
+
               talkPartner={''}
               input={input}
               inputMode={currentInputMode}
