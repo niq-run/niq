@@ -226,6 +226,7 @@ export interface WorkerContextStatus {
   cache_creation_tokens?: number
   cache_hit_percent?: number
   breakdown?: ContextSection[]
+  // Unix milliseconds of the last completed round.
   last_round_at?: number
 }
 
@@ -411,7 +412,7 @@ export interface ProjectStartResult {
 
 // WorkerDetailTab names one tab of the worker detail panel. Deep links (e.g.
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
-// 'context' holds a reason worker's context accounting and 'model' its
-// model/provider configuration; both are only offered for reason-family
-// workers.
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'model' | 'events' | 'perms'
+// 'context' holds a reason worker's context accounting, 'model' its
+// model/provider configuration and 'programs' the programs mounted on it; all
+// three are only offered for reason-family workers.
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'model' | 'programs' | 'events' | 'perms'

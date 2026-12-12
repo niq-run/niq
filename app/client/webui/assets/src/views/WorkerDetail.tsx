@@ -8,6 +8,7 @@ import { formatCompact } from '../components/talk-utils'
 import ContextUsageReport from '../components/ContextUsageReport'
 import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
+import ProgramsSection from '../components/ProgramsSection'
 import DetailRow from '../components/DetailRow'
 import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
@@ -65,6 +66,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     { key: 'readme', label: t('wd.tab.readme') },
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
+    ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -76,7 +78,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    ((k === 'context' || k === 'model') && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
+    ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
   const [draftTags, setDraftTags] = useState('')
@@ -308,7 +310,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           block with a gap of bare page background between them (no separators). */}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, fontSize: fontSizes.base, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('wd.meta.label')}</span>
               {/* Edit toggles an inline editor for tags / description / params.
@@ -384,7 +386,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             )}
           </div>
 
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'perms' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: tab === 'perms' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.publishAllow')}
               <TextButton
@@ -422,7 +424,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           </div>
 
           {/* Action area — its own card. */}
-          <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'info' ? undefined : 'none' }}>
+          <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: tab === 'info' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.actions')}
             </div>
@@ -595,7 +597,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 
 					{/* Send the worker an event from its announced watch contract —
 						 drive its behaviour/state from the UI. */}
-					<div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'events' ? undefined : 'none' }}>
+					<div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: tab === 'events' ? undefined : 'none' }}>
 						<div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
 							{t('wd.sendEvent')}
 						</div>
@@ -612,6 +614,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 								instead of carrying a form. */}
 					{reasonFamily && tab === 'model' && (
 						<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
+					)}
+
+					{/* Programs mounted on this reason worker (declared in its
+							 params), with attach/detach over the bus. */}
+					{reasonFamily && tab === 'programs' && (
+						<ProgramsSection key={worker.id + '-programs'} workerId={worker.id} params={worker.params} />
 					)}
 
 					{/* Mounts — the workspace counterpart: the worker's mounted
@@ -684,7 +692,7 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
   }, [workerId, supported, nonce])
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
+    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4 }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           {t('wd.readme.label')}
@@ -753,7 +761,7 @@ function ContextSection({ workerId }: { workerId: string }) {
   const pct = (r: number) => Math.round(r * 100) + '%'
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           {t('wd.context.title')}
@@ -795,7 +803,8 @@ function ContextSection({ workerId }: { workerId: string }) {
             {status.last_round_at ? (
               <DetailRow
                 label={t('wd.context.lastRound')}
-                value={new Date(status.last_round_at * 1000).toLocaleString()}
+                // last_round_at is unix milliseconds (see context.status), not seconds.
+                value={new Date(status.last_round_at).toLocaleString()}
                 colors={colors}
               />
             ) : null}
@@ -929,7 +938,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
   }, [reasoningSupported, effortOptions.join('|'), selEffort])
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
+    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4 }}>
       {/* The selects below already show the current pair, so the card carries no
           second copy of it — only the section title. */}
       <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 12 }}>
@@ -975,12 +984,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginBottom: 4 }}>{t('wd.effort')}</div>
             {reasoningSupported ? (
               <div style={{ maxWidth: 260 }}>
-                <SelectInput
-                  value={selEffort}
-                  options={effortOptions}
-                  placeholder={t('wd.effort')}
-                  onChange={setSelEffort}
-                />
+                <SelectInput value={selEffort} options={effortOptions} placeholder={t('wd.effort')} onChange={setSelEffort} />
               </div>
             ) : (
               <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>
@@ -1084,7 +1088,7 @@ function MountsSection({ workerId }: { workerId: string }) {
   }
 
   return (
-    <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
+    <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4 }}>
           {loading && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDimmed, fontSize: fontSizes.sm }}>
               <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
@@ -1152,6 +1156,7 @@ function MountsSection({ workerId }: { workerId: string }) {
                 ...buttonStyles(colors).accent,
                 cursor: path.trim() === '' || busy !== '' ? 'default' : 'pointer',
                 opacity: path.trim() === '' || busy !== '' ? 0.5 : 1,
+                background: 'transparent',
               }}
             >
               {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
