@@ -131,7 +131,7 @@ func TestSetToolsOnlyCaches(t *testing.T) {
 
 // TestToolListIsCompactAndDescCarriesSchemas pins the discovery shape: the
 // list is name + one-line description (a full registry is too large for a
-// prompt), and the schemas are fetched one tool at a time with mcp.tool.desc.
+// prompt), and the schemas are fetched on demand with mcp.tool.desc.
 func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
 	ts := newTestMCPServer(t, "")
 	defer ts.Close()
@@ -164,10 +164,14 @@ func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
 		t.Fatalf("tool.list entry = %#v, want name + description", entry)
 	}
 
-	descEvt := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "echo"})
+	descEvt := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{"echo"}})
 	descEvt.RequestId = "desc"
 	w.handleToolDesc(context.Background(), descEvt)
-	desc := waitReply(t, ch.sent, "desc").Payload
+	defs, ok := waitReply(t, ch.sent, "desc").Payload["result"].([]map[string]any)
+	if !ok || len(defs) != 1 {
+		t.Fatalf("tool.desc = %#v, want one definition", defs)
+	}
+	desc := defs[0]
 	if desc["name"] != "echo" {
 		t.Fatalf("tool.desc = %#v", desc)
 	}
@@ -179,9 +183,47 @@ func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
 	}
 }
 
-// TestToolDescRejectsUnknownTool keeps the new layer honest: describing a tool
-// the server does not expose fails, and an allowlist filters it just like
-// tool.list.
+// TestToolListIsCached: a server's tool list is a remote round trip, so a
+// second list must be answered from memory unless refresh is set. The cache is
+// seeded with a sentinel to tell the two paths apart without counting HTTP.
+func TestToolListIsCached(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	w.mu.Lock()
+	w.setTools("test", []toolInfo{{Name: "sentinel", Description: "from the cache"}})
+	w.mu.Unlock()
+
+	cached := event.New(EvtToolList, "caller", map[string]any{"server": "test"})
+	cached.RequestId = "cached"
+	w.handleToolList(context.Background(), cached)
+	list, ok := waitReply(t, ch.sent, "cached").Payload["result"].([]map[string]any)
+	if !ok || len(list) != 1 || list[0]["name"] != "sentinel" {
+		t.Fatalf("cached tool.list = %#v, want the seeded sentinel", list)
+	}
+
+	refresh := event.New(EvtToolList, "caller", map[string]any{"server": "test", "refresh": true})
+	refresh.RequestId = "refresh"
+	w.handleToolList(context.Background(), refresh)
+	list, ok = waitReply(t, ch.sent, "refresh").Payload["result"].([]map[string]any)
+	if !ok || len(list) == 0 || list[0]["name"] == "sentinel" {
+		t.Fatalf("refresh tool.list = %#v, want a fresh remote list", list)
+	}
+}
+
+// TestToolDescRejectsUnknownTool keeps the layer honest: a name the server does
+// not expose (or an allowlist filters out) comes back as a per-item error, and
+// a request without a tools array fails outright.
 func TestToolDescRejectsUnknownTool(t *testing.T) {
 	ts := newTestMCPServer(t, "")
 	defer ts.Close()
@@ -196,12 +238,83 @@ func TestToolDescRejectsUnknownTool(t *testing.T) {
 	}
 	defer w.Stop()
 
-	unknown := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "nope"})
+	unknown := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{"nope"}})
 	unknown.RequestId = "unknown"
 	w.handleToolDesc(context.Background(), unknown)
-	reply := waitFailed(t, ch.sent, "unknown")
+	defs, ok := waitReply(t, ch.sent, "unknown").Payload["result"].([]map[string]any)
+	if !ok || len(defs) != 1 || defs[0]["error"] == nil {
+		t.Fatalf("unknown tool reply = %#v, want one error entry", defs)
+	}
+
+	// The retired single form is gone: tool without tools is rejected.
+	single := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "echo"})
+	single.RequestId = "single"
+	w.handleToolDesc(context.Background(), single)
+	reply := waitFailed(t, ch.sent, "single")
 	if err, _ := reply.Payload["error"].(string); err == "" {
-		t.Fatalf("unknown tool reply = %#v, want an error", reply.Payload)
+		t.Fatalf("single-form reply = %#v, want an error", reply.Payload)
+	}
+}
+
+// TestToolDescBatch verifies the array form: every requested definition comes
+// back in request order in one reply, and a bad name is reported in its own
+// slot (unknown vs. filtered out) instead of failing the whole batch.
+func TestToolDescBatch(t *testing.T) {
+	ts := newTestMCPServerWith(t, "", func(s *mcp.Server) {
+		s.AddTool(&mcp.Tool{
+			Name:        "second",
+			Description: "second tool",
+			InputSchema: map[string]any{"type": "object"},
+		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: "second"}},
+			}, nil
+		})
+	})
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		// "missing" is allowed but does not exist on the server, so the batch
+		// exercises the unknown-tool path separately from the not-allowed one.
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL,
+			AllowedTools: []string{"echo", "second", "missing"}}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	batch := event.New(EvtToolDesc, "caller", map[string]any{
+		"server": "test",
+		"tools":  []any{"second", "blocked", "echo", "missing"},
+	})
+	batch.RequestId = "batch"
+	w.handleToolDesc(context.Background(), batch)
+	list, ok := waitReply(t, ch.sent, "batch").Payload["result"].([]map[string]any)
+	if !ok || len(list) != 4 {
+		t.Fatalf("tool.desc batch = %#v, want 4 entries", list)
+	}
+	if list[0]["name"] != "second" || list[0]["schema"] == nil {
+		t.Fatalf("batch[0] = %#v, want second's definition", list[0])
+	}
+	if list[1]["name"] != "blocked" || list[1]["error"] == nil {
+		t.Fatalf("batch[1] = %#v, want a not-allowed error", list[1])
+	}
+	if list[2]["name"] != "echo" || list[2]["response"] == nil {
+		t.Fatalf("batch[2] = %#v, want echo's definition with its output schema", list[2])
+	}
+	if list[3]["name"] != "missing" || list[3]["error"] == nil {
+		t.Fatalf("batch[3] = %#v, want an unknown-tool error", list[3])
+	}
+
+	// A present-but-empty array is a caller bug, not a quiet single-form call.
+	empty := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{}})
+	empty.RequestId = "empty"
+	w.handleToolDesc(context.Background(), empty)
+	if failed := waitFailed(t, ch.sent, "empty"); failed.Payload["error"] == nil {
+		t.Fatalf("empty tools reply = %#v, want an error", failed.Payload)
 	}
 }
 

@@ -34,7 +34,8 @@ Request: {} — no arguments.
 
 Start here when you do not know which servers are available, then:
 - mcp.tool.list {server} — that server's tool names and short descriptions;
-- mcp.tool.desc {server, tool} — one tool's input/output schema;
+- mcp.tool.desc {server, tools: [...]} — the input/output schemas of the tools
+  you name;
 - mcp.tool.call {server, tool, arguments} — call one.`
 
 const serverAddHelp = `# mcp.server.add
@@ -90,7 +91,8 @@ const toolListHelp = `# mcp.tool.list
 
 List one server's tools: name and one-line description only. The schemas are
 deliberately left out — a registry of fully described tools is often far too
-large for a prompt. Fetch the one you need with mcp.tool.desc.
+large for a prompt. Fetch the ones you need with mcp.tool.desc (single or
+batch).
 
 ` + "```json" + `
 {"server": "<name from mcp.server.list>"}
@@ -100,31 +102,34 @@ large for a prompt. Fetch the one you need with mcp.tool.desc.
 
 1. mcp.server.list {} — which servers exist.
 2. mcp.tool.list {server} — which tools it exposes.
-3. mcp.tool.desc {server, tool} — how to call the tool you picked.
+3. mcp.tool.desc {server, tools: [...]} — how to call the tools you picked.
 4. mcp.tool.call {server, tool, arguments} — call it.
 
 ## Notes
 
 - Tools absent from this list are not callable; an allowed_tools allowlist may
   narrow the surface.
-- The list is cached from the server; a reconnect or mcp.server.update
-  refreshes it.`
+- The list is served from the worker's cache: it is fetched once per server and
+  reused. Pass refresh: true to re-fetch, or use mcp.server.update (which
+  refreshes it automatically).`
 
 const toolDescHelp = `# mcp.tool.desc
 
-Return one tool's full definition: name, description, input JSON schema, and
-the declared output schema when the server publishes one.
+Return the full definitions of the tools you name: name, description, input
+JSON schema, and the declared output schema when the server publishes one. The
+reply is an array in request order.
 
 ` + "```json" + `
-{"server": "<name from mcp.server.list>", "tool": "<name from mcp.tool.list>"}
+{"server": "<name from mcp.server.list>", "tools": ["search", "fetch_content"]}
 ` + "```" + `
 
 ## Notes
 
-- Ask for one tool at a time, right before calling it; do not describe the whole
-  registry.
-- An unknown tool, or one filtered out by an allowed_tools allowlist, fails.
-- The definition comes from the cached tool list; a reconnect or
+- Describe only the tools you are about to call, not the whole registry.
+- A name that is unknown or filtered out by an allowed_tools allowlist appears
+  in its slot as {"name": "<name>", "error": "..."}; the other definitions are
+  still returned, so check each item before using it.
+- The definitions come from the cached tool list; a reconnect or
   mcp.server.update refreshes it.`
 
 const toolCallHelp = `# mcp.tool.call

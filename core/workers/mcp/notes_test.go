@@ -71,7 +71,7 @@ func TestNotesCoverEveryEvent(t *testing.T) {
 		{EvtServerRemove, []string{"# mcp.server.remove", "withdraw its tools"}},
 		{EvtServerUpdate, []string{"# mcp.server.update", "headers replace"}},
 		{EvtToolList, []string{"# mcp.tool.list", "## Workflow", "mcp.tool.desc"}},
-		{EvtToolDesc, []string{"# mcp.tool.desc", "input JSON schema", "one tool at a time"}},
+		{EvtToolDesc, []string{"# mcp.tool.desc", "JSON schema", "\"tools\"", "request order"}},
 		{EvtToolCall, []string{"# mcp.tool.call", "input schema", "reconnects on the next call"}},
 	}
 	for _, tc := range cases {
