@@ -271,6 +271,28 @@ function pushLocation(panel: Panel | null, view: ViewMode | null) {
   window.history.pushState({ panel, view }, '', next)
 }
 
+// FreezeWhenHidden keeps a cached conversation view mounted but stops it from
+// re-rendering while it is not shown. Returning the exact element from the last
+// render lets React bail out of the subtree, so a hidden view costs no row
+// diffing, no markdown re-parsing and no follow-loop work when events arrive.
+// The one render after hiding still goes through: the view must learn it is no
+// longer active so it can withdraw its overlays (the full-screen reader).
+function FreezeWhenHidden({ active, children }: { active: boolean; children: ReactNode }) {
+  const last = useRef<ReactNode>(children)
+  const wasActive = useRef(active)
+  if (active) {
+    last.current = children
+    wasActive.current = true
+    return <>{children}</>
+  }
+  if (wasActive.current) {
+    wasActive.current = false
+    last.current = children
+    return <>{children}</>
+  }
+  return <>{last.current}</>
+}
+
 export default function App() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -1986,6 +2008,7 @@ export default function App() {
                       pointerEvents: shown ? 'auto' : 'none',
                     }}
                   >
+                    <FreezeWhenHidden active={shown}>
                     <TalkView
                       events={events}
                       talkWorkers={scoped}
@@ -2024,6 +2047,7 @@ export default function App() {
                       fetchOlder={fetchTalkOlder}
                       active={shown}
                     />
+                    </FreezeWhenHidden>
                   </div>
                 )
               })}
