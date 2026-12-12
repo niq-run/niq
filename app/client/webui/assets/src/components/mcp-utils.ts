@@ -81,9 +81,53 @@ export function splitList(text: string): string[] {
   return text.split(',').map((x) => x.trim()).filter(Boolean)
 }
 
-// headerSecretValue shapes a picked credential for an MCP header. Authorization
-// is the one that conventionally carries a scheme, so it becomes a Bearer
-// template; every other header takes the reference as the whole value.
-export function headerSecretValue(header: string, ref: string): string {
-  return header.trim().toLowerCase() === 'authorization' ? `Bearer \${${ref}}` : ref
+// ImportedMcpServer is one server read from a pasted JSON snippet.
+export interface ImportedMcpServer {
+  name: string
+  url: string
+  protocol?: string
+  headers?: Record<string, string>
+}
+
+// parseMcpServersJSON accepts the shapes providers actually publish: Claude /
+// Cursor's `{"mcpServers": {"name": {...}}}`, a plain array of server objects,
+// or one object with name+url. It returns as many usable servers as it can and
+// an error only when none have both a name and a url.
+export function parseMcpServersJSON(text: string): { servers: ImportedMcpServer[]; error?: string } {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    return { servers: [], error: 'invalid JSON' }
+  }
+  const out: ImportedMcpServer[] = []
+  const push = (name: string, raw: any) => {
+    if (!raw || typeof raw !== 'object' || !name) return
+    const url = typeof raw.url === 'string' ? raw.url : typeof raw.serverUrl === 'string' ? raw.serverUrl : ''
+    if (!url) return
+    let headers: Record<string, string> | undefined
+    if (raw.headers && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) {
+      headers = {}
+      for (const [k, v] of Object.entries(raw.headers)) {
+        if (typeof v === 'string') headers[k] = v
+      }
+    }
+    out.push({
+      name,
+      url,
+      protocol: typeof raw.protocol === 'string' ? raw.protocol : undefined,
+      headers,
+    })
+  }
+  const obj = doc as Record<string, any>
+  if (obj && typeof obj === 'object' && obj.mcpServers && typeof obj.mcpServers === 'object') {
+    for (const [name, raw] of Object.entries(obj.mcpServers)) push(name, raw)
+  } else {
+    const list = Array.isArray(doc) ? doc : Array.isArray(obj?.servers) ? obj.servers : [doc]
+    for (const raw of list) {
+      push(typeof raw?.name === 'string' ? raw.name : '', raw)
+    }
+  }
+  if (out.length === 0) return { servers: [], error: 'no server with name + url found' }
+  return { servers: out }
 }

@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
-import { isValidMcpURL, headerSecretValue, splitList } from '../components/mcp-utils'
+import { isValidMcpURL, splitList } from '../components/mcp-utils'
 import { buttonStyles, Field, TextInput } from '../components/Form'
 import SelectDropdown from '../components/SelectDropdown'
 import SegmentedControl from '../components/SegmentedControl'
 import KeyValueList from '../components/KeyValueList'
 import SecretInput from '../components/SecretInput'
+import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import TagInput from '../components/TagInput'
 import TextButton from '../components/TextButton'
 import Modal from '../components/Modal'
@@ -51,6 +52,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
   const [expose, setExpose] = useState<'agentic' | 'ready'>('agentic')
   const [allowed, setAllowed] = useState<string[]>([])
   const [servers, setServers] = useState<DraftServer[]>([emptyServer()])
+  const [importOpen, setImportOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
 
@@ -223,7 +225,9 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
       {/* The server set: several per worker, composed one card at a time. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: colors.textMuted }}>{t('mcp.create.servers')}</span>
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('mcp.create.serversHint')}</span>
+        <span style={{ marginLeft: 'auto' }}>
+          <TextButton tone="accent" onClick={() => setImportOpen(true)}>{t('mcp.import.button')}</TextButton>
+        </span>
       </div>
 
       {servers.map((s, i) => (
@@ -268,7 +272,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
             />
           </Field>
 
-          <Field label={t('mcp.server.headers')} hint={t('mcp.server.headers.hint')}>
+          <Field label={t('mcp.server.headers')}>
             <KeyValueList
               value={s.headers}
               onChange={(h) => patchServer(s.key, { headers: h })}
@@ -279,7 +283,10 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
                   value={value}
                   onChange={onChange}
                   placeholder={placeholder}
-                  compose={(ref) => headerSecretValue(key, ref)}
+                  withTemplate
+                  defaultTemplate={key.trim().toLowerCase() === 'authorization'}
+                  composePlain={(ref) => '${' + ref + '}'}
+                  composeTemplate={(ref) => 'Bearer ${' + ref + '}'}
                 />
               )}
             />
@@ -291,9 +298,28 @@ export default function CreateMcpWorkerDialog({ open, onClose, onCreated }: Crea
         {t('mcp.create.addServer')}
       </TextButton>
 
-      <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginTop: 10 }}>{t('mcp.localNote')}</div>
       {note && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>{note}</div>}
 
+      {importOpen && (
+        <McpJsonImportDialog
+          onClose={() => setImportOpen(false)}
+          onImport={(imported) => {
+            setServers((prev) => {
+              const kept = prev.filter((r) => r.name.trim() || r.url.trim() || Object.keys(r.headers).length > 0)
+              return [
+                ...kept,
+                ...imported.map((s) => ({
+                  key: draftKey++,
+                  name: s.name,
+                  url: s.url,
+                  protocol: s.protocol || 'streamable-http',
+                  headers: s.headers || {},
+                })),
+              ]
+            })
+          }}
+        />
+      )}
     </Modal>
   )
 }

@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { type WorkerInfo, type McpServerInfo, type McpToolInfo } from '../types'
 import { getWorkerTypeColor } from '../components/talk-utils'
 import KeyValueList from '../components/KeyValueList'
+import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import SecretInput from '../components/SecretInput'
 import TagInput from '../components/TagInput'
 import SegmentedControl from '../components/SegmentedControl'
@@ -15,7 +16,6 @@ import {
   mcpServersParam,
   mcpWriteParams,
   isValidMcpURL,
-  headerSecretValue,
   type DeclaredMcpServer,
 } from '../components/mcp-utils'
 import {
@@ -159,6 +159,7 @@ export default function McpWorkerPanel({
   const [draftExpose, setDraftExpose] = useState(decl.expose)
   const [draftAllowed, setDraftAllowed] = useState<string[]>([])
   const [draftServers, setDraftServers] = useState<DraftServer[]>([])
+  const [importOpen, setImportOpen] = useState(false)
 
   // The declaration's servers, with their headers — the only place headers are
   // visible, since mcp.server.list does not report them.
@@ -578,7 +579,10 @@ export default function McpWorkerPanel({
         colors={colors}
         right={
           editing ? (
-            <TextButton band tone="accent" onClick={addDraftServer}>{t('mcp.server.add')}</TextButton>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <TextButton size="xs" onClick={() => setImportOpen(true)}>{t('mcp.import.button')}</TextButton>
+              <TextButton band tone="accent" onClick={addDraftServer}>{t('mcp.server.add')}</TextButton>
+            </div>
           ) : undefined
         }
       >
@@ -732,7 +736,10 @@ export default function McpWorkerPanel({
                       value={value}
                       onChange={onChange}
                       placeholder={placeholder}
-                      compose={(ref) => headerSecretValue(key, ref)}
+                      withTemplate
+                      defaultTemplate={key.trim().toLowerCase() === 'authorization'}
+                      composePlain={(ref) => '${' + ref + '}'}
+                      composeTemplate={(ref) => 'Bearer ${' + ref + '}'}
                     />
                   )}
                 />
@@ -744,6 +751,26 @@ export default function McpWorkerPanel({
         {editing && <div style={{ ...hintStyle(colors), marginTop: 8 }}>{t('mcp.servers.editHint')}</div>}
       </Section>
 
+      {importOpen && (
+        <McpJsonImportDialog
+          onClose={() => setImportOpen(false)}
+          onImport={(imported) => {
+            setDraftServers((prev) => [
+              ...prev,
+              ...imported.map((s) => ({
+                key: draftKey++,
+                name: s.name,
+                url: s.url,
+                protocol: s.protocol || 'streamable-http',
+                headers: s.headers || {},
+                oURL: '',
+                oProtocol: s.protocol || 'streamable-http',
+                oHeaders: '[]',
+              })),
+            ])
+          }}
+        />
+      )}
     </div>
   )
 }
