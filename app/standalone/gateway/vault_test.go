@@ -51,7 +51,7 @@ func TestVaultAPI(t *testing.T) {
 	}
 
 	// On disk: one file per entry, mode 0600, under common/vault.
-	path := filepath.Join(store.VaultDir(), "openai", "main")
+	path := filepath.Join(store.SecretsDir(), "openai", "main")
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("entry file: %v", err)

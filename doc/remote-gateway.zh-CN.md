@@ -26,7 +26,8 @@ niq token revoke laptop
 ```
 
 再次执行 `niq token new laptop` 会轮换这个名字：旧值立刻失效，其他客户端的 token
-不受影响。
+不受影响。交互式的 `niq g` 下半部分会列出本网关已经签发的 token；选中其中一个可以
+重新生成（写出新的 `niq-gateway-<客户端>.json`）或撤销它的访问。
 
 ### 暴露网关
 
@@ -62,8 +63,10 @@ niq gateway generate --name laptop
 ```
 
 它会生成 token，并写出一个单条目的 `niq-gateway.json`（0600），里面包含 URL、token
-和 `active`，可以直接拿到另一台机器。生成的条目固定叫 `remote`；如果同一个客户端要配
-多个网关，用 `niq gateway add <id>`。`niq gateway generate` 不会检查网关是否已经暴露，
+和 `active`，可以直接拿到另一台机器。条目使用网关所在机器的名称（主机名，去掉 macOS
+的 `.local` 后缀并做安全字符处理），所以客户端列表里能看出它连的是哪台机器。token
+名称仍然是你输入的客户端名称（上面的 `laptop`）；同一个客户端要配多个网关时，用
+`niq gateway add <id>`。`niq gateway generate` 不会检查网关是否已经暴露，
 所以先用 `--remote`（或非回环的 `--addr`）启动。如果机器有多个网口，生成的 URL 使用
 第一个非回环 IPv4；拿它和 `niq status` 的 `remote` 行对一下，必要时改文件。
 
@@ -100,8 +103,8 @@ niq gateway import niq-gateway.json
 niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
 ```
 
-`niq gateway import` 不会覆盖已存在的同名条目。如果 `remote` 这个 ID 已经被占用，先删
-掉旧条目，或换一个名字添加。导入文件的 `active` 指向该条目时也会顺便切换；否则：
+`niq gateway import` 不会覆盖已存在的同名条目。如果生成的主机 ID 已经被占用，先删掉
+旧条目，或换一个名字添加。导入文件的 `active` 指向该条目时也会顺便切换；否则：
 
 ```sh
 niq gateway use laptop

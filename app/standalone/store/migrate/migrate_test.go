@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -396,5 +397,227 @@ func TestPresenceGrantRepair(t *testing.T) {
 	}
 	if got := grantKeys(t, identityOf(t, dir, "niq"), "subscribe_allow", "source"); strings.Join(got, ",") != "worker.discover|*" {
 		t.Fatalf("reason worker ACL changed: %v", got)
+	}
+}
+
+// TestMigrateProviderSelectionMovesSnapshotToParams: a reason worker's runtime
+// provider choice used to live in its state snapshot. The declaration is
+// authoritative now, so the migration moves it into params and drops it from
+// the snapshot, leaving one authority.
+func TestMigrateProviderSelectionMovesSnapshotToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{"whoami": "x"}},
+			map[string]any{"id": "r2", "type": "reason", "params": map[string]any{"provider": "declared", "model": "m0"}},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"transcript": map[string]any{"messages": []any{}},
+			"provider":   map[string]any{"name": "deepseek", "model": "m1"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r2", "state.json"), map[string]any{
+		"snapshot": map[string]any{"provider": map[string]any{"name": "old", "model": "m9"}},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		byID[w["id"].(string)] = w
+	}
+	p1 := byID["r1"]["params"].(map[string]any)
+	if p1["provider"] != "deepseek" || p1["model"] != "m1" {
+		t.Fatalf("r1 params = %v, want deepseek/m1", p1)
+	}
+	// A declared selection wins; the snapshot does not overwrite it.
+	p2 := byID["r2"]["params"].(map[string]any)
+	if p2["provider"] != "declared" || p2["model"] != "m0" {
+		t.Fatalf("r2 params = %v, want the declaration untouched", p2)
+	}
+
+	// The moved snapshot no longer carries a provider; the rest is preserved.
+	stateRaw, err := os.ReadFile(filepath.Join(dir, "workers", "r1", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(stateRaw, &state); err != nil {
+		t.Fatal(err)
+	}
+	snap := state["snapshot"].(map[string]any)
+	if _, ok := snap["provider"]; ok {
+		t.Fatalf("snapshot still carries a provider: %v", snap)
+	}
+	if _, ok := snap["transcript"]; !ok {
+		t.Fatalf("snapshot lost unrelated state: %v", snap)
+	}
+}
+
+// TestMigrateProgramsMovesStateToParams: a reason worker's mounted programs used
+// to ride the state snapshot. The runtime set (applied + ledger) becomes
+// params.programs, and the snapshot is stripped so there is one authority.
+func TestMigrateProgramsMovesStateToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{
+				"programs": []any{map[string]any{"name": "seed", "content_type": "instruction"}},
+			}},
+			map[string]any{"id": "r2", "type": "reason"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"transcript": map[string]any{"messages": []any{}},
+			"program_state": map[string]any{
+				"applied": []any{map[string]any{
+					"name": "base", "content_type": "instruction", "locked": true,
+					"entry_content": map[string]any{"form_type": "prompt", "content": "BASE RULE"},
+				}},
+				"delta": []any{
+					map[string]any{"op": "attach", "program": map[string]any{
+						"name": "extra", "content_type": "playbook", "tags": []any{"t1"},
+					}},
+					map[string]any{"op": "detach", "name": "base"},
+				},
+			},
+		},
+	})
+	// A worker whose snapshot predates the ledger carries a bare list.
+	write(t, filepath.Join(dir, "workers", "r2", "state.json"), map[string]any{
+		"snapshot": map[string]any{
+			"programs": []any{map[string]any{
+				"name": "legacy", "content_type": "instruction",
+				"entry_content": map[string]any{"content": "LEGACY RULE"},
+			}},
+		},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		byID[w["id"].(string)] = w
+	}
+	// r1: the runtime effective set (base attached then detached, extra attached)
+	// replaces the config seed, and the entry keeps its lock flag.
+	progs := byID["r1"]["params"].(map[string]any)["programs"].([]any)
+	if len(progs) != 1 || progs[0].(map[string]any)["name"] != "extra" {
+		t.Fatalf("r1 programs = %v, want [extra]", progs)
+	}
+	// r2: the legacy bare list is carried over verbatim as the set.
+	legacy := byID["r2"]["params"].(map[string]any)["programs"].([]any)
+	if len(legacy) != 1 || legacy[0].(map[string]any)["name"] != "legacy" {
+		t.Fatalf("r2 programs = %v, want [legacy]", legacy)
+	}
+
+	for _, id := range []string{"r1", "r2"} {
+		stateRaw, err := os.ReadFile(filepath.Join(dir, "workers", id, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state map[string]any
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
+			t.Fatal(err)
+		}
+		snap, _ := state["snapshot"].(map[string]any)
+		if snap == nil {
+			continue
+		}
+		if _, ok := snap["program_state"]; ok {
+			t.Fatalf("%s snapshot still carries program_state", id)
+		}
+		if _, ok := snap["programs"]; ok {
+			t.Fatalf("%s snapshot still carries programs", id)
+		}
+	}
+}
+
+// TestEnsureProjectSerializesConcurrentCallers pins the cross-process contract:
+// the gateway proxy and the project's own process both migrate the same
+// directory at startup. Interleaved read-modify-write of workers.json /
+// identities.json used to surface as a transient read error (a 404 "project
+// not found" from the proxy) and could drop an identity. Every caller must
+// succeed and the files must be intact.
+func TestEnsureProjectSerializesConcurrentCallers(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{
+		"id": "race", "schema_version": 2, "created_at": "2026-01-01T00:00:00Z",
+	})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		// Inline grants are the part that seeds identities.json; keeping them
+		// makes the concurrent callers genuinely write the same files.
+		"workers": []any{
+			map[string]any{"id": "a", "type": "reason", "placement": "in-process",
+				"publish": []any{map[string]any{"type": "*", "target": "*"}}},
+			map[string]any{"id": "b", "type": "mcp", "placement": "in-process",
+				"subscriptions": []any{map[string]any{"type": "worker.input", "source": "*"}}},
+		},
+	})
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- EnsureProject(dir)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent EnsureProject: %v", err)
+		}
+	}
+
+	// The declarations survived, both workers got an identity, and the lock is
+	// not left behind.
+	active := readMap(t, filepath.Join(dir, "workers.json"))
+	if got := len(active["workers"].([]any)); got != 2 {
+		t.Fatalf("workers.json has %d workers, want 2", got)
+	}
+	for _, id := range []string{"a", "b"} {
+		if identityOf(t, dir, id) == nil {
+			t.Fatalf("identity for %q was lost", id)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, migrateLockName)); !os.IsNotExist(err) {
+		t.Fatalf("migration lock left behind (stat err = %v)", err)
 	}
 }

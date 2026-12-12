@@ -311,19 +311,69 @@ func runGatewayManager() error {
 			ID: e.ID, Label: e.ID, Active: e.ID == f.Active,
 		})
 	}
-	return picker.RunGatewayManager(opts,
-		func(id string) error {
+	return picker.RunGatewayManager(opts, picker.GatewayManagerActions{
+		Select: func(id string) error {
 			_, err := switchGateway(id)
 			return err
 		},
-		generateRemoteGatewayConfig,
-	)
+		Generate:    generateRemoteGatewayConfig,
+		Rotate:      rotateClientCredential,
+		Revoke:      revokeClientCredential,
+		Credentials: clientCredentials,
+	})
+}
+
+// clientCredentials lists the local gateway's issued tokens for the server half
+// of the manager. Only the name and issue date travel; the digest stays in the
+// token store.
+func clientCredentials() ([]picker.ClientCredential, error) {
+	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	if err != nil {
+		return nil, err
+	}
+	entries := tokens.List()
+	out := make([]picker.ClientCredential, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, picker.ClientCredential{Name: entry.Name, CreatedAt: entry.CreatedAt})
+	}
+	return out, nil
+}
+
+// rotateClientCredential replaces one client's token and writes a fresh config
+// under a client-specific name, so regenerating one machine does not overwrite
+// another machine's file.
+func rotateClientCredential(name string) (string, error) {
+	st, ok := readShellState()
+	if !ok || !isRunning(st) {
+		return "", fmt.Errorf("no local gateway is running — start it first: niq w")
+	}
+	out := "niq-gateway-" + helper.SafeName(name) + ".json"
+	return writeRemoteGatewayConfig(out, name, st.Bound)
+}
+
+// revokeClientCredential removes one client's token. The gateway re-reads the
+// store out of band, so the client loses access without a restart.
+func revokeClientCredential(name string) error {
+	tokens, err := gateway.LoadTokenStore(store.TokensPath())
+	if err != nil {
+		return err
+	}
+	ok, err := tokens.Revoke(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no client credential named %q", name)
+	}
+	return nil
 }
 
 // generateRemoteGatewayConfig writes a one-entry gateways.json for another
 // machine from this machine's running gateway, minting a dedicated API token
 // under the name the user enters (one per remote client, revocable with
-// `niq token revoke <name>`).
+// `niq token revoke <name>`). The entry is named after this host, so the
+// client's gateway list says which machine it reaches; the token name stays
+// the client name.
 func generateRemoteGatewayConfig() (string, error) {
 	name, err := askTokenName()
 	if err != nil {
@@ -355,10 +405,14 @@ func writeRemoteGatewayConfig(out, name, bound string) (string, error) {
 		return "", fmt.Errorf("mint the remote token %s: %w", name, err)
 	}
 	ip := localAddress()
+	// The id is the gateway host, not the client token name: the file is copied
+	// to the client, where this becomes the row it picks from. A fixed "remote"
+	// made several generated files indistinguishable.
+	id := localGatewayID()
 	file := &gateways.File{
-		Active: "remote",
+		Active: id,
 		Entries: []gateways.Entry{{
-			ID: "remote", URL: "http://" + net.JoinHostPort(ip, port),
+			ID: id, URL: "http://" + net.JoinHostPort(ip, port),
 			Auth: gateways.Auth{Token: plain},
 		}},
 	}
@@ -371,6 +425,28 @@ func writeRemoteGatewayConfig(out, name, bound string) (string, error) {
 		return "", err
 	}
 	return out, nil
+}
+
+// gatewayIDForHost turns a hostname into a gateway id. Hostnames can contain
+// characters the gateway list rejects, and macOS appends ".local"; both are
+// normalized here. An empty or unusable name falls back to "remote".
+func gatewayIDForHost(host string) string {
+	host = strings.TrimSpace(host)
+	if len(host) >= len(".local") && strings.EqualFold(host[len(host)-len(".local"):], ".local") {
+		host = host[:len(host)-len(".local")]
+	}
+	id := helper.SafeName(host)
+	if id == "" {
+		return "remote"
+	}
+	return id
+}
+
+// localGatewayID is this machine's name as a gateway id, used when a generated
+// config is handed to another client.
+func localGatewayID() string {
+	host, _ := os.Hostname()
+	return gatewayIDForHost(host)
 }
 
 // localAddress picks a non-loopback IPv4 for the generated URL. If none is
@@ -407,7 +483,7 @@ func readTerminalLine() (string, error) {
 // rotates that token (the old export stops working), so it asks for
 // confirmation first.
 func askTokenName() (string, error) {
-	fmt.Print("token name [remote]: ")
+	fmt.Print("client token name [remote]: ")
 	line, err := readTerminalLine()
 	if err != nil {
 		return "", err
@@ -428,7 +504,7 @@ func askTokenName() (string, error) {
 		}
 	}
 	if exists {
-		fmt.Printf("token %q already exists — generate again and rotate it? [y/N]: ", name)
+		fmt.Printf("token %q already exists — rotate it? [y/N]: ", name)
 		answer, _ := readTerminalLine()
 		answer = strings.ToLower(strings.TrimSpace(answer))
 		if answer != "y" && answer != "yes" {
@@ -468,6 +544,6 @@ func gatewayGenerate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("generated %s (token %q, 0600 — copy it to the remote machine)\n", path, tokenName)
+	fmt.Printf("generated %s (gateway %q, client token %q, 0600 — copy it to the client machine)\n", path, localGatewayID(), tokenName)
 	return nil
 }

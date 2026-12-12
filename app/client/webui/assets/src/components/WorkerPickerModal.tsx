@@ -9,7 +9,7 @@ import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from './ContextMenuSurface'
 import Modal from './Modal'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../pinnedWorkers'
-import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
+import { groupingTags, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 
 interface WorkerPickerModalProps {
   title: string
@@ -179,12 +179,14 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
       }
     }
     const addTagged = (list: WorkerInfo[]) => {
-      const tagged = list.filter(w => (w.tags?.length ?? 0) > 0)
-        .slice().sort((a, b) => a.tags![0].localeCompare(b.tags![0]))
-      const untagged = list.filter(w => !w.tags?.length)
+      // The WebUI's own bookkeeping tags (the resident/temporary filing) are
+      // skipped: they do not belong to the worker's taxonomy.
+      const tagged = list.filter(w => groupingTags(w).length > 0)
+        .slice().sort((a, b) => groupingTags(a)[0].localeCompare(groupingTags(b)[0]))
+      const untagged = list.filter(w => groupingTags(w).length === 0)
       for (const w of tagged) {
-        emit(w.tags![0].split('/')[0])
-        out.push({ kind: 'worker', key: w.id, group: w.tags![0], w })
+        emit(groupingTags(w)[0].split('/')[0])
+        out.push({ kind: 'worker', key: w.id, group: groupingTags(w)[0], w })
       }
       if (untagged.length) {
         emit(t('picker.group.untagged'))

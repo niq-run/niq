@@ -7,7 +7,7 @@ import (
 )
 
 // TestResolveValue: provider.json's api_key and header values accept the same
-// references worker params do, and ${VAR} keeps working for compatibility.
+// references worker params do.
 func TestResolveValue(t *testing.T) {
 	t.Setenv("PROV_TEST_KEY", "from-env")
 
@@ -15,10 +15,10 @@ func TestResolveValue(t *testing.T) {
 	// anything else (including a miss) comes back unchanged.
 	resolve := func(ref string) string {
 		switch {
-		case ref == "vault:openai/main":
+		case ref == "vault://openai/main":
 			return "from-vault"
-		case strings.HasPrefix(ref, "env:"):
-			return os.Getenv(strings.TrimPrefix(ref, "env:"))
+		case strings.HasPrefix(ref, "env://"):
+			return os.Getenv(strings.TrimPrefix(ref, "env://"))
 		default:
 			return ref
 		}
@@ -28,10 +28,10 @@ func TestResolveValue(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"vault:openai/main", "from-vault"},
-		{"env:PROV_TEST_KEY", "from-env"},
-		{"${PROV_TEST_KEY}", "from-env"},
-		{"Bearer ${PROV_TEST_KEY}", "Bearer from-env"},
+		{"vault://openai/main", "from-vault"},
+		{"env://PROV_TEST_KEY", "from-env"},
+		{"${env://PROV_TEST_KEY}", "from-env"},
+		{"Bearer ${env://PROV_TEST_KEY}", "Bearer from-env"},
 		{"sk-literal", "sk-literal"},
 	}
 	for _, c := range cases {
@@ -40,11 +40,11 @@ func TestResolveValue(t *testing.T) {
 		}
 	}
 
-	// Without a provider only ${VAR} expansion happens (the old behaviour).
-	if got := resolveValue("${PROV_TEST_KEY}", nil); got != "from-env" {
+	// Without a provider the env/file fallback still resolves a reference.
+	if got := resolveValue("${env://PROV_TEST_KEY}", nil); got != "from-env" {
 		t.Errorf("nil resolver = %q, want env expansion", got)
 	}
-	if got := resolveValue("vault:openai/main", nil); got != "vault:openai/main" {
+	if got := resolveValue("vault://openai/main", nil); got != "vault://openai/main" {
 		t.Errorf("nil resolver = %q, want the reference unchanged", got)
 	}
 }

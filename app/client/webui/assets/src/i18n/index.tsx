@@ -32,7 +32,9 @@ function readInitialLang(): Lang {
 
 function interpolate(s: string, vars?: Vars): string {
   if (!vars) return s
-  return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
+  // Accept both spellings: most templates write {name}, a few older ones wrote
+  // {{name}}, and a double-brace one used to render with its braces left in.
+  return s.replace(/\{\{?(\w+)\}?\}/g, (m, k) => (k in vars ? String(vars[k]) : m))
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {

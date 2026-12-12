@@ -9,7 +9,7 @@
           {
             "name": "using-niq",
             "content_type": "playbook",
-            "description": "How to operate inside niq — discover the workers that are here, talk to them the right way, and decide when to split your focus."
+            "description": "How to use niq to help the user — clarify the standing arrangement, allocate attention when it helps, wire event sources, and report back."
           }
         ]
       }

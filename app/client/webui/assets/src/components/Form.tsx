@@ -92,6 +92,9 @@ export function formStyles(colors: Palette): FormStyles {
 export interface FieldProps {
   label?: ReactNode
   hint?: ReactNode
+  // An optional control on the label line (a picker, an add action). It shares
+  // the label row so the action and the field it acts on stay one block.
+  right?: ReactNode
   children: ReactNode
   htmlFor?: string
   style?: CSSProperties
@@ -100,15 +103,18 @@ export interface FieldProps {
 // Field is label + control + optional hint in one block. It owns the vertical
 // rhythm (label gap, field gap, hint gap), which is what used to drift between
 // callers that inlined the three divs separately.
-export function Field({ label, hint, children, htmlFor, style }: FieldProps) {
+export function Field({ label, hint, right, children, htmlFor, style }: FieldProps) {
   const { colors } = useTheme()
   const fs = formStyles(colors)
   return (
     <div style={{ ...fs.field, ...style }}>
       {label !== undefined && label !== '' && (
-        htmlFor
-          ? <label htmlFor={htmlFor} style={fs.label}>{label}</label>
-          : <div style={fs.label}>{label}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: fs.label.marginBottom }}>
+          {htmlFor
+            ? <label htmlFor={htmlFor} style={{ ...fs.label, marginBottom: 0 }}>{label}</label>
+            : <div style={{ ...fs.label, marginBottom: 0 }}>{label}</div>}
+          {right && <span style={{ marginLeft: 'auto' }}>{right}</span>}
+        </div>
       )}
       {children}
       {hint !== undefined && hint !== '' && <div style={fs.hint}>{hint}</div>}
@@ -212,14 +218,18 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
     cursor: 'pointer',
   }
   return {
-    // A secondary action: transparent with the field's own border.
-    base: { ...box, background: 'transparent', color: colors.textDim },
+    // A secondary action: transparent with the field's own border. The fill is
+    // a variable so the shared .btn-hover band can paint over it: a plain
+    // 'transparent' inline background would override the hover rule, and no
+    // background at all lets a native <button> show the platform's own face
+    // (a light plate in dark mode).
+    base: { ...box, background: 'var(--btn-bg, transparent)', color: colors.textDim },
     // The row's primary action.
     accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: '#fff' },
   }
 }
 
-export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties } {
+export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties; danger: CSSProperties } {
   // Same box as controlButtonStyles: a dialog footer's buttons line up with the
   // fields above them instead of sitting a few pixels shorter.
   const box: CSSProperties = {
@@ -237,7 +247,9 @@ export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: C
     userSelect: 'none',
   }
   return {
-    accent: { ...box, border: '1px solid ' + colors.accent, color: colors.accent, background: 'transparent' },
-    ghost: { ...box, border: '1px solid ' + colors.border, color: colors.textDim, background: 'transparent' },
+    accent: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.accent, color: colors.accent },
+    ghost: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.border, color: colors.textDim },
+    // A destructive action: same box, the failure tone instead of a neutral frame.
+    danger: { ...box, background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.toolFailed, color: colors.toolFailed },
   }
 }

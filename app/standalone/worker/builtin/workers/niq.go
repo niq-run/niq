@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/niq-run/niq/app/standalone/vault"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -37,12 +36,9 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	// bootstrap control event.
 	recipient, _ := p["recipient"].(string)
 	remoteRecipient, _ := p["remote_recipient"].(string)
-	// The secret provider is injected so a dedicated `vault:` implementation can
-	// replace the default env/file one without touching this builder.
-	var secrets vault.Provider = vault.Fallback{}
-	if ctx.Secrets != nil {
-		secrets = ctx.Secrets
-	}
+	// The worker's credential handle, scoped to its own vault entries: it
+	// resolves the remote credential at dial time.
+	secrets := ctx.Resolver()
 	if remoteURL == "" || remoteWorkerID == "" {
 		return coreworker.SpawnSpec{}, fmt.Errorf("niq %s: params remote_url and remote_worker_id are required", id)
 	}
@@ -119,7 +115,7 @@ var spawnParamsNiq = []builtin.ParamSpec{
 	{Name: "remote_worker_id"},
 	// The far-side credential is a secret: a literal passed to Create/update is
 	// sealed into the vault, and the declaration keeps only `vault:<name>`.
-	{Name: "remote_credential", Secret: true},
+	{Name: "remote_credential"},
 	{Name: "recipient"},
 	{Name: "remote_recipient"},
 }

@@ -4,7 +4,8 @@ import { useI18n } from '../i18n'
 import type { EventPayload, WatchEntry } from '../types'
 import { fetchEventsByRequest, sendWorkerEvent } from '../services/api'
 import CollapsibleCode from './CollapsibleCode'
-import { formStyles } from './Form'
+import SegmentedControl from './SegmentedControl'
+import { Field, TextArea, TextInput, buttonStyles } from './Form'
 
 interface SendEventFormProps {
   workerId: string
@@ -22,13 +23,12 @@ function controlForParam(
   value: any,
   onChange: (v: any) => void,
   colors: any,
-  inputStyle: React.CSSProperties,
 ) {
   const type = schema?.type
   const desc = schema?.description
   if (type === 'boolean') {
     return (
-      <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDim, fontSize: fontSizes.sm }}>
+      <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textDim, fontSize: fontSizes.sm, minHeight: 30 }}>
         <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
         <span>{key}</span>
         {desc && <span style={{ color: colors.textDimmed, fontStyle: 'italic' }}>{desc}</span>}
@@ -40,38 +40,35 @@ function controlForParam(
     const arrType = items?.type
     const text = Array.isArray(value) ? value.join(', ') : (value ?? '')
     return (
-      <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-        <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>
-          {key} <span style={{ color: colors.textDimmed }}>({arrType}[]) {desc ? '— ' + desc : ''}</span>
-        </span>
-        <input
+      <Field
+        key={key}
+        label={<>{key} <span style={{ color: colors.textDimmed, fontWeight: 400 }}>({arrType}[])</span></>}
+        hint={desc}
+        style={{ marginBottom: 0 }}
+      >
+        <TextInput
           value={text}
           placeholder={arrType === 'string' ? 'a, b, c' : '1, 2, 3'}
           onChange={(e) => {
             const parts = e.target.value.split(',').map((s) => s.trim()).filter((s) => s !== '')
             onChange(arrType === 'number' || arrType === 'integer' ? parts.map(Number) : parts)
           }}
-          style={inputStyle}
         />
-      </label>
+      </Field>
     )
   }
   // string / number / integer
   return (
-    <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-      <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>
-        {key} {desc ? <span style={{ color: colors.textDimmed, fontStyle: 'italic' }}>— {desc}</span> : null}
-      </span>
-      <input
+    <Field key={key} label={key} hint={desc} style={{ marginBottom: 0 }}>
+      <TextInput
         type={type === 'number' || type === 'integer' ? 'number' : 'text'}
         value={value ?? ''}
         onChange={(e) => {
           const v = e.target.value
           onChange(type === 'number' || type === 'integer' ? (v === '' ? '' : Number(v)) : v)
         }}
-        style={inputStyle}
       />
-    </label>
+    </Field>
   )
 }
 
@@ -118,8 +115,6 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
   // controls.
   const open = entry?.parameters?.additionalProperties === true
   const [extra, setExtra] = useState('')
-
-  const inputStyle: React.CSSProperties = formStyles(colors).inlineInput
 
   // watchReply follows the request id in the background and fills the reply in
   // when it lands. It is decoupled from the send: the send is done once the
@@ -180,23 +175,14 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
 
   return (
     <div style={{ marginTop: 6 }}>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-        {watch.map((w) => (
-          <span
-            key={w.event}
-            onClick={() => { setSelected(w.event); setForm({}); setExtra(''); setError(''); setDone(''); setSent(null) }}
-            title={w.desc}
-            style={{
-              cursor: 'pointer', display: 'inline-block', padding: '4px 10px', borderRadius: 4, fontSize: fontSizes.sm, lineHeight: '18px',
-              color: selected === w.event ? colors.accent : colors.textDim,
-              background: selected === w.event ? colors.accentBg : colors.bgLight,
-              border: '1px solid ' + (selected === w.event ? colors.accentBorder : colors.border),
-              userSelect: 'none', whiteSpace: 'nowrap',
-            }}
-          >
-            {w.event}
-          </span>
-        ))}
+      <div style={{ marginBottom: 10 }}>
+        <SegmentedControl
+          ariaLabel={t('wd.eventPick')}
+          wrap
+          value={selected}
+          options={watch.map((w) => ({ value: w.event, label: w.event, title: w.desc }))}
+          onChange={(v) => { setSelected(v); setForm({}); setExtra(''); setError(''); setDone(''); setSent(null) }}
+        />
       </div>
       {entry && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -205,28 +191,24 @@ export default function SendEventForm({ workerId, watch, resolved = true }: Send
             <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('wd.eventNoParams')}</div>
           ) : (
             Object.entries(properties).map(([k, schema]) =>
-              controlForParam(k, schema, form[k], (v) => setForm((f) => ({ ...f, [k]: v })), colors, inputStyle),
+              controlForParam(k, schema, form[k], (v) => setForm((f) => ({ ...f, [k]: v })), colors),
             )
           )}
           {open && (
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-              <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>
-                {t('wd.eventExtra')} <span style={{ color: colors.textDimmed }}>{t('wd.eventExtraHint')}</span>
-              </span>
-              <textarea
+            <Field label={t('wd.eventExtra')} hint={t('wd.eventExtraHint')} style={{ marginBottom: 0 }}>
+              <TextArea
                 value={extra}
                 onChange={(e) => setExtra(e.target.value)}
                 placeholder={'{\n  "path": "/tmp/demo"\n}'}
                 rows={4}
-                style={{ ...inputStyle, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', resize: 'vertical' }}
               />
-            </label>
+            </Field>
           )}
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <span
               onClick={submit}
-              className="btn-hover"
-              style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.accentBorder, borderRadius: 4, padding: '4px 12px', color: colors.accent, fontSize: fontSizes.md, userSelect: 'none' }}
+              className={busy ? undefined : 'btn-hover'}
+              style={{ ...buttonStyles(colors).accent, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
             >
               {busy ? t('wd.sending') : t('wd.send')}
             </span>

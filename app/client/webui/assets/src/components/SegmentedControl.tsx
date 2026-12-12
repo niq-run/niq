@@ -21,7 +21,7 @@ const METRICS: Record<SegmentedSize, { height: number; padding: string; fontSize
   lg: { height: 34, padding: '0 18px', fontSize: fontSizes.md },
 }
 
-export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', pad, style }: {
+export default function SegmentedControl<T extends string>({ value, options, onChange, ariaLabel, size = 'sm', fill = false, tone = 'subtle', pad, wrap = false, style, disabled = false }: {
   value: T
   options: ReadonlyArray<SegmentedOption<T>>
   onChange: (v: T) => void
@@ -35,7 +35,16 @@ export default function SegmentedControl<T extends string>({ value, options, onC
   // Horizontal padding of each segment; the per-size default is roomy, a
   // full-width row of four labels needs it tighter.
   pad?: string
+  // Let the segments flow onto more than one line (a variable-length list of
+  // choices, as the send-event form's event types are). Each segment then keeps
+  // its own corner instead of collapsing shared edges, since there is no single
+  // left-to-right run any more.
+  wrap?: boolean
   style?: React.CSSProperties
+  // A read-only readout: the chosen segment keeps the selected styling, clicks
+  // do nothing. Used where a value is shown with the same geometry as when it
+  // is edited.
+  disabled?: boolean
 }) {
   const { colors } = useTheme()
   const m = METRICS[size]
@@ -48,7 +57,9 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         alignItems: 'stretch',
         flexShrink: 0,
         width: fill ? '100%' : undefined,
-        height: m.height,
+        height: wrap ? undefined : m.height,
+        flexWrap: wrap ? 'wrap' : undefined,
+        gap: wrap ? 4 : undefined,
         // No frame of its own: each segment carries its border, and adjacent
         // borders are collapsed with a -1px margin. That way the shared edge is
         // one line, and the chosen segment's accent border replaces it outright
@@ -60,7 +71,7 @@ export default function SegmentedControl<T extends string>({ value, options, onC
         const on = o.value === value
         // The end segments follow the frame's corner, so the accent ring on a
         // chosen end piece curves with it instead of squaring off inside it.
-        const radius = options.length === 1
+        const radius = wrap || options.length === 1
           ? 4
           : i === 0
             ? '4px 0 0 4px'
@@ -72,8 +83,9 @@ export default function SegmentedControl<T extends string>({ value, options, onC
             key={o.value}
             role="tab"
             aria-selected={on}
+            aria-disabled={disabled || undefined}
             title={o.title}
-            onClick={() => onChange(o.value)}
+            onClick={disabled ? undefined : () => onChange(o.value)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -81,16 +93,17 @@ export default function SegmentedControl<T extends string>({ value, options, onC
               flex: fill ? '1 1 0' : undefined,
               minWidth: 0,
               padding: pad ?? m.padding,
+              height: wrap ? m.height : undefined,
               position: 'relative',
               // Collapse the shared border with the previous segment.
-              marginLeft: i === 0 ? undefined : -1,
+              marginLeft: wrap || i === 0 ? undefined : -1,
               border: '1px solid ' + (on ? colors.accent : colors.borderLight),
               borderRadius: radius,
               // The chosen one wins the shared edge.
               zIndex: on ? 1 : 0,
               background: on ? (tone === 'solid' ? colors.accent : colors.selectedBg) : colors.trackBg,
               boxSizing: 'border-box',
-              cursor: 'pointer',
+              cursor: disabled ? 'default' : 'pointer',
               userSelect: 'none',
               whiteSpace: 'nowrap',
               overflow: 'hidden',

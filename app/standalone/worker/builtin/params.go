@@ -12,17 +12,15 @@ import (
 // Registry.RegisterType turns that list into the check. TestSpawnParamsCoverEveryBuilder
 // fails when a builder type has no contract, or a contract has no builder.
 
-// ParamSpec is one spawn parameter a type accepts. Secret marks a param that
-// carries a credential: the control plane seals a literal value into the vault
-// and stores only a `vault:` reference, so the token never lands in
-// workers.json.
+// ParamSpec is one spawn parameter a type accepts.
 //
-// The contract is a single declaration — accepted keys and their secrecy — so a
-// new credential param cannot be added without its secrecy being decided in the
-// same edit.
+// There is deliberately no "this param is secret" flag: a credential is
+// identified by the reference syntax in the VALUE (`vault://...`, `env://...`,
+// `file:////...`), so the control plane can validate every string without the type
+// having to restate what a field means, and nothing has to be sealed or
+// rewritten on write.
 type ParamSpec struct {
-	Name   string
-	Secret bool
+	Name string
 	// Type is the JSON type the value should have ("string", "number", "boolean",
 	// "array", "object"); "" means undocumented. Documentation only.
 	Type string
@@ -40,18 +38,6 @@ func Names(specs []ParamSpec) []string {
 	out := make([]string, 0, len(specs))
 	for _, s := range specs {
 		out = append(out, s.Name)
-	}
-	return out
-}
-
-// SecretNames returns the names of the credential-bearing params, in declaration
-// order. It is empty when the type has none.
-func SecretNames(specs []ParamSpec) []string {
-	var out []string
-	for _, s := range specs {
-		if s.Secret {
-			out = append(out, s.Name)
-		}
 	}
 	return out
 }

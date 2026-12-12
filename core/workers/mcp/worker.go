@@ -2,7 +2,7 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -21,16 +21,14 @@ const (
 	EvtServerRemove event.EventType = "mcp.server.remove"
 	EvtServerUpdate event.EventType = "mcp.server.update"
 	EvtToolList     event.EventType = "mcp.tool.list"
+	EvtToolDesc     event.EventType = "mcp.tool.desc"
 	EvtToolCall     event.EventType = "mcp.tool.call"
-	EvtExpose       event.EventType = "mcp.expose"
 )
 
 // WorkerConfig is the worker's construction config.
 type WorkerConfig struct {
 	ID      string
 	Bus     corebus.WorkerSideChannel
-	Expose  string
-	Fixed   bool           // config-only: no runtime server mutation or mode switch; no snapshot
 	Servers []ServerConfig // static baseline (params.servers)
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).
@@ -41,24 +39,29 @@ type WorkerConfig struct {
 	// {{key}} placeholders resolved by baseworker).
 	Params map[string]any
 
-	// OnDurableChange, when set, is called after the server set changes and
-	// must survive a restart, so the assembly layer can checkpoint this worker.
-	// Baseworker machinery (coalesced, delivered off the event loop); nil
-	// leaves signalling off.
-	OnDurableChange func()
+	// Vault is the worker's credential handle (baseworker.Vault): Resolve when a
+	// request is built, Seal when a header is written. Nil means the host wired
+	// none, and header values fall back to `${env://VAR}` over the process env.
+	Vault baseworker.Vault
+
+	// PatchConfig writes this worker's own declaration (a merge patch of params).
+	// Runtime server changes go here, not into state: the declaration is
+	// the single source of truth, and its write path seals credentials. Nil
+	// means the host has no declaration store (tests, embedded): the change
+	// stays in memory for this process.
+	PatchConfig func(patch map[string]any) error
 }
 
 // Worker is the built-in "mcp" worker: agentic discovery + proxy of remote MCP.
 type Worker struct {
 	baseworker.BaseWorker
-	cfg        WorkerConfig
-	mu         sync.Mutex
-	clients    map[string]*serverClient
-	tools      map[string][]toolInfo        // per-server cached tool list
-	toolEvents map[string][]event.EventType // ready mode: tool events bound per server
-	started    bool
-	runCtx     context.Context
-	cancel     context.CancelFunc
+	cfg     WorkerConfig
+	mu      sync.Mutex
+	clients map[string]*serverClient
+	tools   map[string][]toolInfo // per-server cached tool list
+	started bool
+	runCtx  context.Context
+	cancel  context.CancelFunc
 }
 
 // New creates the mcp worker. The static baseline (params.servers) seeds
@@ -70,9 +73,9 @@ func New(cfg WorkerConfig) *Worker {
 		cfg:        cfg,
 		clients:    make(map[string]*serverClient),
 		tools:      make(map[string][]toolInfo),
-		toolEvents: make(map[string][]event.EventType),
 	}
-	w.SetOnDurableChange(cfg.OnDurableChange)
+	w.SetConfigPatcher(cfg.PatchConfig)
+	w.SetVault(cfg.Vault)
 	w.SetPresence(baseworker.Presence{
 		Type:        "mcp",
 		Description: "MCP proxy: list configured servers and their tools, and call remote MCP tools.",
@@ -90,11 +93,11 @@ func idOrDefault(id, def string) string {
 }
 
 // seedStaticServers installs the configured baseline as the initial client set.
-// Runtime changes are signalled with NotifyDurableChange and persisted by the
-// host through Snapshot, so there is no separate store to keep in sync.
+// Runtime changes go back into the declaration through PatchConfig, so the
+// params are the one source of truth and no runtime copy is persisted.
 func (w *Worker) seedStaticServers() {
 	for _, s := range w.cfg.Servers {
-		w.clients[s.Name] = newServerClient(s)
+		w.clients[s.Name] = newServerClient(s, w.resolveValue)
 	}
 }
 
@@ -153,12 +156,29 @@ func (w *Worker) registerExtensions() {
 	}, w.handleServerList)
 	w.serve(baseworker.Extension{
 		Event:       EvtToolList,
-		Response:    baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "schema": map[string]any{"type": "object", "description": "the tool's input schema"}, "response": map[string]any{"type": "object", "description": "the tool's declared output schema, when the server declares one"}})),
-		Description: "List the tools exposed by one MCP server (provide server).",
+		Response:    baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}})),
+		Description: "List the tools exposed by one MCP server (provide server). Names and one-line descriptions only; use mcp.tool.desc for the full definition. Served from the cached list; pass refresh to re-fetch.",
 		Parameters: obj(map[string]any{
-			"server": map[string]any{"type": "string", "description": "server name from mcp.server.list"},
+			"server":  map[string]any{"type": "string", "description": "server name from mcp.server.list"},
+			"refresh": map[string]any{"type": "boolean", "description": "re-fetch from the server instead of using the cached list"},
 		}),
 	}, w.handleToolList)
+	w.serve(baseworker.Extension{
+		Event: EvtToolDesc,
+		Response: map[string]any{
+			"description": "An array of definitions in request order; a name that is unknown or filtered out " +
+				"becomes {\"name\", \"error\"} in its slot instead of failing the whole call.",
+			"type":  "array",
+			"items": toolDefinitionSchema(),
+		},
+		Description: "Describe tools: each one's input schema and declared output schema. " +
+			"Provide server and tools (an array of names from mcp.tool.list).",
+		Parameters: obj(map[string]any{
+			"server": map[string]any{"type": "string", "description": "server name from mcp.server.list"},
+			"tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+				"description": "tool names from mcp.tool.list; the reply is an array in the same order"},
+		}),
+	}, w.handleToolDesc)
 	w.serve(baseworker.Extension{
 		Event:       EvtToolCall,
 		Response:    baseworker.StringSchema("the remote tool's content as text; when the server returns structured output, its JSON follows the text"),
@@ -169,50 +189,40 @@ func (w *Worker) registerExtensions() {
 			"arguments": map[string]any{"type": "object"},
 		}),
 	}, w.handleToolCall)
-	// Runtime mutation and mode switching are opt-out: a fixed worker is a
-	// config-only tool provider (connect at start, expose tools, done).
-	if !w.cfg.Fixed {
-		w.serve(baseworker.Extension{
-			Event:       EvtServerAdd,
-			Response:    baseworker.StringSchema("confirmation naming the server"),
-			Description: "Add an MCP server at runtime (persisted). Provide name, url, and optional headers/protocol.",
-			Parameters: obj(map[string]any{
-				"name":     map[string]any{"type": "string"},
-				"url":      map[string]any{"type": "string"},
-				"headers":  map[string]any{"type": "object"},
-				"protocol": map[string]any{"type": "string"},
-			}),
-		}, w.handleServerAdd)
-		w.serve(baseworker.Extension{
-			Event:       EvtServerRemove,
-			Response:    baseworker.StringSchema("confirmation naming the server"),
-			Description: "Remove an MCP server at runtime (persisted). Provide name.",
-			Parameters: obj(map[string]any{
-				"name": map[string]any{"type": "string"},
-			}),
-		}, w.handleServerRemove)
-		w.serve(baseworker.Extension{
-			Event:       EvtServerUpdate,
-			Response:    baseworker.StringSchema("confirmation naming the server"),
-			Description: "Update an MCP server's url/headers/protocol at runtime (persisted). Provide name and the fields to change.",
-			Parameters: obj(map[string]any{
-				"name":     map[string]any{"type": "string"},
-				"url":      map[string]any{"type": "string"},
-				"headers":  map[string]any{"type": "object"},
-				"protocol": map[string]any{"type": "string"},
-			}),
-		}, w.handleServerUpdate)
-		w.serve(baseworker.Extension{
-			Event:    EvtExpose,
-			Response: baseworker.ObjectSchema(map[string]any{"mode": map[string]any{"type": "string", "enum": []any{ExposeAgentic, ExposeReady}}}),
-			Description: "Get or set the exposure mode. agentic exposes a fixed discovery surface " +
-				"(server.list / tool.list / tool.call); ready additionally flattens every remote tool " +
-				"into its own capability. Omit mode to read the current mode.",
-			Parameters: obj(map[string]any{
-				"mode": map[string]any{"type": "string", "enum": []any{ExposeAgentic, ExposeReady}},
-			}),
-		}, w.handleExpose)
-	}
+	// Runtime mutation is always available: a worker's server set is
+	// configuration, and the control plane owns the declaration write.
+	w.serve(baseworker.Extension{
+		Event:       EvtServerAdd,
+		Response:    baseworker.StringSchema("confirmation naming the server"),
+		Description: "Add an MCP server at runtime (persisted). Provide name, url, and optional headers/protocol/allowed_tools.",
+		Parameters: obj(map[string]any{
+			"name":          map[string]any{"type": "string"},
+			"url":           map[string]any{"type": "string"},
+			"headers":       map[string]any{"type": "object"},
+			"protocol":      map[string]any{"type": "string"},
+			"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}),
+	}, w.handleServerAdd)
+	w.serve(baseworker.Extension{
+		Event:       EvtServerRemove,
+		Response:    baseworker.StringSchema("confirmation naming the server"),
+		Description: "Remove an MCP server at runtime (persisted). Provide name.",
+		Parameters: obj(map[string]any{
+			"name": map[string]any{"type": "string"},
+		}),
+	}, w.handleServerRemove)
+	w.serve(baseworker.Extension{
+		Event:       EvtServerUpdate,
+		Response:    baseworker.StringSchema("confirmation naming the server"),
+		Description: "Update an MCP server's url/headers/protocol/allowed_tools at runtime (persisted). Provide name and the fields to change.",
+		Parameters: obj(map[string]any{
+			"name":          map[string]any{"type": "string"},
+			"url":           map[string]any{"type": "string"},
+			"headers":       map[string]any{"type": "object"},
+			"protocol":      map[string]any{"type": "string"},
+			"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}),
+	}, w.handleServerUpdate)
 
 	w.registerNotes()
 }
@@ -229,7 +239,6 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.cancel = cancel
 	w.runCtx = runCtx
 	w.started = true
-	expose := w.cfg.Expose
 	w.mu.Unlock()
 
 	// Deliver checkpoint signals off the event loop (a no-op goroutine when the
@@ -239,12 +248,6 @@ func (w *Worker) Start(ctx context.Context) error {
 	busCh, _ := w.Channel.Receive(runCtx)
 	go w.watch(runCtx, busCh)
 	w.AnnounceReady()
-
-	// Ready mode exposes one capability per remote tool; the lists are fetched
-	// off the start path and registered once known.
-	if expose == ExposeReady {
-		go w.primeReadyTools(runCtx)
-	}
 	return nil
 }
 
@@ -275,60 +278,16 @@ func (w *Worker) Stop() error {
 	return nil
 }
 
-// snapshotState is the persisted form carried by the workerctl snapshot/restore.
-// Expose rides along because the mode can change between runs: the restored
-// state must carry the surface the servers were last exposed with.
-type snapshotState struct {
-	Servers []ServerConfig `json:"servers"`
-	Expose  string         `json:"expose,omitempty"`
-}
+// Snapshot returns no state: servers are configuration (params), written through
+// PatchConfig, so the state file must not carry a second, conflicting copy — and
+// never a credential.
+func (w *Worker) Snapshot() ([]byte, error) { return nil, nil }
 
-func (w *Worker) Snapshot() ([]byte, error) {
-	if w.cfg.Fixed {
-		// Config-authoritative: servers and expose both come from params, so
-		// there is no runtime state to carry across a restart.
-		return nil, nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	// Always marshal, even when empty: an explicit empty set must be
-	// distinguishable from "no snapshot", so removing every server survives a
-	// restart instead of falling back to the static baseline.
-	return json.Marshal(snapshotState{Servers: w.sortedServers(), Expose: w.cfg.Expose})
-}
-
+// Restore ignores any snapshot. Older builds persisted the server set (headers
+// included) in the worker's state; that model is gone and those installs are
+// moved into params by an operator-run migration instead of code that has to
+// live here forever. A stale state file is therefore inert, not authoritative.
 func (w *Worker) Restore(state []byte) error {
-	if w.cfg.Fixed || len(state) == 0 {
-		return nil
-	}
-	var s snapshotState
-	if err := json.Unmarshal(state, &s); err != nil {
-		return fmt.Errorf("mcp: restore: %w", err)
-	}
-	w.mu.Lock()
-	for _, c := range w.clients {
-		c.Close()
-	}
-	// The persisted mode is authoritative over the constructor's config, so a
-	// switched mode survives the restart. Unknown/absent values keep the config.
-	if validExpose(s.Expose) {
-		w.cfg.Expose = s.Expose
-	}
-	// Withdraw the tools bound by the instance being replaced.
-	var stale []event.EventType
-	for _, evts := range w.toolEvents {
-		stale = append(stale, evts...)
-	}
-	w.clients = make(map[string]*serverClient, len(s.Servers))
-	w.tools = make(map[string][]toolInfo)
-	w.toolEvents = make(map[string][]event.EventType)
-	for _, sc := range s.Servers {
-		w.clients[sc.Name] = newServerClient(sc)
-	}
-	w.mu.Unlock()
-	if len(stale) > 0 {
-		w.Unregister(stale...)
-	}
 	return nil
 }
 
@@ -393,46 +352,42 @@ tools onto the bus, so you can reach external MCP tool providers.
 
 1. mcp.server.list — list the configured servers (name, url, protocol, status,
    tool count).
-2. mcp.tool.list { "server": "<name>" } — list one server's tools: name,
-   description and JSON-schema parameters.
-3. mcp.tool.call { "server": "<name>", "tool": "<tool>", "arguments": { ... } }
+2. mcp.tool.list { "server": "<name>" } — list one server's tools by name and
+   one-line description. Deliberately no schemas: a whole registry of full
+   definitions is usually too large for a prompt.
+3. mcp.tool.desc { "server": "<name>", "tools": ["<tool>", ...] } — the chosen
+   tools' input schemas (and their declared output schemas, when present). The
+   reply is an array in request order. Call this only for the tools you are
+   about to invoke.
+4. mcp.tool.call { "server": "<name>", "tool": "<tool>", "arguments": { ... } }
    — invoke a tool. The result arrives in the request.completed payload (text,
    usually JSON for structured results).
 
-## Exposure modes
+## Runtime management
 
-- agentic (default): only the discovery/management events are offered; discover
-  tools on demand with the workflow above.
-- ready: every remote tool is ALSO exposed as its own capability named
-  mcp.<server>.<tool>, discovered like any other worker tool. If you see those
-  flat names, call them directly with the tool's argument object (no
-  server/tool wrapper).
-
-## Runtime management (dynamic mode only)
-
-- mcp.server.add { name, url, headers?, protocol? } — add and persist a server
-  (connect + list).
+- mcp.server.add { name, url, headers?, protocol?, allowed_tools? } — add and
+  persist a server (connect + list).
 - mcp.server.remove { name } — remove it, disconnect, withdraw its tools.
-- mcp.server.update { name, url?, headers?, protocol? } — change it, reconnect,
-  re-list.
-- mcp.expose { mode? } — read (no mode) or switch ("agentic" | "ready").
+- mcp.server.update { name, url?, headers?, protocol?, allowed_tools? } — change
+  it, reconnect, re-list.
 
 Adding a server is privileged: it connects to an arbitrary URL and turns that
 server's tools into callable capabilities.
 
 ## Notes
 
-- Header values may reference ${ENV_VAR}; the project resolves them from its env.
+- Header values are credential REFERENCES, not secrets: env://NAME, vault://NAME or
+  file://PATH as the whole value, or inside a template such as
+  "Bearer ${env://GITHUB_TOKEN}". The host resolves them when a request is sent,
+  so a rotated secret applies without a restart.
 - A call that fails on a dropped session reconnects on the next call.
-- The tool surface may be narrowed by the worker's config (an allowed_tools
-  allowlist); tools absent from mcp.tool.list are not callable.`
+- The tool surface may be narrowed per server (allowed_tools on a server); tools
+  absent from mcp.tool.list are not callable.`
 
 // readmeText is the guide plus a short snapshot of the current state, so an
-// agent can see the mode and the available servers without an extra call.
+// agent can see the available servers without an extra call.
 func (w *Worker) readmeText() string {
 	w.mu.Lock()
-	expose := w.cfg.Expose
-	fixed := w.cfg.Fixed
 	allowed := append([]string(nil), w.cfg.AllowedTools...)
 	type srvInfo struct {
 		name  string
@@ -444,24 +399,12 @@ func (w *Worker) readmeText() string {
 	}
 	w.mu.Unlock()
 
-	mode := "dynamic"
-	if fixed {
-		mode = "fixed"
-	}
 	var b strings.Builder
 	b.WriteString(mcpReadme)
 	b.WriteString("\n\n## Current\n\n")
-	fmt.Fprintf(&b, "- mode: %s\n", mode)
-	fmt.Fprintf(&b, "- exposure: %s\n", expose)
+	b.WriteString("- management: mcp.server.add / mcp.server.remove / mcp.server.update\n")
 	if len(allowed) > 0 {
-		fmt.Fprintf(&b, "- allowed tools: %s\n", strings.Join(allowed, ", "))
-	} else {
-		b.WriteString("- allowed tools: all\n")
-	}
-	if fixed {
-		b.WriteString("- management: disabled (fixed mode)\n")
-	} else {
-		b.WriteString("- management: mcp.server.add / mcp.server.remove / mcp.server.update / mcp.expose\n")
+		b.WriteString("- default allowed tools (servers without their own list): " + strings.Join(allowed, ", ") + "\n")
 	}
 	if len(servers) == 0 {
 		b.WriteString("- servers: (none configured)\n")
@@ -480,22 +423,115 @@ func (w *Worker) handleToolList(ctx context.Context, evt event.Event) {
 		return
 	}
 	server := argString(tc.Args, "server")
-	info, err := w.toolsFor(ctx, server)
+	refresh, _ := tc.Args["refresh"].(bool)
+	info, err := w.toolsForRefresh(ctx, server, refresh)
 	if err != nil {
 		w.reply(tc, "", err.Error())
 		return
 	}
+	// The list is deliberately lightweight: name and one-line description only.
+	// A registry of fully described tools is often far too large for a prompt,
+	// so the schema half is fetched on demand with mcp.tool.desc (single or
+	// batch).
 	list := make([]map[string]any, 0, len(info))
 	for _, t := range info {
-		entry := map[string]any{"name": t.Name, "description": t.Description, "schema": t.Schema}
-		// The result shape, when the remote server declares one: the caller
-		// needs it to interpret the reply (and a PTC script to parse it).
-		if t.OutputSchema != nil {
-			entry["response"] = t.OutputSchema
-		}
-		list = append(list, entry)
+		list = append(list, map[string]any{"name": t.Name, "description": t.Description})
 	}
 	w.reply(tc, list, "")
+}
+
+// toolDefinitionSchema is the reply shape of one described tool: each item of
+// the tool.desc array.
+func toolDefinitionSchema() map[string]any {
+	return baseworker.ObjectSchema(map[string]any{
+		"name":        map[string]any{"type": "string"},
+		"description": map[string]any{"type": "string"},
+		"schema":      map[string]any{"type": "object", "description": "the tool's input schema"},
+		"response":    map[string]any{"type": "object", "description": "the tool's declared output schema, when the server declares one"},
+	})
+}
+
+// toolDescEntry renders one cached tool as a definition object.
+func toolDescEntry(info toolInfo) map[string]any {
+	entry := map[string]any{"name": info.Name, "description": info.Description, "schema": info.Schema}
+	if info.OutputSchema != nil {
+		entry["response"] = info.OutputSchema
+	}
+	return entry
+}
+
+func (w *Worker) handleToolDesc(ctx context.Context, evt event.Event) {
+	tc := baseworker.ParseToolCall(evt)
+	if tc.CallID == "" {
+		return
+	}
+	server := argString(tc.Args, "server")
+	if server == "" {
+		w.reply(tc, "", "tool.desc requires server")
+		return
+	}
+	names := stringList(tc.Args["tools"])
+	if len(names) == 0 {
+		w.reply(tc, "", "tool.desc requires tools: a non-empty array of tool names")
+		return
+	}
+	w.describeTools(ctx, tc, server, names)
+}
+
+// describeTools answers tool.desc, preserving request order. One re-list covers
+// every miss in the batch. An unknown or filtered-out name is reported in its
+// own slot instead of failing the whole call: the caller can use the
+// definitions it did get and see exactly which names were bad.
+func (w *Worker) describeTools(ctx context.Context, tc baseworker.ToolCall, server string, names []string) {
+	w.mu.Lock()
+	_, serverKnown := w.clients[server]
+	cached := make(map[string]toolInfo, len(w.tools[server]))
+	for _, t := range w.tools[server] {
+		cached[t.Name] = t
+	}
+	w.mu.Unlock()
+	if !serverKnown {
+		w.reply(tc, "", fmt.Sprintf("unknown server %q", server))
+		return
+	}
+
+	needList := false
+	for _, name := range names {
+		if !w.toolAllowed(server, name) {
+			continue
+		}
+		if _, ok := cached[name]; !ok {
+			needList = true
+			break
+		}
+	}
+	if needList {
+		listed, err := w.toolsFor(ctx, server)
+		if err != nil {
+			w.reply(tc, "", err.Error())
+			return
+		}
+		for _, t := range listed {
+			cached[t.Name] = t
+		}
+	}
+
+	out := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		if !w.toolAllowed(server, name) {
+			out = append(out, map[string]any{"name": name,
+				"error": fmt.Sprintf("tool %q is not allowed by config", name)})
+			continue
+		}
+		info, ok := cached[name]
+		if !ok {
+			out = append(out, map[string]any{"name": name,
+				"error": fmt.Sprintf("unknown tool %q on server %q", name, server)})
+			continue
+		}
+		out = append(out, toolDescEntry(info))
+	}
+	w.reply(tc, out, "")
 }
 
 func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
@@ -505,7 +541,7 @@ func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
 	}
 	server := argString(tc.Args, "server")
 	tool := argString(tc.Args, "tool")
-	if !w.toolAllowed(tool) {
+	if !w.toolAllowed(server, tool) {
 		w.reply(tc, "", fmt.Sprintf("tool %q is not allowed by config", tool))
 		return
 	}
@@ -549,25 +585,25 @@ func (w *Worker) handleServerAdd(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", fmt.Sprintf("server %q already exists", sc.Name))
 		return
 	}
-	cl := newServerClient(sc)
+	cl := newServerClient(sc, w.resolveValue)
 	w.clients[sc.Name] = cl
 	w.mu.Unlock()
 
 	// Prime the tool cache (and, in ready mode, the dynamic watch contract). On
 	// failure, roll back (the server may be offline) and surface the error.
 	if _, err := w.toolsFor(ctx, sc.Name); err != nil {
-		w.mu.Lock()
-		// Only withdraw the client WE added: a concurrent remove already
-		// dropped it (and closed it), and a later add may own the name now.
-		if w.clients[sc.Name] == cl {
-			delete(w.clients, sc.Name)
-		}
-		w.mu.Unlock()
-		cl.Close()
+		w.dropClient(sc.Name, cl)
 		w.reply(tc, "", err.Error())
 		return
 	}
-	w.NotifyDurableChange()
+	// The declaration is the source of truth: persist the new set (the control
+	// plane seals again, idempotently) and only then report success. A failed
+	// write rolls the in-memory addition back.
+	if err := w.persistServers(); err != nil {
+		w.dropClient(sc.Name, cl)
+		w.reply(tc, "", err.Error())
+		return
+	}
 	w.reply(tc, fmt.Sprintf("added server %s (%d tools)", sc.Name, w.toolsForCached(sc.Name)), "")
 }
 
@@ -579,19 +615,26 @@ func (w *Worker) handleServerRemove(ctx context.Context, evt event.Event) {
 	name := argString(tc.Args, "name")
 	w.mu.Lock()
 	cl, ok := w.clients[name]
-	if ok {
-		delete(w.clients, name)
-		w.setTools(name, nil)
-	}
 	w.mu.Unlock()
 	if !ok {
 		w.reply(tc, "", fmt.Sprintf("unknown server %q", name))
 		return
 	}
+	// Persist the set WITHOUT this server first: a failed write leaves both the
+	// declaration and the running worker unchanged.
+	if err := w.persistServers(name); err != nil {
+		w.reply(tc, "", err.Error())
+		return
+	}
+	w.mu.Lock()
+	if w.clients[name] == cl {
+		delete(w.clients, name)
+		w.setTools(name, nil)
+	}
+	w.mu.Unlock()
 	// Close off the lock: disconnecting is a network round trip, and the event
 	// loop no longer has to wait for it either.
 	cl.Close()
-	w.NotifyDurableChange()
 	w.reply(tc, fmt.Sprintf("removed server %s", name), "")
 }
 
@@ -601,6 +644,11 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 		return
 	}
 	name := argString(tc.Args, "name")
+
+	headers, hasHeaders := map[string]string(nil), false
+	if hm, ok := tc.Args["headers"].(map[string]any); ok {
+		headers, hasHeaders = stringMap(hm), true
+	}
 
 	w.mu.Lock()
 	cl, ok := w.clients[name]
@@ -616,15 +664,30 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	if p := argString(tc.Args, "protocol"); p != "" {
 		sc.Protocol = p
 	}
-	if hm, ok := tc.Args["headers"].(map[string]any); ok {
-		sc.Headers = stringMap(hm)
+	if raw, ok := tc.Args["allowed_tools"]; ok {
+		sc.AllowedTools = stringList(raw)
 	}
-	w.clients[name] = newServerClient(sc)
+	if hasHeaders {
+		sc.Headers = headers
+	}
+	next := newServerClient(sc, w.resolveValue)
+	w.clients[name] = next
 	w.setTools(name, nil) // stale until re-listed against the new endpoint
 	w.mu.Unlock()
+
+	// Persist before dropping the old client: a failed declaration write must
+	// leave the running worker on the endpoint it actually has.
+	if err := w.persistServers(); err != nil {
+		w.mu.Lock()
+		if w.clients[name] == next {
+			w.clients[name] = cl
+		}
+		w.mu.Unlock()
+		w.reply(tc, "", err.Error())
+		return
+	}
 	cl.Close()
 
-	w.NotifyDurableChange()
 	// Re-list against the new endpoint off the reply path, then register the refreshed tools;
 	// best-effort — an unreachable server simply has no tools until it recovers.
 	go func() {
@@ -635,72 +698,34 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	w.reply(tc, fmt.Sprintf("updated server %s", name), "")
 }
 
-func (w *Worker) handleExpose(ctx context.Context, evt event.Event) {
-	tc := baseworker.ParseToolCall(evt)
-	if tc.CallID == "" {
-		return
-	}
-	mode := argString(tc.Args, "mode")
-	if mode == "" {
-		w.mu.Lock()
-		cur := w.cfg.Expose
-		w.mu.Unlock()
-		w.reply(tc, map[string]any{"mode": cur}, "")
-		return
-	}
-	if !validExpose(mode) {
-		w.reply(tc, "", fmt.Sprintf("unknown expose mode %q (want %s or %s)", mode, ExposeAgentic, ExposeReady))
-		return
-	}
-	w.applyExpose(mode)
-	w.reply(tc, map[string]any{"mode": mode}, "")
-}
-
-// applyExpose switches the exposed capability surface and makes the change
-// durable. Withdrawing ready-mode tools happens under the lock; registering
-// them again requires re-listing, so it is primed off the event path.
-func (w *Worker) applyExpose(mode string) {
-	w.mu.Lock()
-	changed := w.cfg.Expose != mode
-	w.cfg.Expose = mode
-	if changed && mode == ExposeAgentic {
-		w.withdrawToolsLocked()
-	}
-	started := w.started
-	w.mu.Unlock()
-	if !changed {
-		return
-	}
-
-	w.NotifyDurableChange()
-	if mode == ExposeReady && started {
-		go w.primeReadyTools(w.ctx())
-	}
-}
-
-// withdrawToolsLocked unregisters every ready-mode tool extension, leaving the
-// cached tool lists in place for a later re-registration. Caller holds w.mu.
-func (w *Worker) withdrawToolsLocked() {
-	for server := range w.toolEvents {
-		w.unregisterToolEvents(server)
-	}
-}
-
 // ── helpers ──
 
 // toolsFor returns the tool list for a server, connecting + listing + (re)caching.
+// toolsFor returns a server's tool list, cache-first. The remote tools/list is
+// a full HTTP round trip (seconds against a large remote registry), so a list
+// already fetched is reused; refresh forces a new one.
 func (w *Worker) toolsFor(ctx context.Context, server string) ([]toolInfo, error) {
+	return w.toolsForRefresh(ctx, server, false)
+}
+
+// toolsForRefresh is toolsFor with an explicit refresh: when false and a list
+// is cached, the remote is not contacted at all. A cached list is invalidated
+// by mcp.server.update / remove (the client is replaced or dropped).
+func (w *Worker) toolsForRefresh(ctx context.Context, server string, refresh bool) ([]toolInfo, error) {
 	w.mu.Lock()
 	cl, ok := w.clients[server]
+	cached := w.tools[server]
 	w.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown server %q", server)
+	}
+	if !refresh && len(cached) > 0 {
+		return cached, nil
 	}
 	info, err := cl.ListTools(ctx)
 	if err != nil {
 		return nil, err
 	}
-	info = w.filterAllowed(info)
 	w.mu.Lock()
 	// The server may have been removed while we were listing; never resurrect
 	// tools for a server that is no longer present.
@@ -708,6 +733,7 @@ func (w *Worker) toolsFor(ctx context.Context, server string) ([]toolInfo, error
 		w.mu.Unlock()
 		return nil, fmt.Errorf("server %q removed", server)
 	}
+	info = w.filterAllowedLocked(server, info)
 	w.setTools(server, info)
 	w.mu.Unlock()
 	return info, nil
@@ -719,15 +745,40 @@ func (w *Worker) toolsForCached(server string) int {
 	return len(w.tools[server])
 }
 
-// filterAllowed drops tools not in the configured allowlist (all pass when it
-// is unset). Applied to the freshly listed tools so the cache — and thus the
-// ready surface and mcp.tool.list — only ever holds allowed tools.
-func (w *Worker) filterAllowed(info []toolInfo) []toolInfo {
-	if len(w.cfg.AllowedTools) == 0 {
+// cachedTool returns one tool from a server's cached list. Caller must not hold
+// w.mu.
+func (w *Worker) cachedTool(server, name string) (toolInfo, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, t := range w.tools[server] {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return toolInfo{}, false
+}
+
+// allowlistLocked returns the allowlist in force for one server: its own list,
+// falling back to the worker-level list (the legacy form) when the server
+// declares none. Caller holds w.mu.
+func (w *Worker) allowlistLocked(server string) []string {
+	if cl, ok := w.clients[server]; ok && len(cl.cfg.AllowedTools) > 0 {
+		return cl.cfg.AllowedTools
+	}
+	return w.cfg.AllowedTools
+}
+
+// filterAllowedLocked drops tools not in the server's allowlist (all pass when
+// it is unset). Applied to the freshly listed tools so the cache — and thus the
+// ready surface and mcp.tool.list — only ever holds allowed tools. Caller holds
+// w.mu.
+func (w *Worker) filterAllowedLocked(server string, info []toolInfo) []toolInfo {
+	allowList := w.allowlistLocked(server)
+	if len(allowList) == 0 {
 		return info
 	}
-	allow := make(map[string]bool, len(w.cfg.AllowedTools))
-	for _, n := range w.cfg.AllowedTools {
+	allow := make(map[string]bool, len(allowList))
+	for _, n := range allowList {
 		allow[n] = true
 	}
 	out := make([]toolInfo, 0, len(info))
@@ -739,12 +790,23 @@ func (w *Worker) filterAllowed(info []toolInfo) []toolInfo {
 	return out
 }
 
-// toolAllowed reports whether a tool name is callable under the allowlist.
-func (w *Worker) toolAllowed(name string) bool {
-	if len(w.cfg.AllowedTools) == 0 {
+// filterAllowed is filterAllowedLocked for callers outside the event loop.
+func (w *Worker) filterAllowed(server string, info []toolInfo) []toolInfo {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.filterAllowedLocked(server, info)
+}
+
+// toolAllowed reports whether a tool is callable on one server under that
+// server's allowlist (or the worker-level fallback).
+func (w *Worker) toolAllowed(server, name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	allowList := w.allowlistLocked(server)
+	if len(allowList) == 0 {
 		return true
 	}
-	for _, n := range w.cfg.AllowedTools {
+	for _, n := range allowList {
 		if n == name {
 			return true
 		}
@@ -752,116 +814,83 @@ func (w *Worker) toolAllowed(name string) bool {
 	return false
 }
 
-// setTools caches a server's tool list and, in ready mode, binds one extension
-// per tool (mcp.<server>.<tool>), replacing whatever was bound before. A server
-// with no tools has its extensions withdrawn. Caller holds w.mu.
+// setTools caches a server's tool list. Tools are discovered on demand, so the
+// cache is data for mcp.tool.list and the allowlist filter, not a set of bus
+// extensions. Caller holds w.mu.
 func (w *Worker) setTools(server string, info []toolInfo) {
-	w.unregisterToolEvents(server)
 	if len(info) == 0 {
 		delete(w.tools, server)
 		return
 	}
 	w.tools[server] = info
-	if w.cfg.Expose != ExposeReady {
-		return
+}
+
+// patchConfig writes this worker's declaration. A host that injected no
+// declaration store (tests, embedded use) simply keeps the change in memory:
+// ErrConfigUnavailable is not an error here.
+func (w *Worker) patchConfig(patch map[string]any) error {
+	err := w.PatchConfig(patch)
+	if errors.Is(err, baseworker.ErrConfigUnavailable) {
+		return nil
 	}
-	events := make([]event.EventType, 0, len(info))
-	for _, t := range info {
-		evt := toolEventName(server, t.Name)
-		if reservedEvent(evt) {
-			log.Printf("[mcp %s] tool %s/%s not exposed: event %s is reserved", w.ID(), server, t.Name, evt)
+	return err
+}
+
+// persistServers writes the current server set into the declaration. Skipping a
+// name lets a removal persist the set it is about to have without mutating
+// memory first.
+func (w *Worker) persistServers(skip ...string) error {
+	return w.patchConfig(map[string]any{"servers": w.serversArg(skip...)})
+}
+
+// serversArg renders the current servers in the params shape. Header values are
+// references (they were sealed on the way in); this never writes a secret.
+func (w *Worker) serversArg(skip ...string) []any {
+	skipped := make(map[string]bool, len(skip))
+	for _, n := range skip {
+		skipped[n] = true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]any, 0, len(w.clients))
+	for _, name := range sortedKeys(w.clients) {
+		if skipped[name] {
 			continue
 		}
-		serverName, toolName := server, t.Name
-		ext := baseworker.Extension{
-			Event:       evt,
-			Description: firstNonEmpty(t.Description, t.Name),
-			Parameters:  mapToStringSchema(t.Schema),
+		sc := w.clients[name].cfg
+		m := map[string]any{"name": sc.Name, "url": sc.URL}
+		if sc.Protocol != "" {
+			m["protocol"] = sc.Protocol
 		}
-		if t.OutputSchema != nil {
-			// Republish the remote tool's declared result shape as the capability's
-			// response half, so peers (and the directory roster) can see it before
-			// calling.
-			ext.Response = mapToStringSchema(t.OutputSchema)
+		if len(sc.Headers) > 0 {
+			headers := make(map[string]any, len(sc.Headers))
+			for k, v := range sc.Headers {
+				headers[k] = v
+			}
+			m["headers"] = headers
 		}
-		w.serve(ext, func(ctx context.Context, e event.Event) { w.handleDirectCall(ctx, e, serverName, toolName) })
-		events = append(events, evt)
-	}
-	w.toolEvents[server] = events
-}
-
-// unregisterToolEvents withdraws the tool extensions bound to one server.
-// Caller holds w.mu.
-func (w *Worker) unregisterToolEvents(server string) {
-	if evts := w.toolEvents[server]; len(evts) > 0 {
-		w.Unregister(evts...)
-	}
-	delete(w.toolEvents, server)
-}
-
-// reservedEvent reports whether an event type belongs to the fixed management
-// group. Register replaces by event type, so a remote tool must never be
-// allowed to overwrite one.
-func reservedEvent(evt event.EventType) bool {
-	switch evt {
-	case EvtServerList, EvtServerAdd, EvtServerRemove, EvtServerUpdate, EvtToolList, EvtToolCall, EvtExpose, event.TypeWorkerReadme:
-		return true
-	}
-	return false
-}
-
-// toolEventName is the ready-mode event type for one remote tool.
-func toolEventName(server, tool string) event.EventType {
-	return event.EventType("mcp." + sanitizeEvent(server) + "." + sanitizeEvent(tool))
-}
-
-// primeReadyTools fetches every server's tool list so the per-tool surface is
-// registered. Runs off the start path because listing is a network call.
-func (w *Worker) primeReadyTools(ctx context.Context) {
-	w.mu.Lock()
-	names := sortedKeys(w.clients)
-	w.mu.Unlock()
-	for _, name := range names {
-		if ctx.Err() != nil {
-			return
+		if len(sc.AllowedTools) > 0 {
+			allowed := make([]any, 0, len(sc.AllowedTools))
+			for _, name := range sc.AllowedTools {
+				allowed = append(allowed, name)
+			}
+			m["allowed_tools"] = allowed
 		}
-		if _, err := w.toolsFor(ctx, name); err != nil {
-			log.Printf("[mcp %s] prime %s: %v", w.ID(), name, err)
-		}
-	}
-}
-
-func (w *Worker) handleDirectCall(ctx context.Context, evt event.Event, server, tool string) {
-	tc := baseworker.ParseToolCall(evt)
-	if tc.CallID == "" {
-		return
-	}
-	args := evt.Payload
-	if args == nil {
-		args = map[string]any{}
-	}
-	w.mu.Lock()
-	cl, ok := w.clients[server]
-	w.mu.Unlock()
-	if !ok {
-		w.reply(tc, "", fmt.Sprintf("unknown server %q", server))
-		return
-	}
-	result, err := cl.CallTool(ctx, tool, args)
-	if err != nil {
-		w.reply(tc, "", err.Error())
-		return
-	}
-	w.reply(tc, result, "")
-}
-
-func (w *Worker) sortedServers() []ServerConfig {
-	names := sortedKeys(w.clients)
-	out := make([]ServerConfig, 0, len(names))
-	for _, n := range names {
-		out = append(out, w.clients[n].cfg)
+		out = append(out, m)
 	}
 	return out
+}
+
+// dropClient removes the client this goroutine added, unless a concurrent
+// remove/update already replaced it, then closes it.
+func (w *Worker) dropClient(name string, cl *serverClient) {
+	w.mu.Lock()
+	if w.clients[name] == cl {
+		delete(w.clients, name)
+		w.setTools(name, nil)
+	}
+	w.mu.Unlock()
+	cl.Close()
 }
 
 // reply answers a tool call: result is a value (a list of servers/tools, an
@@ -874,11 +903,22 @@ func (w *Worker) reply(tc baseworker.ToolCall, result any, errStr string) {
 	w.ReplyCompleted(tc.CallerID, tc.CallID, result, tc.TraceID)
 }
 
+// resolveValue expands one header value through the injected credential handle.
+// It is passed to the HTTP transport, which calls it per request: editing a
+// vault entry applies to the next call without reconnecting.
+func (w *Worker) resolveValue(value string) string {
+	if v := w.Vault(); v != nil {
+		return v.Resolve(value)
+	}
+	return resolveEnv(value)
+}
+
 func serverFromArgs(args map[string]any) (ServerConfig, error) {
 	sc := ServerConfig{}
 	sc.Name = argString(args, "name")
 	sc.URL = argString(args, "url")
 	sc.Protocol = argString(args, "protocol")
+	sc.AllowedTools = stringList(args["allowed_tools"])
 	if hm, ok := args["headers"].(map[string]any); ok {
 		sc.Headers = stringMap(hm)
 	}
@@ -914,35 +954,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func sanitizeEvent(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	if b.Len() == 0 {
-		return "tool"
-	}
-	return b.String()
-}
-
 func firstNonEmpty(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
-}
-
-func mapToStringSchema(s any) map[string]any {
-	if s == nil {
-		return map[string]any{"type": "object"}
-	}
-	if m, ok := s.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{"type": "object", "schema": s}
 }

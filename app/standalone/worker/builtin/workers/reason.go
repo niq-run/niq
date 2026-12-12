@@ -28,8 +28,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return reason.NewWorker(reason.Config{
 			ID:                in.id,
-			Provider:          in.providerSources.Default(),
-			ProviderSources:   in.providerSources,
+			Providers:         in.providers,
 			ProviderName:      in.pname,
 			ProviderModel:     in.pmodel,
 			ReasoningEffort:   in.reasoningEffort,

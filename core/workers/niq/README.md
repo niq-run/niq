@@ -70,7 +70,7 @@ unrelated param edited elsewhere is never clobbered.
 - A failed write fails the call and leaves the old target in force: memory and
   config never disagree.
 - The credential is persisted **as configured**. Pass a reference
-  (`env:NAME`, `file:PATH`) to `niq.dial` and it stays a reference; the resolved
+  (`env://NAME`, `file://PATH`) to `niq.dial` and it stays a reference; the resolved
   token is never written — not to the manifest, and not to the worker's snapshot
   (which holds only the two recipient bindings, and is plain JSON on disk).
   Resolution goes through the injected credential provider (`app/standalone/vault`), so a

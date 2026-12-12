@@ -19,7 +19,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -28,10 +30,64 @@ import (
 
 const schemaVersion = 2
 
+// Migration is triggered by every read (a store that skipped it would hand a
+// legacy file to the runtime), and two processes read the same project at once
+// by design: the gateway proxy loads the project while the project's own
+// process is starting and migrating. The steps are idempotent but they rewrite
+// the same files, so they must not interleave.
+const (
+	migrateLockName  = ".migrate.lock"
+	migrateLockWait  = 20 * time.Second
+	migrateLockStale = 2 * time.Minute
+)
+
 // EnsureProject converts dir's project.json/identities.json to the schema-2
 // layout if needed. It is idempotent and leaves project.json.bak /
 // identities.json.bak behind for inspection.
+//
+// It holds a per-directory lock for the whole conversion: concurrent callers
+// (another process, another goroutine) would otherwise race on the
+// read-modify-write of workers.json / identities.json and surface a transient
+// "project not found" from a read that happened mid-migration.
 func EnsureProject(dir string) error {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		// No project directory: nothing to migrate (and creating a lock here
+		// would bring a phantom project into existence).
+		return nil
+	}
+	unlock, err := lockProject(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return ensureProjectLocked(dir)
+}
+
+// lockProject takes the per-project migration lock. A lock is a directory,
+// which is atomic to create on every supported OS; a crashed holder is
+// reclaimed once its lock is older than migrateLockStale.
+func lockProject(dir string) (func(), error) {
+	lock := filepath.Join(dir, migrateLockName)
+	deadline := time.Now().Add(migrateLockWait)
+	for {
+		if err := os.Mkdir(lock, 0o755); err == nil {
+			return func() { _ = os.Remove(lock) }, nil
+		} else if !os.IsExist(err) {
+			return nil, fmt.Errorf("migrate: lock %s: %w", dir, err)
+		}
+		if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > migrateLockStale {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("migrate: %s is being migrated by another process", dir)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// ensureProjectLocked is EnsureProject without the lock. Caller holds it.
+func ensureProjectLocked(dir string) error {
 	projectPath := filepath.Join(dir, "project.json")
 	raw, err := os.ReadFile(projectPath)
 	if os.IsNotExist(err) {
@@ -58,6 +114,21 @@ func EnsureProject(dir string) error {
 			// Drop spawn params the reason family no longer accepts (goal/brief/
 			// instruction/keep_tail), so an already-migrated project keeps starting.
 			if err := stripRetiredParams(dir); err != nil {
+				return err
+			}
+			// A reason worker's provider selection used to ride its state
+			// snapshot; the declaration is its home now.
+			if err := migrateProviderSelection(dir); err != nil {
+				return err
+			}
+			// A reason worker's mounted programs used to ride its state
+			// snapshot; the declaration is their home now.
+			if err := migratePrograms(dir); err != nil {
+				return err
+			}
+			// MCP lost its fixed/exposure modes: drop the retired keys so an
+			// edited declaration passes the (now smaller) spawn contract.
+			if err := stripMCPModes(dir); err != nil {
 				return err
 			}
 			// Identity data used to live inline in workers.json. Move it to the
@@ -144,6 +215,15 @@ func EnsureProject(dir string) error {
 	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
+	if err := migrateProviderSelection(dir); err != nil {
+		return err
+	}
+	if err := migratePrograms(dir); err != nil {
+		return err
+	}
+	if err := stripMCPModes(dir); err != nil {
+		return err
+	}
 
 	// root_secret moves from id/ to the project root. The bytes are unchanged,
 	// so existing remote tokens keep verifying.
@@ -199,6 +279,11 @@ func EnsureTemplates(dir string) error {
 		if err := json.Unmarshal(raw, &tmpl); err != nil {
 			log.Printf("[migrate] template %s: parse: %v", path, err)
 			continue
+		}
+		if stripMCPModesSet(tmpl) {
+			if err := writeJSON(path, tmpl); err != nil {
+				return err
+			}
 		}
 		if version, ok := number(tmpl["schema_version"]); ok && int(version) >= schemaVersion {
 			continue
@@ -582,9 +667,31 @@ func writeJSON(path string, v any) error {
 		return fmt.Errorf("migrate: marshal %s: %w", path, err)
 	}
 	raw = append(raw, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0644); err != nil {
+	return writeFileAtomic(path, raw)
+}
+
+// writeFileAtomic writes raw through a uniquely named temp file in the target
+// directory, then renames it into place. A fixed temp name (path+".tmp") is a
+// cross-process trap: two writers open the same file and the first rename
+// removes it out from under the second.
+func writeFileAtomic(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("migrate: temp for %s: %w", path, err)
+	}
+	tmp := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("migrate: write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("migrate: write %s: %w", path, err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("migrate: chmod %s: %w", path, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
@@ -872,4 +979,360 @@ func readWorkerSet(path string) (map[string]any, error) {
 		return nil, fmt.Errorf("migrate: parse %s: %w", path, err)
 	}
 	return set, nil
+}
+
+// migrateProviderSelection moves a reason-family worker's runtime provider
+// selection out of its state snapshot and into the declaration
+// (params.provider / params.model), where it now belongs. A declaration that
+// already names a provider wins; the state entry is then removed so there is
+// one authority. Idempotent: a second run finds nothing to move.
+func migrateProviderSelection(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := w["type"].(string)
+			if typ != "reason" && typ != "coding" {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			if p, _ := params["provider"].(string); p != "" {
+				continue // already declared: the declaration is authoritative
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			sel, err := readStateSelection(statePath)
+			if err != nil {
+				return err
+			}
+			if sel == nil {
+				continue
+			}
+			params["provider"] = sel.Name
+			if m, _ := params["model"].(string); m == "" && sel.Model != "" {
+				params["model"] = sel.Model
+			}
+			w["params"] = params
+			if err := stripStateSelection(statePath); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: reason provider selections moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+type stateSelection struct {
+	Name  string `json:"name"`
+	Model string `json:"model"`
+}
+
+// readStateSelection returns the provider selection a legacy reason snapshot
+// carries, or nil when there is none.
+func readStateSelection(path string) (*stateSelection, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file struct {
+		Snapshot map[string]any `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	entry, ok := file.Snapshot["provider"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	sel := stateSelection{}
+	sel.Name, _ = entry["name"].(string)
+	sel.Model, _ = entry["model"].(string)
+	if sel.Name == "" {
+		return nil, nil
+	}
+	return &sel, nil
+}
+
+// stripStateSelection removes the moved selection from a state file, preserving
+// everything else (transcript, requests, ...).
+func stripStateSelection(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return nil
+	}
+	delete(snapshot, "provider")
+	file["snapshot"] = snapshot
+	return writeJSON(path, file)
+}
+
+// migratePrograms moves a reason-family worker's mounted programs from its
+// state snapshot into the declaration (params.programs). The snapshot is the
+// runtime authority: its effective set (applied + pending attach/detach ledger)
+// replaces the config seed, and both program fields are removed from the
+// snapshot afterwards. Idempotent: a migrated state file has nothing left to
+// move.
+func migratePrograms(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := w["type"].(string)
+			if typ != "reason" && typ != "coding" {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			effective, ok, err := readStatePrograms(statePath)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			list := make([]any, 0, len(effective))
+			for _, p := range effective {
+				list = append(list, programParam(p))
+			}
+			params["programs"] = list
+			w["params"] = params
+			if err := stripStatePrograms(statePath); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: mounted programs moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+// readStatePrograms returns the effective program set a legacy reason snapshot
+// carries. ok is false when the snapshot has neither form.
+func readStatePrograms(path string) ([]map[string]any, bool, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file struct {
+		Snapshot map[string]any `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, false, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snap := file.Snapshot
+	if snap == nil {
+		return nil, false, nil
+	}
+	if ps, ok := snap["program_state"].(map[string]any); ok {
+		var list []map[string]any
+		if applied, ok := ps["applied"].([]any); ok {
+			for _, p := range applied {
+				if m, ok := p.(map[string]any); ok {
+					list = append(list, m)
+				}
+			}
+		}
+		if delta, ok := ps["delta"].([]any); ok {
+			for _, d := range delta {
+				op, _ := d.(map[string]any)
+				kind, _ := op["op"].(string)
+				switch kind {
+				case "attach":
+					pm, ok := op["program"].(map[string]any)
+					if !ok {
+						continue
+					}
+					name, _ := pm["name"].(string)
+					replaced := false
+					for i := range list {
+						if n, _ := list[i]["name"].(string); n == name {
+							list[i] = pm
+							replaced = true
+							break
+						}
+					}
+					if !replaced && name != "" {
+						list = append(list, pm)
+					}
+				case "detach":
+					name, _ := op["name"].(string)
+					for i := range list {
+						if n, _ := list[i]["name"].(string); n == name {
+							list = append(list[:i], list[i+1:]...)
+							break
+						}
+					}
+				}
+			}
+		}
+		return list, true, nil
+	}
+	if progs, ok := snap["programs"].([]any); ok {
+		var list []map[string]any
+		for _, p := range progs {
+			if m, ok := p.(map[string]any); ok {
+				list = append(list, m)
+			}
+		}
+		return list, true, nil
+	}
+	return nil, false, nil
+}
+
+// programParam lowers a program.Program JSON object into the params shape
+// ParsePrograms reads, so the declaration carries one representation.
+func programParam(m map[string]any) map[string]any {
+	name, _ := m["name"].(string)
+	out := map[string]any{"name": name}
+	if ct, _ := m["content_type"].(string); ct != "" {
+		out["content_type"] = ct
+	}
+	if d, _ := m["description"].(string); d != "" {
+		out["description"] = d
+	}
+	if tags, ok := m["tags"].([]any); ok && len(tags) > 0 {
+		out["tags"] = tags
+	}
+	if locked, ok := m["locked"].(bool); ok && locked {
+		out["locked"] = true
+	}
+	path, _ := m["path"].(string)
+	if path == "" {
+		path = name
+	}
+	out["path"] = path
+	if ec, ok := m["entry_content"].(map[string]any); ok {
+		if c, _ := ec["content"].(string); c != "" {
+			out["content"] = c
+		}
+		if ft, _ := ec["form_type"].(string); ft == "script" {
+			out["form_type"] = "script"
+		}
+	}
+	return out
+}
+
+// stripStatePrograms removes the moved program state from a state file,
+// preserving the rest of the snapshot.
+func stripStatePrograms(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return nil
+	}
+	delete(snapshot, "program_state")
+	delete(snapshot, "programs")
+	file["snapshot"] = snapshot
+	return writeJSON(path, file)
+}
+
+// stripMCPModes removes the retired fixed/expose params from mcp workers in a
+// project's declaration files.
+func stripMCPModes(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		if stripMCPModesSet(set) {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: removed mcp fixed/expose params", dir)
+		}
+	}
+	return nil
+}
+
+// stripMCPModesSet drops the fixed/expose params of every mcp worker (including
+// the legacy nested params.mcp form) and reports whether anything changed.
+func stripMCPModesSet(set map[string]any) bool {
+	workers, _ := set["workers"].([]any)
+	changed := false
+	for _, raw := range workers {
+		w, ok := raw.(map[string]any)
+		if !ok || w["type"] != "mcp" {
+			continue
+		}
+		params, _ := w["params"].(map[string]any)
+		if params == nil {
+			continue
+		}
+		strip := func(m map[string]any) {
+			for _, k := range []string{"expose", "fixed"} {
+				if _, ok := m[k]; ok {
+					delete(m, k)
+					changed = true
+				}
+			}
+		}
+		strip(params)
+		if nested, ok := params["mcp"].(map[string]any); ok {
+			strip(nested)
+		}
+	}
+	return changed
 }

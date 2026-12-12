@@ -2,106 +2,325 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"reflect"
+	"errors"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// TestFixedModeRegistersOnlyDiscovery verifies a fixed worker offers listing and
-// calling but no runtime server mutation or mode switch.
-func TestFixedModeRegistersOnlyDiscovery(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady, Fixed: true})
-	have := map[event.EventType]bool{}
+// TestRegistrationIncludesDiscoveryAndManagement: a worker always offers
+// progressive discovery plus runtime server management. There is no mode.
+func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	have := map[string]bool{}
 	for _, e := range w.Extensions() {
-		have[e.Event] = true
+		have[string(e.Event)] = true
 	}
-	for _, want := range []event.EventType{EvtServerList, EvtToolList, EvtToolCall} {
-		if !have[want] {
-			t.Errorf("missing discovery extension %s", want)
+	for _, evt := range []string{
+		string(EvtServerList), string(EvtToolList), string(EvtToolDesc), string(EvtToolCall),
+		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
+		string(event.TypeWorkerReadme),
+	} {
+		if !have[evt] {
+			t.Errorf("missing extension %s", evt)
 		}
 	}
-	for _, no := range []event.EventType{EvtServerAdd, EvtServerRemove, EvtServerUpdate, EvtExpose} {
-		if have[no] {
-			t.Errorf("fixed mode must not register %s", no)
+	for _, gone := range []string{"mcp.expose"} {
+		if have[gone] {
+			t.Errorf("retired extension %s must not be registered", gone)
 		}
 	}
 }
 
-// TestFixedModeIgnoresSnapshot verifies a fixed worker keeps its configured
-// servers and produces no snapshot (config is authoritative).
-func TestFixedModeIgnoresSnapshot(t *testing.T) {
+// TestSnapshotIsEmpty pins the storage contract: servers are configuration,
+// so the worker's state blob is always empty and a stale one is inert.
+func TestSnapshotIsEmpty(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Fixed: true,
+		ID: "mcp", Bus: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
-	snap, err := json.Marshal(snapshotState{
-		Servers: []ServerConfig{{Name: "b", URL: "https://b"}},
-		Expose:  ExposeReady,
-	})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
+	if snap, err := w.Snapshot(); err != nil || snap != nil {
+		t.Fatalf("Snapshot = %q, %v; want nil,nil", snap, err)
 	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
+	if err := w.Restore([]byte(`{"servers":[{"name":"b","url":"https://b"}]}`)); err != nil {
+		t.Fatalf("Restore: %v", err)
 	}
 	if _, ok := w.clients["b"]; ok {
-		t.Fatal("fixed mode must ignore a restored server set")
-	}
-	if _, ok := w.clients["a"]; !ok {
-		t.Fatal("fixed mode must keep the configured server")
-	}
-	if out, err := w.Snapshot(); err != nil || out != nil {
-		t.Fatalf("fixed snapshot = %q, %v; want nil,nil", out, err)
+		t.Fatal("a stale snapshot must not add a server")
 	}
 }
 
-// TestReadmeStatesAllowedTools verifies the readme's Current section reflects
-// the configured duty: the allowlist (or "all") and the mode.
+// TestReadmeStatesAllowedTools verifies the readme reports the worker-level
+// fallback allowlist (per-server lists live on each server).
 func TestReadmeStatesAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Fixed: true, Expose: ExposeReady,
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{},
 		AllowedTools: []string{"search", "fetch_content"}})
 	text := w.readmeText()
-	if !strings.Contains(text, "allowed tools: search, fetch_content") {
-		t.Fatalf("readme missing the allowlist:\n%s", text)
+	if !strings.Contains(text, "default allowed tools") || !strings.Contains(text, "search, fetch_content") {
+		t.Fatalf("readme missing the fallback allowlist:\n%s", text)
 	}
-	if !strings.Contains(text, "mode: fixed") || !strings.Contains(text, "exposure: ready") {
-		t.Fatalf("readme missing the mode/exposure:\n%s", text)
+	if strings.Contains(text, "exposure:") || strings.Contains(text, "mode: fixed") {
+		t.Fatalf("readme still describes a retired mode:\n%s", text)
 	}
 
 	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
-	if got := all.readmeText(); !strings.Contains(got, "allowed tools: all") {
-		t.Fatalf("readme without an allowlist = %q, want 'allowed tools: all'", got)
+	if got := all.readmeText(); strings.Contains(got, "default allowed tools") {
+		t.Fatalf("readme without an allowlist = %q, want no line", got)
 	}
 }
 
-// TestFilterAllowedTools verifies the allowed_tools allowlist filters the tool
-// surface (and callability), and that unset means everything passes.
+// TestFilterAllowedTools verifies a server's allowlist filters that server's
+// tool surface (and callability), and that the worker-level list is only a
+// fallback for servers that declare none.
 func TestFilterAllowedTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"a", "c"}})
-	got := w.filterAllowed([]toolInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}})
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"global"}})
+	w.mu.Lock()
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv", AllowedTools: []string{"a", "c"}}, nil)
+	w.clients["other"] = newServerClient(ServerConfig{Name: "other", URL: "https://other"}, nil)
+	w.mu.Unlock()
+
+	got := w.filterAllowed("srv", []toolInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "global"}})
 	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
-		t.Fatalf("filtered = %+v, want [a c]", got)
+		t.Fatalf("srv filtered = %+v, want [a c]", got)
 	}
-	if w.toolAllowed("b") || !w.toolAllowed("a") {
-		t.Fatal("toolAllowed mismatch")
+	if w.toolAllowed("srv", "b") || !w.toolAllowed("srv", "a") {
+		t.Fatal("srv toolAllowed mismatch")
+	}
+	if w.toolAllowed("srv", "global") {
+		t.Fatal("a server list must override the worker-level fallback")
+	}
+
+	// A server with no own list falls back to the worker-level one.
+	fallback := w.filterAllowed("other", []toolInfo{{Name: "global"}, {Name: "x"}})
+	if len(fallback) != 1 || fallback[0].Name != "global" {
+		t.Fatalf("fallback filtered = %+v, want [global]", fallback)
+	}
+	if !w.toolAllowed("other", "global") || w.toolAllowed("other", "x") {
+		t.Fatal("fallback toolAllowed mismatch")
 	}
 
 	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
-	if len(all.filterAllowed([]toolInfo{{Name: "x"}})) != 1 || !all.toolAllowed("anything") {
+	all.mu.Lock()
+	all.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
+	all.mu.Unlock()
+	if len(all.filterAllowed("srv", []toolInfo{{Name: "x"}})) != 1 || !all.toolAllowed("srv", "anything") {
 		t.Fatal("unset allowlist must not filter")
+	}
+}
+
+// TestSetToolsOnlyCaches: the tool list is data for tool.list/call, not a set
+// of per-tool bus extensions (the ready surface is gone).
+func TestSetToolsOnlyCaches(t *testing.T) {
+	w := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	w.mu.Lock()
+	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
+	w.mu.Unlock()
+	if got := w.toolsForCached("srv"); got != 1 {
+		t.Fatalf("cached tools = %d, want 1", got)
+	}
+	for _, e := range w.Extensions() {
+		if strings.HasPrefix(string(e.Event), "mcp.srv.") {
+			t.Fatalf("tool extension %s must not be registered", e.Event)
+		}
+	}
+}
+
+// TestToolListIsCompactAndDescCarriesSchemas pins the discovery shape: the
+// list is name + one-line description (a full registry is too large for a
+// prompt), and the schemas are fetched on demand with mcp.tool.desc.
+func TestToolListIsCompactAndDescCarriesSchemas(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	listEvt := event.New(EvtToolList, "caller", map[string]any{"server": "test"})
+	listEvt.RequestId = "list"
+	w.handleToolList(context.Background(), listEvt)
+	list, ok := waitReply(t, ch.sent, "list").Payload["result"].([]map[string]any)
+	if !ok || len(list) == 0 {
+		t.Fatalf("tool.list = %#v", list)
+	}
+	entry := list[0]
+	if _, present := entry["schema"]; present {
+		t.Fatalf("tool.list leaked a schema: %#v", entry)
+	}
+	if _, present := entry["response"]; present {
+		t.Fatalf("tool.list leaked an output schema: %#v", entry)
+	}
+	if entry["name"] != "echo" || entry["description"] == "" {
+		t.Fatalf("tool.list entry = %#v, want name + description", entry)
+	}
+
+	descEvt := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{"echo"}})
+	descEvt.RequestId = "desc"
+	w.handleToolDesc(context.Background(), descEvt)
+	defs, ok := waitReply(t, ch.sent, "desc").Payload["result"].([]map[string]any)
+	if !ok || len(defs) != 1 {
+		t.Fatalf("tool.desc = %#v, want one definition", defs)
+	}
+	desc := defs[0]
+	if desc["name"] != "echo" {
+		t.Fatalf("tool.desc = %#v", desc)
+	}
+	if _, ok := desc["schema"].(map[string]any); !ok {
+		t.Fatalf("tool.desc schema = %#v", desc["schema"])
+	}
+	if _, ok := desc["response"].(map[string]any); !ok {
+		t.Fatalf("tool.desc response = %#v", desc["response"])
+	}
+}
+
+// TestToolListIsCached: a server's tool list is a remote round trip, so a
+// second list must be answered from memory unless refresh is set. The cache is
+// seeded with a sentinel to tell the two paths apart without counting HTTP.
+func TestToolListIsCached(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	w.mu.Lock()
+	w.setTools("test", []toolInfo{{Name: "sentinel", Description: "from the cache"}})
+	w.mu.Unlock()
+
+	cached := event.New(EvtToolList, "caller", map[string]any{"server": "test"})
+	cached.RequestId = "cached"
+	w.handleToolList(context.Background(), cached)
+	list, ok := waitReply(t, ch.sent, "cached").Payload["result"].([]map[string]any)
+	if !ok || len(list) != 1 || list[0]["name"] != "sentinel" {
+		t.Fatalf("cached tool.list = %#v, want the seeded sentinel", list)
+	}
+
+	refresh := event.New(EvtToolList, "caller", map[string]any{"server": "test", "refresh": true})
+	refresh.RequestId = "refresh"
+	w.handleToolList(context.Background(), refresh)
+	list, ok = waitReply(t, ch.sent, "refresh").Payload["result"].([]map[string]any)
+	if !ok || len(list) == 0 || list[0]["name"] == "sentinel" {
+		t.Fatalf("refresh tool.list = %#v, want a fresh remote list", list)
+	}
+}
+
+// TestToolDescRejectsUnknownTool keeps the layer honest: a name the server does
+// not expose (or an allowlist filters out) comes back as a per-item error, and
+// a request without a tools array fails outright.
+func TestToolDescRejectsUnknownTool(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL, AllowedTools: []string{"echo"}}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	unknown := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{"nope"}})
+	unknown.RequestId = "unknown"
+	w.handleToolDesc(context.Background(), unknown)
+	defs, ok := waitReply(t, ch.sent, "unknown").Payload["result"].([]map[string]any)
+	if !ok || len(defs) != 1 || defs[0]["error"] == nil {
+		t.Fatalf("unknown tool reply = %#v, want one error entry", defs)
+	}
+
+	// The retired single form is gone: tool without tools is rejected.
+	single := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tool": "echo"})
+	single.RequestId = "single"
+	w.handleToolDesc(context.Background(), single)
+	reply := waitFailed(t, ch.sent, "single")
+	if err, _ := reply.Payload["error"].(string); err == "" {
+		t.Fatalf("single-form reply = %#v, want an error", reply.Payload)
+	}
+}
+
+// TestToolDescBatch verifies the array form: every requested definition comes
+// back in request order in one reply, and a bad name is reported in its own
+// slot (unknown vs. filtered out) instead of failing the whole batch.
+func TestToolDescBatch(t *testing.T) {
+	ts := newTestMCPServerWith(t, "", func(s *mcp.Server) {
+		s.AddTool(&mcp.Tool{
+			Name:        "second",
+			Description: "second tool",
+			InputSchema: map[string]any{"type": "object"},
+		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: "second"}},
+			}, nil
+		})
+	})
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		// "missing" is allowed but does not exist on the server, so the batch
+		// exercises the unknown-tool path separately from the not-allowed one.
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL,
+			AllowedTools: []string{"echo", "second", "missing"}}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	batch := event.New(EvtToolDesc, "caller", map[string]any{
+		"server": "test",
+		"tools":  []any{"second", "blocked", "echo", "missing"},
+	})
+	batch.RequestId = "batch"
+	w.handleToolDesc(context.Background(), batch)
+	list, ok := waitReply(t, ch.sent, "batch").Payload["result"].([]map[string]any)
+	if !ok || len(list) != 4 {
+		t.Fatalf("tool.desc batch = %#v, want 4 entries", list)
+	}
+	if list[0]["name"] != "second" || list[0]["schema"] == nil {
+		t.Fatalf("batch[0] = %#v, want second's definition", list[0])
+	}
+	if list[1]["name"] != "blocked" || list[1]["error"] == nil {
+		t.Fatalf("batch[1] = %#v, want a not-allowed error", list[1])
+	}
+	if list[2]["name"] != "echo" || list[2]["response"] == nil {
+		t.Fatalf("batch[2] = %#v, want echo's definition with its output schema", list[2])
+	}
+	if list[3]["name"] != "missing" || list[3]["error"] == nil {
+		t.Fatalf("batch[3] = %#v, want an unknown-tool error", list[3])
+	}
+
+	// A present-but-empty array is a caller bug, not a quiet single-form call.
+	empty := event.New(EvtToolDesc, "caller", map[string]any{"server": "test", "tools": []any{}})
+	empty.RequestId = "empty"
+	w.handleToolDesc(context.Background(), empty)
+	if failed := waitFailed(t, ch.sent, "empty"); failed.Payload["error"] == nil {
+		t.Fatalf("empty tools reply = %#v, want an error", failed.Payload)
 	}
 }
 
 func TestNewSeedsStaticServers(t *testing.T) {
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
+		ID: "mcp", Bus: channel{},
 		Servers: []ServerConfig{{Name: "a", URL: "https://a"}},
 	})
 	if _, ok := w.clients["a"]; !ok {
@@ -109,275 +328,102 @@ func TestNewSeedsStaticServers(t *testing.T) {
 	}
 }
 
-func TestRestoreReplacesStaticBaseline(t *testing.T) {
-	// A restored snapshot is authoritative; the constructor's static baseline
-	// must not survive it.
+// TestUpdatePersistsDeclaration verifies a runtime update writes the new
+// endpoint into the declaration, and that a failed write leaves the running
+// worker on its old endpoint.
+func TestUpdatePersistsDeclaration(t *testing.T) {
+	var patch map[string]any
+	fail := true
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers: []ServerConfig{{Name: "static", URL: "https://static"}},
+		ID: "mcp", Bus: channel{},
+		Servers: []ServerConfig{{Name: "gh", URL: "https://old"}},
+		PatchConfig: func(p map[string]any) error {
+			if fail {
+				return errors.New("control plane unavailable")
+			}
+			patch = p
+			return nil
+		},
 	})
-	snap, err := json.Marshal(snapshotState{Servers: []ServerConfig{{Name: "dyn", URL: "https://dyn"}}})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
+
+	evt := event.New(EvtServerUpdate, "caller", map[string]any{"name": "gh", "url": "https://new"})
+	evt.RequestId = "req-1"
+	w.handleServerUpdate(context.Background(), evt)
+	if got := w.clients["gh"].cfg.URL; got != "https://old" {
+		t.Fatalf("url after a failed write = %q, want the old endpoint", got)
 	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
+
+	fail = false
+	w.handleServerUpdate(context.Background(), evt)
+	if got := w.clients["gh"].cfg.URL; got != "https://new" {
+		t.Fatalf("url = %q, want the new endpoint", got)
 	}
-	if _, ok := w.clients["dyn"]; !ok {
-		t.Fatal("restored server not loaded")
+	if patch == nil {
+		t.Fatal("update was not written to the declaration")
 	}
-	if _, ok := w.clients["static"]; ok {
-		t.Fatal("static baseline incorrectly survived the restore")
+	servers := patch["servers"].([]any)
+	if servers[0].(map[string]any)["url"] != "https://new" {
+		t.Fatalf("persisted = %v", servers)
 	}
 }
 
-func TestRegistrationIncludesAgenticAndManagement(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	have := map[string]bool{}
-	for _, e := range w.Extensions() {
-		have[string(e.Event)] = true
-	}
-	for _, evt := range []string{
-		string(EvtServerList), string(EvtToolList), string(EvtToolCall),
-		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
-		string(EvtExpose), string(event.TypeWorkerReadme),
-	} {
-		if !have[evt] {
-			t.Errorf("missing extension %s", evt)
-		}
-	}
-}
-
-// TestReadyModeRegistersAndUnregistersTools verifies ready mode binds one
-// extension per cached tool and withdraws it when the tools go away.
-func TestReadyModeRegistersAndUnregistersTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
-	w.setTools("srv", []toolInfo{
-		{Name: "doThing", Description: "does a thing", Schema: map[string]any{"type": "object"}},
-	})
-	w.mu.Unlock()
-
-	evtName := string(toolEventName("srv", "doThing"))
-	if !hasExtension(w, evtName) {
-		t.Fatal("ready mode did not register mcp.srv.doThing")
-	}
-	// The registered extension is what peers discover in worker.ready.
-	found := false
-	for _, e := range w.WatchEntries(false) {
-		if e["event"] == evtName {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("registered tool not announced in ready")
-	}
-
-	w.mu.Lock()
-	w.setTools("srv", nil)
-	w.mu.Unlock()
-	if hasExtension(w, evtName) {
-		t.Fatal("removed tool extension survived")
-	}
-	for _, e := range w.WatchEntries(false) {
-		if e["event"] == evtName {
-			t.Fatal("removed tool still announced")
-		}
-	}
-}
-
-// TestAgenticModeDoesNotRegisterPerTool verifies the default mode keeps a fixed
-// capability surface even when tool lists are cached.
-func TestAgenticModeDoesNotRegisterPerTool(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	w.mu.Lock()
-	w.setTools("srv", []toolInfo{{Name: "doThing"}})
-	w.mu.Unlock()
-	if hasExtension(w, string(toolEventName("srv", "doThing"))) {
-		t.Fatal("agentic mode must not register per-tool extensions")
-	}
-}
-
-func hasExtension(w *Worker, evt string) bool {
-	for _, e := range w.Extensions() {
-		if string(e.Event) == evt {
-			return true
-		}
-	}
-	return false
-}
-
-// TestReadmeTextDescribesWorker verifies the agent-facing guide carries the
-// workflow and a snapshot of the current mode and servers.
-func TestReadmeTextDescribesWorker(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
-	w.setTools("srv", []toolInfo{{Name: "doThing"}})
-	w.mu.Unlock()
-
-	text := w.readmeText()
-	for _, want := range []string{
-		"mcp.server.list", "mcp.tool.list", "mcp.tool.call",
-		"exposure: ready", "mode: dynamic", "mcp.server.add", "srv",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("readme missing %q", want)
-		}
-	}
-}
-
-// TestReadmeTextFixedMode verifies the guide reflects a fixed worker (no
-// management events).
-func TestReadmeTextFixedMode(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Fixed: true})
-	text := w.readmeText()
-	if !strings.Contains(text, "mode: fixed") || !strings.Contains(text, "management: disabled") {
-		t.Fatalf("fixed readme = %q", text)
-	}
-}
-
-// TestExposeSwitchWithdrawsTools verifies switching to agentic withdraws the
-// ready-mode tool extensions while keeping the cached tool list.
-func TestExposeSwitchWithdrawsTools(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"})
-	w.setTools("srv", []toolInfo{{Name: "doThing", Description: "does a thing"}})
-	w.mu.Unlock()
-
-	evtName := string(toolEventName("srv", "doThing"))
-	if !hasExtension(w, evtName) {
-		t.Fatal("tool extension not registered in ready mode")
-	}
-
-	w.applyExpose(ExposeAgentic)
-	if hasExtension(w, evtName) {
-		t.Fatal("tool extension survived the switch to agentic")
-	}
-	w.mu.Lock()
-	mode, cached := w.cfg.Expose, len(w.tools["srv"])
-	w.mu.Unlock()
-	if mode != ExposeAgentic {
-		t.Fatalf("mode = %q, want %q", mode, ExposeAgentic)
-	}
-	if cached != 1 {
-		t.Fatalf("tool cache = %d, want 1 (kept for a later re-registration)", cached)
-	}
-}
-
-// TestHandleExposeSetsAndReadsMode verifies the mcp.expose entry point: a mode
-// sets it, and omitting mode reads it back without changing it.
-func TestHandleExposeSetsAndReadsMode(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-
-	set := event.New(EvtExpose, "caller", map[string]any{"mode": ExposeReady})
-	set.RequestId = "r1"
-	w.handleExpose(context.Background(), set)
-	w.mu.Lock()
-	got := w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("mode after set = %q, want %q", got, ExposeReady)
-	}
-
-	read := event.New(EvtExpose, "caller", map[string]any{})
-	read.RequestId = "r2"
-	w.handleExpose(context.Background(), read)
-	w.mu.Lock()
-	got = w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("mode after read = %q, want %q", got, ExposeReady)
-	}
-}
-
-// TestRestoreAppliesPersistedExpose verifies a switched mode rides the snapshot
-// and overrides the constructor config on restore.
-func TestRestoreAppliesPersistedExpose(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	snap, err := json.Marshal(snapshotState{Expose: ExposeReady})
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
-	}
-	if err := w.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	w.mu.Lock()
-	got := w.cfg.Expose
-	w.mu.Unlock()
-	if got != ExposeReady {
-		t.Fatalf("restored expose = %q, want %q", got, ExposeReady)
-	}
-}
-
-// TestSnapshotIsSortedAndRoundTrips verifies the snapshot is statically ordered
-// and that Restore rehydrates the same set.
-func TestSnapshotIsSortedAndRoundTrips(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	w.clients["z"] = newServerClient(ServerConfig{Name: "z", URL: "https://z"})
-	w.clients["a"] = newServerClient(ServerConfig{Name: "a", URL: "https://a"})
-
-	snap, err := w.Snapshot()
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	var s snapshotState
-	if err := json.Unmarshal(snap, &s); err != nil {
-		t.Fatalf("unmarshal snapshot: %v", err)
-	}
-	want := []ServerConfig{{Name: "a", URL: "https://a"}, {Name: "z", URL: "https://z"}}
-	if !reflect.DeepEqual(s.Servers, want) {
-		t.Fatalf("snapshot servers = %+v, want %+v", s.Servers, want)
-	}
-
-	next := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	if err := next.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	if got := next.sortedServers(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("restored = %+v, want %+v", got, want)
-	}
-}
-
-// TestSnapshotKeepsExplicitEmptySet verifies an empty set is persisted as state
-// (not as "no snapshot"), so removing the last server survives a restart
-// instead of resurrecting the static baseline.
-func TestSnapshotKeepsExplicitEmptySet(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeAgentic})
-	snap, err := w.Snapshot()
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	if len(snap) == 0 {
-		t.Fatal("empty set must still produce a state blob")
-	}
-	next := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers: []ServerConfig{{Name: "static", URL: "https://static"}},
-	})
-	if err := next.Restore(snap); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	if len(next.clients) != 0 {
-		t.Fatalf("restored clients = %v, want empty (static baseline must not return)", next.clients)
-	}
-}
-
-// TestRemoveSignalsDurableChange verifies a runtime remove drops the server and
-// raises the baseworker durable-change signal the host turns into a checkpoint.
-func TestRemoveSignalsDurableChange(t *testing.T) {
-	var calls atomic.Int32
+// TestPersistServersWritesParamsAsGiven: the params patch carries the current
+// servers with their header values untouched and their per-server allowlists.
+func TestPersistServersWritesParamsAsGiven(t *testing.T) {
+	var got map[string]any
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: channel{}, Expose: ExposeAgentic,
-		Servers:         []ServerConfig{{Name: "a", URL: "https://a"}},
-		OnDurableChange: func() { calls.Add(1) },
+		ID: "mcp", Bus: channel{},
+		PatchConfig: func(patch map[string]any) error {
+			got = patch
+			return nil
+		},
 	})
+	sc := ServerConfig{
+		Name: "gh", URL: "https://gh",
+		Headers:      map[string]string{"Authorization": "Bearer ${env://GH_TOKEN}"},
+		AllowedTools: []string{"search"},
+	}
+	w.mu.Lock()
+	w.clients["gh"] = newServerClient(sc, nil)
+	w.mu.Unlock()
+	if err := w.persistServers(); err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+	servers, ok := got["servers"].([]any)
+	if !ok || len(servers) != 1 {
+		t.Fatalf("patch = %#v", got)
+	}
+	entry := servers[0].(map[string]any)
+	headers := entry["headers"].(map[string]any)
+	if headers["Authorization"] != "Bearer ${env://GH_TOKEN}" {
+		t.Fatalf("header = %v, want the reference unchanged", headers["Authorization"])
+	}
+	if allowed, _ := entry["allowed_tools"].([]any); len(allowed) != 1 || allowed[0] != "search" {
+		t.Fatalf("allowed_tools = %v", entry["allowed_tools"])
+	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	w.StartDurableLoop(ctx)
+	// A host with no declaration store degrades to in-memory only.
+	plain := New(WorkerConfig{ID: "mcp", Bus: channel{}})
+	if err := plain.persistServers(); err != nil {
+		t.Fatalf("no store must not be an error: %v", err)
+	}
+}
+
+// TestRemovePersistsDeclaration verifies a runtime remove writes the remaining
+// set into the declaration instead of signalling a state checkpoint.
+func TestRemovePersistsDeclaration(t *testing.T) {
+	var patches []map[string]any
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: channel{},
+		Servers: []ServerConfig{
+			{Name: "a", URL: "https://a"},
+			{Name: "b", URL: "https://b"},
+		},
+		PatchConfig: func(patch map[string]any) error {
+			patches = append(patches, patch)
+			return nil
+		},
+	})
 
 	evt := event.New(EvtServerRemove, "caller", map[string]any{"name": "a"})
 	evt.RequestId = "req-1"
@@ -386,45 +432,12 @@ func TestRemoveSignalsDurableChange(t *testing.T) {
 	if _, ok := w.clients["a"]; ok {
 		t.Fatal("server not removed from clients")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for calls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	if len(patches) != 1 {
+		t.Fatalf("patches = %v, want one declaration write", patches)
 	}
-	if calls.Load() == 0 {
-		t.Fatal("durable-change signal not delivered")
-	}
-}
-
-// TestReadyToolsCarryOutputSchema verifies MCP structured output is republished
-// as the capability's Response, so peers (and the directory roster) can see the
-// result shape before calling — without it a PTC script cannot be planned.
-func TestReadyToolsCarryOutputSchema(t *testing.T) {
-	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, Expose: ExposeReady})
-	w.mu.Lock()
-	w.setTools("srv", []toolInfo{
-		{Name: "typed", Description: "typed tool", Schema: map[string]any{"type": "object"},
-			OutputSchema: map[string]any{"type": "object", "properties": map[string]any{
-				"ok": map[string]any{"type": "boolean"},
-			}}},
-		{Name: "plain", Description: "no output schema", Schema: map[string]any{"type": "object"}},
-	})
-	w.mu.Unlock()
-
-	byEvent := map[string]map[string]any{}
-	for _, e := range w.WatchEntries(false) {
-		ev, _ := e["event"].(string)
-		byEvent[ev] = e
-	}
-	typed, ok := byEvent[string(toolEventName("srv", "typed"))]
-	if !ok {
-		t.Fatalf("typed tool not exposed; events: %v", byEvent)
-	}
-	ret, ok := typed["response"].(map[string]any)
-	if !ok || ret["type"] != "object" {
-		t.Fatalf("typed.response = %#v, want the declared output schema", typed["response"])
-	}
-	if _, present := byEvent[string(toolEventName("srv", "plain"))]["response"]; present {
-		t.Fatal("a tool without outputSchema must not advertise a response schema")
+	servers := patches[0]["servers"].([]any)
+	if len(servers) != 1 || servers[0].(map[string]any)["name"] != "b" {
+		t.Fatalf("persisted servers = %v, want only b", servers)
 	}
 }
 
@@ -454,6 +467,26 @@ func (c *replyStream) Receive(context.Context) (<-chan event.Event, error) {
 	return ch, nil
 }
 func (c *replyStream) Close() error { return nil }
+
+// waitFailed waits for the request.failed answering callID.
+func waitFailed(t *testing.T, sent <-chan event.Event, callID string) event.Event {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case evt := <-sent:
+			if evt.RequestId != callID {
+				continue
+			}
+			if evt.Type != event.TypeRequestFailed {
+				t.Fatalf("reply for %s = %s %#v, want a failure", callID, evt.Type, evt.Payload)
+			}
+			return evt
+		case <-deadline:
+			t.Fatalf("no failure reply for %s", callID)
+		}
+	}
+}
 
 // waitReply waits for the request.completed answering callID.
 func waitReply(t *testing.T, sent <-chan event.Event, callID string) event.Event {
@@ -505,7 +538,7 @@ func TestToolCallDoesNotBlockTheEventLoop(t *testing.T) {
 
 	ch := newReplyStream()
 	w := New(WorkerConfig{
-		ID: "mcp", Bus: ch, Expose: ExposeAgentic,
+		ID: "mcp", Bus: ch,
 		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
 	})
 	// Start so the handlers run on the worker's run context and Stop tears the

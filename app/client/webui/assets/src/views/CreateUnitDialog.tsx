@@ -5,8 +5,9 @@ import { useI18n } from '../i18n'
 import { createWorker, fetchProgramDetail, fetchPrograms, fetchWorkerMounts } from '../services/api'
 import type { CreateWorkerResult, ProgramInfo, WorkerInfo } from '../types'
 import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
-import Modal from '../components/Modal'
 import ChoicePills from '../components/ChoicePills'
+import ProgramPicker from '../components/ProgramPicker'
+import Modal from '../components/Modal'
 import TagInput from '../components/TagInput'
 import { isValidWorkerId } from '../ids'
 
@@ -136,15 +137,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
     })
   }
 
-  const toggleProgram = (name: string) => {
-    setSelectedPrograms((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
-  }
-
   const check = (active: boolean) => (
     <span
       aria-hidden="true"
@@ -176,6 +168,16 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
       )}
     </span>
   )
+
+  const toggleProgram = (name: string) => {
+    setSelectedPrograms((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
+
 
   const submit = async () => {
     if (busy) return
@@ -388,65 +390,14 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
               </Field>
 
               <Field label={t('unit.create.programs')}>
-                {programsLoading ? (
-                  <div style={{ ...fs.hint, marginTop: 0 }}>{t('unit.create.programs.loading')}</div>
-                ) : programs.length === 0 ? (
-                  <div style={{ ...fs.hint, marginTop: 0 }}>{t('unit.create.programs.empty')}</div>
-                ) : (
-                  <>
-                    {/* Filter by kind: instructions are prompt bodies, playbooks
-                        are reference material. */}
-                    <ChoicePills
-                      value={programFilter}
-                      onChange={setProgramFilter}
-                      options={[
-                        { value: 'all', label: t('unit.create.programs.filter.all') },
-                        { value: 'instruction', label: t('unit.create.programs.filter.instruction') },
-                        { value: 'playbook', label: t('unit.create.programs.filter.playbook') },
-                      ]}
-                      style={{ marginBottom: 8 }}
-                    />
-                    {/* Drag the bottom edge to size the list; the default is
-                        tall enough for the usual handful of programs without
-                        scrolling. */}
-                    <div
-                      style={{
-                        border: '1px solid ' + colors.border,
-                        borderRadius: 4,
-                        height: 260,
-                        minHeight: 160,
-                        maxHeight: 520,
-                        overflowY: 'auto',
-                        resize: 'vertical',
-                      }}
-                    >
-                    {programs.filter((p) => programFilter === 'all' || p.content_type === programFilter).map((p) => {
-                      const on = selectedPrograms.has(p.name)
-                      return (
-                        <div
-                          key={p.name}
-                          onClick={() => toggleProgram(p.name)}
-                          style={{
-                            display: 'flex', alignItems: 'flex-start', gap: 8, padding: '7px 10px',
-                            cursor: 'pointer', background: on ? colors.bg : undefined,
-                          }}
-                        >
-                          <span style={{ marginTop: 2 }}>{check(on)}</span>
-                          <span style={{ minWidth: 0 }}>
-                            <span style={{ color: colors.text, fontSize: fontSizes.base }}>{p.name}</span>
-                            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginLeft: 6 }}>
-                              {p.content_type === 'instruction' ? t('programs.contentType.instruction') : t('programs.contentType.playbook')}
-                            </span>
-                            {p.description && (
-                              <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.5 }}>{p.description}</div>
-                            )}
-                          </span>
-                        </div>
-                      )
-                    })}
-                    </div>
-                  </>
-                )}
+                <ProgramPicker
+                  programs={programs}
+                  loading={programsLoading}
+                  selected={selectedPrograms}
+                  onToggle={toggleProgram}
+                  filter={programFilter}
+                  onFilterChange={setProgramFilter}
+                />
               </Field>
 
               <Field label={t('unit.create.tags')}>

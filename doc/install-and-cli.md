@@ -604,11 +604,12 @@ Everything lives under `~/.niq` unless `NIQ_HOME` says otherwise:
 `niq gateway list|add|use|export|import` manages `common/gateways.json`, the
 shared list of local and remote gateways. ACP's `acp.json` references an entry
 by id. The **active** entry is remembered: bare `niq` goes straight to the
-project picker. `niq g` opens the gateway manager: switch the active gateway,
-or generate a remote-ready config from the local gateway's address and a
-freshly minted API token under a name you enter (default `remote`;
-written to `niq-gateway.json`, 0600 — copy it to the other machine). One
-token per remote client: `niq token revoke <name>` revokes exactly that
+project picker. `niq g` opens the gateway manager: its client half switches the
+active gateway; its server half lists the client tokens this gateway has issued,
+and can generate a remote-ready config (the local gateway's address plus a
+freshly minted API token under a name you enter; written to `niq-gateway.json`,
+0600 — copy it to the other machine), regenerate one client's token, or revoke
+it. One token per remote client: `niq token revoke <name>` revokes exactly that
 machine, and other clients keep working.
 The TUI picker also has a gateway group below the projects (arrow down to
 switch), and the desktop shell lists gateways in its native 网关 menu and can

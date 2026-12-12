@@ -91,9 +91,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // type's backend defaults, so what the form shows is what the worker gets.
   const [subscriptions, setSubscriptions] = useState<SubscribeRow[]>(INITIAL_ALLOW.subscribe)
   const [publish, setPublish] = useState<PublishRow[]>(INITIAL_ALLOW.publish)
-  // MCP (managed worker): expose mode + the remote servers as a JSON list.
-  const [mcpExpose, setMcpExpose] = useState('agentic')
-  const [mcpFixed, setMcpFixed] = useState(false)
+  // MCP (managed worker): the remote servers as a JSON list.
   const [mcpServersText, setMcpServersText] = useState('')
   const [mcpAllowedTools, setMcpAllowedTools] = useState('')
   const [tokenTtl, setTokenTtl] = useState('')
@@ -207,8 +205,6 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
           }
         }
         const allowedTools = mcpAllowedTools.split(',').map(x => x.trim()).filter(Boolean)
-        params.expose = mcpExpose
-        params.fixed = mcpFixed
         params.servers = servers
         if (allowedTools.length > 0) params.allowed_tools = allowedTools
       }
@@ -540,41 +536,15 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         {isManaged && effType === 'mcp' && (
           <>
             <div style={field}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={mcpFixed} onChange={e => setMcpFixed(e.target.checked)} />
-                <span style={{ fontSize: fontSizes.sm, color: colors.text }}>Fixed tool provider</span>
-              </label>
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                {'Config-only: connect at start and expose tools of the configured servers. Disables runtime ' +
-                  'server add/remove/update and expose switching; the config is authoritative across restarts.'}
-              </div>
-            </div>
-            <div style={field}>
-              <label style={label}>Expose</label>
-              <Dropdown
-                size="field"
-                value={mcpExpose}
-                onChange={setMcpExpose}
-                style={input}
-                options={[
-                  { value: 'agentic', label: 'agentic (list/call on demand)' },
-                  { value: 'ready', label: 'ready (flat tool exposure)' },
-                ]}
-              />
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                agentic: mcp.server.list / mcp.tool.list / mcp.tool.call · ready: each remote tool as its own tool
-              </div>
-            </div>
-            <div style={field}>
               <label style={label}>MCP servers (JSON array)</label>
               <textarea
                 style={{ ...input, resize: 'vertical', minHeight: 96, fontFamily: 'monospace' }}
                 value={mcpServersText}
                 onChange={e => setMcpServersText(e.target.value)}
-                placeholder={'[{"name":"github","url":"https://api.githubcopilot.com/mcp","protocol":"streamable-http","headers":{"Authorization":"Bearer ${GITHUB_TOKEN}"}}]'}
+                placeholder={'[{"name":"github","url":"https://api.githubcopilot.com/mcp","protocol":"streamable-http","headers":{"Authorization":"Bearer ${env://GITHUB_TOKEN}"}}]'}
               />
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                {'Each entry: name, url, optional protocol / headers. Header values may reference ${ENV_VAR}.'}
+                {'Each entry: name, url, optional protocol / headers. Header values may reference secrets as env://NAME, vault://NAME or file:///path (inline as ${env://NAME}).'}
               </div>
             </div>
             <div style={field}>

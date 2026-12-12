@@ -136,7 +136,7 @@ Placement:
   as an OS process and supervises it. Rejected elsewhere. No shell: the array is
   executed as-is.
 - every key inside ` + "`params`" + ` — for ` + "`managed-process`" + `, every one becomes a
-  child environment variable (flat string values). Prefer ` + "`env:VAR`" + `
+  child environment variable (flat string values). Prefer ` + "`env://VAR`" + `
   references for secrets.
 - ` + "`cwd`" + ` — child working directory (` + "`managed-process`" + ` only; must exist).
 
@@ -160,7 +160,7 @@ it.
   "id": "mcp-filesystem",
   "placement": "managed-process",
   "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/data"],
-  "params": {"GITHUB_TOKEN": "env:GITHUB_TOKEN"}
+  "params": {"GITHUB_TOKEN": "env://GITHUB_TOKEN"}
 }
 ` + "```" + `
 

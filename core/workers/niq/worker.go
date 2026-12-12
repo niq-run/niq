@@ -73,7 +73,7 @@ type Config struct {
 	// RemoteWorkerID is the identity this worker presents there.
 	RemoteWorkerID string
 	// RemoteCredential is the credential the far side issued for RemoteWorkerID,
-	// as configured: it may be a secret reference (`env:NAME`, `file:PATH`)
+	// as configured: it may be a secret reference (`env://NAME`, `file://PATH`)
 	// resolved through ResolveCredential. The raw value is what gets persisted
 	// when a dial repoints the link, so a reference never degrades to plaintext.
 	RemoteCredential string

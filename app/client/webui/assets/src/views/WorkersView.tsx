@@ -1,11 +1,20 @@
 import { useMemo, useState } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
-import { type WorkerInfo } from '../types'
+import { isReasonFamilyType, type WorkerInfo } from '../types'
 import { getWorkerTypeColor } from '../components/talk-utils'
 import SelectDropdown from '../components/SelectDropdown'
+import SegmentedControl from '../components/SegmentedControl'
+import Dropdown from '../components/Dropdown'
+import { TextInput } from '../components/Form'
 import CreateWorkerDialog from './CreateWorkerDialog'
 import ViewHeader from '../components/ViewHeader'
+
+// Type-filter values beyond a concrete worker type. NUL-prefixed so they can
+// never collide with a real type name.
+const TYPE_FAMILY_REASON = '\u0000family:reason'
+const TYPE_FAMILY_OTHER = '\u0000family:other'
+const TYPE_NONE = '\u0000none'
 
 interface WorkersViewProps {
   workers: WorkerInfo[]
@@ -45,11 +54,27 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
     return [...set].sort()
   }, [workers])
 
+  // Type filter: a concrete type, or one of the two family presets the
+  // popover's switch offers.
+  const matchesType = (w: WorkerInfo): boolean => {
+    const ty = w.type || ''
+    switch (typeFilter) {
+      case '':
+        return true
+      case TYPE_FAMILY_REASON:
+        return isReasonFamilyType(ty)
+      case TYPE_FAMILY_OTHER:
+        return !isReasonFamilyType(ty)
+      default:
+        return ty === typeFilter
+    }
+  }
+
   // Type / tag / online-status filters combine with AND; the free-text query
   // matches the id, type, description or any tag.
   const query = search.trim().toLowerCase()
   const filtered = workers.filter(w =>
-    (typeFilter === '' || w.type === typeFilter) &&
+    matchesType(w) &&
     (tagFilter === '' || (w.tags || []).includes(tagFilter)) &&
     (onlineFilter === '' || (onlineFilter === 'online' ? w.online !== false : w.online === false)) &&
     (query === '' || [w.id, w.label, w.type, w.description, ...(w.tags || [])]
@@ -130,32 +155,35 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           </span>
         </div>
       )}
-      {/* Filter toolbar: three dropdowns (type / tag / online status).
-          Renders above the table on desktop and mobile and stays put while
-          the table scrolls. */}
+      {/* Filter toolbar: search on the left, filters right-aligned (type / tag
+          dropdowns, online status as a three-way switch). Renders above the
+          table on desktop and mobile and stays put while the table scrolls;
+          spacing separates it from the table, not a rule. */}
       {workers.length > 0 && (
-        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 8px' : '10px 24px 8px', flexWrap: 'wrap', alignItems: 'center', borderBottom: '1px solid ' + colors.border }}>
-          <input
+        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <TextInput
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('worker.filter.search')}
-            style={{ flex: '1 1 200px', minWidth: 160, maxWidth: 320, boxSizing: 'border-box', background: colors.bg, border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 9px', color: colors.text, fontSize: fontSizes.sm, outline: 'none' }}
+            style={{ width: 'auto', flex: '1 1 200px', minWidth: 160, maxWidth: 320 }}
           />
-          <FilterField label={t('worker.filter.type')} colors={colors}>
-            <SelectDropdown value={typeFilter} options={availableTypes} placeholder={t('worker.filter.all')} onChange={setTypeFilter} />
-          </FilterField>
-          <FilterField label={t('worker.filter.tag')} colors={colors}>
-            <SelectDropdown value={tagFilter} options={availableTags} placeholder={t('worker.filter.all')} onChange={setTagFilter} render={(o) => '#' + o} />
-          </FilterField>
-          <FilterField label={t('worker.filter.status')} colors={colors}>
-            <SelectDropdown
-              value={onlineFilter}
-              options={['online', 'offline']}
-              placeholder={t('worker.filter.all')}
-              onChange={(v) => setOnlineFilter(v as '' | 'online' | 'offline')}
-              render={(o) => (o === 'online' ? t('worker.online') : t('worker.offline'))}
-            />
-          </FilterField>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+            <TypeFilter value={typeFilter} types={availableTypes} onChange={setTypeFilter} colors={colors} />
+            <FilterField label={t('worker.filter.tag')} colors={colors}>
+              <SelectDropdown value={tagFilter} options={availableTags} placeholder={t('worker.filter.all')} onChange={setTagFilter} render={(o) => '#' + o} />
+            </FilterField>
+            <FilterField label={t('worker.filter.status')} colors={colors}>
+              <SegmentedControl
+                value={onlineFilter}
+                options={[
+                  { value: '', label: t('worker.filter.all') },
+                  { value: 'online', label: t('worker.online') },
+                  { value: 'offline', label: t('worker.offline') },
+                ]}
+                onChange={setOnlineFilter}
+              />
+            </FilterField>
+          </div>
         </div>
       )}
       <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
@@ -173,7 +201,6 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
             <th style={{ padding: '6px 6px', width: 160, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }}>{t('workers.col.workerId')}</th>
             <th style={{ padding: '6px 6px', width: 140, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.label.tooltip')}>{t('workers.col.label')}</th>
             <th style={{ padding: '6px 6px', width: 110, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }}>{t('workers.col.type')}</th>
-            <th style={{ padding: '6px 6px', width: 200, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.description.tooltip')}>{t('workers.col.description')}</th>
             <th style={{ padding: '6px 6px', width: 90, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.connection.tooltip')}>{t('workers.col.connection')}</th>
             <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.lifecycle.tooltip')}>{t('workers.col.lifecycle')}</th>
             <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.managed.tooltip')}>{t('workers.col.managed')}</th>
@@ -201,25 +228,16 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
                 <td style={cell}>
                   <span style={{ color: colors.text }}>{w.id}</span>
                 </td>
-                {/* Display name (备注名): what the UI shows in place of the id. */}
+                {/* Display name (备注名): what the UI shows in place of the id.
+                    Empty stays empty — a placeholder dash would read as data. */}
                 <td style={cell}>
                   {w.label ? (
                     <span title={w.label} style={{ color: colors.textDim }}>{w.label}</span>
-                  ) : (
-                    <span style={{ color: colors.textDimmed }}>{'\u2014'}</span>
-                  )}
+                  ) : null}
                 </td>
                 <td style={cell}>
                   {w.type ? (
                     <span style={{ ...tag, color: typeColor, background: typeColor + '1f', border: '1px solid ' + typeColor + '55' }}>{w.type}</span>
-                  ) : (
-                    <span style={{ color: colors.textDimmed }}>{'\u2014'}</span>
-                  )}
-                </td>
-                {/* Description: a short purpose note, truncated in its column. */}
-                <td style={cell}>
-                  {w.description ? (
-                    <span title={w.description} style={{ color: colors.textDim }}>{w.description}</span>
                   ) : (
                     <span style={{ color: colors.textDimmed }}>{'\u2014'}</span>
                   )}
@@ -276,6 +294,102 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
       />
       </div>
     </div>
+  )
+}
+
+// TypeFilter is the type filter as a small popover instead of a plain
+// dropdown: a three-way family switch on top (all / reason-family / the rest)
+// and every concrete type below it, one choice at a time. Both blocks write the
+// same value, so picking a type replaces a family preset and vice versa.
+function TypeFilter({ value, types, onChange, colors }: {
+  value: string
+  types: string[]
+  onChange: (v: string) => void
+  colors: Palette
+}) {
+  const { t } = useI18n()
+  const family = value === TYPE_FAMILY_REASON ? 'reason' : value === TYPE_FAMILY_OTHER ? 'other' : ''
+  // A concrete type is no family preset, so no segment is highlighted.
+  const segment = family || (value ? TYPE_NONE : '')
+  const label =
+    value === ''
+      ? t('worker.filter.all')
+      : value === TYPE_FAMILY_REASON
+        ? t('worker.filter.type.reason')
+        : value === TYPE_FAMILY_OTHER
+          ? t('worker.filter.type.nonReason')
+          : value
+  return (
+    <Dropdown
+      options={[]}
+      value={value}
+      panelWidth={360}
+      containerStyle={{ width: 190 }}
+      renderTrigger={() => (
+        <>
+          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{t('worker.filter.type')}</span>
+          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>
+            {label}
+          </span>
+        </>
+      )}
+      panelContent={(close) => (
+        <div style={{ padding: 10 }}>
+          {/* Row 1: clear — the only way back to "all", so the switch below can
+              stay a plain two-way choice. */}
+          <span
+            onClick={() => { onChange(''); close() }}
+            className="btn-hover"
+            style={{
+              display: 'block', cursor: 'pointer', userSelect: 'none',
+              padding: '5px 4px', borderRadius: 4, fontSize: fontSizes.md,
+              color: value === '' ? colors.textDimmed : colors.accent,
+            }}
+          >
+            {t('worker.filter.type.clear')}
+          </span>
+          <div style={{ height: 1, background: colors.border, margin: '8px 0' }} />
+          {/* Row 2: reason family, inclusive or exclusive. */}
+          <SegmentedControl
+            value={segment}
+            size="sm"
+            pad="0 14px"
+            style={{ height: 30 }}
+            options={[
+              { value: 'reason', label: t('worker.filter.type.reason') },
+              { value: 'other', label: t('worker.filter.type.nonReason') },
+            ]}
+            onChange={(v) => {
+              onChange(v === 'reason' ? TYPE_FAMILY_REASON : TYPE_FAMILY_OTHER)
+              close()
+            }}
+          />
+          <div style={{ height: 1, background: colors.border, margin: '8px 0' }} />
+          {/* Row 3: one concrete type. */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {types.map((ty) => {
+              const on = value === ty
+              return (
+                <span
+                  key={ty}
+                  onClick={() => { onChange(ty); close() }}
+                  className="btn-hover"
+                  style={{
+                    cursor: 'pointer', userSelect: 'none',
+                    padding: '3px 10px', borderRadius: 4, fontSize: fontSizes.sm,
+                    border: '1px solid ' + (on ? colors.accent : colors.border),
+                    color: on ? colors.accent : colors.textDim,
+                    background: on ? colors.selectedBg : 'transparent',
+                  }}
+                >
+                  {ty}
+                </span>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    />
   )
 }
 

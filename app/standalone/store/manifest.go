@@ -311,11 +311,28 @@ func writeJSONAtomic(path string, v any) error {
 	return writeRawAtomic(path, raw)
 }
 
-// writeRawAtomic writes bytes through a temp file + rename.
+// writeRawAtomic writes bytes through a temp file + rename. The temp name is
+// unique per writer: the gateway and the project process can both write the
+// same project's files, and a shared temp name makes the second rename fail
+// after the first one moved the file away.
 func writeRawAtomic(path string, raw []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("store: temp for %s: %w", path, err)
+	}
+	tmp := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("store: write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("store: write %s: %w", path, err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("store: chmod %s: %w", path, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)

@@ -9,11 +9,11 @@ import (
 	llm "github.com/niq-run/niq/core/itfs/llm"
 )
 
-// effortSources builds ProviderSources whose one provider/model declares a
-// reasoning capability with an optional allowed subset.
-func effortSources(reasoning bool, efforts []string) *fakeSources {
-	return &fakeSources{
-		infos: []ProviderInfo{{
+// effortSources builds a binding whose one provider/model declares a reasoning
+// capability with an optional allowed subset.
+func effortSources(reasoning bool, efforts []string) *fakeBinding {
+	return &fakeBinding{
+		infos: []llm.ProviderInfo{{
 			Name:    "a",
 			Default: "m1",
 			Models:  []string{"m1"},
@@ -25,6 +25,8 @@ func effortSources(reasoning bool, efforts []string) *fakeSources {
 			}},
 		}},
 		provs: map[string]llm.LLMProvider{"a": &staticProvider{}},
+		name:  "a",
+		model: "m1",
 	}
 }
 
@@ -38,7 +40,7 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
 		ID:              "r1",
-		ProviderSources: effortSources(true, nil),
+		Providers:       effortSources(true, nil),
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		Bus:             ch,
@@ -71,11 +73,11 @@ func TestProviderSwitchSetsEffortOnly(t *testing.T) {
 func TestProviderSwitchRejectsUnknownEffort(t *testing.T) {
 	ch := newTestChannel()
 	w := NewBaseReasonWorker(Config{
-		ID:              "r1",
-		ProviderSources: effortSources(true, nil),
-		ProviderName:    "a",
-		ProviderModel:   "m1",
-		Bus:             ch,
+		ID:            "r1",
+		Providers:     effortSources(true, nil),
+		ProviderName:  "a",
+		ProviderModel: "m1",
+		Bus:           ch,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := w.Start(ctx); err != nil {
@@ -102,7 +104,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 	t.Run("no reasoning support sends nothing", func(t *testing.T) {
 		w := NewBaseReasonWorker(Config{
 			ID:              "r1",
-			ProviderSources: effortSources(false, nil),
+			Providers:       effortSources(false, nil),
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
@@ -116,13 +118,15 @@ func TestEffortGatedByCapability(t *testing.T) {
 	t.Run("unknown capability still sends (default true)", func(t *testing.T) {
 		// No ModelDetails: capability unknown — must default to sending so configs
 		// written before the reasoning field existed keep working.
-		src := &fakeSources{
-			infos: []ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"}}},
+		src := &fakeBinding{
+			infos: []llm.ProviderInfo{{Name: "a", Default: "m1", Models: []string{"m1"}}},
 			provs: map[string]llm.LLMProvider{"a": &staticProvider{}},
+			name:  "a",
+			model: "m1",
 		}
 		w := NewBaseReasonWorker(Config{
 			ID:              "r1",
-			ProviderSources: src,
+			Providers:       src,
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
@@ -137,7 +141,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 	t.Run("reasoning model sends desired effort", func(t *testing.T) {
 		w := NewBaseReasonWorker(Config{
 			ID:              "r1",
-			ProviderSources: effortSources(true, nil),
+			Providers:       effortSources(true, nil),
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
@@ -152,7 +156,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 	t.Run("clamped to declared subset", func(t *testing.T) {
 		w := NewBaseReasonWorker(Config{
 			ID:              "r1",
-			ProviderSources: effortSources(true, []string{"low", "high"}),
+			Providers:       effortSources(true, []string{"low", "high"}),
 			ProviderName:    "a",
 			ProviderModel:   "m1",
 			ReasoningEffort: ptrEffort(llm.ReasoningEffortMedium),
@@ -174,7 +178,7 @@ func TestEffortGatedByCapability(t *testing.T) {
 func TestEffortSurvivesSnapshot(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:              "r1",
-		ProviderSources: effortSources(true, nil),
+		Providers:       effortSources(true, nil),
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),
@@ -187,7 +191,7 @@ func TestEffortSurvivesSnapshot(t *testing.T) {
 
 	w2 := NewBaseReasonWorker(Config{
 		ID:              "r1",
-		ProviderSources: effortSources(true, nil),
+		Providers:       effortSources(true, nil),
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortLow),
@@ -206,7 +210,7 @@ func TestEffortSurvivesSnapshot(t *testing.T) {
 func TestCurrentSnapshotReportsEffortAndCapability(t *testing.T) {
 	w := NewBaseReasonWorker(Config{
 		ID:              "r1",
-		ProviderSources: effortSources(true, []string{"low", "high"}),
+		Providers:       effortSources(true, []string{"low", "high"}),
 		ProviderName:    "a",
 		ProviderModel:   "m1",
 		ReasoningEffort: ptrEffort(llm.ReasoningEffortHigh),

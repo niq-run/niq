@@ -29,7 +29,9 @@ niq token revoke laptop
 ```
 
 Re-running `niq token new laptop` rotates that name: the old value stops working
-immediately and the other clients keep their tokens.
+immediately and the other clients keep their tokens. The interactive `niq g`
+server half lists the tokens this gateway has issued; select one to regenerate
+it (a fresh `niq-gateway-<client>.json` is written) or revoke its access.
 
 ### Expose the gateway
 
@@ -67,8 +69,11 @@ niq gateway generate --name laptop
 ```
 
 This mints the token and writes `niq-gateway.json` (0600) with one entry — URL,
-token and `active` — ready for the other machine. The generated entry is always
-named `remote`; use `niq gateway add <id>` if a client needs several gateways.
+token and `active` — ready for the other machine. The entry is named after the
+gateway host (its sanitized hostname, with macOS's `.local` suffix removed), so
+the client's list says which machine it reaches. The token name is the client
+name you entered (`laptop` above); use `niq gateway add <id>` if a client needs
+several gateways from the same host.
 `niq gateway generate` does not check that the gateway is exposed, so start it
 with `--remote` (or a non-loopback `--addr`) first. If the host has several
 interfaces, the generated URL uses the first non-loopback IPv4; compare it with
@@ -109,9 +114,9 @@ niq gateway import niq-gateway.json
 niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
 ```
 
-`niq gateway import` refuses to overwrite an existing id. If `remote` is already
-taken, remove that entry first or add a differently named one. An imported file
-whose `active` names its entry also switches to it; otherwise:
+`niq gateway import` refuses to overwrite an existing id. If the generated host
+id is already taken, remove that entry first or add a differently named one. An
+imported file whose `active` names its entry also switches to it; otherwise:
 
 ```sh
 niq gateway use laptop

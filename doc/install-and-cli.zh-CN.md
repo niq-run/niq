@@ -504,9 +504,10 @@ niq w --foreground
 
 `niq gateway list|add|use|export|import` 管理 `common/gateways.json`，即本地与远程
 网关的共享列表。ACP 的 `acp.json` 用 ID 引用其中一个条目。**当前**条目会被记住：
-裸 `niq` 直接进入项目选择器。`niq g` 打开网关管理器：切换当前网关，或从本机网关的
-地址生成一份远程配置，并按你输入的名字（默认 `remote`）新生成一个 API token
-（写入 `niq-gateway.json`，0600 —— 复制到另一台机器）。每个远程客户端一个 token：
+裸 `niq` 直接进入项目选择器。`niq g` 打开网关管理器：上半部分作为客户端切换当前
+网关；下半部分作为服务端列出本网关已签发的客户端 token，可以生成一份远程配置（本机
+网关地址 + 按你输入的名字新生成的 API token，写入 `niq-gateway.json`，0600 —— 复制到
+另一台机器）、重新生成某个客户端的 token，或撤销它。每个远程客户端一个 token：
 `niq token revoke <name>` 只撤销那一台，其他客户端继续工作。TUI 选择器在项目下方也有
 网关分组（方向键切换）；桌面端在原生 网关 菜单里列出网关，并可通过 添加或管理网关…
 增删（同一份 `gateways.json`，不需要手改文件）。对 token 保护的远程网关，桌面端会把

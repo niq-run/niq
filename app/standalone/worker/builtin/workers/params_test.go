@@ -36,13 +36,12 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 		"directory": {},
 		"history":   {"max_list_events": 10, "max_list_item_bytes": 1024},
 		"mcp": {
-			"expose": "agentic", "fixed": true,
 			"servers":       []any{map[string]any{"name": "gh", "url": "https://x"}},
 			"allowed_tools": []any{"search"},
 		},
 		"niq": {
 			"remote_url": "http://b", "remote_worker_id": "far",
-			"remote_credential": "env:TOKEN", "recipient": "reason.local",
+			"remote_credential": "env://TOKEN", "recipient": "reason.local",
 		},
 	}
 	for typ, payload := range cases {
@@ -103,40 +102,9 @@ func TestCheckSpawnParamsRejectsIdentityKeys(t *testing.T) {
 	}
 }
 
-// TestCredentialParamsAreDerivedFromContract is the point of making the contract
-// data: a param's secrecy is declared next to its name, so the write path learns
-// what to seal from the same registration that validates the call. No separate
-// MarkSecret call can drift from it.
-func TestCredentialParamsAreDerivedFromContract(t *testing.T) {
-	reg := builtin.NewRegistry()
-	Register(builtin.BuildContext{}, reg)
-
-	specs, ok := reg.Specs("niq")
-	if !ok {
-		t.Fatal("niq registered no spec list")
-	}
-	var marked []string
-	for _, s := range specs {
-		if s.Secret {
-			marked = append(marked, s.Name)
-		}
-	}
-	if len(marked) != 1 || marked[0] != "remote_credential" {
-		t.Fatalf("niq secret params = %v, want [remote_credential]", marked)
-	}
-	if got := reg.SecretParams("niq"); len(got) != 1 || got[0] != "remote_credential" {
-		t.Fatalf("SecretParams(niq) = %v, want the contract's secret names", got)
-	}
-
-	// Types with no credential declare none — the derived view stays empty.
-	if got := reg.SecretParams("reason"); len(got) != 0 {
-		t.Fatalf("SecretParams(reason) = %v, want none", got)
-	}
-}
-
 // TestValidateProcessParams verifies managed-process params are env-shaped.
 func TestValidateProcessParams(t *testing.T) {
-	if err := builtin.ValidateProcessParams(map[string]any{"TOKEN": "env:TOKEN", "ROOT": "/data"}); err != nil {
+	if err := builtin.ValidateProcessParams(map[string]any{"TOKEN": "env://TOKEN", "ROOT": "/data"}); err != nil {
 		t.Fatalf("valid env rejected: %v", err)
 	}
 	for _, bad := range []map[string]any{
@@ -148,5 +116,41 @@ func TestValidateProcessParams(t *testing.T) {
 		if err := builtin.ValidateProcessParams(bad); err == nil {
 			t.Fatalf("invalid env accepted: %+v", bad)
 		}
+	}
+}
+
+// TestParseProgramsRoundTripsDeclarationFields verifies the params shape keeps
+// everything a runtime attach persists: content, tags, lock and path.
+func TestParseProgramsRoundTripsDeclarationFields(t *testing.T) {
+	got := ParsePrograms(map[string]any{"programs": []any{
+		map[string]any{
+			"name": "rules", "content_type": "instruction", "content": "do this",
+			"description": "guardrails", "tags": []any{"ops", "safety"},
+			"locked": true, "path": "rules",
+		},
+		map[string]any{"name": "runbook", "content_type": "playbook", "form_type": "script"},
+	}}, "r1")
+	if len(got) != 2 {
+		t.Fatalf("programs = %d, want 2", len(got))
+	}
+	if got[0].Name != "rules" || got[0].EntryContent.Content != "do this" ||
+		!got[0].Locked || len(got[0].Tags) != 2 || got[0].Path != "rules" {
+		t.Fatalf("instruction = %+v", got[0])
+	}
+	if got[1].Path != "runbook" || got[1].EntryContent.FormType != "script" {
+		t.Fatalf("playbook = %+v", got[1])
+	}
+}
+
+// TestParseProgramsEmptyVsAbsent: an explicit empty list means "no programs"
+// (a runtime detach of the last one), while an absent key seeds the type
+// default.
+func TestParseProgramsEmptyVsAbsent(t *testing.T) {
+	if got := ParsePrograms(map[string]any{"programs": []any{}}, "r1"); len(got) != 0 {
+		t.Fatalf("explicit empty list = %+v, want none", got)
+	}
+	got := ParsePrograms(map[string]any{}, "r1")
+	if len(got) != 1 || got[0].Name != "r1-instruction" {
+		t.Fatalf("absent key = %+v, want the seeded default", got)
 	}
 }

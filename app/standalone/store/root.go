@@ -118,11 +118,13 @@ func ConfigPath() string { return filepath.Join(Root(), "common", "config.json")
 // only reads the two flags back.
 func OnboardingPath() string { return filepath.Join(Root(), "common", "onboarding.json") }
 
-// VaultDir returns the shared credential store: <root>/common/vault.
+// SecretsDir returns the shared credential store: <root>/common/vault. The
+// on-disk directory keeps its historical name; it is the file-backed backend of
+// the secret abstraction, not the abstraction itself.
 //
 // It sits next to providers/ on purpose: credentials are a user-level resource,
 // shared by every project, not a per-project file. One entry per name.
-func VaultDir() string { return filepath.Join(Root(), "common", "vault") }
+func SecretsDir() string { return filepath.Join(Root(), "common", "vault") }
 
 // SanitizeID keeps ids path-safe; an id is a directory name, not a path. The
 // rule itself lives in helper.SafeName, the one implementation every id that

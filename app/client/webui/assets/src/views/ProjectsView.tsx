@@ -320,12 +320,14 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
                 )}
                 <button
                   onClick={() => restart(p.id)}
+                  className="btn-hover"
                   style={{ ...cb.base, padding: '8px 12px', color: colors.accent }}
                 >
                   {t('projects.restart')}
                 </button>
                 <button
                   onClick={() => stop(p.id)}
+                  className="btn-hover"
                   style={{ ...cb.base, padding: '8px 12px', color: colors.toolFailed }}
                 >
                   {t('projects.stop')}
@@ -351,7 +353,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           width={480}
           footer={(
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button onClick={closeDialog} style={cb.base}>{t('projects.link.cancel')}</button>
+              <button onClick={closeDialog} className="btn-hover" style={cb.base}>{t('projects.link.cancel')}</button>
               <button
                 onClick={create}
                 disabled={creating}
@@ -417,7 +419,7 @@ export default function ProjectsView({ onOpenProject, onGoToProviders }: Project
           width={560}
           footer={(
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button onClick={closeDialog} style={cb.base}>{t('projects.link.cancel')}</button>
+              <button onClick={closeDialog} className="btn-hover" style={cb.base}>{t('projects.link.cancel')}</button>
               <button
                 onClick={link}
                 disabled={linking}

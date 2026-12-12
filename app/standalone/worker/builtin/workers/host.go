@@ -44,7 +44,7 @@ func buildHostSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corew
 			for _, s := range specs {
 				ps = append(ps, coreworker.SpawnParam{
 					Name: s.Name, Type: s.Type, Required: s.Required,
-					Default: s.Default, Group: s.Group, Secret: s.Secret,
+					Default: s.Default, Group: s.Group,
 				})
 			}
 			contracts[typ] = ps

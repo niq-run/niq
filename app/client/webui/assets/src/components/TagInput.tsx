@@ -92,7 +92,6 @@ export default function TagInput({ value, onChange, suggestions = [], placeholde
       </div>
       {unused.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('tagInput.existing')}</span>
           {unused.map((tag) => (
             <span
               key={tag}

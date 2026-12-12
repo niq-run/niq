@@ -10,11 +10,10 @@ import type { McpServerInfo } from '../types'
 // them; runtime management cannot, since the list never reports them.
 export interface DeclaredMcpServer extends McpServerInfo {
   headers?: Record<string, string>
+  allowedTools?: string[]
 }
 
 export interface DeclaredMcp {
-  fixed: boolean
-  expose: string
   servers: DeclaredMcpServer[]
   allowedTools: string[]
 }
@@ -33,8 +32,6 @@ function mcpMergedParams(params?: Record<string, unknown>): Record<string, unkno
 export function mcpDeclared(params?: Record<string, unknown>): DeclaredMcp {
   const merged = mcpMergedParams(params)
   return {
-    fixed: merged.fixed === true,
-    expose: typeof merged.expose === 'string' && merged.expose ? merged.expose : 'agentic',
     servers: mcpServersParam(merged),
     allowedTools: Array.isArray(merged.allowed_tools) ? (merged.allowed_tools as unknown[]).map(String) : [],
   }
@@ -52,11 +49,15 @@ export function mcpServersParam(params?: Record<string, unknown>): DeclaredMcpSe
         s.headers && typeof s.headers === 'object' && !Array.isArray(s.headers)
           ? (s.headers as Record<string, string>)
           : undefined
+      const allowedTools = Array.isArray(s.allowed_tools)
+        ? (s.allowed_tools as unknown[]).map(String)
+        : undefined
       return {
         name: String(s.name),
         url: typeof s.url === 'string' ? s.url : '',
         protocol: typeof s.protocol === 'string' ? s.protocol : undefined,
         headers,
+        allowedTools,
       }
     })
 }
@@ -76,32 +77,62 @@ export function isValidMcpURL(url: string): boolean {
   return /^https?:\/\/\S+/i.test(url.trim())
 }
 
-// parseHeaders turns KEY=VALUE lines into a header map; blank lines and
-// #comments are skipped. Values may carry ${ENV_VAR} references, resolved
-// worker-side against the project environment.
-export function parseHeaders(text: string): Record<string, string> | undefined {
-  const out: Record<string, string> = {}
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const i = trimmed.indexOf('=')
-    if (i <= 0) continue
-    out[trimmed.slice(0, i).trim()] = trimmed.slice(i + 1).trim()
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-// formatHeaders renders a declared header map back into the KEY=VALUE editor
-// form, so a declaration edit starts from what the worker actually has.
-export function formatHeaders(headers?: Record<string, string>): string {
-  if (!headers) return ''
-  return Object.keys(headers)
-    .sort()
-    .map((k) => k + '=' + headers[k])
-    .join('\n')
-}
-
 // splitList splits a comma-separated field into bare values.
 export function splitList(text: string): string[] {
   return text.split(',').map((x) => x.trim()).filter(Boolean)
+}
+
+// ImportedMcpServer is one server read from a pasted JSON snippet.
+export interface ImportedMcpServer {
+  name: string
+  url: string
+  protocol?: string
+  headers?: Record<string, string>
+  allowedTools?: string[]
+}
+
+// parseMcpServersJSON accepts the shapes providers actually publish: Claude /
+// Cursor's `{"mcpServers": {"name": {...}}}`, a plain array of server objects,
+// or one object with name+url. It returns as many usable servers as it can and
+// an error only when none have both a name and a url.
+export function parseMcpServersJSON(text: string): { servers: ImportedMcpServer[]; error?: string } {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    return { servers: [], error: 'invalid JSON' }
+  }
+  const out: ImportedMcpServer[] = []
+  const push = (name: string, raw: any) => {
+    if (!raw || typeof raw !== 'object' || !name) return
+    const url = typeof raw.url === 'string' ? raw.url : typeof raw.serverUrl === 'string' ? raw.serverUrl : ''
+    if (!url) return
+    let headers: Record<string, string> | undefined
+    if (raw.headers && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) {
+      headers = {}
+      for (const [k, v] of Object.entries(raw.headers)) {
+        if (typeof v === 'string') headers[k] = v
+      }
+    }
+    out.push({
+      name,
+      url,
+      protocol: typeof raw.protocol === 'string' ? raw.protocol : undefined,
+      headers,
+      allowedTools: Array.isArray(raw.allowed_tools)
+        ? (raw.allowed_tools as unknown[]).map(String)
+        : undefined,
+    })
+  }
+  const obj = doc as Record<string, any>
+  if (obj && typeof obj === 'object' && obj.mcpServers && typeof obj.mcpServers === 'object') {
+    for (const [name, raw] of Object.entries(obj.mcpServers)) push(name, raw)
+  } else {
+    const list = Array.isArray(doc) ? doc : Array.isArray(obj?.servers) ? obj.servers : [doc]
+    for (const raw of list) {
+      push(typeof raw?.name === 'string' ? raw.name : '', raw)
+    }
+  }
+  if (out.length === 0) return { servers: [], error: 'no server with name + url found' }
+  return { servers: out }
 }

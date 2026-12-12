@@ -199,15 +199,18 @@ changes no bytes, so the prompt (and its warm cache) is left alone.
 and `ApplyProgramsAtNextRound` is the arming hook for a future boundary that
 rewrites nothing the mechanism can see.
 
-The applied set and its ledger are one persisted attribute: `Snapshot` writes
-`program_state` (`{applied, delta, apply_pending}`) and `Restore` reads it, falling
-back to a bare `programs` list for snapshots taken before the ledger existed.
-`ApplyPending` travels with the state because the compaction and the fold can
-straddle a checkpoint: the stored transcript may already be the post-compaction
-one, whose program text the digest summarized away, so only a prompt render can
-still carry it. `program.query` reports the **effective** set (`Applied` + delta)
-— what the worker is really holding — which keeps attach's additive-name and
-locked rules checking against the right list.
+The **declaration** is the source of truth: `program.attach` / `program.detach`
+write the effective set to `params.programs` (via `PatchConfig`) before touching
+the ledger, so a failed write changes nothing and a restart reads the whole set
+from config. `programs_ledger.go` keeps `Applied` and `Delta` in memory only —
+they schedule the prompt render, they are not storage. `Snapshot` therefore
+carries no program state, and `Restore` leaves the configured set alone (an old
+snapshot's `program_state` / `programs` is moved into params by `migrate`).
+`program.query` reports the **effective** set (`Applied` + delta) — what the
+worker is really holding — which keeps attach's additive-name and locked rules
+checking against the right list. An explicit empty `programs: []` means "no
+programs" (a runtime detach of the last one); an absent key seeds the type
+default.
 
 Also on the head of the request: the tool list. Its ordering is pinned
 (`defaultToolListBuilder` sorts by name) so re-discovery cannot reorder it mid-episode.
@@ -278,9 +281,20 @@ the wrong message.
 
 After each streamed round the worker records usage from `Usage` (latest
 Input+Output snapshot, never accumulated) and compares it against
-`ContextWindow`:
+`ContextWindow`.
 
-All three triggers funnel into one auditable path: each emits the
+There is also a **pre-flight** check before a request is sent. Round usage
+describes the model that produced it, so after a switch to a model with a
+smaller window the next request would otherwise be the one that discovers the
+overflow (`ErrorContextLength`, a failed round). Instead, the request just
+assembled — system prompt + tool definitions + rendered transcript — is
+estimated and compared (plus an output reserve) against the window now in
+force. Over the hard line, `context.compress` fires before the request; if even
+a fully compacted transcript (non-transcript parts + `tailTokens` + reserve)
+would not fit, the round ends with an explicit "switch to a larger model"
+error rather than compressing in a loop.
+
+All four triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own
 state, registered under its own event type — never multiplexed into a single
 shared update event), so compaction is always reachable through the same bus
@@ -290,6 +304,9 @@ event — never a bespoke side channel.
   `context.compress`.
 - ≥ hard line (0.97) → the system emits `context.compress` itself, without
   waiting for the LLM.
+- the pre-flight estimate exceeds the window → `context.compress` is emitted
+  before the request, so the first round after a smaller-model switch never
+  pays a provider rejection.
 - opening the stream hits `ErrorContextLength` → the round ends (a non-retriable
   error: retrying cannot shrink an over-length context); `context.compress` is
   emitted, compaction completes asynchronously, and the next round starts on the

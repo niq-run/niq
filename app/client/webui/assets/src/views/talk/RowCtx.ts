@@ -42,6 +42,8 @@ export interface RowCtx {
   openToolId: string | null
   toggleTool: (key: string) => void
   onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
+  // False while this conversation view is cached but hidden (single mode).
+  viewShown: boolean
   // Opens the worker's detail panel, optionally landing on a tab (the Readme
   // menu entry deep links that way).
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void

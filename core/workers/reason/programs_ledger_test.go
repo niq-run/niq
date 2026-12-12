@@ -6,10 +6,11 @@
 package reason
 
 import (
-	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
@@ -54,7 +55,10 @@ func TestProgramAttachDetach(t *testing.T) {
 // TestProgramSnapshotRestoreOverrides verifies the single-attribute contract:
 // once a worker has a snapshot, restore unconditionally overrides config, so a
 // config-only program is dropped in favour of the snapshot's list.
-func TestProgramSnapshotRestoreOverrides(t *testing.T) {
+// TestSnapshotCarriesNoProgramState: the program set is configuration now. A
+// snapshot must not carry it, and a restore must leave the declaration's set in
+// place instead of overriding it.
+func TestSnapshotCarriesNoProgramState(t *testing.T) {
 	w := newTestWorker(&staticProvider{}, nil)
 	w.programs = programState{Applied: []program.Program{
 		{Meta: program.Meta{Name: "cfg-only", ContentType: "instruction"}, EntryContent: program.ProgramContent{Content: "c"}},
@@ -66,6 +70,11 @@ func TestProgramSnapshotRestoreOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, key := range []string{`"program_state"`, `"programs"`} {
+		if strings.Contains(string(snap), key) {
+			t.Fatalf("snapshot carries %s: %s", key, snap)
+		}
+	}
 
 	w2 := newTestWorker(&staticProvider{}, nil)
 	w2.programs = programState{Applied: []program.Program{
@@ -74,62 +83,10 @@ func TestProgramSnapshotRestoreOverrides(t *testing.T) {
 	if err := w2.Restore(snap); err != nil {
 		t.Fatal(err)
 	}
-
-	got := w2.Programs()
-	if len(got) != 2 {
-		t.Fatalf("restore should override config; got %d programs: %+v", len(got), got)
-	}
-	names := map[string]bool{}
-	for _, p := range got {
-		names[p.Name] = true
-	}
-	if !names["cfg-only"] || !names["runtime"] {
-		t.Fatalf("restore lost a snapshot program: %+v", got)
-	}
-	if names["other-cfg"] {
-		t.Fatalf("restore did not override config: %+v", got)
+	if got := programNames(w2.Programs()); len(got) != 1 || got[0] != "other-cfg" {
+		t.Fatalf("restore changed the configured programs: %v", got)
 	}
 }
-
-// TestProgramRestoreKeepsConfigWhenAbsent verifies backward compat: a snapshot
-// taken before the Programs field existed (field absent → nil) leaves config
-// standing rather than wiping it.
-func TestProgramRestoreKeepsConfigWhenAbsent(t *testing.T) {
-	w0 := newTestWorker(&staticProvider{}, nil)
-	snap0, err := w0.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Strip the program attribute, simulating a pre-change snapshot.
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(snap0, &m); err != nil {
-		t.Fatal(err)
-	}
-	delete(m, "program_state")
-	stripped, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	w := newTestWorker(&staticProvider{}, nil)
-	w.programs = programState{Applied: []program.Program{
-		{Meta: program.Meta{Name: "cfg", ContentType: "instruction"}, EntryContent: program.ProgramContent{Content: "c"}},
-	}}
-	if err := w.Restore(stripped); err != nil {
-		t.Fatal(err)
-	}
-	got := w.Programs()
-	if len(got) != 1 || got[0].Name != "cfg" {
-		t.Fatalf("old snapshot should keep config: %+v", got)
-	}
-}
-
-// ── The prompt-cache ledger ──────────────────────────────────────────────────
-//
-// An operation is recorded in the ledger and becomes effective immediately, but
-// the applied set — the only input of the system prompt — only follows at a
-// cache-reset boundary (a compaction, a provider switch, or the first request).
-
 func instrProgram(name, content string) program.Program {
 	return program.Program{
 		Meta:         program.Meta{Name: name, ContentType: program.ContentTypeInstruction},
@@ -368,71 +325,103 @@ func TestProgramLedgerAppliesOnProviderSwitch(t *testing.T) {
 
 // TestProgramLedgerSurvivesSnapshot: the debt is persisted with the worker, so a
 // restart still folds at the boundary rather than losing the change.
-func TestProgramLedgerSurvivesSnapshot(t *testing.T) {
-	w := newTestWorker(&staticProvider{}, nil)
-	w.promptSent = true
-	w.programs.Applied = []program.Program{instrProgram("base", "BASE RULE")}
-	mustAttachProgram(t, w, instrProgram("extra", "EXTRA RULE"))
-	w.ApplyProgramsAtNextRound()
+// TestAttachWritesProgramsToConfig: attach persists the effective set to the
+// declaration; the prompt still lags behind it (the ledger defers the applied
+// set to the next cache-reset boundary), but a restart reads the full set.
+func TestAttachWritesProgramsToConfig(t *testing.T) {
+	var patch map[string]any
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Bus:      newTestChannel(),
+		Provider: &staticProvider{},
+		PatchConfig: func(p map[string]any) error {
+			patch = p
+			return nil
+		},
+	})
+	w.programs = programState{Applied: []program.Program{instrProgram("base", "BASE RULE")}}
 
-	snap, err := w.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
+	evt := event.New(TypeProgramAttach, "tester", map[string]any{
+		"name": "extra", "content_type": "instruction", "content": "EXTRA RULE",
+	})
+	evt.RequestId = "a1"
+	w.mu.Lock()
+	handleProgramAttach(w, evt)
+	w.mu.Unlock()
 
-	restored := newTestWorker(&staticProvider{}, nil)
-	if err := restored.Restore(snap); err != nil {
-		t.Fatal(err)
+	got, _ := patch["programs"].([]any)
+	if len(got) != 2 {
+		t.Fatalf("persisted programs = %v, want base + extra", patch["programs"])
 	}
-	if len(restored.programs.Delta) != 1 || !restored.programs.ApplyPending {
-		t.Fatalf("pending ledger + arm should survive the snapshot, got delta=%d arm=%v",
-			len(restored.programs.Delta), restored.programs.ApplyPending)
+	names := map[string]bool{}
+	for _, raw := range got {
+		names[raw.(map[string]any)["name"].(string)] = true
 	}
-	if got := programNames(restored.programs.Applied); len(got) != 1 || got[0] != "base" {
-		t.Fatalf("applied set should still be the pre-change one, got %v", got)
+	if !names["base"] || !names["extra"] {
+		t.Fatalf("persisted programs = %v", got)
 	}
-	// The first round after the restart settles what the compaction armed.
-	_, req := restored.prepareReasoning()
-	if !strings.Contains(req.Context.SystemPrompt, "EXTRA RULE") {
-		t.Fatalf("restored arm should fold on the next round:\n%s", req.Context.SystemPrompt)
+	// The system prompt still renders the applied set; the effective set has both.
+	if applied := programNames(w.programs.Applied); len(applied) != 1 || applied[0] != "base" {
+		t.Fatalf("applied = %v, want the deferred one-entry set", applied)
+	}
+	if eff := programNames(w.Programs()); len(eff) != 2 {
+		t.Fatalf("effective = %v, want base + extra", eff)
 	}
 }
 
-// TestProgramRestoreReadsLegacyList covers backward compatibility: a snapshot
-// from before the ledger existed carries a bare programs list, which is the
-// applied set outright.
-func TestProgramRestoreReadsLegacyList(t *testing.T) {
-	w0 := newTestWorker(&staticProvider{}, nil)
-	snap0, err := w0.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(snap0, &m); err != nil {
-		t.Fatal(err)
-	}
-	delete(m, "program_state")
-	legacy, err := json.Marshal([]program.Program{instrProgram("legacy", "LEGACY RULE")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m["programs"] = legacy
-	oldSnap, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestDetachLastWritesExplicitEmpty: detaching the final program writes an
+// explicit empty list, which ParsePrograms reads as "no programs" rather than
+// "seed the default".
+func TestDetachLastWritesExplicitEmpty(t *testing.T) {
+	var patch map[string]any
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Bus:      newTestChannel(),
+		Provider: &staticProvider{},
+		PatchConfig: func(p map[string]any) error {
+			patch = p
+			return nil
+		},
+	})
+	w.programs = programState{Applied: []program.Program{instrProgram("only", "ONLY")}}
 
-	w := newTestWorker(&staticProvider{}, nil)
-	if err := w.Restore(oldSnap); err != nil {
-		t.Fatal(err)
+	evt := event.New(TypeProgramDetach, "tester", map[string]any{"name": "only"})
+	evt.RequestId = "d1"
+	w.mu.Lock()
+	handleProgramDetach(w, evt)
+	w.mu.Unlock()
+
+	progs, ok := patch["programs"].([]any)
+	if !ok || progs == nil || len(progs) != 0 {
+		t.Fatalf("persisted programs = %#v, want an explicit empty list", patch["programs"])
 	}
-	if got := programNames(w.programs.Applied); len(got) != 1 || got[0] != "legacy" {
-		t.Fatalf("legacy list should restore as the applied set, got %v", got)
+}
+
+// TestAttachPersistFailureChangesNothing: a failed declaration write leaves the
+// in-memory set (and the ledger) untouched and reports the error.
+func TestAttachPersistFailureChangesNothing(t *testing.T) {
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Bus:      newTestChannel(),
+		Provider: &staticProvider{},
+		PatchConfig: func(map[string]any) error {
+			return errors.New("declaration is read-only")
+		},
+	})
+	w.programs = programState{Applied: []program.Program{instrProgram("base", "BASE")}}
+
+	evt := event.New(TypeProgramAttach, "tester", map[string]any{
+		"name": "extra", "content_type": "instruction", "content": "EXTRA",
+	})
+	evt.RequestId = "a2"
+	w.mu.Lock()
+	handleProgramAttach(w, evt)
+	w.mu.Unlock()
+
+	if got := programNames(w.Programs()); len(got) != 1 || got[0] != "base" {
+		t.Fatalf("programs changed after a failed write: %v", got)
 	}
 	if len(w.programs.Delta) != 0 {
-		t.Fatalf("legacy snapshot implies no pending ledger, got %d", len(w.programs.Delta))
-	}
-	if got := w.buildInstruction(); !strings.Contains(got, "LEGACY RULE") {
-		t.Fatalf("legacy list should render immediately:\n%s", got)
+		t.Fatalf("ledger changed after a failed write: %+v", w.programs.Delta)
 	}
 }

@@ -10,6 +10,7 @@ import Dropdown from '../components/Dropdown'
 import SelectDropdown from '../components/SelectDropdown'
 import TextButton from '../components/TextButton'
 import Modal from '../components/Modal'
+import SecretInput from '../components/SecretInput'
 import KeyValueList from '../components/KeyValueList'
 import { discoverModels } from '../services/api'
 
@@ -540,7 +541,11 @@ export default function ProvidersView() {
                           ))}
                           <div style={grid2}>
                             {field(t('providers.field.apiKey'), (
-                              <TextInput value={p.api_key || ''} onChange={(e) => updateProvider(i, { api_key: e.target.value })} placeholder="sk-… 或 ${VAR}" />
+                              <SecretInput
+                                value={p.api_key || ''}
+                                onChange={(v) => updateProvider(i, { api_key: v })}
+                                placeholder="vault://acme/key · env://ACME_KEY"
+                              />
                             ), 'k')}
                             {field(t('providers.field.model'), (
                               <TextInput value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} />

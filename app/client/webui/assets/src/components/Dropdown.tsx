@@ -55,6 +55,11 @@ interface DropdownProps<T extends string = string> {
   panelWidth?: number
   maxHeight?: number
   ariaLabel?: string
+  // Custom panel body, replacing the option rows. The trigger, the placement
+  // and the outside-click/Escape closing stay Dropdown's, so a richer filter
+  // (a mode switch above a list) keeps the standard behaviour. `close` closes
+  // the panel after a pick.
+  panelContent?: (close: () => void) => ReactNode
 }
 
 // The panel's preferred height, and the minimum room it needs below the trigger
@@ -112,6 +117,7 @@ export default function Dropdown<T extends string = string>({
   panelWidth,
   maxHeight = PANEL_MAX_H,
   ariaLabel,
+  panelContent,
 }: DropdownProps<T>) {
   const { colors } = useTheme()
   const [open, setOpen] = useState(false)
@@ -222,8 +228,8 @@ export default function Dropdown<T extends string = string>({
   const panel = open && pos && createPortal(
     <div
       ref={panelRef}
-      role="listbox"
-      aria-multiselectable={multiple || undefined}
+      role={panelContent ? 'dialog' : 'listbox'}
+      aria-multiselectable={panelContent ? undefined : multiple || undefined}
       style={{
         position: 'fixed',
         left: pos.left,
@@ -238,6 +244,8 @@ export default function Dropdown<T extends string = string>({
         zIndex: pos.z,
       }}
     >
+      {panelContent ? panelContent(() => setOpen(false)) : (
+        <>
       {allowClear && (
         <div
           className="dd-row"
@@ -307,6 +315,8 @@ export default function Dropdown<T extends string = string>({
           </div>
         )
       })}
+        </>
+      )}
     </div>,
     document.body,
   )

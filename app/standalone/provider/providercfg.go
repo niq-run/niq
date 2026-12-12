@@ -16,12 +16,15 @@
 // Each provider may also carry custom authentication headers:
 //
 //	{"name": "acme", "type": "openai-compatible", "base_url": "https://llm.acme.dev/v1",
-//	 "api_key": "${ACME_KEY}",
-//	 "headers": {"X-Tenant": "team-a", "Authorization": "Bearer ${ACME_KEY}"}}
+//	 "api_key": "vault://acme/key",
+//	 "headers": {"X-Tenant": "team-a", "Authorization": "Bearer ${env://ACME_KEY}"}}
 //
-// api_key and header values support ${VAR} / $VAR environment-variable
-// expansion; custom headers are applied after the built-in auth headers and
-// may therefore override them.
+// api_key and header values are CREDENTIAL REFERENCES, resolved by the same
+// shared rule worker params and MCP headers use: a whole-string `vault://` /
+// `env://` / `file://` reference, an inline `${env://NAME}` / `${vault://NAME}` /
+// `${file://///path}` placeholder, or the legacy `${env://VAR}` / `$VAR` environment form.
+// Custom headers are applied after the built-in auth headers and may therefore
+// override them.
 //
 // A provider with a non-empty models list is authoritative: the list is
 // served as-is and the provider's model-list API is never queried, letting a
@@ -35,6 +38,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/niq-run/niq/app/standalone/secret"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/provider/anthropic"
 	"github.com/niq-run/niq/core/kit/provider/openai"
@@ -76,7 +80,8 @@ type Entry struct {
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 	// Headers are extra HTTP headers sent on every provider request, applied
 	// after the built-in auth headers so they may override them. Values (and
-	// api_key) support ${VAR} / $VAR environment-variable expansion.
+	// api_key) are credential references: whole-string `vault://` / `env://` /
+	// `file://`, or an inline `${env://NAME}` placeholder.
 	Headers map[string]string `json:"headers,omitempty"`
 	// EchoReasoningContent forces reasoning_content onto every assistant
 	// message, including when empty. DeepSeek's thinking mode requires it when
@@ -272,19 +277,14 @@ func Find(cfg *Config, name string) (Entry, bool) {
 // another model from Models sets Entry.Model before calling.
 func Build(p Entry) llm.LLMProvider { return BuildWithRefs(p, nil) }
 
-// resolveValue expands one configured credential value.
-//
-// A whole-string reference (`vault:` / `env:` / `file:`) is resolved by the
-// host's provider; a value it leaves unchanged falls back to ${VAR} expansion,
-// which is what provider.json has always supported. A resolved token is never
-// re-expanded, so a key containing `$` stays intact.
+// resolveValue expands one configured credential value through the shared
+// vault rule: a whole-string reference (`vault://` / `env://` / `file://`) is resolved
+// by the host's provider; otherwise inline `${...}` placeholders (which may
+// themselves carry a scheme) and the legacy `${env://VAR}` / `$VAR` forms are
+// substituted. A resolved token is never re-expanded, so a key containing `$`
+// stays intact.
 func resolveValue(v string, resolve func(string) string) string {
-	if resolve != nil {
-		if resolved := resolve(v); resolved != v {
-			return resolved
-		}
-	}
-	return expandEnv(v)
+	return secret.Expand(resolve, v)
 }
 
 // reasoningEnabled reports whether the selected model accepts a thinking effort,
@@ -322,18 +322,18 @@ func resolveReasoning(model, provider *bool) bool {
 	return true
 }
 
-// BuildWithRefs is Build for a host that owns a credential store: a value that is
-// a whole-string reference (`vault:NAME`, `env:NAME`, `file:PATH`) is resolved by
-// the provider first, and only a value it leaves unchanged falls back to the
-// ${VAR}/$VAR expansion provider.json has always supported.
+// BuildWithRefs is Build for a host that owns a credential store: api_key and
+// header values go through secret.Expand, so a whole-string reference, an inline
+// ${...} placeholder (with or without a scheme), and the legacy ${env://VAR} form all
+// resolve the same way here as they do for worker params and MCP headers.
 //
-// resolve may be nil, in which case only ${VAR} expansion happens.
+// resolve may be nil, in which case the env/file fallback is used.
 func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 	if resolved := p.ResolveDefaultModel(); resolved != "" {
 		p.Model = resolved
 	}
 	// Secrets can live outside provider.json: a vault entry, an environment
-	// variable, or a file. ${VAR} stays supported for compatibility.
+	// variable, or a file. ${env://VAR} stays supported for compatibility.
 	p.APIKey = resolveValue(p.APIKey, resolve)
 	headers := make(map[string]string, len(p.Headers))
 	for k, v := range p.Headers {
@@ -442,12 +442,4 @@ func findByName(cfg *Config, name string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
-}
-
-// expandEnv substitutes ${VAR} and $VAR references with the named environment
-// variable's value. A missing variable expands to an empty string.
-func expandEnv(s string) string {
-	return os.Expand(s, func(key string) string {
-		return os.Getenv(key)
-	})
 }

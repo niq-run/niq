@@ -3,7 +3,7 @@
 `provider` turns a parsed `provider.json` into decisions: given a `*Config` it
 resolves the entry and model a project uses (`Find`, `Default`), reports
 whether anything usable exists (`Configured`), builds the wire client (`Build`),
-exposes the switchable sources (`NewProviderSources`), and refuses startup
+serves the catalog and per-worker bindings (`Manager` / `Binding`), and refuses startup
 when an LLM is required but none is configured (`EnsureLLMConfigured`).
 
 It is a pure value layer. `store/provider.go` owns the file (`LoadProvider`,
@@ -32,9 +32,10 @@ back only when no model carries metadata, so a capability is never flattened.
 
 ## Build
 
-`Build` copies the entry, pins `Model` to `ResolveDefaultModel`, expands
-`${VAR}` / `$VAR` in `api_key` and every header value (a missing variable
-becomes the empty string), then dispatches on `Type`:
+`Build` copies the entry, pins `Model` to `ResolveDefaultModel`, resolves
+`api_key` and every header value through the shared credential rule (`vault.Expand`:
+a whole-string `vault://NAME` / `env://NAME` / `file:///path` reference, an inline `${env://NAME}`
+placeholder, or the legacy `${env://VAR}` / `$VAR` form), then dispatches on `Type`:
 
 | `Type` | adapter | base URL / model defaults |
 |---|---|---|
@@ -46,24 +47,32 @@ becomes the empty string), then dispatches on `Type`:
 An empty key falls back to `ANTHROPIC_API_KEY` on the claude branch, else
 `OPENAI_API_KEY`; custom headers are applied after the built-in auth headers.
 
-## Sources and the startup gate
+## Catalog, bindings, and the startup gate
 
-`NewProviderSources(load, name, model)` returns a `reason.ProviderSources` whose
-`Default`, `Build` and `List` methods re-read through the `Loader` on each call,
-so a running worker sees edits without a restart; `InitialProviderInfo` reports
-the spawn-time pair the same way. Selection is by name only — the entry owns the
-credentials. `List` serves a non-empty `Models` list verbatim and never queries
-the API; only an empty list triggers the endpoint, bounded at three seconds.
-`EnsureLLMConfigured(cfg, workers, path)` demands a provider only when a `reason`
-or `coding` worker is declared, failing with an error naming `path`; seeding the
-example file is the caller's job.
+`NewManager(load, resolve)` owns the global catalog: one parsed `provider.json`
+snapshot, refreshed by a poll (`Run`), plus `List` and `Lookup`. It holds no
+client and no per-worker selection. "Global" is scope, not a process singleton:
+each project process builds its own Manager over the same user-level file.
+
+`Manager.NewBinding(name, model)` returns one worker's `llm.Binding`: its own
+selection (`Current` / `Use`) over the Manager's metadata, and `NewClient`,
+which builds a client from the current entry. A reason worker calls `NewClient`
+before every LLM request, so an edited endpoint or a rotated secret applies to
+the next call without a restart. A provider or model that no longer exists is
+reported at `Use`, not buried in a request.
+
+`EnsureLLMConfigured(cfg, workers, path)` demands a provider only when a
+`reason` or `coding` worker is declared, failing with an error naming `path`;
+seeding the example file is the caller's job.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `providercfg.go` | The value model and its JSON forms (`Entry`, `ModelSpec`, `Models`), `Config`/`Loader`, the example skeleton, and `Find`/`Default`/`Configured`/`Build` with `${VAR}` expansion. |
-| `providers.go` | The `reason.ProviderSources` implementation (`NewProviderSources`, `Default`, `Build`, `List`), `InitialProviderInfo`, and the `EnsureLLMConfigured` gate. |
+| `providercfg.go` | The value model and its JSON forms (`Entry`, `ModelSpec`, `Models`), `Config`/`Loader`, the example skeleton, and `Find`/`Default`/`Configured`/`Build` with reference resolution. |
+| `providers.go` | `EnsureLLMConfigured`, the model-list helpers (`modelsFor`), and their per-model metadata folding. |
+| `manager.go` | The global catalog: config snapshot, refresh poll, `List`/`Default`/`Lookup`, validation. |
+| `binding.go` | One worker's selection over the catalog (`List`/`Current`/`Use`/`NewClient`). |
 | `providercfg_test.go` | `Default`/`Find`/`Configured`/example-template behaviour, and the `Models` round-trip that keeps per-model metadata. |
 | `providers_test.go` | The gate's worker-set cases, `modelsFor`'s configured-list-skips-API contract against a stub `/models` server, and `InitialProviderInfo`'s selection table. |
 
@@ -73,7 +82,8 @@ example file is the caller's job.
   package only ever receives a `*Config` or a `Loader`.
 - Dependency inverted on purpose: `store` imports `Config` to serialize it,
   `provider` imports only `core`, and its `Loader` is implemented by the assembly.
-- `Configured` reads `api_key` literally, so a `${VAR}` reference counts even
-  when the variable is unset; expansion and defaults happen only in `Build`.
+- `Configured` reads `api_key` literally, so a reference counts even when the
+  target is unset; the reference is validated where a declaration is written,
+  and resolved when a client is built.
 - A non-empty `Models` list is authoritative and suppresses discovery; the API is
   consulted only for an empty list, and never without the timeout.

@@ -16,11 +16,11 @@ import (
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/project/api"
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
+	secretpkg "github.com/niq-run/niq/app/standalone/secret"
 	"github.com/niq-run/niq/app/standalone/store"
 	eventstore "github.com/niq-run/niq/app/standalone/store/event"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	"github.com/niq-run/niq/app/standalone/store/migrate"
-	"github.com/niq-run/niq/app/standalone/vault"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
@@ -317,11 +317,17 @@ func runAssembly(opts assemblyOptions) error {
 	if opts.WebUIAddr != "" {
 		protected = append(protected, projbuiltin.DefaultWebUIID)
 	}
-	// One secret provider for the whole assembly: the control plane expands
-	// references when it turns params into a process environment, and builders
-	// resolve them when they construct a worker. Swapping in a `vault:` provider
-	// is a change here and nowhere else.
-	secrets := vault.New(store.VaultDir())
+	// One secret provider for the whole assembly: the control plane validates
+	// references and expands them into a process environment, and every worker
+	// reads through the same handle. It is global (a user resource shared across
+	// projects); swapping the backend is a change here and nowhere else.
+	secrets := secretpkg.New(store.SecretsDir())
+
+	// One provider catalog per process over the shared provider.json: the
+	// watcher keeps its snapshot current, and every reason worker's binding
+	// reads metadata from it. No client is cached anywhere.
+	providers := providerpkg.NewManager(store.LoadProvider, secrets.Resolve)
+	go providers.Run(ctx, 2*time.Second)
 
 	cp := projworker.New(projworker.Config{
 		ProjectID:  opts.ContextInfo.Project,
@@ -337,16 +343,16 @@ func runAssembly(opts assemblyOptions) error {
 	})
 
 	buildCtx := projbuiltin.BuildContext{
-		Bus:           busControl,
-		Listener:      listener,
-		Manager:       cp.Manager(),
-		WorkerBackend: cp.HostBackend(),
-		EventStore:    evtStore,
-		ProviderLoad:  store.LoadProvider,
-		ProgramsRoot:  opts.ProgramsRoot,
-		Secrets:       secrets,
-		TypeNames:     cp.TypeNames,
-		TypeSpecs:     cp.TypeSpecs,
+		Bus:                busControl,
+		Listener:           listener,
+		Manager:            cp.Manager(),
+		WorkerBackend:      cp.HostBackend(),
+		EventStore:         evtStore,
+		NewProviderBinding: providers.NewBinding,
+		ProgramsRoot:       opts.ProgramsRoot,
+		Vault:              secrets,
+		TypeNames:          cp.TypeNames,
+		TypeSpecs:          cp.TypeSpecs,
 		// A worker's "last active" stamp is a tiny index write, not a checkpoint:
 		// the WebUI list orders by it and polls, so it must stay cheap. A failed
 		// write is not fatal — it only leaves the worker's position stale.

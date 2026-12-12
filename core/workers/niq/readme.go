@@ -65,8 +65,8 @@ a remote worker — the far side neither knows nor needs to know this worker typ
 - niq.dial { remote_url?, remote_worker_id?, remote_credential? } — actively
   (re)connect the link, optionally repointing the far-side target. A repoint is
   persistent: the changed keys are merged into this worker's config, so a
-  restart dials it again. Pass the credential as a reference ("env:NAME" /
-  "file:PATH") to keep the token out of the project files; it stays a reference
+  restart dials it again. Pass the credential as a reference ("env://NAME" /
+  "file://PATH") to keep the token out of the project files; it stays a reference
   when saved.
 - niq.status {} — live link status: connected, far-side target, bindings.
 

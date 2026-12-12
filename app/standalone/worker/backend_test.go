@@ -486,7 +486,7 @@ func TestCreateUnmanagedProcessRejectsParams(t *testing.T) {
 func TestManagedProcessParamsBecomeEnv(t *testing.T) {
 	rig := newTestRig(t)
 	d := Manifest{
-		Definition: Definition{ID: "p", Type: "probe", Params: map[string]any{"TOKEN": "env:SEP5_TOKEN", "ROOT": "/data"}},
+		Definition: Definition{ID: "p", Type: "probe", Params: map[string]any{"TOKEN": "env://SEP5_TOKEN", "ROOT": "/data"}},
 		Placement:  coreworker.PlacementManagedProcess,
 		Command:    []string{"x"},
 	}

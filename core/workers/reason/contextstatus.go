@@ -39,7 +39,8 @@ type contextUsage struct {
 	// meta.usage.breakdown does, so both views agree.
 	Breakdown []contextSection `json:"breakdown,omitempty"`
 	// Rounds counts the reasoning rounds this worker has completed since
-	// birth (across restarts) and At is when the last one finished (unix secs).
+	// birth (across restarts) and At is when the last one finished (unix
+	// milliseconds, as the context.status schema documents).
 	Rounds uint64 `json:"rounds"`
 	At     int64  `json:"at"`
 }

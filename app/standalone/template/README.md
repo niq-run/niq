@@ -49,8 +49,10 @@ failure during extraction removes what it wrote.
 | `template_test.go` | Seeding is idempotent and produces `default`; a user-edited disk copy beats the embedded preset; the built-in preset carries no `provider`, `model` or `instruction`. |
 | `import_test.go` | The import matrix: root and wrapped layouts, a name derived from the wrapper, missing name, invalid payloads, duplicates, and a traversal entry that must not escape. |
 | `preset/default/template.json` | The built-in preset: seven manifests — `reason` (`niq`, carrying the `using-niq` playbook), `timer`, `host`, `directory`, `history`, `program` (mounted on the project's programs dir) and `workspace` (`ws`, mounted on workspace, programs and uploads). |
-| `preset/default/programs/using-niq/PROGRAM.md` | The full playbook the default reason worker starts with: how to discover peers, address them, and split focus. |
+| `preset/default/programs/using-niq/PROGRAM.md` | The shared strategy playbook for reason workers: clarify the standing arrangement, start simple, distribute attention when it helps, wire event sources, and report to the assigner. |
 | `preset/default/programs/using-niq/CHEATSHEET.md` | The one-page form of the same playbook, loaded on demand instead of the full guide. |
+| `preset/default/programs/using-niq/COORDINATION.md` | Coordination playbook: peer collaboration vs a coordinator with task executors, wiring triggers and reporting contracts, assigning and collecting work, and retiring workers. Loaded only when a goal is split across reason workers. |
+| `preset/default/programs/using-niq/EXTENDING.md` | Capability-extension playbook: when to add a worker instead of a reason worker, building one with the TypeScript SDK, joining it through the host, and using it as a targeted or broadcast event source. Loaded only when niq lacks a needed capability. |
 
 ## Invariants
 

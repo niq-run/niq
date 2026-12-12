@@ -175,3 +175,11 @@ export function moveGroupOrder(
   saveGroupOrder(next)
   return next
 }
+
+// Tags under this prefix are WebUI bookkeeping (currently the resident /
+// temporary filing), not the worker's own taxonomy: tag views skip them.
+export const WEBUI_TAG_PREFIX = 'webui/'
+
+export function groupingTags(w: { tags?: string[] }): string[] {
+  return (w.tags ?? []).filter((tag) => !tag.startsWith(WEBUI_TAG_PREFIX))
+}

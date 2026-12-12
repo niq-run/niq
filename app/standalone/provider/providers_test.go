@@ -64,7 +64,6 @@ func modelsStubServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 // never queried; with no configured models the API is consulted instead.
 func TestModelsForConfiguredListSkipsAPI(t *testing.T) {
 	srv, hits := modelsStubServer(t)
-	s := &providerSources{}
 
 	configured := Entry{
 		Name: "acme", Type: "openai-compatible", BaseURL: srv.URL, APIKey: "sk-test",
@@ -72,7 +71,7 @@ func TestModelsForConfiguredListSkipsAPI(t *testing.T) {
 		Models:        Models{{Name: "m1", ContextWindow: 8192}, {Name: "m2"}},
 		ContextWindow: 1024,
 	}
-	details := s.modelsFor(configured)
+	details := modelsFor(configured, nil)
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("configured models: API hit %d times, want 0", got)
 	}
@@ -92,7 +91,7 @@ func TestModelsForConfiguredListSkipsAPI(t *testing.T) {
 		Name: "acme", Type: "openai-compatible", BaseURL: srv.URL, APIKey: "sk-test",
 		Model: "m1", ContextWindow: 1024,
 	}
-	details = s.modelsFor(discovered)
+	details = modelsFor(discovered, nil)
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("no configured models: API hit %d times, want 1", got)
 	}
@@ -109,7 +108,6 @@ func TestModelsForConfiguredListSkipsAPI(t *testing.T) {
 // configured model list flow into ModelInfo.InputTypes, the signal the reason
 // worker's image-input gate reads.
 func TestModelsForPropagatesInputTypes(t *testing.T) {
-	s := &providerSources{}
 	entry := Entry{
 		Name:   "acme",
 		Type:   "openai-compatible",
@@ -121,7 +119,7 @@ func TestModelsForPropagatesInputTypes(t *testing.T) {
 			{Name: "unknown"}, // no input_types -> empty (unknown)
 		},
 	}
-	details := s.modelsFor(entry)
+	details := modelsFor(entry, nil)
 	if len(details) != 3 {
 		t.Fatalf("details = %d, want 3: %+v", len(details), details)
 	}
@@ -133,32 +131,6 @@ func TestModelsForPropagatesInputTypes(t *testing.T) {
 	}
 	if got := details[2].InputTypes; len(got) != 0 {
 		t.Errorf("details[2].InputTypes = %v, want empty (unknown)", got)
-	}
-}
-
-// TestInitialProviderInfoNamesOnly verifies a worker selects its provider by
-// NAME and its model by name: no endpoint or credential is involved, an empty
-// model falls back to the entry's default, and an unknown name resolves to
-// nothing (the builder rejects it before a worker exists).
-func TestInitialProviderInfoNamesOnly(t *testing.T) {
-	cfg := &Config{Active: "a", Providers: []Entry{
-		{Name: "a", Type: "deepseek", APIKey: "k1", Model: "m1"},
-		{Name: "b", Type: "openai-compatible", BaseURL: "https://b.example", APIKey: "k2", Model: "m2"},
-	}}
-
-	cases := []struct{ provider, model, wantName, wantModel string }{
-		{"b", "m2", "b", "m2"}, // explicit pair
-		{"b", "", "b", "m2"},   // name only: the entry's default model
-		{"", "m1", "a", "m1"},  // model only: config's active provider
-		{"", "", "a", "m1"},    // nothing: config default
-		{"gone", "m1", "", ""}, // unknown name resolves to nothing
-	}
-	for _, c := range cases {
-		gotName, gotModel := InitialProviderInfo(cfg, c.provider, c.model)
-		if gotName != c.wantName || gotModel != c.wantModel {
-			t.Fatalf("InitialProviderInfo(%q,%q) = %q/%q, want %q/%q",
-				c.provider, c.model, gotName, gotModel, c.wantName, c.wantModel)
-		}
 	}
 }
 
@@ -177,7 +149,7 @@ func TestModelsForCarriesModelLimits(t *testing.T) {
 			{Name: "declared", MaxOutput: 16384, InputTypes: []string{"text", "image", "video"}},
 		},
 	}
-	got := (&providerSources{}).modelsFor(p)
+	got := modelsFor(p, nil)
 	if len(got) != 2 {
 		t.Fatalf("models = %+v", got)
 	}
@@ -194,7 +166,6 @@ func TestModelsForCarriesModelLimits(t *testing.T) {
 // worker's effort gate reads — and that an undeclared model inherits the
 // provider-wide default.
 func TestModelsForPropagatesReasoning(t *testing.T) {
-	s := &providerSources{}
 	p := Entry{
 		Name: "acme",
 		Type: "openai-compatible",
@@ -205,7 +176,7 @@ func TestModelsForPropagatesReasoning(t *testing.T) {
 		Reasoning:        boolPtr(true),
 		ReasoningEfforts: []string{"medium"},
 	}
-	details := s.modelsFor(p)
+	details := modelsFor(p, nil)
 	if len(details) != 2 {
 		t.Fatalf("details = %d, want 2", len(details))
 	}
@@ -223,12 +194,11 @@ func TestModelsForPropagatesReasoning(t *testing.T) {
 // before the field existed working (the reason worker keeps sending an effort).
 // An explicit false is the only way to turn it off.
 func TestModelsForReasoningDefaultsTrue(t *testing.T) {
-	s := &providerSources{}
 	p := Entry{Name: "acme", Type: "openai-compatible", Models: Models{
 		{Name: "plain"},
 		{Name: "off", Reasoning: boolPtr(false)},
 	}}
-	details := s.modelsFor(p)
+	details := modelsFor(p, nil)
 	if len(details) != 2 {
 		t.Fatalf("details = %d, want 2", len(details))
 	}
