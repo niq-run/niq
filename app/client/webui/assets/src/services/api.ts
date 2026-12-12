@@ -751,10 +751,11 @@ export function mcpListTools(id: string, server: string): Promise<AskResult> {
   return askWorker(id, 'mcp.tool.list', { server })
 }
 
-// mcpDescribeTool fetches one tool's full definition (input/output schemas).
-// The list is deliberately compact, so the UI asks per tool when expanded.
-export function mcpDescribeTool(id: string, server: string, tool: string): Promise<AskResult> {
-  return askWorker(id, 'mcp.tool.desc', { server, tool })
+// mcpDescribeTool fetches tool definitions (input/output schemas). The event
+// takes an array of names and replies with an array in the same order; the UI
+// asks for the one tool it expanded.
+export function mcpDescribeTool(id: string, server: string, tools: string[]): Promise<AskResult> {
+  return askWorker(id, 'mcp.tool.desc', { server, tools })
 }
 
 export function mcpAddServer(

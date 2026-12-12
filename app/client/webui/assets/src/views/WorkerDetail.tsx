@@ -55,9 +55,14 @@ interface WorkerDetailProps {
   // land directly on a tab; the caller keys the panel by this so a second
   // request for another tab remounts instead of being ignored by useState.
   initialTab?: WorkerDetailTab
+  // fillHeight makes the shell occupy its container instead of shrinking to
+  // the measured content height. A dialog wants the measured height (it sizes
+  // to the tab and stays centred); a side panel is a full-height surface, where
+  // a content-sized shell leaves the background short below the cards.
+  fillHeight?: boolean
 }
 
-export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab }: WorkerDetailProps) {
+export default function WorkerDetail({ worker, allWorkers, watch, watchResolved = true, onClose, archived, onToggleArchived, onDeleted, onRefresh, onOpenEvents, busPort, initialTab, fillHeight = false }: WorkerDetailProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const suspended = worker.managed && worker.state === 'suspended'
@@ -258,10 +263,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const busyRef = useRef<Map<WorkerDetailTab, boolean>>(new Map())
   const reportBusy = useCallback((t: WorkerDetailTab, busy: boolean) => { busyRef.current.set(t, busy) }, [])
   const measureShell = useCallback(() => {
+    // A filling shell is sized by its container, not its content.
+    if (fillHeight) return
     if (busyRef.current.get(tabRef.current)) return
     const next = contentHeight()
     if (next !== null) setShellH(next)
-  }, [contentHeight])
+  }, [contentHeight, fillHeight])
   // Content that arrives after the switch changes the height again; following
   // it through a ResizeObserver lets the same transition ease to the final size
   // instead of snapping when the reply lands.
@@ -317,16 +324,17 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     <div
       ref={shellRef}
       style={{
-        // Sized by the measured height below (flex-basis 0 + grow would ignore
-        // it, and a height transition would then never run).
-        flex: '0 0 auto',
+        // A dialog is sized by the measured height below (flex-basis 0 + grow
+        // would ignore it, and a height transition would then never run); a
+        // side panel fills its container instead.
+        flex: fillHeight ? '1 1 auto' : '0 0 auto',
         width: '100%',
         minWidth: 0,
         minHeight: 0,
         // Explicit, measured height: the dialog then resizes with a transition
         // instead of snapping (and re-centring) on every tab switch.
-        ...(shellH !== null ? { height: shellH } : null),
-        transition: 'height 240ms cubic-bezier(0.4, 0, 0.2, 1)',
+        ...(fillHeight ? { height: '100%' } : shellH !== null ? { height: shellH } : null),
+        transition: fillHeight ? undefined : 'height 240ms cubic-bezier(0.4, 0, 0.2, 1)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',

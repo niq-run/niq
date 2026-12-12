@@ -2168,7 +2168,7 @@ export default function App() {
                   						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
                   						onRefresh={refreshWorkers}
                   						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port}
+                busPort={context.bus_port} fillHeight
                   					/>
                   				</MobileDetailPanel>
                   			  ) : (
@@ -2184,7 +2184,7 @@ export default function App() {
                   						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
                   						onRefresh={refreshWorkers}
                   						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port}
+                busPort={context.bus_port} fillHeight
                   					/>
                 </ResizablePanel>
               )

@@ -274,12 +274,14 @@ export interface McpServerInfo {
 
 // McpToolInfo is one tool. mcp.tool.list reports name + description only;
 // mcp.tool.desc adds the JSON-schema of its arguments ("response" is the
-// optional result schema).
+// optional result schema). In a desc reply a name that is unknown or filtered
+// out carries "error" instead of a definition.
 export interface McpToolInfo {
   name: string
   description?: string
   schema?: unknown
   response?: unknown
+  error?: string
 }
 
 // StagedAttachment is one attachment composed in the talk input. Images ride

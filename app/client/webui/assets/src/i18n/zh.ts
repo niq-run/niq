@@ -629,6 +629,11 @@ export const zh: Record<StringKey, string> = {
   'mcp.lifecycle.restart': '重启',
   'mcp.lifecycle.starting': '启动中…',
   'mcp.lifecycle.restarting': '重启中…',
+  'mcp.delete': '删除工作单元',
+  'mcp.delete.confirm': '删除 MCP 工作单元 {id}？此操作不可撤销。',
+  'mcp.delete.cancel': '取消',
+  'mcp.confirmDelete': '确认删除',
+  'mcp.deleting': '删除中…',
 
   // ── 新建 MCP 工作单元表单 ──
   'mcp.create.title': '新建 MCP 工作单元',
@@ -703,6 +708,9 @@ export const zh: Record<StringKey, string> = {
   'wd.eventExtraHint': '— 该事件只固定声明了部分字段，其余内容由发送方自定',
   'wd.eventExtraObject': '其余字段必须是一个 JSON 对象',
   'worker.filter.type': '类型',
+  'worker.filter.type.clear': '清除筛选',
+  'worker.filter.type.reason': '只看 reason/coding',
+  'worker.filter.type.nonReason': '不看 reason/coding',
   'worker.filter.tag': '标签',
   'worker.filter.status': '状态',
   'worker.filter.all': '全部',

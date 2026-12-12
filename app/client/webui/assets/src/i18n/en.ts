@@ -640,6 +640,11 @@ export const en = {
   'mcp.lifecycle.restart': 'restart',
   'mcp.lifecycle.starting': 'starting…',
   'mcp.lifecycle.restarting': 'restarting…',
+  'mcp.delete': 'delete worker',
+  'mcp.delete.confirm': 'Delete MCP worker {id}? This cannot be undone.',
+  'mcp.delete.cancel': 'cancel',
+  'mcp.confirmDelete': 'confirm delete',
+  'mcp.deleting': 'deleting…',
 
   // ── MCP create form ──
   'mcp.create.title': 'New MCP worker',
@@ -714,6 +719,9 @@ export const en = {
   'wd.eventExtraHint': '— this event declares only part of its payload; the rest is sender-defined',
   'wd.eventExtraObject': 'other fields must be a JSON object',
   'worker.filter.type': 'Type',
+  'worker.filter.type.clear': 'clear filter',
+  'worker.filter.type.reason': 'reason/coding only',
+  'worker.filter.type.nonReason': 'exclude reason/coding',
   'worker.filter.tag': 'Tag',
   'worker.filter.status': 'Status',
   'worker.filter.all': 'All',

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo, type McpServerInfo, type McpToolInfo } from '../types'
-import { getWorkerTypeColor } from '../components/talk-utils'
 import KeyValueList from '../components/KeyValueList'
 import McpJsonImportDialog from '../components/McpJsonImportDialog'
 import SecretInput from '../components/SecretInput'
@@ -35,6 +34,7 @@ import {
   startWorker,
   restartWorker,
   updateWorkerParams,
+  deleteWorker,
 } from '../services/api'
 
 // DraftServer is one server being edited. `orig` is the existing server's name
@@ -70,11 +70,15 @@ export default function McpWorkerPanel({
   worker,
   isMobile,
   onRefresh,
+  onDeleted,
   reloadSignal,
 }: {
   worker: WorkerInfo
   isMobile: boolean
   onRefresh?: () => void
+  // onDeleted drops the worker from the parent's selection after the delete
+  // succeeded; the roster itself refreshes through onRefresh.
+  onDeleted?: (id: string) => void
   reloadSignal: number
 }) {
   const { colors } = useTheme()
@@ -380,9 +384,14 @@ export default function McpWorkerPanel({
     setDescBusy((prev) => ({ ...prev, [key]: true }))
     setDescErr((prev) => ({ ...prev, [key]: '' }))
     try {
-      const r = await mcpDescribeTool(worker.id, server, tool)
+      const r = await mcpDescribeTool(worker.id, server, [tool])
       if (!r.ok) throw new Error(r.error || 'mcp.tool.desc failed')
-      const info = (r.result && typeof r.result === 'object' ? r.result : {}) as McpToolInfo
+      // The reply is an array in request order; one name was asked, so its
+      // definition is the first item. A per-item error is a failed describe.
+      const defs = Array.isArray(r.result) ? (r.result as McpToolInfo[]) : []
+      const info = defs[0]
+      if (!info) throw new Error('mcp.tool.desc returned no definition')
+      if (info.error) throw new Error(info.error)
       setDescByServer((prev) => ({
         ...prev,
         [server]: { ...(prev[server] || {}), [tool]: info },
@@ -423,7 +432,24 @@ export default function McpWorkerPanel({
     }
   }
 
-  const typeColor = worker.type ? getWorkerTypeColor(worker.type, colors) : colors.textDimmed
+  // ── delete (two-step: the button only opens the confirmation) ──
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const doDelete = async () => {
+    if (deleteBusy) return
+    setDeleteBusy(true)
+    setError('')
+    setNote('')
+    try {
+      await deleteWorker(worker.id)
+      onDeleted?.(worker.id)
+    } catch (e) {
+      setError(errText(e))
+      setConfirmDelete(false)
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
 
   const cardStyle = {
     border: '1px solid ' + colors.detailBorder,
@@ -443,22 +469,6 @@ export default function McpWorkerPanel({
           style={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, background: online ? colors.toolCompleted : colors.textDimmed }}
         />
         <strong style={{ color: colors.text, fontSize: fontSizes.lg }}>{worker.id}</strong>
-        {worker.type && (
-          <span
-            style={{
-              display: 'inline-block',
-              padding: '0 6px',
-              borderRadius: 4,
-              fontSize: fontSizes.xs,
-              lineHeight: '18px',
-              color: typeColor,
-              background: typeColor + '1f',
-              border: '1px solid ' + typeColor + '55',
-            }}
-          >
-            {worker.type}
-          </span>
-        )}
         <span style={{ color: online ? colors.textDim : colors.textDimmed, fontSize: fontSizes.sm }}>
           {online ? t('worker.online') : t('worker.offline')}
         </span>
@@ -488,10 +498,40 @@ export default function McpWorkerPanel({
                 </TextButton>
               )}
               <TextButton band onClick={() => setNonce((n) => n + 1)}>{t('workers.refresh')}</TextButton>
+              <TextButton band style={{ color: colors.toolFailed }} onClick={() => setConfirmDelete(true)}>
+                {t('mcp.delete')}
+              </TextButton>
             </>
           )}
         </span>
       </div>
+
+      {confirmDelete && (
+        <div
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+            border: '1px solid ' + colors.detailBorder, borderRadius: 6,
+            background: colors.panelBg, padding: '8px 10px',
+          }}
+        >
+          <span style={{ color: colors.textDim, fontSize: fontSizes.sm }}>
+            {t('mcp.delete.confirm', { id: worker.id })}
+          </span>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 4, flexShrink: 0 }}>
+            <TextButton
+              band
+              disabled={deleteBusy}
+              style={{ color: colors.toolFailed }}
+              onClick={() => void doDelete()}
+            >
+              {deleteBusy ? t('mcp.deleting') : t('mcp.confirmDelete')}
+            </TextButton>
+            <TextButton band disabled={deleteBusy} onClick={() => setConfirmDelete(false)}>
+              {t('mcp.delete.cancel')}
+            </TextButton>
+          </span>
+        </div>
+      )}
 
       {error && <div style={{ color: colors.toolFailed, fontSize: fontSizes.sm, lineHeight: 1.5, wordBreak: 'break-word' }}>{error}</div>}
       {note && <div style={{ color: colors.toolCompleted, fontSize: fontSizes.sm, lineHeight: 1.5 }}>{note}</div>}
@@ -611,7 +651,9 @@ export default function McpWorkerPanel({
                         </div>
                       ))
                     )}
-                    <TextButton band onClick={() => void loadTools(s.name)}>{t('mcp.tools.refresh')}</TextButton>
+                    {toolsBusy !== s.name && (
+                      <TextButton band onClick={() => void loadTools(s.name)}>{t('mcp.tools.refresh')}</TextButton>
+                    )}
                   </div>
                 )}
               </div>

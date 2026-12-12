@@ -112,6 +112,10 @@ export default function McpView({ workers, isMobile, onRefresh }: McpViewProps) 
                   worker={panelWorker}
                   isMobile={isMobile}
                   onRefresh={refresh}
+                  onDeleted={() => {
+                    setSelectedId(null)
+                    onRefresh?.()
+                  }}
                   reloadSignal={reloadSignal}
                 />
               </div>
