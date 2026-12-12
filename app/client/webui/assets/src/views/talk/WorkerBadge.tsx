@@ -1,6 +1,6 @@
 // The speaker badge shown on rows and as the trailing run marker. Lives apart
 // from rows.tsx because both rows and TalkView/StreamingTail use it directly.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
@@ -73,8 +73,14 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // through a short fade-out so leaving the pointer does not snap it away.
   const [tipMounted, setTipMounted] = useState(false)
   const [tipVisible, setTipVisible] = useState(false)
+  // Which side of a big badge the hint opens on: the right of a left-side
+  // speaker, the left of a right-side one, so it never runs off the window.
+  const [tipLeft, setTipLeft] = useState(false)
+  const badgeRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (hover && tip) {
+      const r = badgeRef.current?.getBoundingClientRect()
+      if (r) setTipLeft(r.left + r.width / 2 > window.innerWidth / 2)
       setTipMounted(true)
       const raf = requestAnimationFrame(() => setTipVisible(true))
       return () => cancelAnimationFrame(raf)
@@ -96,6 +102,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   }
   return (
     <span
+      ref={badgeRef}
       onClick={onClick}
       onContextMenu={(e) => { e.stopPropagation(); contextMenu.onContextMenu(e) }}
       onTouchStart={contextMenu.onTouchStart}
@@ -126,7 +133,9 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
             position: 'absolute',
             ...(small
               ? { top: '100%', right: 0, marginTop: 6 }
-              : { left: '100%', top: '50%', transform: 'translateY(-50%)', marginLeft: 8 }),
+              : tipLeft
+                ? { right: '100%', top: '50%', transform: 'translateY(-50%)', marginRight: 8 }
+                : { left: '100%', top: '50%', transform: 'translateY(-50%)', marginLeft: 8 }),
             zIndex: 320,
             padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
             background: colors.overlayBg, border: '1px solid ' + colors.border,

@@ -1968,7 +1968,10 @@ export default function App() {
               targets={targets}
               onTargetsChange={setTargets}
               isMobile={isMobile}
-              singleSelect={workerSelectMode === 'single'}
+              // Single-target editing only applies once a worker is actually
+              // fixed. With nothing selected the composer stays the multi
+              // recipient chip, so mentions can accumulate as usual.
+              singleSelect={workerSelectMode === 'single' && talkWorkers.size > 0}
               fixedWorker={singleTalkWorker || undefined}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
