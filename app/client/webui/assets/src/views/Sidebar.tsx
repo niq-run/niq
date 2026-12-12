@@ -200,6 +200,31 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
+  // elsewhere — the same pair the badges' click handler accepts). On a hovered
+  // selector row it swaps the trailing controls for a 查看详情 hint, and the
+  // click then opens the detail dialog instead of selecting / folding.
+  const [modDown, setModDown] = useState(false)
+  useEffect(() => {
+    // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
+    // is the right-click gesture, so it must not arm the hint there.
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+    const modKey = mac ? 'Meta' : 'Control'
+    const set = (down: boolean) => (e: KeyboardEvent) => {
+      if (e.key === modKey) setModDown(down)
+    }
+    const onDown = set(true)
+    const onUp = set(false)
+    const onBlur = () => setModDown(false)
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
   // Which half of a row's identity is under the pointer. With the id shown,
   // the id keeps its full width by default; hovering the remark name lends it
   // the room instead, and leaving resets to the id.
@@ -1437,6 +1462,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     </>
   )
 
+  // The modifier hint that replaces a row's trailing controls while cmd/Ctrl
+  // is held: the row then opens its detail dialog on click.
+  // height matches the slot it replaces, so swapping controls for the hint
+  // never changes the row's height: 24 for the group header's buttons, 18 for
+  // a worker row's trailing dots wrapper.
+  const detailHint = (height = DOTS_BTN) => (
+    <span
+      style={{
+        flexShrink: 0, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
+        height, padding: '0 4px', whiteSpace: 'nowrap',
+        color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+      }}
+    >
+      {t('badge.menu.detail')}
+    </span>
+  )
+
   // The row's trailing dots. Hover-revealed, and clicking them opens the same
   // context menu as a right-click, so 查看详情 / 备注名 / 置顶 / 休眠 are
   // discoverable without knowing the gesture. The menu is anchored at the click
@@ -1468,10 +1510,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const isActive = view === 'talk'
       ? talkWorkers.has(w.id)
       : filterWorkers.has(w.id)
+    // Alt held over a hovered row: the trailing controls give way to the
+    // 查看详情 hint and the click goes straight to the detail dialog.
+    const showDetailHint = modDown && !!onOpenDetail && rowLive('worker:' + w.id)
     return (
       <ContextMenuSurface
         key={w.id}
-        onClick={() => handleWorkerClick(w.id)}
+        onClick={() => { if (showDetailHint) { onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
         onMouseEnter={() => setHoverId('worker:' + w.id)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
@@ -1485,7 +1530,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         {view === 'talk' ? (
           <>
             {nameNode(w, isActive)}
-            {renaming?.id !== w.id && rowTrailing(w.id)}
+            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
           </>
         ) : (
           <>
@@ -1495,7 +1540,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               </span>
               {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
             </span>
-            {renaming?.id !== w.id && rowTrailing(w.id)}
+            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
           </>
         )}
       </ContextMenuSurface>
@@ -1527,6 +1572,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // active (band + dots) while the group's own menu is open.
     const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
+    // Alt held over the hovered header: its plus and dots step aside for the
+    // 查看详情 hint, and a click opens the workspace's detail dialog instead of
+    // folding the group.
+    const showDetailHint = g.detail && hovered && modDown
     return (
       <ContextMenuSurface
         key={'grp:' + g.id}
@@ -1557,7 +1606,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
         }}
         onDragEnd={endGroupDrag}
-        onClick={() => toggleWorkspaceGroup(g.id)}
+        onClick={() => { if (showDetailHint) { onOpenDetail?.(g.id); return } toggleWorkspaceGroup(g.id) }}
         onMouseEnter={() => setHoverId('ws:' + g.id)}
         onMouseLeave={() => setHoverId(null)}
         title={g.detail ? g.id : g.label}
@@ -1603,7 +1652,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           />
         </span>
         <span style={{ flex: 1 }} />
-        {g.detail && (
+        {showDetailHint ? detailHint() : g.detail && (
           // A unit can be created straight from the workspace's row. The plus
           // follows the same reveal as the dots: the row is a caption, and the
           // controls stay out of the way until the pointer is on it. Its slot
@@ -1629,7 +1678,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDimmed, transform: 'translate(-50%, -50%)' }} />
           </span>
         )}
-        {g.detail && (
+        {g.detail && !showDetailHint && (
           <span
             onClick={(e) => {
               e.stopPropagation()
