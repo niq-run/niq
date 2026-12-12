@@ -13,7 +13,7 @@ import DetailRow from '../components/DetailRow'
 import CollapsibleCode from '../components/CollapsibleCode'
 import { makeMdComponents } from '../components/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
-import { buttonStyles, formStyles } from '../components/Form'
+import { buttonStyles, Field, TextInput, TextArea } from '../components/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
 
 interface WorkerDetailProps {
@@ -209,7 +209,6 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     }
   }
 
-  const fs = formStyles(colors)
   // The action status line: dim while the request is in flight, green once it
   // succeeded, red on failure. Rendered from every branch of the actions card.
   const umNoteColor = umKind === 'done' ? colors.toolCompleted : umKind === 'error' ? colors.toolFailed : colors.textDimmed
@@ -324,49 +323,22 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             </div>
             {editingMeta ? (
               <div style={{ maxWidth: 520 }}>
-                <div style={{ marginBottom: 8 }}>
-                  <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('wd.label')}</label>
-                  <input
-                    value={draftLabel}
-                    onChange={e => setDraftLabel(e.target.value)}
-                    placeholder={t('wd.label.placeholder')}
-                    style={fs.input}
-                  />
-                  <div style={{ fontSize: fontSizes.xs, color: colors.detailLabel, marginTop: 3, lineHeight: 1.4 }}>{t('wd.label.hint')}</div>
-                </div>
-                <div style={{ marginBottom: 8 }}>
-                  <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('wd.meta.tags')}</label>
-                  <input
-                    value={draftTags}
-                    onChange={e => setDraftTags(e.target.value)}
-                    placeholder="ops/backup, work"
-                    style={fs.input}
-                  />
-                  <div style={{ fontSize: fontSizes.xs, color: colors.detailLabel, marginTop: 3, lineHeight: 1.4 }}>{t('wd.meta.tags.hint')}</div>
-                </div>
-                <div style={{ marginBottom: 8 }}>
-                  <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('wd.meta.desc')}</label>
-                  <input
-                    value={draftDesc}
-                    onChange={e => setDraftDesc(e.target.value)}
-                    style={fs.input}
-                  />
-                </div>
-                <div style={{ marginBottom: 8 }}>
-                  <label style={{ display: 'block', fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('wd.meta.params')}</label>
-                  <textarea
-                    value={draftParams}
-                    onChange={e => setDraftParams(e.target.value)}
-                    spellCheck={false}
-                    rows={10}
-                    style={fs.textarea}
-                  />
-                  <div style={{ fontSize: fontSizes.xs, color: colors.detailLabel, marginTop: 3, lineHeight: 1.4 }}>{t('wd.meta.params.hint')}</div>
-                </div>
+                <Field label={t('wd.label')} hint={t('wd.label.hint')} style={{ marginBottom: 10 }}>
+                  <TextInput value={draftLabel} onChange={e => setDraftLabel(e.target.value)} placeholder={t('wd.label.placeholder')} />
+                </Field>
+                <Field label={t('wd.meta.tags')} hint={t('wd.meta.tags.hint')} style={{ marginBottom: 10 }}>
+                  <TextInput value={draftTags} onChange={e => setDraftTags(e.target.value)} placeholder="ops/backup, work" />
+                </Field>
+                <Field label={t('wd.meta.desc')} style={{ marginBottom: 10 }}>
+                  <TextInput value={draftDesc} onChange={e => setDraftDesc(e.target.value)} />
+                </Field>
+                <Field label={t('wd.meta.params')} hint={t('wd.meta.params.hint')} style={{ marginBottom: 10 }}>
+                  <TextArea value={draftParams} onChange={e => setDraftParams(e.target.value)} spellCheck={false} rows={10} />
+                </Field>
                 {metaNote && <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginBottom: 8, lineHeight: 1.4 }}>{metaNote}</div>}
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <span onClick={saveMeta} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.save')}</span>
-                  <span onClick={() => setEditingMeta(false)} className="btn-hover" style={{ cursor: 'pointer', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 12px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}>{t('wd.meta.cancel')}</span>
+                  <span onClick={saveMeta} className="btn-hover" style={buttonStyles(colors).accent}>{t('wd.meta.save')}</span>
+                  <span onClick={() => setEditingMeta(false)} className="btn-hover" style={buttonStyles(colors).ghost}>{t('wd.meta.cancel')}</span>
                 </div>
               </div>
             ) : (
@@ -405,7 +377,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   onClick={() => onOpenEvents(worker.id)}
                   className="btn-hover"
                   title={t('workers.viewEvents.tooltip', { id: worker.id })}
-                  style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                  style={{ ...buttonStyles(colors).accent, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
                 >
                   {t('wd.viewEvents')}
                 </span>
@@ -416,12 +388,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4, display: tab === 'perms' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.publishAllow')}
-              <span
+              <TextButton
                 onClick={() => { setEditingPub((v) => !v); setPubNote('') }}
-                style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, textTransform: 'none', letterSpacing: 0, marginLeft: 10, userSelect: 'none' }}
+                style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
               >
                 {editingPub ? t('wd.close') : t('wd.edit')}
-              </span>
+              </TextButton>
             </div>
             {editingPub ? (
               <PublishAllowEditor worker={worker} allWorkers={allWorkers} onDone={(note) => { setEditingPub(false); setPubNote(note) }} />
@@ -433,12 +405,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             )}
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, margin: '16px 0 8px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.subscribeAllow')}
-              <span
+              <TextButton
                 onClick={() => { setEditingSub((v) => !v); setSubNote('') }}
-                style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, textTransform: 'none', letterSpacing: 0, marginLeft: 10, userSelect: 'none' }}
+                style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
               >
                 {editingSub ? t('wd.close') : t('wd.edit')}
-              </span>
+              </TextButton>
             </div>
             {editingSub ? (
               <SubscribeAllowEditor key="edit" worker={worker} allWorkers={allWorkers} onDone={(note) => { setEditingSub(false); setSubNote(note) }} />
@@ -465,7 +437,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                 <span
                   onClick={() => unmanagedAction('start')}
                   className="btn-hover"
-                  style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                  style={{ ...buttonStyles(colors).ghost, cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1 }}
                 >
                   {umBusy === 'start' ? t('wd.starting') : t('wd.start')}
                 </span>
@@ -483,7 +455,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                     <span
                       onClick={handleAction}
                       className="btn-hover"
-                      style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ ...buttonStyles(colors).ghost }}
                     >
                       {suspended ? t('wd.resume') : t('wd.suspend')}
                     </span>
@@ -493,7 +465,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                       onClick={() => unmanagedAction('restart')}
                       title={t('wd.managedRestart.desc')}
                       className="btn-hover"
-                      style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ ...buttonStyles(colors).ghost, cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1 }}
                     >
                       {umBusy === 'restart' ? t('wd.restarting') : t('wd.restart')}
                     </span>
@@ -510,7 +482,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   <span
                     onClick={() => onToggleArchived(worker.id)}
                     className="btn-hover"
-                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                    style={{ ...buttonStyles(colors).ghost }}
                   >
                     {isArchived ? t('wd.restore') : t('wd.archive')}
                   </span>
@@ -525,7 +497,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                 <span
                   onClick={copyRemoteConfig}
                   className="btn-hover"
-                  style={{ cursor: 'pointer', display: 'inline-block', marginTop: 8, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                  style={{ ...buttonStyles(colors).accent, marginTop: 8, height: 28, padding: '0 12px', fontSize: fontSizes.sm }}
                 >
                   {t('workers.create.copyConfig')}
                 </span>
@@ -545,14 +517,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                     <span
                       onClick={() => unmanagedAction('stop')}
                       className="btn-hover"
-                      style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ ...buttonStyles(colors).ghost, cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1 }}
                     >
                       {umBusy === 'stop' ? t('wd.stopping') : t('wd.stop')}
                     </span>
                     <span
                       onClick={() => unmanagedAction('restart')}
                       className="btn-hover"
-                      style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                      style={{ ...buttonStyles(colors).ghost, cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1 }}
                     >
                       {umBusy === 'restart' ? t('wd.restarting') : t('wd.restart')}
                     </span>
@@ -561,7 +533,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   <span
                     onClick={() => unmanagedAction('start')}
                     className="btn-hover"
-                    style={{ cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+                    style={{ ...buttonStyles(colors).ghost, cursor: umBusy ? 'default' : 'pointer', opacity: umBusy ? 0.6 : 1 }}
                   >
                     {umBusy === 'start' ? t('wd.starting') : t('wd.start')}
                   </span>
@@ -581,14 +553,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 				                      <span
 				                        onClick={doDelete}
 				                        className="btn-hover"
-				                        style={{ cursor: delBusy ? 'default' : 'pointer', opacity: delBusy ? 0.6 : 1, display: 'inline-block', border: '1px solid #' + 'c33', borderRadius: 4, padding: '4px 12px', color: '#c33', fontSize: fontSizes.md, userSelect: 'none' }}
+				                        style={{ ...buttonStyles(colors).danger, cursor: delBusy ? 'default' : 'pointer', opacity: delBusy ? 0.6 : 1 }}
 				                      >
 				                        {delBusy ? t('wd.deleting') : t('wd.confirmDelete')}
 				                      </span>
 				                      <span
 				                        onClick={() => setConfirmDel(false)}
 				                        className="btn-hover"
-				                        style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 12px', color: colors.textDim, fontSize: fontSizes.md, userSelect: 'none' }}
+				                        style={{ ...buttonStyles(colors).ghost }}
 				                      >
 				                        {t('wd.cancel')}
 				                      </span>
@@ -600,7 +572,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 				                  <span
 				                    onClick={() => { setConfirmDel(true); setUmNote('') }}
 				                    className="btn-hover"
-				                    style={{ cursor: 'pointer', display: 'inline-block', border: '1px solid #' + 'c33', borderRadius: 4, padding: '4px 12px', color: '#c33', fontSize: fontSizes.md, userSelect: 'none' }}
+				                    style={{ ...buttonStyles(colors).danger }}
 				                  >
 				                    {t('wd.delete')}
 				                  </span>
@@ -719,13 +691,9 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
           {t('wd.readme.label')}
         </span>
         {supported && (
-          <span
-            onClick={() => setNonce((n) => n + 1)}
-            className="btn-hover"
-            style={{ marginLeft: 'auto', cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 4, padding: '2px 8px', userSelect: 'none' }}
-          >
+          <TextButton onClick={() => setNonce((n) => n + 1)} tone="accent" style={{ marginLeft: 'auto' }}>
             {t('wd.readme.refresh')}
-          </span>
+          </TextButton>
         )}
       </div>
       {!supported ? (
@@ -791,13 +759,9 @@ function ContextSection({ workerId }: { workerId: string }) {
         <span style={{ color: colors.detailLabel, fontSize: fontSizes.base, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           {t('wd.context.title')}
         </span>
-        <span
-          onClick={() => setNonce((n) => n + 1)}
-          className="btn-hover"
-          style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, marginLeft: 'auto', userSelect: 'none', padding: '2px 8px', borderRadius: 4 }}
-        >
+        <TextButton onClick={() => setNonce((n) => n + 1)} style={{ marginLeft: 'auto' }}>
           {t('wd.context.refresh')}
-        </span>
+        </TextButton>
         {loading && (
           <span className="niq-spinner" style={{ width: 13, height: 13, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />
         )}
@@ -1129,8 +1093,6 @@ function MountsSection({ workerId }: { workerId: string }) {
     if (path.trim() !== '' && busy === '') applyMount('add', path.trim())
   }
 
-  const inputStyle: React.CSSProperties = formStyles(colors).inlineInput
-
   return (
     <div style={{ padding: '12px 14px', background: colors.detailBg, borderRadius: 4 }}>
           {loading && (
@@ -1153,11 +1115,11 @@ function MountsSection({ workerId }: { workerId: string }) {
               {mounts.map((m) => (
                 <div key={m} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
                   <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-                    <input
+                    <TextInput
                       value={m}
                       disabled
                       readOnly
-                      style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', opacity: 0.75, paddingRight: m === primary ? 70 : undefined }}
+                      style={{ width: '100%', opacity: 0.75, paddingRight: m === primary ? 70 : undefined }}
                     />
                     {/* The primary marker lives inside the field, at its end:
                         the first mount is what relative paths resolve against. */}
@@ -1167,14 +1129,15 @@ function MountsSection({ workerId }: { workerId: string }) {
                       </span>
                     )}
                   </div>
-                  <span
+                  <TextButton
                     onClick={() => { if (busy === '') applyMount('remove', m) }}
-                    className="btn-hover"
                     title={t('wd.remove')}
-                    style={{ cursor: busy === '' ? 'pointer' : 'default', opacity: busy === 'remove' && busyPath === m ? 0.5 : 1, color: colors.textDimmed, fontSize: fontSizes.md, userSelect: 'none', padding: '0 4px' }}
+                    tone="dim"
+                    disabled={busy !== ''}
+                    style={{ opacity: busy === 'remove' && busyPath === m ? 0.5 : 1 }}
                   >
                     {'\u2715'}
-                  </span>
+                  </TextButton>
                 </div>
               ))}
             </div>
@@ -1185,26 +1148,20 @@ function MountsSection({ workerId }: { workerId: string }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
+            <TextInput
               value={path}
               onChange={(e) => setPath(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
               placeholder={t('wd.mounts.pathPlaceholder')}
-              style={inputStyle}
+              style={{ flex: 1, minWidth: 0, width: 'auto' }}
             />
             <span
               onClick={submit}
-              className="btn-hover"
+              className={path.trim() === '' || busy !== '' ? undefined : 'btn-hover'}
               style={{
+                ...buttonStyles(colors).accent,
                 cursor: path.trim() === '' || busy !== '' ? 'default' : 'pointer',
                 opacity: path.trim() === '' || busy !== '' ? 0.5 : 1,
-                display: 'inline-block',
-                border: '1px solid ' + colors.accentBorder,
-                borderRadius: 4,
-                padding: '4px 12px',
-                color: colors.accent,
-                fontSize: fontSizes.md,
-                userSelect: 'none',
               }}
             >
               {busy === 'add' ? t('wd.mounts.adding') : t('wd.mounts.add')}
@@ -1261,8 +1218,8 @@ function SubscribeAllowEditor({ worker, allWorkers = [], readOnly = false, onDon
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
           <span
             onClick={save}
-            className="btn-hover"
-            style={{ cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
+            className={saving ? undefined : 'btn-hover'}
+            style={{ ...buttonStyles(colors).ghost, cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.6 : 1 }}
           >
             {saving ? t('wd.saving') : t('wd.save')}
           </span>
@@ -1326,8 +1283,8 @@ function PublishAllowEditor({ worker, allWorkers = [], readOnly = false, onDone 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
           <span
             onClick={save}
-            className="btn-hover"
-            style={{ cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.6 : 1, display: 'inline-block', border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
+            className={saving ? undefined : 'btn-hover'}
+            style={{ ...buttonStyles(colors).ghost, cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.6 : 1 }}
           >
             {saving ? t('wd.saving') : t('wd.save')}
           </span>

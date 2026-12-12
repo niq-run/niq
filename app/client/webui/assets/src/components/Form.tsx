@@ -213,13 +213,15 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
   }
   return {
     // A secondary action: transparent with the field's own border.
-    base: { ...box, background: 'transparent', color: colors.textDim },
+    // No background: the shared .btn-hover band is what shows on hover, and
+    // an inline 'transparent' would override it.
+    base: { ...box, color: colors.textDim },
     // The row's primary action.
     accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: '#fff' },
   }
 }
 
-export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties } {
+export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: CSSProperties; danger: CSSProperties } {
   // Same box as controlButtonStyles: a dialog footer's buttons line up with the
   // fields above them instead of sitting a few pixels shorter.
   const box: CSSProperties = {
@@ -237,7 +239,9 @@ export function buttonStyles(colors: Palette): { accent: CSSProperties; ghost: C
     userSelect: 'none',
   }
   return {
-    accent: { ...box, border: '1px solid ' + colors.accent, color: colors.accent, background: 'transparent' },
-    ghost: { ...box, border: '1px solid ' + colors.border, color: colors.textDim, background: 'transparent' },
+    accent: { ...box, border: '1px solid ' + colors.accent, color: colors.accent },
+    ghost: { ...box, border: '1px solid ' + colors.border, color: colors.textDim },
+    // A destructive action: same box, the failure tone instead of a neutral frame.
+    danger: { ...box, border: '1px solid ' + colors.toolFailed, color: colors.toolFailed },
   }
 }
