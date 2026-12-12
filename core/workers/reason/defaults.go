@@ -12,6 +12,7 @@ package reason
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -321,12 +322,13 @@ func handleProgramQuery(w *BaseReasonWorker, evt event.Event) {
 // It errors if the name is already held — attach is purely additive, detach
 // first to replace it.
 //
-// The mutation lands in the ledger, not in the applied set the system prompt
-// renders (see core/workers/reason/programs.go): the prompt is the head of every request,
-// so re-rendering it here would invalidate the provider's entire cached prefix.
-// The change is therefore carried into the conversation as a [system] note and
-// reaches the prompt at the next reset boundary. It still raises the
-// durable-change signal, so the ledger (and its debt) survives a restart.
+// The declaration is the source of truth: the mutation is written to
+// params.programs first and only then applied to the in-memory ledger, so a
+// failed config write changes nothing. The prompt itself still lags (see
+// core/workers/reason/programs_ledger.go): the applied set renders the system
+// prompt, and re-rendering it immediately would invalidate the provider's
+// cached prefix, so the change is carried in the conversation as a [system]
+// note and reaches the prompt at the next reset boundary.
 //
 // The two kinds are deliberately asymmetric: an instruction is self-contained
 // (its content is supplied here and belongs on this worker), while a playbook is
@@ -341,13 +343,18 @@ func handleProgramAttach(w *BaseReasonWorker, evt event.Event) {
 		w.ReplyFailed(tc.CallerID, tc.CallID, err.Error(), tc.TraceID)
 		return
 	}
-	op, err := w.AttachProgramLocked(p)
+	probe := w.programs.copy()
+	op, err := probe.Attach(p)
 	if err != nil {
 		w.ReplyFailed(tc.CallerID, tc.CallID, err.Error(), tc.TraceID)
 		return
 	}
+	if err := w.persistProgramsLocked(probe.Effective()); err != nil {
+		w.ReplyFailed(tc.CallerID, tc.CallID, "persist programs: "+err.Error(), tc.TraceID)
+		return
+	}
+	w.programs = *probe
 	noteProgramOp(w, op)
-	w.NotifyDurableChange()
 	w.ReplyCompleted(tc.CallerID, tc.CallID, "attached program "+p.Name, tc.TraceID)
 }
 
@@ -355,9 +362,8 @@ func handleProgramAttach(w *BaseReasonWorker, evt event.Event) {
 // errors if the program is absent or Locked. The program's content is never
 // touched — detaching only removes this worker's mounting of it.
 //
-// Like attach, the mutation lands in the ledger: the removal is stated in the
-// conversation immediately, the system prompt stops carrying the program at the
-// next reset boundary.
+// Like attach, the declaration is written first and the ledger follows only on
+// success; the system prompt stops carrying the program at the next boundary.
 //
 // Runs inside process() with w.mu held (see handleProgramQuery).
 func handleProgramDetach(w *BaseReasonWorker, evt event.Event) {
@@ -367,14 +373,66 @@ func handleProgramDetach(w *BaseReasonWorker, evt event.Event) {
 		w.ReplyFailed(tc.CallerID, tc.CallID, "name is required", tc.TraceID)
 		return
 	}
-	op, err := w.DetachProgramLocked(name)
+	probe := w.programs.copy()
+	op, err := probe.Detach(name)
 	if err != nil {
 		w.ReplyFailed(tc.CallerID, tc.CallID, err.Error(), tc.TraceID)
 		return
 	}
+	if err := w.persistProgramsLocked(probe.Effective()); err != nil {
+		w.ReplyFailed(tc.CallerID, tc.CallID, "persist programs: "+err.Error(), tc.TraceID)
+		return
+	}
+	w.programs = *probe
 	noteProgramOp(w, op)
-	w.NotifyDurableChange()
 	w.ReplyCompleted(tc.CallerID, tc.CallID, "detached program "+name, tc.TraceID)
+}
+
+// persistProgramsLocked writes the intended program set into the declaration.
+// A host without a declaration store (tests, embedded use) keeps the change in
+// memory only: ErrConfigUnavailable is not an error here. Expects w.mu held.
+func (w *BaseReasonWorker) persistProgramsLocked(list []program.Program) error {
+	err := w.PatchConfig(map[string]any{"programs": programsParam(list)})
+	if errors.Is(err, baseworker.ErrConfigUnavailable) {
+		return nil
+	}
+	return err
+}
+
+// programsParam renders a program set in the declaration's params shape — the
+// same shape ParsePrograms reads, so a runtime attach survives a restart
+// without a second representation. An empty set is an explicit [] (not null),
+// which ParsePrograms reads as "no programs" rather than "use the default".
+func programsParam(list []program.Program) []any {
+	out := make([]any, 0, len(list))
+	for _, p := range list {
+		m := map[string]any{
+			"name":         p.Name,
+			"content_type": string(p.ContentType),
+		}
+		if p.Description != "" {
+			m["description"] = p.Description
+		}
+		if len(p.Tags) > 0 {
+			m["tags"] = append([]string(nil), p.Tags...)
+		}
+		if p.Locked {
+			m["locked"] = true
+		}
+		path := p.Path
+		if path == "" {
+			path = p.Name
+		}
+		m["path"] = path
+		if p.EntryContent.FormType == program.FormTypeScript {
+			m["form_type"] = string(program.FormTypeScript)
+		}
+		if p.EntryContent.Content != "" {
+			m["content"] = p.EntryContent.Content
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // programNoteMaxBytes bounds the instruction text carried in a note. A very

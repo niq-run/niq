@@ -66,6 +66,11 @@ func EnsureProject(dir string) error {
 			if err := migrateProviderSelection(dir); err != nil {
 				return err
 			}
+			// A reason worker's mounted programs used to ride its state
+			// snapshot; the declaration is their home now.
+			if err := migratePrograms(dir); err != nil {
+				return err
+			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			if err := migrateInlineIdentities(dir); err != nil {
@@ -151,6 +156,9 @@ func EnsureProject(dir string) error {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
 	if err := migrateProviderSelection(dir); err != nil {
+		return err
+	}
+	if err := migratePrograms(dir); err != nil {
 		return err
 	}
 
@@ -995,6 +1003,197 @@ func stripStateSelection(path string) error {
 		return nil
 	}
 	delete(snapshot, "provider")
+	file["snapshot"] = snapshot
+	return writeJSON(path, file)
+}
+
+// migratePrograms moves a reason-family worker's mounted programs from its
+// state snapshot into the declaration (params.programs). The snapshot is the
+// runtime authority: its effective set (applied + pending attach/detach ledger)
+// replaces the config seed, and both program fields are removed from the
+// snapshot afterwards. Idempotent: a migrated state file has nothing left to
+// move.
+func migratePrograms(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := w["type"].(string)
+			if typ != "reason" && typ != "coding" {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			effective, ok, err := readStatePrograms(statePath)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			list := make([]any, 0, len(effective))
+			for _, p := range effective {
+				list = append(list, programParam(p))
+			}
+			params["programs"] = list
+			w["params"] = params
+			if err := stripStatePrograms(statePath); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: mounted programs moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+// readStatePrograms returns the effective program set a legacy reason snapshot
+// carries. ok is false when the snapshot has neither form.
+func readStatePrograms(path string) ([]map[string]any, bool, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file struct {
+		Snapshot map[string]any `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, false, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snap := file.Snapshot
+	if snap == nil {
+		return nil, false, nil
+	}
+	if ps, ok := snap["program_state"].(map[string]any); ok {
+		var list []map[string]any
+		if applied, ok := ps["applied"].([]any); ok {
+			for _, p := range applied {
+				if m, ok := p.(map[string]any); ok {
+					list = append(list, m)
+				}
+			}
+		}
+		if delta, ok := ps["delta"].([]any); ok {
+			for _, d := range delta {
+				op, _ := d.(map[string]any)
+				kind, _ := op["op"].(string)
+				switch kind {
+				case "attach":
+					pm, ok := op["program"].(map[string]any)
+					if !ok {
+						continue
+					}
+					name, _ := pm["name"].(string)
+					replaced := false
+					for i := range list {
+						if n, _ := list[i]["name"].(string); n == name {
+							list[i] = pm
+							replaced = true
+							break
+						}
+					}
+					if !replaced && name != "" {
+						list = append(list, pm)
+					}
+				case "detach":
+					name, _ := op["name"].(string)
+					for i := range list {
+						if n, _ := list[i]["name"].(string); n == name {
+							list = append(list[:i], list[i+1:]...)
+							break
+						}
+					}
+				}
+			}
+		}
+		return list, true, nil
+	}
+	if progs, ok := snap["programs"].([]any); ok {
+		var list []map[string]any
+		for _, p := range progs {
+			if m, ok := p.(map[string]any); ok {
+				list = append(list, m)
+			}
+		}
+		return list, true, nil
+	}
+	return nil, false, nil
+}
+
+// programParam lowers a program.Program JSON object into the params shape
+// ParsePrograms reads, so the declaration carries one representation.
+func programParam(m map[string]any) map[string]any {
+	name, _ := m["name"].(string)
+	out := map[string]any{"name": name}
+	if ct, _ := m["content_type"].(string); ct != "" {
+		out["content_type"] = ct
+	}
+	if d, _ := m["description"].(string); d != "" {
+		out["description"] = d
+	}
+	if tags, ok := m["tags"].([]any); ok && len(tags) > 0 {
+		out["tags"] = tags
+	}
+	if locked, ok := m["locked"].(bool); ok && locked {
+		out["locked"] = true
+	}
+	path, _ := m["path"].(string)
+	if path == "" {
+		path = name
+	}
+	out["path"] = path
+	if ec, ok := m["entry_content"].(map[string]any); ok {
+		if c, _ := ec["content"].(string); c != "" {
+			out["content"] = c
+		}
+		if ft, _ := ec["form_type"].(string); ft == "script" {
+			out["form_type"] = "script"
+		}
+	}
+	return out
+}
+
+// stripStatePrograms removes the moved program state from a state file,
+// preserving the rest of the snapshot.
+func stripStatePrograms(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return nil
+	}
+	delete(snapshot, "program_state")
+	delete(snapshot, "programs")
 	file["snapshot"] = snapshot
 	return writeJSON(path, file)
 }

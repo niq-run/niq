@@ -199,15 +199,18 @@ changes no bytes, so the prompt (and its warm cache) is left alone.
 and `ApplyProgramsAtNextRound` is the arming hook for a future boundary that
 rewrites nothing the mechanism can see.
 
-The applied set and its ledger are one persisted attribute: `Snapshot` writes
-`program_state` (`{applied, delta, apply_pending}`) and `Restore` reads it, falling
-back to a bare `programs` list for snapshots taken before the ledger existed.
-`ApplyPending` travels with the state because the compaction and the fold can
-straddle a checkpoint: the stored transcript may already be the post-compaction
-one, whose program text the digest summarized away, so only a prompt render can
-still carry it. `program.query` reports the **effective** set (`Applied` + delta)
-— what the worker is really holding — which keeps attach's additive-name and
-locked rules checking against the right list.
+The **declaration** is the source of truth: `program.attach` / `program.detach`
+write the effective set to `params.programs` (via `PatchConfig`) before touching
+the ledger, so a failed write changes nothing and a restart reads the whole set
+from config. `programs_ledger.go` keeps `Applied` and `Delta` in memory only —
+they schedule the prompt render, they are not storage. `Snapshot` therefore
+carries no program state, and `Restore` leaves the configured set alone (an old
+snapshot's `program_state` / `programs` is moved into params by `migrate`).
+`program.query` reports the **effective** set (`Applied` + delta) — what the
+worker is really holding — which keeps attach's additive-name and locked rules
+checking against the right list. An explicit empty `programs: []` means "no
+programs" (a runtime detach of the last one); an absent key seeds the type
+default.
 
 Also on the head of the request: the tool list. Its ordering is pinned
 (`defaultToolListBuilder` sorts by name) so re-discovery cannot reorder it mid-episode.

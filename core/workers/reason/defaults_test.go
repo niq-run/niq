@@ -267,10 +267,10 @@ func TestProgramQueryViaBus(t *testing.T) {
 // dispatch path and verifies the durable-change signal fires and a follow-up
 // query sees the change.
 func TestProgramAttachDetachViaBus(t *testing.T) {
-	var calls int32c
+	var patch map[string]any
 	ch := newMockChannel()
 	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch,
-		OnDurableChange: func() { calls.add() }})
+		PatchConfig: func(m map[string]any) error { patch = m; return nil }})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
@@ -291,7 +291,10 @@ func TestProgramAttachDetachViaBus(t *testing.T) {
 		}
 		return false
 	}, "request.completed for program.attach")
-	waitCond(t, progTestTimeout, func() bool { return calls.get() > 0 }, "durable-change callback")
+	waitCond(t, progTestTimeout, func() bool { return patch != nil }, "declaration write")
+	if progs, _ := patch["programs"].([]any); len(progs) != 1 {
+		t.Fatalf("persisted programs = %v, want one entry", patch["programs"])
+	}
 
 	// Query again: the added program must be visible.
 	ch.in <- event.New(TypeProgramQuery, "tester", map[string]any{})

@@ -119,3 +119,39 @@ func TestValidateProcessParams(t *testing.T) {
 		}
 	}
 }
+
+// TestParseProgramsRoundTripsDeclarationFields verifies the params shape keeps
+// everything a runtime attach persists: content, tags, lock and path.
+func TestParseProgramsRoundTripsDeclarationFields(t *testing.T) {
+	got := ParsePrograms(map[string]any{"programs": []any{
+		map[string]any{
+			"name": "rules", "content_type": "instruction", "content": "do this",
+			"description": "guardrails", "tags": []any{"ops", "safety"},
+			"locked": true, "path": "rules",
+		},
+		map[string]any{"name": "runbook", "content_type": "playbook", "form_type": "script"},
+	}}, "r1")
+	if len(got) != 2 {
+		t.Fatalf("programs = %d, want 2", len(got))
+	}
+	if got[0].Name != "rules" || got[0].EntryContent.Content != "do this" ||
+		!got[0].Locked || len(got[0].Tags) != 2 || got[0].Path != "rules" {
+		t.Fatalf("instruction = %+v", got[0])
+	}
+	if got[1].Path != "runbook" || got[1].EntryContent.FormType != "script" {
+		t.Fatalf("playbook = %+v", got[1])
+	}
+}
+
+// TestParseProgramsEmptyVsAbsent: an explicit empty list means "no programs"
+// (a runtime detach of the last one), while an absent key seeds the type
+// default.
+func TestParseProgramsEmptyVsAbsent(t *testing.T) {
+	if got := ParsePrograms(map[string]any{"programs": []any{}}, "r1"); len(got) != 0 {
+		t.Fatalf("explicit empty list = %+v, want none", got)
+	}
+	got := ParsePrograms(map[string]any{}, "r1")
+	if len(got) != 1 || got[0].Name != "r1-instruction" {
+		t.Fatalf("absent key = %+v, want the seeded default", got)
+	}
+}

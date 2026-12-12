@@ -469,3 +469,98 @@ func TestMigrateProviderSelectionMovesSnapshotToParams(t *testing.T) {
 		t.Fatalf("snapshot lost unrelated state: %v", snap)
 	}
 }
+
+// TestMigrateProgramsMovesStateToParams: a reason worker's mounted programs used
+// to ride the state snapshot. The runtime set (applied + ledger) becomes
+// params.programs, and the snapshot is stripped so there is one authority.
+func TestMigrateProgramsMovesStateToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{
+				"programs": []any{map[string]any{"name": "seed", "content_type": "instruction"}},
+			}},
+			map[string]any{"id": "r2", "type": "reason"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "r1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"transcript": map[string]any{"messages": []any{}},
+			"program_state": map[string]any{
+				"applied": []any{map[string]any{
+					"name": "base", "content_type": "instruction", "locked": true,
+					"entry_content": map[string]any{"form_type": "prompt", "content": "BASE RULE"},
+				}},
+				"delta": []any{
+					map[string]any{"op": "attach", "program": map[string]any{
+						"name": "extra", "content_type": "playbook", "tags": []any{"t1"},
+					}},
+					map[string]any{"op": "detach", "name": "base"},
+				},
+			},
+		},
+	})
+	// A worker whose snapshot predates the ledger carries a bare list.
+	write(t, filepath.Join(dir, "workers", "r2", "state.json"), map[string]any{
+		"snapshot": map[string]any{
+			"programs": []any{map[string]any{
+				"name": "legacy", "content_type": "instruction",
+				"entry_content": map[string]any{"content": "LEGACY RULE"},
+			}},
+		},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		byID[w["id"].(string)] = w
+	}
+	// r1: the runtime effective set (base attached then detached, extra attached)
+	// replaces the config seed, and the entry keeps its lock flag.
+	progs := byID["r1"]["params"].(map[string]any)["programs"].([]any)
+	if len(progs) != 1 || progs[0].(map[string]any)["name"] != "extra" {
+		t.Fatalf("r1 programs = %v, want [extra]", progs)
+	}
+	// r2: the legacy bare list is carried over verbatim as the set.
+	legacy := byID["r2"]["params"].(map[string]any)["programs"].([]any)
+	if len(legacy) != 1 || legacy[0].(map[string]any)["name"] != "legacy" {
+		t.Fatalf("r2 programs = %v, want [legacy]", legacy)
+	}
+
+	for _, id := range []string{"r1", "r2"} {
+		stateRaw, err := os.ReadFile(filepath.Join(dir, "workers", id, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state map[string]any
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
+			t.Fatal(err)
+		}
+		snap, _ := state["snapshot"].(map[string]any)
+		if snap == nil {
+			continue
+		}
+		if _, ok := snap["program_state"]; ok {
+			t.Fatalf("%s snapshot still carries program_state", id)
+		}
+		if _, ok := snap["programs"]; ok {
+			t.Fatalf("%s snapshot still carries programs", id)
+		}
+	}
+}

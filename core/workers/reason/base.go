@@ -482,14 +482,6 @@ type reasonState struct {
 	// overrides the config seed — the same "runtime edits win over config" rule
 	// the self-description follows.
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
-	// ProgramState is the worker's program attribute: the applied set (what the
-	// system prompt renders) plus the ledger of operations not applied yet. Both
-	// halves travel together so a restart owes exactly the same apply.
-	ProgramState *programState `json:"program_state,omitempty"`
-	// Programs is the pre-ledger form of the same attribute: a bare list that was
-	// the applied set outright. Read-only compatibility — snapshots taken before
-	// the ledger existed carry it instead of ProgramState.
-	Programs []program.Program `json:"programs,omitempty"`
 	// Whoami / Focus are the worker's self-description. Both are always
 	// persisted; an empty whoami falls back to the worker type in presence.
 	Whoami string `json:"whoami,omitempty"`
@@ -512,8 +504,9 @@ type reasonState struct {
 	ContextUsage *contextUsage `json:"context_usage,omitempty"`
 }
 
-// Snapshot captures the worker's durable execution state: the transcript and
-// the tool calls it is still awaiting.
+// Snapshot captures the worker's durable execution state: the transcript, the
+// tool calls it is still awaiting, and the context accounting. Configuration
+// (provider/model, programs) is not state and stays in the declaration.
 func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -538,11 +531,6 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 		s := string(*w.reasoningEffort)
 		state.ReasoningEffort = &s
 	}
-	// Programs: a single attribute (config seeds it; runtime edits mutate it).
-	// Always persist the current value so restore unconditionally overrides
-	// config. The applied set and its pending ledger travel together, so a
-	// restart owes exactly the same apply.
-	state.ProgramState = w.programs.copy()
 	// Self-description: always persist the current value, including empty (the
 	// worker may have deliberately cleared its identity or focus).
 	state.Whoami = w.whoami
@@ -566,8 +554,9 @@ func (w *BaseReasonWorker) touchActive(t event.EventType) {
 	w.TouchActive()
 }
 
-// Restore rehydrates the worker from a Snapshot blob, restoring the transcript,
-// the tool calls it was awaiting, and the persisted provider/model selection.
+// Restore rehydrates the worker from a Snapshot blob, restoring the transcript
+// and the tool calls it was awaiting. Provider/model and programs are
+// configuration now (params), so they are not part of the snapshot.
 //
 // A restored wait is always parked: the invocation was issued by a worker
 // instance that no longer exists, and in practice its target does not have it
@@ -602,18 +591,6 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 	// that Restore just brought back. No request.cancel here (unlike
 	// parkPending): nothing has been sent on this instance's channel yet.
 	w.parkRequests(requesttracker.PreemptCauseRestart)
-	// Programs override config whenever the snapshot actually carries them.
-	// ProgramState is the current form (applied set + pending ledger); a
-	// ProgramState-less snapshot with Programs present predates the ledger, and
-	// its bare list is the applied set. Field-absent snapshots (taken before
-	// Programs existed) leave config standing — a backward-compat guard, not a
-	// "managed" flag.
-	switch {
-	case s.ProgramState != nil:
-		w.programs = *s.ProgramState
-	case s.Programs != nil:
-		w.programs = programState{Applied: s.Programs}
-	}
 	// A restored transcript means a prompt may already be cached at the provider,
 	// so a program change recorded here must wait for a reset boundary rather than
 	// be rendered on the first round after the restart.

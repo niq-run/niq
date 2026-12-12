@@ -116,7 +116,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 				wp.Label = &label
 			}
 			params := map[string]any{}
-			for _, k := range []string{"provider", "model"} {
+			for _, k := range []string{"provider", "model", "programs"} {
 				if v, ok := patch[k]; ok {
 					params[k] = v
 				}

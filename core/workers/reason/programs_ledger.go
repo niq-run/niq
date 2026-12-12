@@ -14,8 +14,9 @@
 // A program operation takes effect in the conversation immediately (its handler
 // appends a [system] note describing it), but reaches the system prompt only at
 // a moment whose cache cost is already being paid — see prepareReasoning and
-// ApplyProgramsAtNextRound. The delta is persisted with the worker, so the
-// account survives a restart still owing the same apply.
+// ApplyProgramsAtNextRound. The set itself is configuration: the handler writes
+// params.programs first, so a restart reads the whole set from the declaration;
+// the ledger is in-memory scheduling and is deliberately not persisted.
 //
 // Locking contract: extension handlers are invoked from process(), which holds
 // w.mu for the whole dispatch. The *Locked variants below are for handlers —
@@ -40,10 +41,9 @@ const (
 )
 
 // ProgramOp is one entry in the program ledger: an operation recorded but not
-// yet folded into the applied set. It is persisted with the worker (see
-// reasonState.ProgramState) and it is also the single source the attach/detach
+// yet folded into the applied set. It is also the single source the attach/detach
 // handlers render their [system] note from — the ledger and the transcript
-// cannot drift apart.
+// cannot drift apart. It is not persisted; the declaration carries the set.
 //
 // Program carries the whole entry for an attach (an instruction's text lives on
 // this worker, not in the program worker) and is nil for a detach. ContentType
@@ -56,16 +56,16 @@ type ProgramOp struct {
 	ContentType program.ContentType `json:"content_type,omitempty"`
 }
 
-// programState is the worker's program attribute, persisted as one piece.
+// programState is the worker's in-memory program attribute: the set the system
+// prompt currently renders, plus the operations waiting for a cache-reset
+// boundary. The durable set lives in params.programs.
 type programState struct {
 	Applied []program.Program `json:"applied"`
 	Delta   []ProgramOp       `json:"delta,omitempty"`
 	// ApplyPending records that a prompt-cache reset boundary (a compaction) has
 	// already been paid for, so the next round folds the delta instead of waiting
-	// for another boundary. It is persisted because the boundary and the fold can
-	// straddle a checkpoint: the stored transcript may already be the
-	// post-compaction one, in which case the program text it carried has been
-	// summarized away and only the prompt can still carry it.
+	// for another boundary. It is in-memory: a restart seeds Applied from the
+	// declaration, so there is nothing left to fold.
 	ApplyPending bool `json:"apply_pending,omitempty"`
 }
 

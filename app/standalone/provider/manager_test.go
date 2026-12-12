@@ -122,3 +122,34 @@ func TestManagerRunRefreshes(t *testing.T) {
 }
 
 var _ llm.Binding = (*Binding)(nil)
+
+// TestBindingResolvesCredentialsPerCall: NewClient is called before every LLM
+// request, so a rotated vault entry is read again on the next call instead of
+// being cached for the worker's lifetime.
+func TestBindingResolvesCredentialsPerCall(t *testing.T) {
+	cfg := &Config{Providers: []Entry{{
+		Name: "a", Type: "openai-compatible", BaseURL: "https://a.example",
+		APIKey: "vault://provider/a", Model: "m1",
+	}}}
+	calls := 0
+	resolve := func(ref string) string {
+		if ref == "vault://provider/a" {
+			calls++
+			return "key"
+		}
+		return ref
+	}
+	m := NewManager(staticLoader(&cfg), resolve)
+	b, err := m.NewBinding("a", "")
+	if err != nil {
+		t.Fatalf("NewBinding: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := b.NewClient(); err != nil {
+			t.Fatalf("NewClient %d: %v", i, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("resolver calls = %d, want one per NewClient", calls)
+	}
+}

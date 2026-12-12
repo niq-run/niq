@@ -104,3 +104,37 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 		t.Fatal("expected a missing-file error")
 	}
 }
+
+// TestCreateValidatesNestedReferences: the walk is recursive, because a
+// credential can sit inside an array of objects (mcp's servers[].headers).
+func TestCreateValidatesNestedReferences(t *testing.T) {
+	rig := newTestRig(t)
+	v := secret.New(t.TempDir())
+	if err := v.Put("present", "real"); err != nil {
+		t.Fatal(err)
+	}
+	rig.backend.secrets = v
+
+	nested := func(ref string) map[string]any {
+		return map[string]any{"servers": []any{
+			map[string]any{"name": "gh", "headers": map[string]any{"Authorization": ref}},
+		}}
+	}
+	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+		WorkerConfig: coreworker.WorkerConfig{
+			ID: "w5", Type: "fake",
+			Params: map[string]any{"name": "eps", "note": nested("vault://missing")},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "note.servers[0].headers.Authorization") {
+		t.Fatalf("err = %v, want a path-specific missing-credential error", err)
+	}
+
+	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
+		WorkerConfig: coreworker.WorkerConfig{
+			ID: "w6", Type: "fake",
+			Params: map[string]any{"name": "eps", "note": nested("vault://present")},
+		},
+	}); err != nil {
+		t.Fatalf("Create with a present nested ref: %v", err)
+	}
+}

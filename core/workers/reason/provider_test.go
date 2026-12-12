@@ -3,6 +3,7 @@ package reason
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -319,5 +320,32 @@ func TestPrepareReasoningAppliesMaxOutput(t *testing.T) {
 	plain := newTestWorker(nil, nil)
 	if _, req := plain.prepareReasoning(); req.Context.MaxTokens != nil {
 		t.Fatalf("unknown cap should leave MaxTokens nil")
+	}
+}
+
+// TestProviderSwitchRollsBackOnPersistFailure: the declaration is authoritative,
+// so a failed write restores the previous selection and reports the failure.
+func TestProviderSwitchRollsBackOnPersistFailure(t *testing.T) {
+	ch := newTestChannel()
+	base, _, _ := newSwitchableWorker(ch)
+	w := NewBaseReasonWorker(Config{
+		ID:        "r1",
+		Providers: base.providers,
+		Bus:       ch,
+		PatchConfig: func(map[string]any) error {
+			return errors.New("declaration is read-only")
+		},
+	})
+
+	evt := event.New(TypeProviderSwitch, w.ID(), map[string]any{
+		"provider": "b", "model": "m3",
+	})
+	w.process(context.Background(), evt)
+
+	if name, model := w.providers.Current(); name != "a" || model != "m1" {
+		t.Fatalf("selection = %s/%s after a failed write, want a/m1", name, model)
+	}
+	if len(ch.eventsOf(event.TypeRequestFailed)) == 0 {
+		t.Fatal("expected a request.failed reply")
 	}
 }
