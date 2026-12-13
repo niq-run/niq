@@ -3,7 +3,7 @@ package builtin
 import (
 	"time"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
@@ -43,11 +43,11 @@ type BuildContext struct {
 	// WorkerBackend is the control plane the host worker drives: the same
 	// instance the assembly uses for recovery and shutdown.
 	WorkerBackend coreworker.Backend
-	// Vault is the credential capability handed to every worker. It is the same
-	// handle for all of them: the store is global (a user resource, shared across
-	// projects), and there is no per-worker scoping yet. A worker reads on its own
-	// timing and never sees the store itself.
-	Vault baseworker.Vault
+	// Credentials is the credential capability handed to every worker. It is the
+	// same handle for all of them: the store is global (a user resource, shared
+	// across projects), and there is no per-worker scoping yet. A worker reads on
+	// its own timing and never sees the store itself.
+	Credentials baseworker.Credentials
 	// RecordActivity persists a worker's "last active" stamp — a small index
 	// write, not a state snapshot. Any worker type may call it when it considers
 	// itself used; nil means the stamp stays in memory until some other snapshot
@@ -62,10 +62,11 @@ type BuildContext struct {
 
 // Resolver returns the credential handle, defaulting to the env/file fallback
 // when the host wired none (tests, embedded use). Builders use this instead of
-// reading Vault directly, so a worker never has to fork on "is there a store".
-func (ctx BuildContext) Resolver() baseworker.Vault {
-	if ctx.Vault != nil {
-		return ctx.Vault
+// reading Credentials directly, so a worker never has to fork on "is there a
+// store".
+func (ctx BuildContext) Resolver() baseworker.Credentials {
+	if ctx.Credentials != nil {
+		return ctx.Credentials
 	}
-	return secret.Fallback{}
+	return credentials.Fallback{}
 }

@@ -1,9 +1,9 @@
-// Package secret is the standalone form's credential abstraction: one shared,
-// user-level place that worker params and the model-provider config reference by
-// name. It unifies the three reference kinds a value may carry — the vault
-// itself (`vault://NAME`), an environment variable (`env://NAME`) and a file
-// (`file://///path`) — behind one Resolve/Check pair, so callers never branch on
-// the scheme.
+// Package credentials is the standalone form's credential management: one
+// shared, user-level place that worker params and the model-provider config
+// reference by name. It unifies the three reference kinds a value may carry —
+// the vault itself (`vault://NAME`), an environment variable (`env://NAME`) and
+// a file (`file://///path`) — behind one Resolve/Check pair, so callers never
+// branch on the scheme.
 //
 // The vault backend lives at <root>/common/secret, next to providers/. It is a
 // user resource, not a project one: a project only names an entry, and the value
@@ -13,7 +13,7 @@
 //
 // Plaintext at rest, deliberately for now: the file is 0600 under the user's own
 // root, the same trust level as provider.json.
-package secret
+package credentials
 
 import (
 	"errors"
@@ -37,10 +37,10 @@ const (
 
 var schemes = []string{SchemeVault, SchemeEnv, SchemeFile}
 
-// Provider is the unified credential capability the assembly hands to the code
+// Resolver is the unified credential capability the assembly hands to the code
 // that builds workers, the control plane that validates params, and the model
 // provider layer.
-type Provider interface {
+type Resolver interface {
 	// Resolve expands a whole-string reference or an inline `${scheme://...}`
 	// placeholder. A literal, or a placeholder that is not a reference, is
 	// returned unchanged.
@@ -62,26 +62,28 @@ type Entry struct {
 
 var (
 	// ErrNotFound reports a name that is not in the vault.
-	ErrNotFound = errors.New("secret: no such credential")
+	ErrNotFound = errors.New("credentials: no such credential")
 	// ErrBadName reports a name that cannot be a file under the vault root.
-	ErrBadName = errors.New("secret: invalid credential name")
+	ErrBadName = errors.New("credentials: invalid credential name")
 )
 
-// Vault is the file-backed store implementing Provider.
-type Vault struct {
+// Store is the file-backed credential store implementing Resolver. Its entries
+// are what a `vault://NAME` reference names; the env and file schemes are
+// resolved without it.
+type Store struct {
 	dir      string
 	fallback Fallback
 }
 
-var _ Provider = (*Vault)(nil)
+var _ Resolver = (*Store)(nil)
 
 // New opens the vault rooted at dir. The directory is created on first write.
-func New(dir string) *Vault {
-	return &Vault{dir: dir}
+func New(dir string) *Store {
+	return &Store{dir: dir}
 }
 
 // Dir is the root this vault stores entries under.
-func (v *Vault) Dir() string { return v.dir }
+func (v *Store) Dir() string { return v.dir }
 
 // ParseRef splits a whole-string reference. The remainder is opaque: it is a
 // name or a path, never URL-parsed (a name may contain `:` or `.`).
@@ -137,16 +139,16 @@ func placeholders(value string) []string {
 	return out
 }
 
-// Resolve implements Provider.
-func (v *Vault) Resolve(value string) string {
+// Resolve implements Resolver.
+func (v *Store) Resolve(value string) string {
 	if scheme, name, ok := ParseRef(value); ok {
 		return v.resolveRef(scheme, name, value)
 	}
 	return expandInline(value, v.resolveRef)
 }
 
-// Check implements Provider.
-func (v *Vault) Check(value string) error {
+// Check implements Resolver.
+func (v *Store) Check(value string) error {
 	var errs []error
 	for _, ref := range Refs(value) {
 		scheme, name, _ := ParseRef(ref)
@@ -169,7 +171,7 @@ func (v *Vault) Check(value string) error {
 // resolveRef expands one reference. A missing vault entry or file resolves to
 // the reference itself, so the caller's request fails loudly on auth instead of
 // silently presenting a name as a token.
-func (v *Vault) resolveRef(scheme, name, original string) string {
+func (v *Store) resolveRef(scheme, name, original string) string {
 	switch scheme {
 	case SchemeVault:
 		b, err := os.ReadFile(v.path(name))
@@ -191,40 +193,40 @@ func (v *Vault) resolveRef(scheme, name, original string) string {
 
 // Put writes (or overwrites) one entry, mode 0600. It is the management surface
 // (UI/API), not something a worker does.
-func (v *Vault) Put(name, value string) error {
+func (v *Store) Put(name, value string) error {
 	path, err := v.pathE(name)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("secret: create %s: %w", filepath.Dir(path), err)
+		return fmt.Errorf("credentials: create %s: %w", filepath.Dir(path), err)
 	}
 	if err := os.WriteFile(path, []byte(strings.TrimSpace(value)+"\n"), 0o600); err != nil {
-		return fmt.Errorf("secret: write %s: %w", name, err)
+		return fmt.Errorf("credentials: write %s: %w", name, err)
 	}
 	return nil
 }
 
 // Get returns one entry's value.
-func (v *Vault) Get(name string) (string, error) {
+func (v *Store) Get(name string) (string, error) {
 	b, err := os.ReadFile(v.path(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("secret: read %s: %w", name, err)
+		return "", fmt.Errorf("credentials: read %s: %w", name, err)
 	}
 	return strings.TrimSpace(string(b)), nil
 }
 
 // Has reports whether an entry exists.
-func (v *Vault) Has(name string) bool {
+func (v *Store) Has(name string) bool {
 	_, err := os.Stat(v.path(name))
 	return err == nil
 }
 
 // List returns every entry's metadata (never its value), sorted by name.
-func (v *Vault) List() ([]Entry, error) {
+func (v *Store) List() ([]Entry, error) {
 	var out []Entry
 	err := filepath.WalkDir(v.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -252,7 +254,7 @@ func (v *Vault) List() ([]Entry, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secret: list: %w", err)
+		return nil, fmt.Errorf("credentials: list: %w", err)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -260,7 +262,7 @@ func (v *Vault) List() ([]Entry, error) {
 
 // Delete removes one entry. Deletion is an explicit management action: a value
 // may be shared, and the worker that references it does not own it.
-func (v *Vault) Delete(name string) error {
+func (v *Store) Delete(name string) error {
 	path, err := v.pathE(name)
 	if err != nil {
 		return err
@@ -269,14 +271,14 @@ func (v *Vault) Delete(name string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return ErrNotFound
 		}
-		return fmt.Errorf("secret: delete %s: %w", name, err)
+		return fmt.Errorf("credentials: delete %s: %w", name, err)
 	}
 	return nil
 }
 
 // path is the storage path for name, for reads: an invalid name can only fail to
 // exist.
-func (v *Vault) path(name string) string {
+func (v *Store) path(name string) string {
 	path, err := v.pathE(name)
 	if err != nil {
 		return ""
@@ -285,7 +287,7 @@ func (v *Vault) path(name string) string {
 }
 
 // pathE validates the name and resolves it under the root.
-func (v *Vault) pathE(name string) (string, error) {
+func (v *Store) pathE(name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
@@ -322,13 +324,13 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// Fallback is a Provider with no vault: `env://` and `file:////` work, and a
+// Fallback is a Resolver with no vault: `env://` and `file:////` work, and a
 // `vault://` reference is reported as unavailable rather than silently used.
 type Fallback struct{}
 
-var _ Provider = Fallback{}
+var _ Resolver = Fallback{}
 
-// Resolve implements Provider over env/file only.
+// Resolve implements Resolver over env/file only.
 func (Fallback) Resolve(value string) string {
 	if scheme, name, ok := ParseRef(value); ok {
 		switch scheme {
@@ -354,7 +356,7 @@ func (Fallback) Resolve(value string) string {
 	})
 }
 
-// Check implements Provider over env/file only; a vault reference is an error
+// Check implements Resolver over env/file only; a vault reference is an error
 // because this host has no credential store.
 func (Fallback) Check(value string) error {
 	var errs []error

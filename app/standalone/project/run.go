@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	credspkg "github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/project/api"
 	providerpkg "github.com/niq-run/niq/app/standalone/provider"
-	secretpkg "github.com/niq-run/niq/app/standalone/secret"
 	"github.com/niq-run/niq/app/standalone/store"
 	eventstore "github.com/niq-run/niq/app/standalone/store/event"
 	"github.com/niq-run/niq/app/standalone/store/identity"
@@ -321,12 +321,12 @@ func runAssembly(opts assemblyOptions) error {
 	// references and expands them into a process environment, and every worker
 	// reads through the same handle. It is global (a user resource shared across
 	// projects); swapping the backend is a change here and nowhere else.
-	secrets := secretpkg.New(store.SecretsDir())
+	creds := credspkg.New(store.SecretsDir())
 
 	// One provider catalog per process over the shared provider.json: the
 	// watcher keeps its snapshot current, and every reason worker's binding
 	// reads metadata from it. No client is cached anywhere.
-	providers := providerpkg.NewManager(store.LoadProvider, secrets.Resolve)
+	providers := providerpkg.NewManager(store.LoadProvider, creds.Resolve)
 	go providers.Run(ctx, 2*time.Second)
 
 	cp := projworker.New(projworker.Config{
@@ -339,7 +339,7 @@ func runAssembly(opts assemblyOptions) error {
 		Engine:     engine,
 		Supervisor: supervisor,
 		Protect:    protected,
-		Secrets:    secrets,
+		Secrets:    creds,
 	})
 
 	buildCtx := projbuiltin.BuildContext{
@@ -350,7 +350,7 @@ func runAssembly(opts assemblyOptions) error {
 		EventStore:         evtStore,
 		NewProviderBinding: providers.NewBinding,
 		ProgramsRoot:       opts.ProgramsRoot,
-		Vault:              secrets,
+		Credentials:        creds,
 		TypeNames:          cp.TypeNames,
 		TypeSpecs:          cp.TypeSpecs,
 		// A worker's "last active" stamp is a tiny index write, not a checkpoint:

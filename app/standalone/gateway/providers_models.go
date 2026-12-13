@@ -43,8 +43,8 @@ func (c *Gateway) handleDiscoverModels(w stdhttp.ResponseWriter, r *stdhttp.Requ
 // would: the vault handles `vault:`, and everything else (env/file/literal) is
 // delegated to the vault's own fallback provider.
 func (c *Gateway) resolveRef(v string) string {
-	if c.vault == nil {
+	if c.creds == nil {
 		return v
 	}
-	return c.vault.Resolve(v)
+	return c.creds.Resolve(v)
 }

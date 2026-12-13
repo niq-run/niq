@@ -64,12 +64,12 @@ func (c *Gateway) handleUpdateProviders(w stdhttp.ResponseWriter, r *stdhttp.Req
 		seen[p.Name] = true
 		// A reference must point at something usable: a missing vault entry or
 		// unreadable file is a config error, not a surprise at request time.
-		if err := c.vault.Check(p.APIKey); err != nil {
+		if err := c.creds.Check(p.APIKey); err != nil {
 			stdhttp.Error(w, "provider "+p.Name+": api_key: "+err.Error(), 400)
 			return
 		}
 		for k, v := range p.Headers {
-			if err := c.vault.Check(v); err != nil {
+			if err := c.creds.Check(v); err != nil {
 				stdhttp.Error(w, "provider "+p.Name+": header "+k+": "+err.Error(), 400)
 				return
 			}

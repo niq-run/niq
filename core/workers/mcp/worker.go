@@ -39,10 +39,10 @@ type WorkerConfig struct {
 	// {{key}} placeholders resolved by baseworker).
 	Params map[string]any
 
-	// Vault is the worker's credential handle (baseworker.Vault): Resolve when a
-	// request is built, Seal when a header is written. Nil means the host wired
-	// none, and header values fall back to `${env://VAR}` over the process env.
-	Vault baseworker.Vault
+	// Credentials is the worker's credential handle (baseworker.Credentials):
+	// Resolve when a request is built. Nil means the host wired none, and header
+	// values fall back to `${env://VAR}` over the process env.
+	Credentials baseworker.Credentials
 
 	// PatchConfig writes this worker's own declaration (a merge patch of params).
 	// Runtime server changes go here, not into state: the declaration is
@@ -75,7 +75,7 @@ func New(cfg WorkerConfig) *Worker {
 		tools:      make(map[string][]toolInfo),
 	}
 	w.SetConfigPatcher(cfg.PatchConfig)
-	w.SetVault(cfg.Vault)
+	w.SetCredentials(cfg.Credentials)
 	w.SetPresence(baseworker.Presence{
 		Type:        "mcp",
 		Description: "MCP proxy: list configured servers and their tools, and call remote MCP tools.",
@@ -907,7 +907,7 @@ func (w *Worker) reply(tc baseworker.ToolCall, result any, errStr string) {
 // It is passed to the HTTP transport, which calls it per request: editing a
 // vault entry applies to the next call without reconnecting.
 func (w *Worker) resolveValue(value string) string {
-	if v := w.Vault(); v != nil {
+	if v := w.Credentials(); v != nil {
 		return v.Resolve(value)
 	}
 	return resolveEnv(value)

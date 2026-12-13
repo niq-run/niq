@@ -5,7 +5,7 @@ import (
 	"errors"
 	stdhttp "net/http"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 )
 
 // vaultEntry is one row in the management list. It carries NO value: a UI that
@@ -24,7 +24,7 @@ type vaultPutRequest struct {
 
 // handleListVault lists credentials shared by every project on this machine.
 func (c *Gateway) handleListVault(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
-	entries, err := c.vault.List()
+	entries, err := c.creds.List()
 	if err != nil {
 		stdhttp.Error(w, err.Error(), 500)
 		return
@@ -45,7 +45,7 @@ func (c *Gateway) handleListVault(w stdhttp.ResponseWriter, _ *stdhttp.Request) 
 // which the router hands back whole; it is validated as a name, not as a path.
 func (c *Gateway) handlePutVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	name := r.PathValue("name")
-	if err := secret.ValidateName(name); err != nil {
+	if err := credentials.ValidateName(name); err != nil {
 		stdhttp.Error(w, err.Error(), 400)
 		return
 	}
@@ -58,7 +58,7 @@ func (c *Gateway) handlePutVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		stdhttp.Error(w, "value must not be empty", 400)
 		return
 	}
-	if err := c.vault.Put(name, req.Value); err != nil {
+	if err := c.creds.Put(name, req.Value); err != nil {
 		stdhttp.Error(w, err.Error(), 500)
 		return
 	}
@@ -71,12 +71,12 @@ func (c *Gateway) handlePutVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 // shared.
 func (c *Gateway) handleDeleteVault(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	name := r.PathValue("name")
-	if err := secret.ValidateName(name); err != nil {
+	if err := credentials.ValidateName(name); err != nil {
 		stdhttp.Error(w, err.Error(), 400)
 		return
 	}
-	if err := c.vault.Delete(name); err != nil {
-		if errors.Is(err, secret.ErrNotFound) {
+	if err := c.creds.Delete(name); err != nil {
+		if errors.Is(err, credentials.ErrNotFound) {
 			stdhttp.Error(w, err.Error(), 404)
 			return
 		}
