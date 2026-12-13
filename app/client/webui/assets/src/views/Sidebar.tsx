@@ -35,6 +35,15 @@ const TEMPORARY_GROUP_ID = '__temporary__'
 const RESIDENT_TAG = WEBUI_TAG_PREFIX + 'resident'
 const TEMPORARY_TAG = WEBUI_TAG_PREFIX + 'temporary'
 
+// A transparent 1x1 drag image, loaded once at module scope. Built inside
+// dragstart instead, a fresh Image has not decoded yet when setDragImage runs,
+// and WebKit (the Tauri desktop webview) then falls back to the element's own
+// snapshot with the default green "copy" badge for the first frames -- the plus
+// that flashes before the move cursor settles. A preloaded image is always
+// ready, so the drag starts with no image and no badge.
+const BLANK_DRAG_IMAGE = new Image()
+BLANK_DRAG_IMAGE.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+
 // The management surfaces the resources section navigates to. Mirrors App's
 // Panel type.
 type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
@@ -457,9 +466,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         workerGrabRef.current = { offsetY: e.clientY - r.top }
         workerPointerYRef.current = e.clientY
         e.dataTransfer.effectAllowed = 'move'
-        const blank = new Image()
-        blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
-        try { e.dataTransfer.setDragImage(blank, 0, 0) } catch { /* noop */ }
+        // Also name the operation now: WebKit shows the copy badge until the
+        // first dragover answers, and this is the frame right after dragstart.
+        e.dataTransfer.dropEffect = 'move'
+        try { e.dataTransfer.setDragImage(BLANK_DRAG_IMAGE, 0, 0) } catch { /* noop */ }
         try { e.dataTransfer.setData('text/plain', id) } catch { /* noop */ }
       },
       onDragEnd: endWorkerDrag,
@@ -660,6 +670,29 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       setCollapsedWorkspaceGroups(prev)
     }
   }
+  // While one of our own reorders is in flight, pin the drag operation to
+  // "move" for the whole window. WebKit (the Tauri webview) falls back to the
+  // copy badge -- the green plus -- whenever the page answers dropEffect
+  // "none": any element no handler covers (header, composer, gaps between
+  // rows) flips it back as the pointer sweeps past, which is the plus that
+  // flickers in during fast movement. A capture listener answers before those
+  // targets, and cancelling keeps the drop legal, so the operation never
+  // resets to none/copy. Only attached for our own drag: an external file drag
+  // is never cancelled here.
+  useEffect(() => {
+    if (!dragPinId && !dragGroupId) return
+    const pin = (e: DragEvent) => {
+      if (!e.dataTransfer) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+    }
+    window.addEventListener('dragenter', pin, true)
+    window.addEventListener('dragover', pin, true)
+    return () => {
+      window.removeEventListener('dragenter', pin, true)
+      window.removeEventListener('dragover', pin, true)
+    }
+  }, [dragPinId, dragGroupId])
   // FLIP bookkeeping for that live reorder: group tops captured just before a
   // reorder, reconciled in the layout effect once React has moved the rows.
   const groupFlipRef = useRef<Map<string, number> | null>(null)
@@ -1725,12 +1758,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           dragFoldRef.current = collapsedWorkspaceGroups
           if (selectorGroups) setCollapsedWorkspaceGroups(new Set(selectorGroups.map((x) => x.id)))
           e.dataTransfer.effectAllowed = 'move'
+          // Name the operation before the first dragover answers (see the pin
+          // listener above): otherwise WebKit paints the copy badge first.
+          e.dataTransfer.dropEffect = 'move'
           // No drag image: it hovered over the rows below the pointer and hid
           // exactly the content the reorder is trying to show. A transparent
           // 1x1 pixel is the only cross-browser way to suppress it.
-          const blank = new Image()
-          blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
-          try { e.dataTransfer.setDragImage(blank, 0, 0) } catch { /* noop */ }
+          try { e.dataTransfer.setDragImage(BLANK_DRAG_IMAGE, 0, 0) } catch { /* noop */ }
           try { e.dataTransfer.setData('text/plain', g.id) } catch { /* noop */ }
         }}
         onDragEnd={endGroupDrag}
