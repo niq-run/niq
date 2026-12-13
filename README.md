@@ -37,7 +37,7 @@ From source (Go 1.26+ and Node 20+):
 ```sh
 git clone https://github.com/niq-run/niq
 cd niq
-make install
+make build && make install
 ```
 
 Upgrading, PATH behaviour, server deployment and every command and flag are in
@@ -47,9 +47,11 @@ Upgrading, PATH behaviour, server deployment and every command and flag are in
 
 Open the desktop app (installer on the
 [Releases](https://github.com/niq-run/niq/releases) page), or run `niq`: both
-start the gateway. Bare `niq` opens the terminal UI (TUI); `niq w` opens the
-WebUI in a browser at **http://localhost:9527**, and the desktop app shows that
-same WebUI in a window.
+start the gateway.
+
+The TUI and the WebUI are both clients connecting to that gateway. Run `niq` to
+interact in the TUI, or open the gateway's WebUI — **http://localhost:9527** by
+default (the desktop app opens it in a window).
 
 The TUI and the desktop shell can also connect to a gateway running on another
 machine; see **[doc/remote-gateway.md](doc/remote-gateway.md)**.

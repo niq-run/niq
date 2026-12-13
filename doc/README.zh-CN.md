@@ -46,8 +46,10 @@ make install
 
 打开桌面 APP（安装包在
 [Releases](https://github.com/niq-run/niq/releases)），或者运行 `niq`：两者都会
-启动网关。不带参数的 `niq` 会打开终端 UI（TUI）；`niq w` 会在浏览器里打开 WebUI
-（**http://localhost:9527**），桌面 APP 则在窗口里显示同一个 WebUI。
+启动网关。
+
+TUI 和 WebUI 都是连接到这个网关的客户端。运行 `niq` 在 TUI 里交互，或者打开网关提供的
+WebUI 地址（默认 **http://localhost:9527**；桌面 APP 会在窗口里打开它）。
 
 TUI 和桌面壳也可以连接远程的 niq gateway，见
 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
