@@ -1306,6 +1306,29 @@ export default function App() {
     setMentionTarget(partners[0].id)
   }, [workers, talkWorkers])
 
+  // A project switch carries no conversation with it: worker ids are
+  // project-local, so a selection made in another project would scope the talk
+  // stream to a worker this project's bus does not know -- the view then stays
+  // empty ("listening to <old worker>") until a reload, which re-reads an empty
+  // ?talk= from the URL. Drop the selection, the drafts and the cached views
+  // when a different project is entered. Passing through the control page
+  // (projectBase '') or returning to the same project keeps them.
+  const lastProjectBaseRef = useRef(projectBase)
+  useEffect(() => {
+    if (!projectBase) return
+    const prev = lastProjectBaseRef.current
+    lastProjectBaseRef.current = projectBase
+    if (!prev || prev === projectBase) return
+    const empty = new Set<string>()
+    setTalkWorkers(empty)
+    writeTalkWorkersToUrl(empty)
+    setMentionTarget('')
+    setOpenTalkViews([])
+    talkDraftsRef.current = {}
+    draftOwnerRef.current = ''
+    autoSelectedRef.current = false
+  }, [projectBase])
+
   // ── Callbacks ──
   // Which reason worker the input is currently aimed at — drives the per-worker
   // input mode. The @mentions being typed win (that is who the message goes
