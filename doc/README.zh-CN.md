@@ -20,19 +20,39 @@ niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线�
 
 ## 快速开始
 
-用 npm 安装 CLI：
+### 安装
+
+三种方式，任选其一；都会把 `niq` 命令放进 PATH。
+
+npm：
 
 ```sh
 npm install -g @niq.run/niq
 ```
 
-安装脚本、从源码构建与桌面安装包见
+安装脚本：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/niq-run/niq/main/app/publish/cmd/install.sh | sh
+```
+
+从源码构建（需要 Go 1.26+ 与 Node 20+）：
+
+```sh
+git clone https://github.com/niq-run/niq
+cd niq
+make install
+```
+
+升级、PATH 行为、服务端部署以及每条命令与参数见
 **[doc/install-and-cli.zh-CN.md](install-and-cli.zh-CN.md)**（[English](install-and-cli.md)）。
 
-运行 `niq`：它在后台启动网关并打印地址。打开 **http://localhost:9527** 就是
-WebUI，`niq i` 是终端里的同一个界面。桌面壳则是窗口里的同一件事：从
-[Releases](https://github.com/niq-run/niq/releases) 安装，或在源码目录运行
-`make desktop`；它内置 CLI，会启动自己的网关并打开 WebUI。
+### 运行
+
+打开桌面 APP（安装包在
+[Releases](https://github.com/niq-run/niq/releases)），或者运行 `niq`：两者都会
+启动网关。不带参数的 `niq` 会打开终端 UI（TUI）；`niq w` 会在浏览器里打开 WebUI
+（**http://localhost:9527**），桌面 APP 则在窗口里显示同一个 WebUI。
 
 TUI 和桌面壳也可以连接远程的 niq gateway，见
 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。

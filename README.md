@@ -20,21 +20,40 @@ niq grows not by adding new abstractions, but by adding more participants that c
 
 ## Get started
 
-Install the CLI with npm:
+### Install
+
+Three ways in; each puts the `niq` command on your PATH.
+
+npm:
 
 ```sh
 npm install -g @niq.run/niq
 ```
 
-The install script, a source build and the desktop installers are covered in
+Install script:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/niq-run/niq/main/app/publish/cmd/install.sh | sh
+```
+
+From source (Go 1.26+ and Node 20+):
+
+```sh
+git clone https://github.com/niq-run/niq
+cd niq
+make install
+```
+
+Upgrading, PATH behaviour, server deployment and every command and flag are in
 **[doc/install-and-cli.md](doc/install-and-cli.md)**.
 
-Run `niq`: it starts the gateway in the background and prints its address. Open
-**http://localhost:9527** for the WebUI, or run `niq i` for the same interface in
-the terminal. The desktop shell is the same thing in a window — install it from
-the [Releases](https://github.com/niq-run/niq/releases) page, or run
-`make desktop` from a source checkout; it bundles the CLI, starts its own gateway
-and opens the WebUI.
+### Run
+
+Open the desktop app (installer on the
+[Releases](https://github.com/niq-run/niq/releases) page), or run `niq`: both
+start the gateway. Bare `niq` opens the terminal UI (TUI); `niq w` opens the
+WebUI in a browser at **http://localhost:9527**, and the desktop app shows that
+same WebUI in a window.
 
 The TUI and the desktop shell can also connect to a gateway running on another
 machine; see **[doc/remote-gateway.md](doc/remote-gateway.md)**.
