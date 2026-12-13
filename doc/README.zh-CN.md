@@ -16,7 +16,10 @@ niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线�
 
 > **状态：早期、快速演进中。** 设计仍在变化，API 与行为可能随时调整，恕不另行通知。
 
-![niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户](webui.png)
+<p align="center">
+  <img src="webui.png" width="49%" alt="niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户">
+  <img src="tui.jpg" width="49%" alt="niq TUI：在终端里查看同一场对话">
+</p>
 
 ## 快速开始
 
