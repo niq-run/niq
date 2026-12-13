@@ -20,95 +20,50 @@ niq grows not by adding new abstractions, but by adding more participants that c
 
 ## Get started
 
-`niq` has one entry point: install it, then run it.
+Install the CLI with npm:
 
 ```sh
-npm install -g @niq.run/niq   # or: the install script, or a source build
-niq                           # starts the gateway in the background and reports
+npm install -g @niq.run/niq
 ```
 
-That prints the gateway's address, its log, and every project with its ports —
-then gets out of the way. From there, **http://localhost:9527** is the WebUI, and
-`niq i` is the same thing in the terminal.
-
-If the gateway's port is already taken, `niq` asks instead of failing: stop the
-process holding it, start on another port, or cancel. With no terminal (a script)
-it reports who holds the port and the two ways out.
-
-Installation (three channels), upgrading, every command and flag, server
-deployment and the environment variables are all in
+The install script, a source build and the desktop installers are covered in
 **[doc/install-and-cli.md](doc/install-and-cli.md)**.
 
-## Remote gateway
+Run `niq`: it starts the gateway in the background and prints its address. Open
+**http://localhost:9527** for the WebUI, or run `niq i` for the same interface in
+the terminal. The desktop shell is the same thing in a window — install it from
+the [Releases](https://github.com/niq-run/niq/releases) page, or run
+`make desktop` from a source checkout; it bundles the CLI, starts its own gateway
+and opens the WebUI.
 
-The gateway binds loopback by default. To use it from another machine, mint a
-token on the gateway host, expose it, then add it on the client:
-
-```sh
-# gateway host
-niq token new laptop
-niq stop           # if a loopback gateway is already running
-niq --remote
-
-# client
-niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
-```
-
-The desktop app does the same from **网关 → 添加或管理网关… → 连接新网关**: it
-probes the gateway with the token, keeps it in the WebView as an HttpOnly cookie,
-and lists the gateway in the 网关 menu. Pages and live updates authenticate
-without a second login.
-
-The full walkthrough — address discovery, `niq gateway generate`, Basic auth,
-TLS and tunnels, token rotation and troubleshooting — is in
+The TUI and the desktop shell can also connect to a gateway on another machine:
+`niq gateway add <name> --url … --token …` adds it for the CLI and TUI, and the
+desktop's **网关** menu does the same. The walkthrough — exposing the port,
+minting tokens, TLS and troubleshooting — is in
 **[doc/remote-gateway.md](doc/remote-gateway.md)**.
 
 ## Extending niq: write a worker
 
-A worker is niq's basic extension unit — an actor with an identity on the bus
-that registers events and answers them. Everything in niq is one, so a new
-capability is not bolted on: it is another worker joining the bus.
+A worker is niq's basic extension unit: an actor with its own identity on the
+bus that declares the events it handles and answers them. A new capability is
+another worker joining the bus, whether it runs in the project's process or in
+its own process on another machine.
 
-The fastest way to write one is the TypeScript worker SDK:
+Workers are written with an SDK in one of two languages:
 
-```sh
-npx @niq.run/hello-worker --state-dir ~/.hello
-```
+- **TypeScript** — [`@niq.run/worker-sdk`](https://www.npmjs.com/package/@niq.run/worker-sdk)
+  connects a worker to the bus and is the fastest way to start. `hello` is the
+  canonical reference worker — durable state, declared events, `worker.readme`,
+  config patching, graceful shutdown and fake-bus tests. Run it with
+  `npx @niq.run/hello-worker --state-dir ~/.hello`, or copy it and rename the
+  events; its README is the full guide
+  ([source](https://github.com/niq-run/workers)).
+- **Go** — [`sdk/go/worker`](sdk/go/worker/README.md) is the same for a worker
+  that dials the gateway bus over HTTP/SSE: it announces presence and runs the
+  dispatch loop, so the program only registers its capabilities.
 
-`hello` is the reference worker built on
-[@niq.run/worker-sdk](https://www.npmjs.com/package/@niq.run/worker-sdk): a
-complete, small worker — durable state, served events with declared schemas,
-`worker.readme`, config patching, graceful shutdown, fake-bus tests. Copy it,
-rename the events, and you have a worker; its README is the full guide
-([source](https://github.com/niq-run/workers)).
-
-Go works too: [`sdk/go/worker`](sdk/go/worker/README.md) is the startup
-scaffolding for a remote worker — it dials the gateway bus over HTTP/SSE,
-announces presence, and runs the dispatch loop, so a Go program only registers
-its capabilities:
-
-```go
-w, _ := worker.New(worker.Options{
-    BusURL:     busURL,   // http://<gateway>/p/<project>/bus
-    WorkerID:   "weather",
-    Credential: cred,     // minted when the remote worker is provisioned
-    Type:       "weather",
-})
-w.Register(worker.Extension{
-    Event:       "weather.now",
-    Parameters:  map[string]any{"city": map[string]any{"type": "string"}},
-    Response:    map[string]any{"type": "string"},
-}, func(evt event.Event) { /* reply with w.ReplyCompleted */ })
-w.Run(ctx)
-```
-
-The bus identity (publish/subscribe grants) is provisioned with the
-credential, not by the SDK — broadcast delivery depends on it, while directed
-calls always arrive.
-
-## Model provider
-
-The `reason` worker talks to an LLM provider. Provider settings (endpoint, model, API key) live in `~/.niq/common/providers/provider.json`; `api_key` and header values support environment-variable expansion — e.g. `"api_key": "${OPENAI_API_KEY}"` keeps secrets out of stored files.
+A remote worker's bus identity (publish/subscribe grants) is provisioned with
+its credential, not by the SDK.
 
 ## Project layout
 

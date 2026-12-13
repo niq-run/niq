@@ -20,43 +20,42 @@ niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线�
 
 ## 快速开始
 
-`niq` 只有一个入口：装上它，然后运行它。
+用 npm 安装 CLI：
 
 ```sh
-npm install -g @niq.run/niq   # 也可以用安装脚本，或从源码构建
-niq                           # 在后台启动网关并汇报状态
+npm install -g @niq.run/niq
 ```
 
-它会打印网关的地址、日志位置，以及每个项目的端口 —— 然后让开。之后
-**http://localhost:9527** 就是 WebUI，`niq i` 是终端里的同一个东西。
-
-安装（三种方式）、升级、每条命令与每个参数、服务端部署、环境变量，全部在
+安装脚本、从源码构建与桌面安装包见
 **[doc/install-and-cli.zh-CN.md](install-and-cli.zh-CN.md)**（[English](install-and-cli.md)）。
 
-## 远程网关
+运行 `niq`：它在后台启动网关并打印地址。打开 **http://localhost:9527** 就是
+WebUI，`niq i` 是终端里的同一个界面。桌面壳则是窗口里的同一件事：从
+[Releases](https://github.com/niq-run/niq/releases) 安装，或在源码目录运行
+`make desktop`；它内置 CLI，会启动自己的网关并打开 WebUI。
 
-网关默认只绑回环。要从另一台机器使用，先在网关机器上生成 token 并暴露端口，然后在客户端添加：
+TUI 和桌面壳也可以连接另一台机器上的网关：CLI 与 TUI 用
+`niq gateway add <name> --url … --token …` 添加，桌面端在 **网关** 菜单里完成。
+完整流程（暴露端口、生成 token、TLS、排查）见
+**[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
 
-```sh
-# 网关机器
-niq token new laptop
-niq stop           # 如果已经有回环网关在跑
-niq --remote
+## 扩展 niq：写一个 worker
 
-# 客户端
-niq gateway add laptop --url http://192.168.1.10:9527 --token niq_… --use
-```
+Worker 是 niq 的基本扩展单元：它是在总线上有自己的身份、声明自己处理哪些事件并作出
+应答的 actor。一项新能力就是另一个加入总线的 worker，既可以跑在项目进程里，也可以跑在
+另一台机器的独立进程中。
 
-桌面端在 **网关 → 添加或管理网关… → 连接新网关** 里完成同样的事：它先用 token
-探测，再把它作为 HttpOnly Cookie 交给 WebView，并把网关列进 网关 菜单。页面和实时
-更新都会自动带上凭据，不需要第二次登录。
+可以用两种语言的 SDK 编写 worker，并把它们连接到总线：
 
-完整流程 —— 地址发现、`niq gateway generate`、Basic auth、TLS / 隧道、token 轮换与
-排查 —— 见 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
+- **TypeScript** —— [`@niq.run/worker-sdk`](https://www.npmjs.com/package/@niq.run/worker-sdk)
+  把 worker 连接到总线，是最快的起点。`hello` 是标准参考 worker：持久化状态、声明式
+  事件、`worker.readme`、配置修改、优雅退出和假总线测试。用
+  `npx @niq.run/hello-worker --state-dir ~/.hello` 运行，或者复制它、改掉事件名即可；
+  它的 README 就是完整指南（[源码](https://github.com/niq-run/workers)）。
+- **Go** —— [`sdk/go/worker`](sdk/go/worker/README.md) 面向通过 HTTP/SSE 拨入网关
+  总线的 worker：它负责宣告 presence、运行分发循环，程序只需注册自己的能力。
 
-## 模型提供方
-
-`reason` worker 与 LLM 提供方通信。提供方设置（端点、模型、API Key）存放在 `~/.niq/common/providers/provider.json`；`api_key` 和各个 header 的值支持环境变量展开 —— 例如 `"api_key": "${OPENAI_API_KEY}"` 可以让密钥不落到存储文件里。
+远程 worker 的总线身份（发布/订阅授权）随凭据一起下发，而不是由 SDK 提供。
 
 ## 项目结构
 
