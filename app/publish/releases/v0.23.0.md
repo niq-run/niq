@@ -153,8 +153,7 @@ also what lets `provider.switch` write `provider` / `model` into the declaration
   elapsed time to the transcript, so the WebUI and the TUI show real durations.
   A park explanation names only the urgent trigger.
 - `last_round_at` is read as Unix milliseconds, as the schema documents, and the
-  default preload includes the directory worker. `migrate(identity)` restores
-  the health grant of workers migrated by the earlier layout change.
+  default preload includes the directory worker.
 
 ## 5. WebUI
 
@@ -231,6 +230,11 @@ also what lets `provider.switch` write `provider` / `model` into the declaration
 - **Migration locking.** A project is migrated lazily on read, from the gateway
   proxy and its own process alike, so conversion holds a per-directory lock and
   cannot surface a transient 404 or race on a temp name.
+- **Presence grants.** A project whose presence workers were identified before
+  `worker.health` existed kept the old `worker.discover` grant, so the directory
+  was denied its own health probe and host/timer could silently vanish from the
+  roster. `migrate(identity)` repairs exactly those legacy default lists (and
+  only those — a customised ACL stays authoritative).
 - **Docs and repo.** The `using-niq` guide is reframed as a strategy playbook
   around attention, with companion guides for coordination and capability
   extension; the README shows the WebUI; `node_modules` is no longer tracked; the
