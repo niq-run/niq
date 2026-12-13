@@ -38,7 +38,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/provider/anthropic"
 	"github.com/niq-run/niq/core/kit/provider/openai"
@@ -284,7 +284,7 @@ func Build(p Entry) llm.LLMProvider { return BuildWithRefs(p, nil) }
 // substituted. A resolved token is never re-expanded, so a key containing `$`
 // stays intact.
 func resolveValue(v string, resolve func(string) string) string {
-	return secret.Expand(resolve, v)
+	return credentials.Expand(resolve, v)
 }
 
 // reasoningEnabled reports whether the selected model accepts a thinking effort,
@@ -323,7 +323,7 @@ func resolveReasoning(model, provider *bool) bool {
 }
 
 // BuildWithRefs is Build for a host that owns a credential store: api_key and
-// header values go through secret.Expand, so a whole-string reference, an inline
+// header values go through credentials.Expand, so a whole-string reference, an inline
 // ${...} placeholder (with or without a scheme), and the legacy ${env://VAR} form all
 // resolve the same way here as they do for worker params and MCP headers.
 //

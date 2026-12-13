@@ -95,7 +95,7 @@ func (a *Activity) Save(id string, at time.Time) error {
 	if err != nil {
 		return fmt.Errorf("store: marshal activity %s: %w", id, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, activityFileName), data, 0644); err != nil {
+	if err := writeRawAtomic(filepath.Join(dir, activityFileName), data); err != nil {
 		return fmt.Errorf("store: write activity %s: %w", id, err)
 	}
 	return nil

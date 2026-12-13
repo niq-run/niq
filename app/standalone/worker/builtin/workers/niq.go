@@ -1,9 +1,7 @@
 package workers
 
 import (
-	"context"
 	"fmt"
-	"log"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -70,30 +68,18 @@ func buildNIQSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			RemoteWorkerID:    remoteWorkerID,
 			RemoteCredential:  remoteCredRaw,
 			ResolveCredential: secrets.Resolve,
-			OnDurableChange: func() {
-				if err := ctx.Manager.Checkpoint(id); err != nil {
-					log.Printf("[project] checkpoint %s: %v", id, err)
-				}
-			},
 		})
-		// The declaration writer the worker uses for a dial repoint. It is the
-		// control plane's own Update: merge semantics, validation, locking and
-		// the "applies on the next start" contract all stay with its owner.
-		var patchConfig func(map[string]any) error
-		if ctx.WorkerBackend != nil {
-			patchConfig = func(patch map[string]any) error {
-				_, err := ctx.WorkerBackend.Update(context.Background(), id,
-					coreworker.WorkerPatch{Params: patch})
-				return err
-			}
-		}
 		w := iface.New(iface.Config{
 			ID:          id,
 			Type:        niq.Type,
 			Description: "Remote niq link: bridges input and tools between two niq instances.",
 			Bus:         ch,
 			Backends:    []iface.Backend{backend},
-			PatchConfig: patchConfig,
+			// The declaration writer the worker uses for a dial repoint. It is
+			// the control plane's own Update: merge semantics, validation,
+			// locking and the "applies on the next start" contract stay with
+			// its owner.
+			PatchConfig: ctx.ParamsPatch(id),
 		})
 		// The builder is the only place that knows both halves, so it is where a
 		// backend's tools get attached to the worker that serves them.

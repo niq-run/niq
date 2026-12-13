@@ -62,7 +62,11 @@ func NewRegistry() *Registry {
 func (r *Registry) RegisterType(typ string, specs []ParamSpec, ctx BuildContext, build SpecFunc) {
 	keys := Names(specs)
 	r.RegisterBuilder(typ, func(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
-		return build(ctx, cfg)
+		spec, err := build(ctx, cfg)
+		if err != nil {
+			return spec, err
+		}
+		return ctx.inject(spec), nil
 	}, CheckSpawnParams(typ, specs))
 
 	specsCopy := append([]ParamSpec(nil), specs...)

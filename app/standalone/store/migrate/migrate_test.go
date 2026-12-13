@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/niq-run/niq/app/standalone/helper"
 )
 
 func write(t *testing.T, path string, v any) {
@@ -619,5 +621,47 @@ func TestEnsureProjectSerializesConcurrentCallers(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, migrateLockName)); !os.IsNotExist(err) {
 		t.Fatalf("migration lock left behind (stat err = %v)", err)
+	}
+}
+
+// TestEnsureProjectToleratesUnreadableState pins the robustness rule for
+// derivative files: a reason worker's state.json may be mid-write by the running
+// project when a read triggers migration. An unreadable snapshot is skipped and
+// retried on a later run; it must never turn the project's own reads into a
+// 404.
+func TestEnsureProjectToleratesUnreadableState(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{
+		"id": "state-race", "schema_version": 2, "created_at": "2026-01-01T00:00:00Z",
+	})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason", "placement": "in-process"},
+		},
+	})
+	statePath := filepath.Join(dir, "workers", helper.DirName("r1"), "state.json")
+	if err := os.MkdirAll(filepath.Dir(statePath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// A truncated snapshot, as a reader could once observe.
+	if err := os.WriteFile(statePath, []byte(`{"state":"running","snapshot":{"provider":`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject must tolerate an unreadable state file: %v", err)
+	}
+	// The declaration was not half-migrated, and the bad state is still there for
+	// a later run.
+	active := readMap(t, filepath.Join(dir, "workers.json"))
+	params, _ := active["workers"].([]any)[0].(map[string]any)["params"].(map[string]any)
+	if params != nil {
+		if _, ok := params["provider"]; ok {
+			t.Fatalf("provider was written from an unreadable snapshot: %v", params)
+		}
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state file was removed instead of left for a later run: %v", err)
 	}
 }

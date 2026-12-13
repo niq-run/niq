@@ -15,7 +15,7 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	"github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
@@ -55,7 +55,7 @@ type backendConfig struct {
 	// Secrets resolves `env:` / `file:` (and, later, `vault:`) references when a
 	// managed process's params become its environment. Optional: nil means the
 	// default env/file provider.
-	Secrets secret.Provider
+	Secrets credentials.Resolver
 }
 
 // workerHostBackend implements core worker.Backend over the instance manager,
@@ -71,7 +71,7 @@ type workerHostBackend struct {
 	signer     *eventbus.TokenSigner
 	engine     *eventbus.Engine
 	logf       func(string, ...any)
-	secrets    secret.Provider
+	secrets    credentials.Resolver
 
 	mu        sync.Mutex
 	protected map[string]bool
@@ -88,7 +88,7 @@ func newBackend(cfg backendConfig) *workerHostBackend {
 	}
 	secrets := cfg.Secrets
 	if secrets == nil {
-		secrets = secret.Fallback{}
+		secrets = credentials.Fallback{}
 	}
 	return &workerHostBackend{
 		projectID:  cfg.ProjectID,

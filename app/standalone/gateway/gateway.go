@@ -29,7 +29,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/store"
 	"github.com/niq-run/niq/app/standalone/template"
 )
@@ -121,10 +121,10 @@ type Gateway struct {
 	// Bearer tokens. nil or empty means no token is configured.
 	tokens *TokenStore
 
-	// vault is the shared credential store this plane manages. It lives at the
+	// creds is the shared credential store this plane manages. It lives at the
 	// standalone layer because credentials are a user resource, not a project
 	// one: every project references the same entries.
-	vault *secret.Vault
+	creds *credentials.Store
 }
 
 // New creates a control-plane service bound to addr ("127.0.0.1:9527"
@@ -134,7 +134,7 @@ func New(addr string) *Gateway {
 	if addr == "" {
 		addr = "127.0.0.1:9527"
 	}
-	c := &Gateway{addr: addr, vault: secret.New(store.SecretsDir())}
+	c := &Gateway{addr: addr, creds: credentials.New(store.SecretsDir())}
 	c.proxy = c.newProjectProxy()
 	c.busProxy = c.newBusProxy()
 	return c

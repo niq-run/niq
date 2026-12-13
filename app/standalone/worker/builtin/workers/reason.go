@@ -1,9 +1,6 @@
 package workers
 
 import (
-	"log"
-	"time"
-
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
@@ -18,13 +15,6 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return coreworker.SpawnSpec{}, err
 	}
 	connect := specConnect(ctx, in.id, "reason", cfg, in.pubAllow, in.subAllow)
-	// Activity stamp: a small index write per event, so the WebUI can order its
-	// worker list by "last active" without a full checkpoint each time. Without
-	// the index the stamp stays in memory (and in snapshots).
-	var onActive func(time.Time)
-	if ctx.RecordActivity != nil {
-		onActive = func(at time.Time) { ctx.RecordActivity(in.id, at) }
-	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return reason.NewWorker(reason.Config{
 			ID:                in.id,
@@ -49,14 +39,6 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			DirectoryWorkerID: "directory",
 			// Fixed per-message payload cap for tool results / inputs.
 			MaxPayloadBytes: 20 * 1024,
-			// A runtime provider switch must outlive this process, so the
-			// worker signals it and the assembly checkpoints it.
-			OnDurableChange: func() {
-				if err := ctx.Manager.Checkpoint(in.id); err != nil {
-					log.Printf("[project] checkpoint %s: %v", in.id, err)
-				}
-			},
-			OnActive: onActive,
 		})
 	}
 	cfg.Type = "reason"

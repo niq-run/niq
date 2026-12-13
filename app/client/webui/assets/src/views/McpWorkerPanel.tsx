@@ -352,12 +352,15 @@ export default function McpWorkerPanel({
   const [descBusy, setDescBusy] = useState<Record<string, boolean>>({})
   const [descErr, setDescErr] = useState<Record<string, string>>({})
 
-  const loadTools = async (name: string) => {
+  // loadTools renders a server's list. Expanding uses the worker's cached list
+  // (fast); the explicit refresh action asks for a fresh remote fetch, which is
+  // also what picks up a fixed credential or a changed server.
+  const loadTools = async (name: string, refresh = false) => {
     if (toolsBusy === name) return
     setToolsBusy(name)
     setToolsErr((prev) => ({ ...prev, [name]: '' }))
     try {
-      const r = await mcpListTools(worker.id, name)
+      const r = await mcpListTools(worker.id, name, refresh)
       if (!r.ok) throw new Error(r.error || 'mcp.tool.list failed')
       const tools = Array.isArray(r.result) ? (r.result as McpToolInfo[]) : []
       setToolsByServer((prev) => ({ ...prev, [name]: tools }))
@@ -652,7 +655,7 @@ export default function McpWorkerPanel({
                       ))
                     )}
                     {toolsBusy !== s.name && (
-                      <TextButton band onClick={() => void loadTools(s.name)}>{t('mcp.tools.refresh')}</TextButton>
+                      <TextButton band onClick={() => void loadTools(s.name, true)}>{t('mcp.tools.refresh')}</TextButton>
                     )}
                   </div>
                 )}

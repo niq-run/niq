@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/niq-run/niq/app/standalone/secret"
+	"github.com/niq-run/niq/app/standalone/credentials"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 )
 
@@ -16,7 +16,7 @@ import (
 // checked.
 func TestCreateRejectsMissingVaultReference(t *testing.T) {
 	rig := newTestRig(t)
-	rig.backend.secrets = secret.New(t.TempDir())
+	rig.backend.secrets = credentials.New(t.TempDir())
 
 	_, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{
@@ -36,7 +36,7 @@ func TestCreateRejectsMissingVaultReference(t *testing.T) {
 // TestCreatePersistsReferencesAndLiteralsAsGiven: no sealing, no rewriting.
 func TestCreatePersistsReferencesAndLiteralsAsGiven(t *testing.T) {
 	rig := newTestRig(t)
-	v := secret.New(t.TempDir())
+	v := credentials.New(t.TempDir())
 	if err := v.Put("present", "real-value"); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 	if err := os.WriteFile(ok, []byte("v"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rig.backend.secrets = secret.New(filepath.Join(dir, "store"))
+	rig.backend.secrets = credentials.New(filepath.Join(dir, "store"))
 
 	if _, err := rig.backend.Create(context.Background(), coreworker.WorkerSpec{
 		WorkerConfig: coreworker.WorkerConfig{ID: "w4", Type: "fake", Params: map[string]any{"name": "delta"}},
@@ -109,7 +109,7 @@ func TestUpdateRejectsMissingFileReference(t *testing.T) {
 // credential can sit inside an array of objects (mcp's servers[].headers).
 func TestCreateValidatesNestedReferences(t *testing.T) {
 	rig := newTestRig(t)
-	v := secret.New(t.TempDir())
+	v := credentials.New(t.TempDir())
 	if err := v.Put("present", "real"); err != nil {
 		t.Fatal(err)
 	}

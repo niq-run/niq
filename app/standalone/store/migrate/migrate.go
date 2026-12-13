@@ -1018,9 +1018,17 @@ func migrateProviderSelection(dir string) error {
 			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
 			sel, err := readStateSelection(statePath)
 			if err != nil {
-				return err
+				// The running project writes its state while this read happens.
+				// A state file is derivative: an unreadable one is left for the
+				// next run instead of failing the whole project load.
+				log.Printf("[migrate] %s: skip provider selection for %s: %v", dir, id, err)
+				continue
 			}
 			if sel == nil {
+				continue
+			}
+			if err := stripStateSelection(statePath); err != nil {
+				log.Printf("[migrate] %s: skip provider selection for %s: %v", dir, id, err)
 				continue
 			}
 			params["provider"] = sel.Name
@@ -1028,9 +1036,6 @@ func migrateProviderSelection(dir string) error {
 				params["model"] = sel.Model
 			}
 			w["params"] = params
-			if err := stripStateSelection(statePath); err != nil {
-				return err
-			}
 			changed = true
 		}
 		if changed {
@@ -1128,7 +1133,10 @@ func migratePrograms(dir string) error {
 			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
 			effective, ok, err := readStatePrograms(statePath)
 			if err != nil {
-				return err
+				// Derivative state, possibly being written by the project right
+				// now: skip it, do not fail the project load.
+				log.Printf("[migrate] %s: skip programs for %s: %v", dir, id, err)
+				continue
 			}
 			if !ok {
 				continue
@@ -1141,11 +1149,12 @@ func migratePrograms(dir string) error {
 			for _, p := range effective {
 				list = append(list, programParam(p))
 			}
+			if err := stripStatePrograms(statePath); err != nil {
+				log.Printf("[migrate] %s: skip programs for %s: %v", dir, id, err)
+				continue
+			}
 			params["programs"] = list
 			w["params"] = params
-			if err := stripStatePrograms(statePath); err != nil {
-				return err
-			}
 			changed = true
 		}
 		if changed {

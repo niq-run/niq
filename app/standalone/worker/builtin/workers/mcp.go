@@ -1,13 +1,10 @@
 package workers
 
 import (
-	"context"
-
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/workers/mcp"
 )
 
@@ -22,11 +19,8 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	if err != nil {
 		return coreworker.SpawnSpec{}, err
 	}
-	// The worker's credential handle, scoped to its own vault entries. It reads
-	// through the shared rule (`vault:` / `env:` / `file:` and inline `${...}`)
-	// and seals a literal under <project>/<worker>/. Header values stay as
-	// declared; the client resolves them per request.
-	vaultHandle := ctx.Resolver()
+	// Credentials, activity and durable signalling are injected after
+	// construction (builtin.Registry); this builder states only what is MCP's.
 	connect := specConnect(ctx, id, "mcp", cfg,
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
@@ -44,18 +38,10 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 			Servers:      mcf.Servers,
 			AllowedTools: mcf.AllowedTools,
 			Params:       cfg.Params,
-			Vault:        vaultHandle,
-			// Runtime add/remove/update/expose write their result into the
-			// declaration (params), not the worker's state: one source of truth,
-			// and the declaration's write path seals credentials.
-			PatchConfig: func(patch map[string]any) error {
-				if ctx.WorkerBackend == nil {
-					return baseworker.ErrConfigUnavailable
-				}
-				_, err := ctx.WorkerBackend.Update(context.Background(), id,
-					coreworker.WorkerPatch{Params: patch})
-				return err
-			},
+			// Runtime add/remove/update write their result into the declaration
+			// (params), not the worker's state: one source of truth, and the
+			// declaration's write path validates the references.
+			PatchConfig: ctx.ParamsPatch(id),
 		})
 	}
 	cfg.ID = id
