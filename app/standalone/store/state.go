@@ -65,7 +65,9 @@ func (s *State) SaveState(id string, state coreworker.WorkerState, snapshot []by
 	if err != nil {
 		return fmt.Errorf("store: marshal state %s: %w", id, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "state.json"), data, 0644); err != nil {
+	// Atomic: the project reads its own state files (and migrations read them
+	// from a second process), so a reader must never see a half-written snapshot.
+	if err := writeRawAtomic(filepath.Join(dir, "state.json"), data); err != nil {
 		return fmt.Errorf("store: write state %s: %w", id, err)
 	}
 	return nil
