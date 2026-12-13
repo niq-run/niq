@@ -36,17 +36,18 @@ curl -fsSL https://raw.githubusercontent.com/niq-run/niq/main/app/publish/cmd/in
 ```sh
 git clone https://github.com/niq-run/niq
 cd niq
-make install
+make build && make install
 ```
+
+桌面 APP 有独立的安装包（macOS、Windows、Linux），见
+[Releases](https://github.com/niq-run/niq/releases)。
 
 升级、PATH 行为、服务端部署以及每条命令与参数见
 **[doc/install-and-cli.zh-CN.md](install-and-cli.zh-CN.md)**（[English](install-and-cli.md)）。
 
 ### 运行
 
-打开桌面 APP（安装包在
-[Releases](https://github.com/niq-run/niq/releases)），或者运行 `niq`：两者都会
-启动网关。
+打开桌面 APP，或者运行 `niq`：两者都会启动网关。
 
 TUI 和 WebUI 都是连接到这个网关的客户端。运行 `niq` 在 TUI 里交互，或者打开网关提供的
 WebUI 地址（默认 **http://localhost:9527**；桌面 APP 会在窗口里打开它）。

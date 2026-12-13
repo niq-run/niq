@@ -18,7 +18,7 @@ In niq, everything is workers collaborating over the event bus. niq grows not by
 
 ### Install
 
-Three ways in; each puts the `niq` command on your PATH.
+The CLI, three ways in; each puts the `niq` command on your PATH.
 
 npm:
 
@@ -40,14 +40,15 @@ cd niq
 make build && make install
 ```
 
+The desktop app has its own installer for macOS, Windows and Linux on the
+[Releases](https://github.com/niq-run/niq/releases) page.
+
 Upgrading, PATH behaviour, server deployment and every command and flag are in
 **[doc/install-and-cli.md](doc/install-and-cli.md)**.
 
 ### Run
 
-Open the desktop app (installer on the
-[Releases](https://github.com/niq-run/niq/releases) page), or run `niq`: both
-start the gateway.
+Open the desktop app, or run `niq`: both start the gateway.
 
 The TUI and the WebUI are both clients connecting to that gateway. Run `niq` to
 interact in the TUI, or open the gateway's WebUI — **http://localhost:9527** by
