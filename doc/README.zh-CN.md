@@ -4,17 +4,9 @@
 
 niq 是一个**事件驱动的智能体运行时**。它是一个由许多 **Worker** 组成的单一智能体，这些 Worker 通过事件总线协作 —— 每个 Worker 只负责自己的关注点，合起来构成完整的智能体。
 
-niq 恰好有三个核心概念：
-
-- **Worker** —— 能做事的工作单元，像一个 **actor**：它有自己的状态，只通过发送与响应消息来通信。Worker 订阅事件、处理事件、发布新事件。Worker 是 niq 唯一的扩展点。
-- **Program** —— Worker 能力的源码：自然语言提示词（类似主流 agent 的 skills），或 DSL 脚本（类似程序化工具调用，PTC）。两种形式都是用来生成工具调用的源码。
-- **Event** —— Worker 之间唯一的通信语言，经事件总线投递。
-
 > **协作即扩展。**
 
-niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线上协作的参与者。每一项能力（推理、工具执行、安全守卫、生命周期）都是一个 Worker。扩展一项能力，和让一个人加入协作，是同一件事 —— 用户只是另一个协作参与者，可以有一个，也可以有很多个。在 niq 里，一切都是 Worker 在事件总线上协作。
-
-> **状态：早期、快速演进中。** 设计仍在变化，API 与行为可能随时调整，恕不另行通知。
+在 niq 里，一切都是 Worker 在事件总线上协作。niq 的成长不是靠增加新的抽象，而是靠增加更多在事件总线上协作的参与者。
 
 <p align="center">
   <img src="webui.png" width="49%" alt="niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户">
@@ -94,7 +86,7 @@ Worker 是 niq 的基本扩展单元：它是在总线上有自己的身份、�
 ```sh
 go build ./... && go vet ./...
 go test ./...            # 约 6 秒
-make build               # ./bin/niq，macOS 上还有 app
+make build               # ./bin/niq（桌面壳是 make desktop）
 ```
 
 [doc/build-and-test.zh-CN.md](build-and-test.zh-CN.md) 里有 make 目标、怎么只跑一个包或
@@ -107,3 +99,7 @@ niq 写的一切都在 `~/.niq` 之下（`NIQ_HOME` 可迁移根目录；`NIQ_AU
 `NIQ_PROVIDER_CONFIG` 可整体覆盖那两个文件）。目录树、每个文件归谁所有、每个进程读什么，
 见 [doc/install-and-cli.zh-CN.md §6](install-and-cli.zh-CN.md#6-它往哪里写)
 （[English](install-and-cli.md#6-where-it-writes)）。
+
+## 许可证
+
+MIT —— 见 [LICENSE](../LICENSE)。
