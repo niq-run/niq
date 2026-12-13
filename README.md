@@ -36,11 +36,8 @@ the [Releases](https://github.com/niq-run/niq/releases) page, or run
 `make desktop` from a source checkout; it bundles the CLI, starts its own gateway
 and opens the WebUI.
 
-The TUI and the desktop shell can also connect to a gateway on another machine:
-`niq gateway add <name> --url … --token …` adds it for the CLI and TUI, and the
-desktop's **网关** menu does the same. The walkthrough — exposing the port,
-minting tokens, TLS and troubleshooting — is in
-**[doc/remote-gateway.md](doc/remote-gateway.md)**.
+The TUI and the desktop shell can also connect to a gateway running on another
+machine; see **[doc/remote-gateway.md](doc/remote-gateway.md)**.
 
 ## Extending niq: write a worker
 

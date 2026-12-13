@@ -34,9 +34,7 @@ WebUI，`niq i` 是终端里的同一个界面。桌面壳则是窗口里的同�
 [Releases](https://github.com/niq-run/niq/releases) 安装，或在源码目录运行
 `make desktop`；它内置 CLI，会启动自己的网关并打开 WebUI。
 
-TUI 和桌面壳也可以连接另一台机器上的网关：CLI 与 TUI 用
-`niq gateway add <name> --url … --token …` 添加，桌面端在 **网关** 菜单里完成。
-完整流程（暴露端口、生成 token、TLS、排查）见
+TUI 和桌面壳也可以连接远程的 niq gateway，见
 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
 
 ## 扩展 niq：写一个 worker
