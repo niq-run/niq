@@ -33,9 +33,11 @@ run, the round calls the model and writes the answer back, and events go out.
 
 ### Two operations, one shape
 
-The loop above has two kinds of asynchronous work, and they are the same shape
-(read the transcript, call a model, write it back, hand control back to the
-main line). The difference is **who decides to start it**:
+The main line is reasoning. There is one other asynchronous action — a
+self-maintenance action such as compaction — and it has the same shape (read
+the transcript, call a model, write it back, hand control back to the main
+line). Both are async, both write the transcript, and neither holds the lock
+across the model call. The difference is **who decides to start it**:
 
 |  | a reasoning round | a compaction |
 |---|---|---|
@@ -47,6 +49,12 @@ main line). The difference is **who decides to start it**:
 | emits | `reason.*` and tool invocations | a completion note and an observation event |
 | ends by | `endRoundLocked` → the gate | `enqueue` → the gate |
 | concurrency | one round at a time | one flight at a time; may run beside a round |
+
+They also differ in *when* they write. A round writes on both sides of the
+call: before it (parking pending tools, settling the program ledger) and after
+it (the answer, or tool placeholders) — and handlers keep editing the transcript
+while the model is thinking. A maintenance action reads a snapshot and writes
+once, at the fold.
 
 So it is not a second event loop, not a second owner of the transcript, and not
 a second lock. It is a second **entry point into async work**: a
