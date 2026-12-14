@@ -20,6 +20,10 @@ export interface BlockRowFact {
 // not lose inside a chip (approvals, aborts, timeouts).
 export const KEEP_VISIBLE = new Set([
   'worker.input', 'reason.response', 'approval.request', 'worker.abort', 'timer.timeout',
+  // The two "this turn was cut" signals. Folded, each became a one-event run
+  // chip that hid the only sentence worth reading ("请求已取消"), next to the
+  // input that asked for it.
+  'request.cancel', 'reason.interrupted',
 ])
 
 // keepsVisible decides whether an event renders as its own row or folds into the
