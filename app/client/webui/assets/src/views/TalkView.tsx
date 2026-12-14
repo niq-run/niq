@@ -4,7 +4,7 @@ import ViewSettingsControl from '../components/ViewSettingsControl'
 import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
-import { isToolInvocation, isToolResult } from '../components/talk-utils'
+import { isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
@@ -127,17 +127,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     },
     [humanId, t, workerLabels],
   )
-  // Direction of the worker identity in a block title. Left-aligned blocks
-  // read from the reason worker's side ("to X" = it sends, "from: X" =
-  // someone sent it in). Right-aligned blocks sit visually as outgoing
-  // toward the reason worker, so they always read "to <reason worker>" —
-  // regardless of who the sender was.
-  // Who an event went to. A tool call carries no target_worker_id — the bus
-  // delivers it to whichever worker serves that capability — so its single
-  // recipient is the address. A fan-out has no one addressee to name.
+  // Who an event went to. A REQUEST carries no target_worker_id — the bus
+  // delivers it to whichever worker serves it — so its single recipient is the
+  // address: a tool call, or the request.cancel that stops one. An ANSWER
+  // (request.completed/failed/rejected) lists delivery doors instead of an
+  // addressee, so it names nobody. A fan-out has no single address either.
   const addressee = useCallback((evt: EventPayload): string => {
     if (evt.target_worker_id) return evt.target_worker_id
-    if (!isToolInvocation(evt.type)) return ''
+    if (!evt.request_id || isToolResult(evt.type)) return ''
     const recipients = (evt.recipients || []).filter((r) => r !== evt.worker_id && r !== humanId)
     return recipients.length === 1 ? recipients[0] : ''
   }, [humanId])
