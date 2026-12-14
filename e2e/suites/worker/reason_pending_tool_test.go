@@ -94,11 +94,11 @@ func TestE2EUrgentParksPendingTool(t *testing.T) {
 	g, project := startReasonSandbox(t, model.BaseURL())
 	stream := g.Watch(t, project, "")
 
-	postReasonInput(t, g, project, "start the slow task", "")
+	g.SendTextInputMode(t, project, "niq", "start the slow task", "")
 	waitForBash(t, stream)
 
 	start := time.Now()
-	postReasonInput(t, g, project, "handle this now", "append")
+	g.SendTextInputMode(t, project, "niq", "handle this now", "append")
 	harness.WaitFor(t, "a round while the tool is still running", 15*time.Second, func() bool {
 		return len(model.Bodies()) >= 2
 	})
@@ -126,10 +126,10 @@ func TestE2EQueueWaitsForPendingTool(t *testing.T) {
 	g, project := startReasonSandbox(t, model.BaseURL())
 	stream := g.Watch(t, project, "")
 
-	postReasonInput(t, g, project, "start the slow task", "")
+	g.SendTextInputMode(t, project, "niq", "start the slow task", "")
 	waitForBash(t, stream)
 
-	postReasonInput(t, g, project, "handle this later", "schedule")
+	g.SendTextInputMode(t, project, "niq", "handle this later", "schedule")
 	time.Sleep(700 * time.Millisecond)
 	if n := len(model.Bodies()); n != 1 {
 		t.Fatalf("queue mode opened a round while a tool was Pending: %d requests", n)

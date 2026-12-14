@@ -134,44 +134,56 @@ func programNames(list []program.Program) []string {
 	return out
 }
 
-// TestCommitTranscriptArmsOnlyOnRewrite pins the boundary criterion: it is read
-// from the edit itself (a head is the transcript's new front), not declared by
+// TestFoldTranscriptArmsOnlyOnRewrite pins the boundary criterion: it is read
+// from the fold itself (a head is the transcript's new front), not declared by
 // the caller. A compression that folds nothing must therefore be harmless —
 // were the caller's own "rewrote" verdict trusted instead, one wrong boolean
 // would re-render the prompt and throw away a warm prefix cache.
-func TestCommitTranscriptArmsOnlyOnRewrite(t *testing.T) {
+func TestFoldTranscriptArmsOnlyOnRewrite(t *testing.T) {
 	w := newTestWorker(&staticProvider{}, nil)
 	w.promptSent = true
+	w.tailTokens = 1 // a tiny tail budget so a two-message transcript really folds
 	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 		Role:    llm.RoleUser,
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "hi"}},
 	}}})
 	mustAttachProgram(t, w, instrProgram("extra", "EXTRA RULE"))
 
-	// No-op compression: an edit that commits the same transcript back, with no
-	// head. The edit is ended (and buffered inputs merged), but nothing is armed.
-	msgs := w.transcript.BeginEdit()
-	w.CommitTranscript(nil, msgs)
+	// No-op fold: the whole transcript fits the tail budget, so nothing is
+	// folded and the ledger is not armed.
+	res := w.foldTranscript(w.transcript.Fork(-1), digestForTest("older history"))
+	if res.Applied {
+		t.Fatalf("expected a no-op fold, got %+v", res)
+	}
 	if w.programs.ApplyPending {
-		t.Fatal("a commit with no head must not arm the ledger")
+		t.Fatal("a fold with no head must not arm the ledger")
 	}
 	if got := w.buildInstruction(); strings.Contains(got, "EXTRA RULE") {
-		t.Fatalf("prompt must stay unchanged after a no-op commit:\n%s", got)
+		t.Fatalf("prompt must stay unchanged after a no-op fold:\n%s", got)
 	}
 
-	// Real compression: the digest replaces the front, so the commit arms it.
-	w.transcript.BeginEdit()
-	w.CommitTranscript([]llm.Message{{
+	// Real compression: the digest replaces the front, so the fold arms it.
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 		Role:    llm.RoleUser,
-		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "[context digest] older history"}},
-	}}, nil)
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "more"}},
+	}}})
+	res = w.foldTranscript(w.transcript.Fork(-1), digestForTest("older history"))
+	if !res.Applied {
+		t.Fatalf("expected the fold to apply, got %+v", res)
+	}
 	if !w.programs.ApplyPending {
-		t.Fatal("a commit that installs a new head must arm the ledger")
+		t.Fatal("a fold that installs a new head must arm the ledger")
 	}
 	_, req := w.prepareReasoning()
 	if !strings.Contains(req.Context.SystemPrompt, "EXTRA RULE") {
 		t.Fatalf("the round after a rewrite should render the ledger:\n%s", req.Context.SystemPrompt)
 	}
+}
+
+// digestForTest builds a digest head the way the compactor does.
+func digestForTest(text string) []llm.Message {
+	return []llm.Message{{Role: llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "[context digest] " + text}}}}
 }
 
 // TestProgramLedgerDefersApply is the core contract: an operation is recorded,

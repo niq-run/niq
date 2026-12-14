@@ -149,17 +149,50 @@ func TestRoundAnchorInvalidatedByRewrite(t *testing.T) {
 	}}})
 	w.prepareReasoning()
 
-	w.transcript.BeginEdit()
-	w.transcript.Commit([]llm.Message{{
+	w.tailTokens = 1
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
 		Role:    llm.RoleUser,
-		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "digest"}},
-	}}, nil)
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "second"}},
+	}}})
+	w.foldTranscript(w.transcript.Fork(-1), digestForTest("digest"))
 
 	w.mu.Lock()
 	at := w.roundInsertAt()
 	w.mu.Unlock()
 	if at != nil {
 		t.Fatal("a rewritten transcript must invalidate the round anchor")
+	}
+}
+
+// TestRoundAnchorHonoredDuringCompaction verifies a round built before a
+// compaction started keeps its anchor: its output is inserted at the cursor it
+// was built from, and the compaction's fence keeps that region intact.
+func TestRoundAnchorHonoredDuringCompaction(t *testing.T) {
+	w := newTestWorker(nil, nil)
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first"}},
+	}}})
+	w.prepareReasoning() // cursor 1
+
+	// A new input lands after the request was built; the in-flight round will
+	// insert its output at cursor 1, so a compaction must not fold past it.
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "second"}},
+	}}})
+	w.mu.Lock()
+	w.compaction = &compaction{fork: w.transcript.Fork(w.roundCursor)}
+	at := w.roundInsertAt()
+	fork := w.compaction.fork
+	w.compaction = nil
+	w.mu.Unlock()
+
+	if at == nil || *at != 1 {
+		t.Fatalf("the round's anchor must be honored during a compaction, got %v", at)
+	}
+	if fork.Safe() != 1 {
+		t.Fatalf("the fence must stop at the round cursor, got %d", fork.Safe())
 	}
 }
 

@@ -1,7 +1,7 @@
 // AccumulateTranscript: the default transcript implementation. A flat
 // transcript of llm.Messages. Concurrency-safe on its own: each method locks
-// internally, and edits (BeginEdit..Commit) run their computation without
-// holding the lock while buffering concurrent external inputs.
+// internally, and a fork (Fork..FoldHead) runs its computation without holding
+// the lock while the live transcript keeps accepting Apply calls.
 package transcript
 
 import (
@@ -21,18 +21,20 @@ import (
 const DefaultMaxPayloadBytes = 20 * 1024
 
 // AccumulateTranscript holds the working transcript messages. It is
-// concurrency-safe on its own: every method locks internally, and edits
-// (BeginEdit..Commit) run their computation without holding the lock while
-// buffering concurrent Apply calls.
+// concurrency-safe on its own: every method locks internally, and a fork
+// (Fork..FoldHead) computes off-transcript without holding the lock while the
+// live transcript keeps accepting Apply calls.
 type AccumulateTranscript struct {
 	mu sync.Mutex
 
-	messages     []llm.Message
-	editing      bool          // an edit is in progress
-	pendingInput []llm.Message // Apply inputs buffered during the edit
+	messages []llm.Message
+
+	// forkSeq mints fork handles. It is identity only: a fork holds no state in
+	// the transcript and dropping one leaves no trace.
+	forkSeq uint64
 
 	// generation increments whenever the message sequence is rewritten
-	// (Commit/Restore), invalidating any insertion cursor recorded before it.
+	// (FoldHead/Restore), invalidating any fork taken before it.
 	generation uint64
 
 	maxPayloadBytes int // per-message text cap; <= 0 means no truncation
@@ -62,9 +64,8 @@ func NewAccumulateTranscript(opts ...AccumulateOption) *AccumulateTranscript {
 	return b
 }
 
-// Apply folds one lifecycle fact into the transcript. If an edit is in
-// progress, the input is buffered (merged on Commit), so it is neither lost
-// nor torn by the edit's overwrite.
+// Apply folds one lifecycle fact into the transcript. It always takes effect:
+// there is no edit state that could swallow it.
 func (b *AccumulateTranscript) Apply(input TranscriptPatch) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -72,25 +73,6 @@ func (b *AccumulateTranscript) Apply(input TranscriptPatch) {
 }
 
 func (b *AccumulateTranscript) applyLocked(input TranscriptPatch) {
-	if b.editing {
-		// During an edit, only external inputs and late results may still arrive
-		// (the current round has ended; its tool calls were rejected).
-		// Both are append-only additions that should survive the edit's
-		// overwrite, so they are buffered and merged on commit. Any other
-		// variant is a stale worker-lifecycle action and is dropped.
-		switch in := input.(type) {
-		case InputPatch:
-			for _, m := range in.Messages {
-				b.pendingInput = append(b.pendingInput, b.limitMessageText(m))
-			}
-		case LateResultPatch:
-			if len(in.Content) > 0 {
-				b.pendingInput = append(b.pendingInput,
-					b.limitMessageText(lateResultMessage(in.CallID, in.Name, in.Content, in.Cause, in.Duration)))
-			}
-		}
-		return
-	}
 	switch in := input.(type) {
 	case InputPatch:
 		msgs := make([]llm.Message, 0, len(in.Messages))
@@ -185,20 +167,24 @@ func truncateText(text string, maxBytes int) string {
 	return text[:room] + fmt.Sprintf(truncateNote, room, len(text))
 }
 
-// Render returns the transcript for the next LLM round. The returned slice
+// Render returns the transcript for the next LLM round. The returned slice is
+// a copy: the caller may read it while the live transcript keeps folding new
+// facts in (in-place placeholder replacement mutates the live slice), and it
 // must not be mutated.
 func (b *AccumulateTranscript) Render() []llm.Message {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.messages
+	return append([]llm.Message(nil), b.messages...)
 }
 
 // Snapshot returns the transcript together with the cursor and generation of
-// exactly that view, so a round can anchor its output to it.
+// exactly that view, so a round can anchor its output to it. The slice is a
+// copy: a round's request must not observe tool results that land while it is
+// being sent.
 func (b *AccumulateTranscript) Snapshot() ([]llm.Message, int, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.messages, len(b.messages), b.generation
+	return append([]llm.Message(nil), b.messages...), len(b.messages), b.generation
 }
 
 // Mark returns the current message count and generation. Both come from one
@@ -221,94 +207,73 @@ func (b *AccumulateTranscript) EstimatedTokens() int {
 	return n
 }
 
-// BeginEdit starts an edit: marks the transcript as editing and returns a
-// snapshot. The lock is released before returning, so the caller can compute
-// off-transcript (e.g. an LLM summary); Apply calls during the edit are
-// buffered.
-func (b *AccumulateTranscript) BeginEdit() []llm.Message {
+// Fork takes a read-only snapshot. The lock is released before returning, so
+// the caller can compute off-transcript (e.g. an LLM summary) while Apply calls
+// keep landing in the live transcript.
+//
+// writeAt is the cursor an in-flight round will insert its output at (-1 when
+// none). The stable boundary is min(writeAt, first pending placeholder): the
+// two positions the sealed patch algebra can still write at. Everything before
+// it is final and may be folded; everything at or after it is kept.
+func (b *AccumulateTranscript) Fork(writeAt int) Fork {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.editing = true
-	return b.messages
+	b.forkSeq++
+	// A shallow copy of the message structs: appends may reuse the live
+	// backing array beyond its length, and replacePlaceholder swaps whole
+	// message structs, so the copy is stable without deep-copying content.
+	msgs := append([]llm.Message(nil), b.messages...)
+	safe := len(msgs)
+	if writeAt >= 0 && writeAt < safe {
+		safe = writeAt
+	}
+	if p := pendingFence(msgs); p >= 0 && p < safe {
+		safe = p
+	}
+	return Fork{id: b.forkSeq, msgs: msgs, base: len(msgs), gen: b.generation, safe: safe}
 }
 
-// Commit applies an edit: it rewrites the transcript to the caller-supplied
-// head messages followed by the caller-selected retained tail, then merges the
-// Apply inputs buffered during the edit and strips dangling tool calls. How the
-// tail is chosen (by TailTokensBudget) and what head to prepend (a digest the
-// caller built) are the caller's policy, not this method's. It returns true if
-// an edit was in progress (the rewrite was applied); false if no edit is in
-// progress.
-func (b *AccumulateTranscript) Commit(head []llm.Message, tail []llm.Message) bool {
+// FoldHead ends a forked computation: it replaces the live transcript's
+// summarized prefix with head, keeping the live tail. See the interface
+// documentation for the exact contract.
+func (b *AccumulateTranscript) FoldHead(f Fork, head []llm.Message, tailTokens int) FoldResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.editing {
-		return false
-	}
-	b.editing = false
 
-	msgs := make([]llm.Message, 0, len(head)+len(tail)+len(b.pendingInput))
-	msgs = append(msgs, head...)
-	msgs = append(msgs, tail...)
-	if len(b.pendingInput) > 0 {
-		msgs = append(msgs, b.pendingInput...)
-		b.pendingInput = nil
+	if !f.Valid() {
+		return FoldResult{Stale: true, Kept: len(b.messages)}
 	}
+	if b.generation != f.gen {
+		return FoldResult{Stale: true, Kept: len(b.messages)}
+	}
+
+	// Never fold a message that can still change. The fork recorded the stable
+	// boundary when it was taken; a message at or after it is either the
+	// current turn, a pending tool result, or something that arrived during the
+	// summary — all of which the digest did not see in final form.
+	cut := tailTokensCut(b.messages, tailTokens)
+	if cut > f.safe {
+		cut = f.safe
+	}
+	// Clamping can re-open the tail on an orphan tool_result (an assistant
+	// tool_call folded while its result stays); snap back once more.
+	for cut > 0 && cut < len(b.messages) && b.messages[cut].Role == llm.RoleToolResult {
+		cut--
+	}
+	if cut <= 0 {
+		// Nothing to fold: the whole live transcript already fits the tail
+		// budget. Change no bytes and do not advance the generation, so a warm
+		// prompt cache survives the no-op.
+		return FoldResult{Cut: 0, Kept: len(b.messages)}
+	}
+
+	msgs := make([]llm.Message, 0, len(head)+len(b.messages)-cut)
+	msgs = append(msgs, head...)
+	msgs = append(msgs, b.messages[cut:]...)
 	sanitizeDanglingToolCalls(msgs)
 	b.messages = msgs
 	b.generation++
-	return true
-}
-
-// sanitizeDanglingToolCalls strips tool_calls from assistant messages that
-// have no following tool_result. Compaction can orphan a tool call two ways:
-// a cut landing between an assistant tool_calls and its results, or a meta
-// tool call (compress) that never produces a result. A dangling tool_calls
-// message is rejected by providers ("assistant with tool_calls must be
-// followed by tool messages"), so the call is dropped while the
-// message's text/thinking is kept.
-func sanitizeDanglingToolCalls(msgs []llm.Message) {
-	for i := range msgs {
-		if msgs[i].Role != llm.RoleAssistant {
-			continue
-		}
-		hasToolCalls := false
-		for _, b := range msgs[i].Content {
-			if b.Type == llm.ContentToolCall {
-				hasToolCalls = true
-				break
-			}
-		}
-		if !hasToolCalls {
-			continue
-		}
-		if i+1 < len(msgs) && msgs[i+1].Role == llm.RoleToolResult {
-			continue // paired with a following tool result
-		}
-		kept := msgs[i].Content[:0]
-		for _, b := range msgs[i].Content {
-			if b.Type != llm.ContentToolCall {
-				kept = append(kept, b)
-			}
-		}
-		msgs[i].Content = kept
-	}
-}
-
-// AbortEdit cancels an edit without applying it: clears the editing state
-// and leaves buffered inputs unmerged (the main transcript stays as it was;
-// buffered inputs are preserved here so a later commit does not lose them, and
-// they are appended by the next successful commit). No-op if no edit is in
-// progress.
-func (b *AccumulateTranscript) AbortEdit() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.editing {
-		return
-	}
-	b.editing = false
-	// Keep pendingInput as-is; a later commit will merge it. This preserves
-	// inputs received during an aborted edit rather than dropping them.
+	return FoldResult{Applied: true, Cut: cut, Kept: len(msgs)}
 }
 
 // tailTokensCut returns the cut index (start of the retained tail) for a
@@ -352,13 +317,52 @@ func tailTokensCut(msgs []llm.Message, tailTokens int) int {
 
 // TailTokensBudget returns the most recent messages of msgs that fit within a
 // tailTokens token budget within which a tool call and its results are never
-// split — the retained tail a caller passes to Commit for a budget-capped edit.
-// It returns msgs[tailTokensCut(msgs, tailTokens):], i.e. the pairing-safe
-// suffix to keep; the older messages dropped are msgs[:cut]. tailTokens <= 0
-// keeps nothing (fresh episode).
+// split — the retained tail for a budget-capped fold. It returns
+// msgs[tailTokensCut(msgs, tailTokens):], i.e. the pairing-safe suffix to keep;
+// the older messages dropped are msgs[:cut]. tailTokens <= 0 keeps nothing
+// (fresh episode).
 func TailTokensBudget(msgs []llm.Message, tailTokens int) []llm.Message {
 	cut := tailTokensCut(msgs, tailTokens)
 	return msgs[cut:]
+}
+
+// sanitizeDanglingToolCalls strips tool_calls from assistant messages that
+// have no following tool_result. Compaction can orphan a tool call two ways:
+// a cut landing between an assistant tool_calls and its results, or a meta
+// tool call (compress) that never produces a result. A dangling tool_calls
+// message is rejected by providers ("assistant with tool_calls must be
+// followed by tool messages"), so the call is dropped while the
+// message's text/thinking is kept.
+//
+// The rewrite is copy-on-write: the message's Content slice is shared with
+// the live transcript and possibly with a fork's snapshot, so it is never
+// mutated in place.
+func sanitizeDanglingToolCalls(msgs []llm.Message) {
+	for i := range msgs {
+		if msgs[i].Role != llm.RoleAssistant {
+			continue
+		}
+		hasToolCalls := false
+		for _, b := range msgs[i].Content {
+			if b.Type == llm.ContentToolCall {
+				hasToolCalls = true
+				break
+			}
+		}
+		if !hasToolCalls {
+			continue
+		}
+		if i+1 < len(msgs) && msgs[i+1].Role == llm.RoleToolResult {
+			continue // paired with a following tool result
+		}
+		kept := make([]llm.ContentBlock, 0, len(msgs[i].Content))
+		for _, b := range msgs[i].Content {
+			if b.Type != llm.ContentToolCall {
+				kept = append(kept, b)
+			}
+		}
+		msgs[i].Content = kept
+	}
 }
 
 // accumulateState is the serializable projection cache. The field set must
@@ -367,17 +371,24 @@ type accumulateState struct {
 	Messages []llm.Message `json:"messages"`
 }
 
-// State serializes the projection cache.
+// State serializes the projection cache. It takes the lock like every other
+// method: a fold can rewrite the slice concurrently, and a torn marshal would
+// persist a transcript that never existed.
 func (b *AccumulateTranscript) State() ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return json.Marshal(accumulateState{Messages: b.messages})
 }
 
-// Restore rehydrates the transcript from a State blob.
+// Restore rehydrates the transcript from a State blob. The generation bump
+// makes any fork taken before the restore stale.
 func (b *AccumulateTranscript) Restore(state []byte) error {
 	var s accumulateState
 	if err := json.Unmarshal(state, &s); err != nil {
 		return fmt.Errorf("transcript restore: %w", err)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.messages = s.Messages
 	b.generation++
 	return nil
@@ -430,13 +441,46 @@ func toolResultMessage(callID, name string, content []llm.ContentBlock, isError 
 	}
 }
 
+// pendingPlaceholderText is the body of a [pending] tool_result placeholder.
+// Placeholders are created by this package, so the marker is an internal
+// constant, not an external convention.
+const pendingPlaceholderText = "[pending]"
+
+// isPendingPlaceholder reports whether m is a tool_result still waiting for its
+// outcome. Such a message can still be rewritten in place, so it bounds the
+// stable prefix a fold may cut at.
+func isPendingPlaceholder(m llm.Message) bool {
+	return m.Role == llm.RoleToolResult && len(m.Content) == 1 &&
+		m.Content[0].Type == llm.ContentText && m.Content[0].Text == pendingPlaceholderText
+}
+
+// pendingFence returns the index of the earliest tool_result still holding a
+// [pending] placeholder, or -1 when none is awaited. Placeholders always follow
+// their own assistant (the pairing invariant), so the scan starts after the
+// last assistant and stays bounded by the current turn.
+func pendingFence(msgs []llm.Message) int {
+	start := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleAssistant {
+			start = i + 1
+			break
+		}
+	}
+	for i := start; i < len(msgs); i++ {
+		if isPendingPlaceholder(msgs[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
 // placeholderMessage builds the initial [pending] tool_result entry.
 func placeholderMessage(call llm.ContentBlock) llm.Message {
 	return llm.Message{
 		Role:       llm.RoleToolResult,
 		ToolCallID: call.ToolCallID,
 		ToolName:   call.ToolName,
-		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "[pending]"}},
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: pendingPlaceholderText}},
 	}
 }
 

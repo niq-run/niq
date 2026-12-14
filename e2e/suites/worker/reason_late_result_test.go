@@ -106,13 +106,7 @@ func TestE2ELateAsyncResultSchedulesFollowupRound(t *testing.T) {
 	g.CreateProject(t, project)
 	g.WaitProject(t, project, true)
 
-	code, body := g.PostJSON(t, "/p/"+project+"/api/input", map[string]any{
-		"content": []map[string]any{{"type": "text", "text": "start the async task"}},
-		"targets": []string{"niq"},
-	})
-	if code != http.StatusAccepted {
-		t.Fatalf("input: %d %s", code, body)
-	}
+	g.SendTextInput(t, project, "niq", "start the async task")
 
 	// New behaviour: the late async result yields a *third* model call (a fresh
 	// round). The old behaviour stops at two — the result was dropped.

@@ -77,6 +77,10 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 // a control fact, not work the model must act on).
 func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	w.interruptReason = requesttracker.PreemptCauseAbort
+	// An abort parks the worker until new input. A compaction that completes
+	// afterwards must not start a round on its own; the note still lands, so the
+	// transcript explains what happened.
+	w.suppressWake = true
 
 	// Broadcast reason end
 	hadReasoning := w.cancelReason != nil
@@ -201,6 +205,9 @@ func (w *BaseReasonWorker) handleToolResult(evt event.Event) {
 //	             opt-in — a machine message should carry this explicitly.
 func (w *BaseReasonWorker) handleInput(evt event.Event) {
 	w.captureTraceID(evt)
+	// New input ends an abort's quiet period: a compaction that completes from
+	// now on may wake the worker again.
+	w.suppressWake = false
 
 	msgs := w.convertEvent(evt)
 

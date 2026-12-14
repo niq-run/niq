@@ -16,7 +16,8 @@ type Worker struct {
 // The generic worker is the shared mechanism plus the default extension
 // toolkit (send_message / request / context.compress). The context op is this
 // worker's own strategy — it responds to the context.compress convention event
-// by editing its transcript directly (see compactor.go), not by installing a
+// by forking its transcript, summarizing off-lock and folding the summarized
+// prefix back in (see compactor.go / compaction.go), not by installing a
 // compactor object into the mechanism. The compaction directive override is
 // this worker's own config, not the mechanism's.
 func NewWorker(cfg Config) *Worker {

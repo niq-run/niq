@@ -37,12 +37,7 @@ func runTurn(t *testing.T, g *harness.Gateway, stub *harness.StubModel, project,
 	t.Helper()
 	before := len(stub.Requests())
 	stream := g.Watch(t, project, "")
-	if code, body := g.PostJSON(t, "/p/"+project+"/api/input", map[string]any{
-		"content": []map[string]any{{"type": "text", "text": text}},
-		"targets": []string{target},
-	}); code != http.StatusAccepted {
-		t.Fatalf("input: %d %s", code, body)
-	}
+	g.SendTextInput(t, project, target, text)
 	stream.Await(t, "the model's answer", 45*time.Second, func(evt event.Event) bool {
 		return evt.Type == "reason.response"
 	})

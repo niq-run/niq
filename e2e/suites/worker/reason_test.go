@@ -4,7 +4,6 @@ package worker_e2e
 
 import (
 	"encoding/json"
-	"net/http"
 	"testing"
 	"time"
 
@@ -29,13 +28,7 @@ func TestE2EReasonTurnReachesTheModelAndAnswers(t *testing.T) {
 
 	stream := g.Watch(t, project, "")
 
-	code, body := g.PostJSON(t, "/p/"+project+"/api/input", map[string]any{
-		"content": []map[string]any{{"type": "text", "text": "ping the stub"}},
-		"targets": []string{"niq"},
-	})
-	if code != http.StatusAccepted {
-		t.Fatalf("input: %d %s", code, body)
-	}
+	g.SendTextInput(t, project, "niq", "ping the stub")
 
 	reply := stream.Await(t, "the model's answer", 45*time.Second, func(evt event.Event) bool {
 		return evt.Type == "reason.response"

@@ -79,13 +79,7 @@ func TestE2EUnknownToolFailsInPlaceAndContinues(t *testing.T) {
 	g, project := startReasonSandbox(t, model.BaseURL())
 	stream := g.Watch(t, project, "")
 
-	code, body := g.PostJSON(t, "/p/"+project+"/api/input", map[string]any{
-		"content": []map[string]any{{"type": "text", "text": "call the unknown tool"}},
-		"targets": []string{"niq"},
-	})
-	if code != http.StatusAccepted {
-		t.Fatalf("input: %d %s", code, body)
-	}
+	g.SendTextInput(t, project, "niq", "call the unknown tool")
 
 	harness.WaitFor(t, "a follow-up call after the unavailable tool", 30*time.Second, func() bool {
 		return len(model.Bodies()) >= 2

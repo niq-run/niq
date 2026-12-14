@@ -80,7 +80,6 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 // after releasing the lock.
 func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.CompletionRequest) {
 	w.mu.Lock()
-	w.isReasoning = true
 
 	// Park any pending tools from the previous reasoning before taking the
 	// snapshot, so the LLM sees the parked context. The cause is taken from
@@ -166,13 +165,18 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		c.MaxTokens = &outputCap
 	}
 	if over {
-		w.isReasoning = false
 		w.budgetReminded = false
 		if shrinkable {
-			w.mu.Unlock()
+			w.endRoundLocked(context.Background(), false)
 			log.Printf("[reason %s] pre-flight context ~%d tokens (+output) exceeds the %d-token model window - requesting compress before sending",
 				w.ID(), prompt, w.contextWindow)
-			w.invokeContextCompress(context.Background())
+			w.invokeContextCompress(context.Background(), ReasonPreflight)
+			// This round was attempted but never sent: it yields to the
+			// compaction, which wakes the worker when it finishes. Pair the
+			// lifecycle events so the pause is visible instead of the round
+			// vanishing.
+			w.broadcastReasonStart(traceID)
+			w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
 			return traceID, nil
 		}
 		// The transcript is already at (or below) the tail budget: compacting
@@ -556,8 +560,17 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 		// A retry reminder is already scheduled; end the round quietly. The
 		// reminder (a worker.input) triggers the next attempt — no tryReason here.
 		w.broadcastReasonEnd(traceID, StopReasonRateLimited, nil)
-		w.isReasoning = false
-		w.mu.Unlock()
+		w.endRoundLocked(ctx, false)
+		return
+	}
+
+	if errors.Is(err, errCompactionDeferred) {
+		// The context overflowed and a compaction took over. End the round
+		// quietly as "compacting": the compaction's completion wakes the worker
+		// on the shrunk transcript. Scheduling a round here would only send the
+		// same over-length request again.
+		w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
+		w.endRoundLocked(ctx, false)
 		return
 	}
 
@@ -565,9 +578,7 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 		log.Printf("[reason %s] reasoning interrupted", w.ID())
 		w.interruptReason = "" // consumed; don't let it leak into a later round
 		w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
-		w.isReasoning = false
-		w.mu.Unlock()
-		w.tryReason(ctx)
+		w.endRoundLocked(ctx, true)
 		return
 	}
 
@@ -596,9 +607,7 @@ func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
 	w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
-	w.isReasoning = false
-	w.mu.Unlock()
-	w.tryReason(ctx)
+	w.endRoundLocked(ctx, true)
 }
 
 // finishReasoning completes a successful reasoning: records the final
@@ -704,11 +713,8 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	w.broadcastResponse(finalMsg, traceID, 0, timing)                         // reason.response — text content
 	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg) // reason.end — lifecycle signal + the round's usage
 
-	w.isReasoning = false
-	w.mu.Unlock()
-
-	// calls tryReason again to catch overlapping events.
-	w.tryReason(ctx)
+	// The gate is re-evaluated to catch overlapping events.
+	w.endRoundLocked(ctx, true)
 }
 
 // hasTextBlock reports whether a message carries any text content block.
@@ -756,7 +762,7 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 		log.Printf("[reason %s] context hard budget %.0f%% (%d/%d tokens) - requesting compress",
 			w.ID(), ratio*100, w.lastUsageTokens, w.contextWindow)
 		w.budgetReminded = false
-		w.invokeContextCompress(ctx)
+		w.invokeContextCompress(ctx, ReasonBudget)
 	case ratio >= w.budgetSoft && !w.budgetReminded:
 		// Guided exit: one reminder per crossing; the LLM decides. It is applied
 		// as the LAST transcript write of the round: finishReasoning inserts the
@@ -965,9 +971,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// non-empty with Resolved() true and the gate opens. When something WAS
 	// dispatched, Resolved() is false and the peer's result queues itself and
 	// opens the next round — no in-flight call is parked.
-	w.isReasoning = false
-	w.mu.Unlock()
-	w.tryReason(ctx)
+	w.endRoundLocked(ctx, true)
 }
 
 func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string, toolCalls int, timing roundTiming) {
@@ -1109,6 +1113,11 @@ const (
 	StopReasonError       StopReason = "error"        // LLM call failed
 	StopReasonAborted     StopReason = "aborted"      // abort received, no reasoning was in flight
 	StopReasonRateLimited StopReason = "rate_limited" // 429: round paused for reminder-based backoff
+	// StopReasonCompacting: the round was attempted but yielded to a running
+	// context compaction (pre-flight refusal, or a provider context overflow).
+	// The compaction's completion schedules the retry, so this is a pause, not
+	// a failure.
+	StopReasonCompacting StopReason = "compacting"
 )
 
 // broadcastReasonEnd closes a round. msg is the completed round when there was
@@ -1185,7 +1194,5 @@ func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID str
 	errEvt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), errEvt)
 	w.broadcastReasonEnd(traceID, StopReasonError, nil)
-	w.isReasoning = false
-	w.mu.Unlock()
-	w.tryReason(ctx)
+	w.endRoundLocked(ctx, true)
 }
