@@ -351,6 +351,7 @@ export const zh: Record<StringKey, string> = {
   'talk.processGroup.expand': '展开',
   'talk.processGroup.collapse': '收起',
   'talk.approvalBanner': '有 {n} 条审批待处理',
+  'talk.approvalPopover.openAll': '查看全部审批',
   'talk.charsPreserved': '{n} 字符已保留',
   'talk.badge.tip.detail': '点击查看详情',
   'talk.badge.tip.mention': '按住 {mod} 点击提及',

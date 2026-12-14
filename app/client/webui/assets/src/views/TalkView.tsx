@@ -1,10 +1,11 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
+import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolInvocation, isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -73,10 +74,10 @@ interface TalkViewProps {
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
-  // Pending approval requests, shown as a floating banner under the header so
-  // the human notices them while reading the conversation. onOpenApprovals
-  // switches to the approvals view.
-  pendingApprovals?: number
+  // Pending approval requests, shown as a pill in the header. Clicking it
+  // opens a compact approve/reject list; onOpenApprovals switches to the full
+  // approvals view.
+  pendingApprovals?: ApprovalEntry[]
   onOpenApprovals?: () => void
   // Bumped by App each time the user sends a message. Sending is a strong
   // "return to the live bottom" signal: even if the user had scrolled up to
@@ -95,7 +96,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -326,25 +327,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     scrollToEvent, deactivateFollow, active,
   ])
 
-  // Approval status pill, rendered in the header right after the title (no
-  // shadow — the header row is flat like the rest of the chrome). Clicking it
-  // opens the approvals view.
-  const approvalPill = pendingApprovals > 0 && onOpenApprovals ? (
-    <span
-      onClick={onOpenApprovals}
-      className="btn-hover fade-in"
-      role="button"
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
-        background: colors.accentBg, border: '1px solid ' + colors.accentBorder,
-        fontSize: fontSizes.sm, fontWeight: 400,
-      }}
-    >
-      <span style={{ width: 6, height: 6, background: colors.accent, flexShrink: 0 }} />
-      <span style={{ color: colors.text }}>{t('talk.approvalBanner', { n: pendingApprovals })}</span>
-    </span>
+  // Approval pill, rendered in the header right after the title (no shadow —
+  // the header row is flat like the rest of the chrome). It opens a compact
+  // approve/reject list in place; the full view is one more click away.
+  const approvalPill = pendingApprovals.length > 0 && onOpenApprovals && onDecide ? (
+    <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
   ) : null
 
   // Jump the conversation to the nearest previous/next RIGHT-SIDE input

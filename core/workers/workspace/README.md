@@ -142,8 +142,10 @@ ws := workspace.New(workspace.Config{
     ID:      "ws-proj",
     Bus:     bus,
     Backend: be,
-    // Persistence callback: a runtime mount.add signals through this so the
-    // mount set survives a restart via Snapshot/Restore.
+    // The mount set is configuration: a runtime mount.add / mount.remove writes
+    // it back to the worker's declaration (params.mounts).
+    PatchConfig: onPatchConfig,
+    // The mode, the approver and parked approvals still ride the snapshot.
     OnDurableChange: onCheckpoint,
 })
 ```
@@ -154,11 +156,16 @@ boundaries (symlink-aware).
 
 ## Runtime mount management
 
-The worker exposes `mount.add` / `mount.list` extensions (same pattern as the
-reason worker's provider events). `mount.add` takes `{"path": "/abs/dir"}`,
-requires the directory to exist, and rejects duplicates; on success it
-notifies the durable-change callback so `Snapshot` persists the new mount
-set.
+The worker exposes `mount.add` / `mount.list` / `mount.remove` extensions (same
+pattern as the reason worker's provider events). `mount.add` takes
+`{"path": "/abs/dir"}`, requires the directory to exist, and rejects
+duplicates. On success the worker patches its declaration (`params.mounts`) and
+only then reports success; a failed declaration write rolls the mount back.
+
+The declaration is the mount set's single durable home. The state snapshot
+deliberately carries no mount list: a second copy there used to override a
+params edit on the next restore. Older snapshots still hold a `mounts` field;
+the store migration moves it into the declaration and `Restore` ignores it.
 
 ## Boundary approval and read-only mode
 
@@ -183,11 +190,11 @@ parked.
 The approver may be an automated worker, so the request carries everything
 needed to answer it — no source reading, no out-of-band docs:
 
-- **`approval.request` payload** — the situation (`origin`, `requested_by`,
-  `action`, `tool`, `path`, `exists`, `mounts`, `args`) plus a `reply` block:
-  the answer event (`approval.decision`), the `target`, the `request_id`, a
-  `payload_template`, what each verdict does (`approved_effect` /
-  `denied_effect`) and a `hint`.
+- **`approval.request` payload** — the two things the decision needs
+  (`origin` = who triggered the operation, `action`, `path` = the directory the
+  boundary must grow by) plus a `reply` block: the answer event
+  (`approval.decision`), the `target`, the `request_id`, a `payload_template`,
+  what each verdict does (`approved_effect` / `denied_effect`) and a `hint`.
 - **`approval.decision` is a registered capability** — it is announced in
   `worker.ready` with `Parameters { request_id, approved, note? }` and a
   `Response { request_id, approved, resolved, mounted }`, so a reason worker

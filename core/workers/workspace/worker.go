@@ -34,9 +34,15 @@ type Config struct {
 	// approver may hand it over via approver.set, and the current value is what
 	// the Snapshot carries.
 	Approver string
+	// PatchConfig writes a merge patch back to this worker's own declaration.
+	// The mount set is configuration: runtime mount.add / mount.remove patch
+	// params.mounts through this, so the declaration and the live boundary stay
+	// one set instead of two copies. Nil leaves the declaration unreachable
+	// (a test backend, or a host with no control plane).
+	PatchConfig func(map[string]any) error
 	// OnDurableChange is invoked when the worker changed state that must
-	// survive a restart (e.g. a runtime-added mount). Baseworker machinery;
-	// nil leaves signalling off.
+	// survive a restart (the approval inbox, the mode, the approver). Baseworker
+	// machinery; nil leaves signalling off.
 	OnDurableChange func()
 }
 
@@ -72,9 +78,13 @@ func New(cfg Config) *WorkspaceWorker {
 		pendingApprovals: make(map[string]*pendingApproval),
 	}
 	// Durable-change signalling is the base's machinery (baseworker); the
-	// mechanism only decides when to raise it (see handleMountAdd /
-	// handleModeSet / requestApproval).
+	// mechanism only decides when to raise it (see handleModeSet /
+	// handleApproverSet / requestApproval). Mounts go to the declaration
+	// instead (PatchConfig).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	if cfg.PatchConfig != nil {
+		w.SetConfigPatcher(cfg.PatchConfig)
+	}
 	w.SetPresence(baseworker.Presence{
 		Type:        "workspace",
 		Description: "Filesystem and terminal environment: read, write, edit, glob, grep, bash, and skill discovery.",
@@ -116,38 +126,33 @@ func (w *WorkspaceWorker) Stop() error {
 	return nil
 }
 
-// workspaceState is the worker's durable execution state: the mount set, the
-// read/write mode, the approver and the tool calls parked awaiting approval.
-// Config seeds the mounts and the approver at construction and runtime events
-// mutate them, so restore overrides config whenever the snapshot carries them
-// (same semantics as the reason worker's Programs).
+// workspaceState is the worker's durable execution state: the read/write mode,
+// the approver and the tool calls parked awaiting approval. The mount set is
+// NOT here: it is configuration (params.mounts), written through PatchConfig by
+// mount.add / mount.remove / an approved boundary expansion, so the declaration
+// is its single durable home. Older snapshots still carry a "mounts" field; the
+// store migration moves it into the declaration and Restore ignores it.
 //
 // Approver is a pointer so an explicit empty approver ("no approver", set via
 // approver.set) is distinguishable from a field absent in an older snapshot —
 // the former must persist, the latter must leave config standing.
 type workspaceState struct {
-	Mounts           []string          `json:"mounts"`
 	Mode             string            `json:"mode,omitempty"`
 	Approver         *string           `json:"approver,omitempty"`
 	PendingApprovals []pendingApproval `json:"pending_approvals,omitempty"`
 }
 
-// Snapshot captures the worker's durable execution state. State lives behind
-// the backend's own mutex (mounts) and the worker's pendingMu (approvals), so
-// this is safe to call from the durable goroutine while the event loop is
-// running.
+// Snapshot captures the worker's durable execution state. The mount set is
+// deliberately absent: it lives in the declaration (params.mounts), and a
+// second copy here would override a param edit on the next restore. State lives
+// behind the worker's pendingMu (approvals), so this is safe to call from the
+// durable goroutine while the event loop is running.
 func (w *WorkspaceWorker) Snapshot() ([]byte, error) {
-	mm, ok := w.backend.(MountManager)
-	var mounts []string
-	if ok {
-		mounts = mm.Mounts()
-	}
 	w.mu.Lock()
 	mode := modeName(w.mode)
 	approver := w.approver
 	w.mu.Unlock()
 	state := workspaceState{
-		Mounts:           mounts,
 		Mode:             mode,
 		Approver:         &approver,
 		PendingApprovals: w.parkedApprovals(),
@@ -155,29 +160,16 @@ func (w *WorkspaceWorker) Snapshot() ([]byte, error) {
 	return json.Marshal(state)
 }
 
-// Restore rehydrates the worker from a Snapshot blob, replacing the
-// backend's mount set with the persisted one and re-applying the mode and
-// the parked approvals.
+// Restore rehydrates the worker from a Snapshot blob, re-applying the mode,
+// the approver and the parked approvals. Mounts are configuration and are
+// already on the backend from params; an older snapshot's "mounts" field is
+// ignored here (the store migration moves it into the declaration first).
 //
 //	Called after construction and before Start.
 func (w *WorkspaceWorker) Restore(state []byte) error {
 	var s workspaceState
 	if err := json.Unmarshal(state, &s); err != nil {
 		return fmt.Errorf("workspace restore: %w", err)
-	}
-	// Field-absent snapshots (nil Mounts) leave config standing; a snapshot
-	// with mounts overrides it — runtime additions must survive restarts. A
-	// mount that no longer exists is not fatal (mirrors the reason worker's
-	// stale-provider handling): skip it and stay on what still resolves —
-	// the constructor is equally lenient about config mounts.
-	if s.Mounts != nil {
-		if mm, ok := w.backend.(MountManager); ok {
-			if err := mm.ReplaceMounts(s.Mounts); err != nil {
-				log.Printf("[workspace %s] restore: %v; keeping config mounts", w.ID(), err)
-			}
-		} else {
-			log.Printf("[workspace %s] restore: backend does not support mounts; snapshot ignored", w.ID())
-		}
 	}
 	if s.Mode != "" {
 		switch s.Mode {
@@ -195,8 +187,8 @@ func (w *WorkspaceWorker) Restore(state []byte) error {
 		w.mu.Unlock()
 	}
 	w.restoreParkedApprovals(s.PendingApprovals)
-	log.Printf("[workspace %s] restore: %d mount(s), mode %s, approver %q, %d pending approval(s)",
-		w.ID(), len(s.Mounts), modeName(w.mode), w.approverID(), len(s.PendingApprovals))
+	log.Printf("[workspace %s] restore: mode %s, approver %q, %d pending approval(s)",
+		w.ID(), modeName(w.mode), w.approverID(), len(s.PendingApprovals))
 	return nil
 }
 

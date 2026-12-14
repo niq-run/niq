@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -89,42 +90,65 @@ func (s *stubChannel) reset() {
 	s.mu.Unlock()
 }
 
-// TestSnapshotRestoreRoundtrip verifies that a runtime-modified mount set
-// survives the Snapshot → Restore cycle (the persistence path behind
-// mount.add + checkpoint).
-func TestSnapshotRestoreRoundtrip(t *testing.T) {
+// TestMountAddPatchesDeclaration verifies that a runtime mount change lands in
+// the worker's declaration (params.mounts), which is now the mount set's only
+// durable home.
+func TestMountAddPatchesDeclaration(t *testing.T) {
 	primary := t.TempDir()
 	extra := t.TempDir()
 
 	b := backend.NewEmbeddedBackend([]string{primary})
+	ch := &stubChannel{}
+	var patched map[string]any
+	w := New(Config{ID: "ws-test", Bus: ch, Backend: b, PatchConfig: func(p map[string]any) error {
+		patched = p
+		return nil
+	}})
+
+	w.handleMountAdd(event.New(TypeMountAdd, "caller", map[string]any{"path": extra}))
+	if ch.lastReplyType() != event.TypeRequestCompleted {
+		t.Fatalf("reply = %v, want request.completed", ch.lastReplyType())
+	}
+	mounts, _ := patched["mounts"].([]string)
+	if len(mounts) != 2 || mounts[0] != primary || mounts[1] != extra {
+		t.Fatalf("patched mounts = %v", patched["mounts"])
+	}
+}
+
+// TestMountAddRollsBackWhenDeclarationWriteFails: the live boundary must not
+// keep a mount the declaration refused to record.
+func TestMountAddRollsBackWhenDeclarationWriteFails(t *testing.T) {
+	primary := t.TempDir()
+	extra := t.TempDir()
+	b := backend.NewEmbeddedBackend([]string{primary})
+	ch := &stubChannel{}
+	w := New(Config{ID: "ws-test", Bus: ch, Backend: b, PatchConfig: func(map[string]any) error {
+		return errors.New("disk full")
+	}})
+
+	w.handleMountAdd(event.New(TypeMountAdd, "caller", map[string]any{"path": extra}))
+	if ch.lastReplyType() != event.TypeRequestFailed {
+		t.Fatalf("reply = %v, want request.failed", ch.lastReplyType())
+	}
+	if got := b.Mounts(); len(got) != 1 || got[0] != primary {
+		t.Fatalf("mounts = %v, want the original mount only", got)
+	}
+}
+
+// TestRestoreIgnoresLegacyMounts: an older snapshot's mount set is inert. The
+// declaration owns mounts, and the store migration moves a legacy snapshot's
+// set into it before the worker is built.
+func TestRestoreIgnoresLegacyMounts(t *testing.T) {
+	primary := t.TempDir()
+	legacy := t.TempDir()
+	b := backend.NewEmbeddedBackend([]string{primary})
 	w := New(Config{ID: "ws-test", Backend: b})
 
-	if _, err := b.AddMount(extra); err != nil {
-		t.Fatalf("AddMount: %v", err)
-	}
-
-	state, err := w.Snapshot()
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
-	}
-	var s workspaceState
-	if err := json.Unmarshal(state, &s); err != nil {
-		t.Fatalf("unmarshal snapshot: %v", err)
-	}
-	if len(s.Mounts) != 2 || s.Mounts[0] != primary || s.Mounts[1] != extra {
-		t.Fatalf("snapshot mounts = %v", s.Mounts)
-	}
-
-	// A fresh backend built from config only (primary), then restored from
-	// the snapshot: the runtime mount must come back.
-	b2 := backend.NewEmbeddedBackend([]string{primary})
-	w2 := New(Config{ID: "ws-test", Backend: b2})
-	if err := w2.Restore(state); err != nil {
+	if err := w.Restore([]byte(`{"mounts":["` + legacy + `"]}`)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	got := b2.Mounts()
-	if len(got) != 2 || got[0] != primary || got[1] != extra {
-		t.Fatalf("restored mounts = %v", got)
+	if got := b.Mounts(); len(got) != 1 || got[0] != primary {
+		t.Fatalf("mounts after legacy restore = %v, want the config mount", got)
 	}
 }
 

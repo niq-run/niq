@@ -473,6 +473,84 @@ func TestMigrateProviderSelectionMovesSnapshotToParams(t *testing.T) {
 	}
 }
 
+// TestMigrateWorkspaceMountsMovesStateToParams: a workspace's runtime mount set
+// used to ride the state snapshot. The declaration is its home now, so the
+// migration replaces params.mounts with the snapshot's set and strips the
+// field, leaving one authority.
+func TestMigrateWorkspaceMountsMovesStateToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "w1", "type": "workspace", "params": map[string]any{
+				"mounts": []any{"/seed"}, "approver": "auto",
+			}},
+			map[string]any{"id": "w2", "type": "workspace"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "w1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"mounts":   []any{"/seed", "/added"},
+			"mode":     "readonly",
+			"approver": "webui",
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "w2", "state.json"), map[string]any{
+		"snapshot": map[string]any{"mounts": []any{"/only"}},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		byID[w["id"].(string)] = w
+	}
+	p1 := byID["w1"]["params"].(map[string]any)
+	if mounts := p1["mounts"].([]any); len(mounts) != 2 || mounts[1] != "/added" {
+		t.Fatalf("w1 mounts = %v, want the runtime set", p1["mounts"])
+	}
+	// Unrelated declaration fields survive.
+	if p1["approver"] != "auto" {
+		t.Fatalf("w1 params = %v, want approver kept", p1)
+	}
+	p2 := byID["w2"]["params"].(map[string]any)
+	if mounts := p2["mounts"].([]any); len(mounts) != 1 || mounts[0] != "/only" {
+		t.Fatalf("w2 mounts = %v", p2["mounts"])
+	}
+
+	for _, id := range []string{"w1", "w2"} {
+		stateRaw, err := os.ReadFile(filepath.Join(dir, "workers", id, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state map[string]any
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
+			t.Fatal(err)
+		}
+		snap := state["snapshot"].(map[string]any)
+		if _, ok := snap["mounts"]; ok {
+			t.Fatalf("%s snapshot still carries mounts", id)
+		}
+		if id == "w1" && (snap["mode"] != "readonly" || snap["approver"] != "webui") {
+			t.Fatalf("w1 snapshot lost unrelated state: %v", snap)
+		}
+	}
+}
+
 // TestMigrateProgramsMovesStateToParams: a reason worker's mounted programs used
 // to ride the state snapshot. The runtime set (applied + ledger) becomes
 // params.programs, and the snapshot is stripped so there is one authority.

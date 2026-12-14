@@ -11,7 +11,6 @@ package workspace
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -54,22 +53,6 @@ func (p *pendingApproval) toolCall() baseworker.ToolCall {
 	}
 }
 
-// jsonSafe drops map entries whose values cannot be JSON-marshalled (e.g. a
-// callback that some layer stashed into tool-call arguments), logging each
-// drop — an unserializable value would otherwise break json.Marshal of the
-// whole approval event and of every checkpoint taken while it is pending.
-func jsonSafe(m map[string]any) map[string]any {
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		if _, err := json.Marshal(v); err != nil {
-			log.Printf("[workspace] approval payload: dropping non-serializable key %q (%T): %v", k, v, err)
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
 // requestApproval parks the tool call and asks the approver to expand the
 // boundary (mount the escaped path). The call is NOT answered here — it stays
 // open until the approval.decision resolves it. Without an approver the call
@@ -88,18 +71,14 @@ func (w *WorkspaceWorker) requestApproval(ctx context.Context, tc baseworker.Too
 		return
 	}
 
-	_, existsErr := os.Stat(escapedPath)
-	payload := jsonSafe(map[string]any{
-		"origin":       tc.CallerID, // who set this in motion (reason worker / human UI)
-		"requested_by": w.ID(),      // the worker sending this approval request
-		"action":       "mount.add",
-		"tool":         tc.Name,
-		"path":         escapedPath,
-		"exists":       existsErr == nil,
-		"args":         tc.Args,
-	})
-	if mm, ok := w.backend.(MountManager); ok {
-		payload["mounts"] = mm.Mounts() // the boundary being expanded, at request time
+	// The human (or automated approver) needs two things to decide: who set the
+	// operation in motion, and which directory the boundary must grow by. The
+	// rest of a tool call (its name, arguments, the current mount list) is
+	// noise in the inbox; the reply block below is the machine contract.
+	payload := map[string]any{
+		"origin": tc.CallerID, // who set this in motion (reason worker / human UI)
+		"action": "mount.add",
+		"path":   escapedPath,
 	}
 	evt := event.New(event.TypeApprovalRequest, w.ID(), payload)
 	evt.RequestId = evt.ID // the decision echoes this back
@@ -278,8 +257,17 @@ func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
 		answer(err, nil)
 		return
 	}
+	// The mount set is configuration: persist it before declaring the approval
+	// resolved, and roll it back if the declaration write fails.
+	if err := w.persistMounts(mm); err != nil {
+		if _, rerr := mm.RemoveMount(mountTarget); rerr != nil {
+			log.Printf("[workspace %s] approved mount rollback %s: %v", w.ID(), mountTarget, rerr)
+		}
+		w.ReplyFailed(pending.CallerID, pending.CallID, "persist mounts: "+err.Error(), pending.TraceID)
+		answer(err, nil)
+		return
+	}
 	log.Printf("[workspace %s] approval granted: mounted %s", w.ID(), mountTarget)
-	w.NotifyDurableChange() // the mount set changed
 	answer(nil, map[string]any{
 		"request_id": requestID,
 		"approved":   true,

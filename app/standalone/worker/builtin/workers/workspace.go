@@ -92,9 +92,13 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 			Bus:      ch,
 			Backend:  wsbackend.NewEmbeddedBackend(mounts),
 			Approver: approver,
-			// A runtime mount.add must outlive this process, so the worker
-			// signals it and the assembly layer checkpoints it — the same
-			// arrangement as the reason worker's provider switch.
+			// The mount set is configuration: a runtime mount.add / mount.remove
+			// patches params.mounts, so the declaration and the live boundary
+			// stay one set (the same arrangement as the reason worker's
+			// provider switch and programs).
+			PatchConfig: ctx.ParamsPatch(id),
+			// The mode, the approver and the parked approvals still ride the
+			// state snapshot.
 			OnDurableChange: func() {
 				if err := ctx.Manager.Checkpoint(id); err != nil {
 					log.Printf("[project] checkpoint %s: %v", id, err)

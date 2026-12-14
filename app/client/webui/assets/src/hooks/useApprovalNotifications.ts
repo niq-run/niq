@@ -131,13 +131,11 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   return { permission, on, toggle, announce, announceResponse }
 }
 
-// The notification body: who asked, for what, and (for a mount request) the
-// path that triggered it — the actionable part of the request.
+// The notification body: who triggered the request and the directory it wants
+// mounted — the actionable part, without the envelope's bookkeeping.
 function approvalBody(a: ApprovalEntry): string {
-  const parts = [a.worker_id]
-  if (a.action) parts.push(a.action)
-  if (a.path) parts.push(a.path)
-  return parts.join(' · ')
+  const origin = typeof a.payload?.origin === 'string' && a.payload.origin !== '' ? a.payload.origin : a.worker_id
+  return a.path ? origin + ' · ' + a.path : origin
 }
 
 // Show one notification. Returns false when the browser refused — the API
