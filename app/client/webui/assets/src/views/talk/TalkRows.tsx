@@ -343,9 +343,21 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // cancel or an interrupt below it, no reply is coming, so its elapsed badge
   // must stop rather than count seconds forever in an old transcript.
   let stoppedAt = -1
+  // The same stop signals, with the workers they involve: a folded run is over
+  // once one of them lands inside its own range, so its chip stops counting.
+  // The event's own worker and its target both count — an abort is published by
+  // whoever pressed stop, naming the worker it stops.
+  const stopSignals: Array<{ at: number; workers: Set<string> }> = []
   for (let i = 0; i < rowFacts.length; i++) {
-    const ty = rowFacts[i].evt.type
-    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
+    const evt = rowFacts[i].evt
+    const ty = evt.type
+    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') {
+      stoppedAt = i
+      const workers = new Set<string>()
+      if (evt.worker_id) workers.add(evt.worker_id)
+      if (evt.target_worker_id) workers.add(evt.target_worker_id)
+      stopSignals.push({ at: i, workers })
+    }
   }
 
   const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
@@ -463,9 +475,14 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const { run } = block
     const head = run.rows[0]
     const open = runOpen(run)
-    // Elapsed on the chip: the span of the folded events. The tail run is still
-    // growing, so measure to "now" instead of its last event.
-    const ongoing = block.key === tailRunKey
+    // Elapsed on the chip: the span of the folded events. The tail run normally
+    // keeps growing, so measure to "now" instead of its last event — unless the
+    // turn was cut after that run started (an abort, a cancelled request or an
+    // interrupt involving this worker at or after its first event): then no more
+    // events are coming, the span is final, and the chip must stop counting.
+    const runStart = run.rows.length > 0 ? run.rows[0] : -1
+    const runStopped = runStart >= 0 && stopSignals.some((s) => s.at >= runStart && s.workers.has(run.workerId))
+    const ongoing = block.key === tailRunKey && !runStopped
     const endAt = ongoing ? nowTick : run.lastAt
     const elapsedMs = run.firstAt > 0 && endAt > 0 ? Math.max(0, endAt - run.firstAt) : 0
     const elapsed = elapsedMs > 0 ? formatElapsed(elapsedMs / 1000) : ''
