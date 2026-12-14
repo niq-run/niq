@@ -194,6 +194,24 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   )
 }
 
+// EventDetailLink opens a row's event in the detail drawer. Small and quiet so
+// it reads as metadata next to the timestamp; rows that already own a click (a
+// tool card toggles) stop propagation so the link does not fold the card.
+function EventDetailLink({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
+  const { colors, t } = ctx
+  if (!ctx.onShowEvent) return null
+  return (
+    <span
+      onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
+      className="btn-hover"
+      title={t('talk.eventDetail.hint')}
+      style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs, padding: '1px 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap' }}
+    >
+      {t('talk.eventDetail')}
+    </span>
+  )
+}
+
 function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   // An abort is a human-originated message to one worker ("stop what you are
@@ -222,6 +240,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
           {target && <MentionTarget id={target} ctx={ctx} />}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title={t('talk.abort.hint')}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.textDim, flexShrink: 0, opacity: 0.5 }} />
@@ -249,6 +268,7 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
           </span>
           {dir && <span style={{ ...ctx.itemSep, color: colors.textDimmed, whiteSpace: 'nowrap' }}>{dir}</span>}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
       </div>
     </div>
@@ -274,6 +294,7 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
             </>
           )}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
         {preserved > 0 && <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginTop: 4 }}>{t('talk.charsPreserved', { n: preserved })}</div>}
       </div>
@@ -347,6 +368,7 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
           <span style={{ color: colors.text }}>{t('talk.timeout')}</span>
           {target && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(target)}</span>}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
       </div>
     </div>
@@ -579,16 +601,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
               {elapsedBadge(segSep)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
-              {ctx.onShowEvent && (
-                <span
-                  onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
-                  className="btn-hover"
-                  title={t('talk.eventDetail.hint')}
-                  style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs, padding: '1px 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap' }}
-                >
-                  {t('talk.eventDetail')}
-                </span>
-              )}
+              <EventDetailLink evt={evt} ctx={ctx} />
             </div>
           )}
         </div>
@@ -598,16 +611,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
             <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
               {usage && <UsageLabel usage={usage} isMobile compact />}
               <span>{formatTime(evt.timestamp)}</span>
-              {ctx.onShowEvent && (
-                <span
-                  onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
-                  className="btn-hover"
-                  title={t('talk.eventDetail.hint')}
-                  style={{ cursor: 'pointer', color: colors.textDimmed, padding: '1px 6px', borderRadius: 4, userSelect: 'none' }}
-                >
-                  {t('talk.eventDetail')}
-                </span>
-              )}
+              <EventDetailLink evt={evt} ctx={ctx} />
             </span>
           </div>
         )}
