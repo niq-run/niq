@@ -2318,19 +2318,20 @@ export default function App() {
           </>
         )}
 
-          {/* Detail panel anchored to the page-level column, so it spans the
-              full height including the Events title — same as the workers view. */}
-          {detailEvt && (view === 'events' || view === 'talk') && (
-            isMobile ? (
-              <MobileDetailPanel>
-                <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-              </MobileDetailPanel>
-            ) : (
-              <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
-                <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-              </ResizablePanel>
-            )
-          )}
+        {/* Detail panel anchored to the page-level column, so it spans the full
+            height including the view title — the same drawer the events list
+            uses, reachable from the talk timeline's tool cards. */}
+        {detailEvt && (view === 'events' || view === 'talk') && (
+          isMobile ? (
+            <MobileDetailPanel>
+              <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+            </MobileDetailPanel>
+          ) : (
+            <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
+              <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+            </ResizablePanel>
+          )
+        )}
       </div>
 
       {/* In-place worker detail overlay (opened from talk via right-click), so
