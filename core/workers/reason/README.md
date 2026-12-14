@@ -12,7 +12,74 @@ mechanism (defaults.go, compactor.go). The mechanism and the one worker built
 from it live together, so a reason-family worker has a single package to look
 at for both halves.
 
+## The model
+
+Every reason-family worker is **one actor over one data structure**:
+
+```
+event → edit the transcript → decide → call the model → edit the transcript → emit events
+```
+
+1. **An event arrives.** One goroutine owns the worker; it serializes every
+   event under one lock.
+2. **The handler edits the transcript.** An input, a tool result, a timer, a
+   peer announcement, an abort — each becomes a `TranscriptPatch` and/or a
+   scheduling fact. Handlers do not call the model.
+3. **The gate decides.** `tryReason` asks: is there something the model has
+   not seen, and is nothing still awaited? If yes, a round opens.
+4. **The round calls the model** with a request built from the transcript. Its
+   answer is written back as a transcript patch (assistant message, tool
+   placeholders, or preserved partial text).
+5. **Events go out.** Lifecycle (`reason.*`), tool invocations, replies. Then
+   the gate is evaluated again.
+
+The transcript is the worker's only semantic state. Everything else is one of:
+
+| kind | examples | lifetime |
+|---|---|---|
+| a wait for something we sent | `requestTracker`, the round timer, the compaction flight, preload replies | until it resolves, is parked, or is cancelled |
+| a scheduling latch | the unhandled/urgent queue, `isReasoning`, the round cursor, backoff counters | the current round / bounded |
+| configuration & observability | provider, budgets, trace id, usage | long-lived |
+
+### Invariants
+
+These are the rules the mechanism must keep. They are what keep the worker
+simple enough to reason about; a change that breaks one is a design change, not
+a feature.
+
+1. **One decision point.** Only `tryReason` opens a round, and only `reason`
+   calls the model. Handlers never do either.
+2. **Handlers only edit and enqueue.** A handler translates an event into
+   transcript writes and scheduling facts. It does not sleep, loop on IO, or
+   emit work on its own behalf (replying to a request it serves is the one
+   exception).
+3. **The transcript is the memory.** Anything a later round must know is in the
+   transcript. A new field must be a wait, a latch, or configuration; if it is
+   none of those it is a hidden mode, and the design is wrong.
+4. **History changes only through the algebra.** Every write is a sealed
+   `TranscriptPatch`. Existing messages change in exactly two ways: an in-place
+   placeholder replacement, and `FoldHead`, which is generation-checked and
+   fenced by stability. Nothing else rewrites the past.
+5. **Waits are explicit.** Everything the worker sends and then waits on is
+   tracked, and abort/stop cancel or quiet each kind deliberately — never by
+   hoping the reply does not arrive.
+6. **One lifecycle per round.** The gate opens a round; every exit path closes
+   it through the same `endRoundLocked`, which also decides whether to
+   re-evaluate the gate.
+
+### Adding something
+
+- **New event?** Prefer an extension (an event type with a handler) or the
+  existing `request.*` reply convention. Do not add a bespoke side channel.
+- **New state?** First ask whether it belongs in the transcript. If it is a
+  wait, track it with the thing it waits for; if it is a latch, keep it to one
+  bit or one counter and say when it clears.
+- **New compaction behaviour?** It must not freeze the transcript, must not
+  fold a message that can still change, and must converge to a no-op.
+
 ## Architecture
+
+The concrete shape of the model above:
 
 ```
 watch() — the event-fetch goroutine

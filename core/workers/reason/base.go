@@ -15,6 +15,17 @@
 // request tracker (core/workers/reason/requesttracker). The generic
 // worker base and its extension registry live in core/kit/baseworker.
 //
+// Every reason-family worker is one actor over one data structure:
+//
+//	event → edit the transcript → decide → call the model → edit the transcript → emit events
+//
+// The transcript is its only semantic state; everything else is a wait for
+// something the worker sent, a scheduling latch, or configuration. Handlers
+// only translate events into transcript writes and scheduling facts — they
+// never call the model and never start a round. Only tryReason opens a round,
+// only reason calls the LLM, and every exit path closes the round through
+// endRoundLocked. See README.md ("The model") for the invariants.
+//
 // This package deliberately contains no notion of *what* the worker is
 // attending to. The split is:
 //   - mechanism (here): how a reasoning node reasons — invokes the LLM, manages
