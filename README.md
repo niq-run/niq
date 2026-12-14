@@ -4,12 +4,12 @@
 
 niq is an open-source **agent runtime** built on one idea: **collaboration is extension**.
 
-It is one agent made of many **workers** — not only code: a person, another agent, a
-tool or a service is a member like any other, each defined by the piece of the world it
-is responsible for: the files in a project, a service it fronts, a goal someone gave it.
-Each worker listens to and handles events in its domain, or reasons about them, and
-reasoning workers cooperate with each other over events just as with a tool. They
-coordinate through an event bus, and none of them is the centre.
+It is one agent made of many **workers** — a person, another agent, a tool or a service
+is a member like any other, each defined by the piece of the world it is responsible
+for: the files in a project, a service it fronts, a goal someone gave it. Each worker
+listens to and handles events in its domain, or reasons about them, and reasoning
+workers cooperate with each other over events just as with a tool. They coordinate
+through an event bus, and none of them is the centre.
 
 - **Any fact, anytime.** Facts arrive when they happen, not on a schedule — from a
   person, a timer, another worker or a tool result.
