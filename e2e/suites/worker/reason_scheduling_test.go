@@ -26,22 +26,6 @@ func startReasonSandbox(t *testing.T, baseURL string) (*harness.Gateway, string)
 	return g, project
 }
 
-// postReasonInput sends one message to the project's reason worker.
-func postReasonInput(t *testing.T, g *harness.Gateway, project, text, mode string) {
-	t.Helper()
-	body := map[string]any{
-		"content": []map[string]any{{"type": "text", "text": text}},
-		"targets": []string{"niq"},
-	}
-	if mode != "" {
-		body["input_mode"] = mode
-	}
-	code, resp := g.PostJSON(t, "/p/"+project+"/api/input", body)
-	if code != http.StatusAccepted {
-		t.Fatalf("input %q: %d %s", text, code, resp)
-	}
-}
-
 // TestE2EInterruptPreemptsTheCurrentReasoning keeps a call in flight and sends
 // an interrupt-mode input. The slow call must be cancelled and a new request
 // must reach the model well before the slow one would have finished.
@@ -50,13 +34,13 @@ func TestE2EInterruptPreemptsTheCurrentReasoning(t *testing.T) {
 	stub := harness.NewSlowStubModel(t, "too late", 3*time.Second)
 	g, project := startReasonSandbox(t, stub.BaseURL())
 
-	postReasonInput(t, g, project, "first", "")
+	g.SendTextInputMode(t, project, "niq", "first", "")
 	harness.WaitFor(t, "the first model call", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 1
 	})
 
 	start := time.Now()
-	postReasonInput(t, g, project, "second", "interrupt")
+	g.SendTextInputMode(t, project, "niq", "second", "interrupt")
 	harness.WaitFor(t, "the interrupted call's replacement", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 2
 	})
@@ -72,12 +56,12 @@ func TestE2EQueueWaitsForTheCurrentReasoning(t *testing.T) {
 	stub := harness.NewSlowStubModel(t, "done", 1500*time.Millisecond)
 	g, project := startReasonSandbox(t, stub.BaseURL())
 
-	postReasonInput(t, g, project, "first", "")
+	g.SendTextInputMode(t, project, "niq", "first", "")
 	harness.WaitFor(t, "the first model call", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 1
 	})
 
-	postReasonInput(t, g, project, "second", "schedule")
+	g.SendTextInputMode(t, project, "niq", "second", "schedule")
 	time.Sleep(500 * time.Millisecond)
 	if n := len(stub.Requests()); n != 1 {
 		t.Fatalf("queue mode started a call while reasoning was in flight: %d requests", n)
@@ -101,12 +85,12 @@ func TestE2EMidCallInputFollowsTheAssistantOutput(t *testing.T) {
 	stub := harness.NewSlowStubModel(t, "first answer", 1200*time.Millisecond)
 	g, project := startReasonSandbox(t, stub.BaseURL())
 
-	postReasonInput(t, g, project, "FIRST_INPUT", "")
+	g.SendTextInputMode(t, project, "niq", "FIRST_INPUT", "")
 	harness.WaitFor(t, "the first model call", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 1
 	})
 
-	postReasonInput(t, g, project, "MID_CALL_INPUT", "append")
+	g.SendTextInputMode(t, project, "niq", "MID_CALL_INPUT", "append")
 	harness.WaitFor(t, "the follow-up call", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 2
 	})
@@ -132,7 +116,7 @@ func TestE2EAbortStaysQuietUntilTheNextInput(t *testing.T) {
 	stub := harness.NewSlowStubModel(t, "too late", 3*time.Second)
 	g, project := startReasonSandbox(t, stub.BaseURL())
 
-	postReasonInput(t, g, project, "first", "")
+	g.SendTextInputMode(t, project, "niq", "first", "")
 	harness.WaitFor(t, "the first model call", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 1
 	})
@@ -146,7 +130,7 @@ func TestE2EAbortStaysQuietUntilTheNextInput(t *testing.T) {
 		t.Fatalf("abort started a follow-up call: %d requests", n)
 	}
 
-	postReasonInput(t, g, project, "after abort", "append")
+	g.SendTextInputMode(t, project, "niq", "after abort", "append")
 	harness.WaitFor(t, "the input after abort", 15*time.Second, func() bool {
 		return len(stub.Requests()) >= 2
 	})

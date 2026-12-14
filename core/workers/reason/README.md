@@ -72,13 +72,14 @@ The generic worker built on this mechanism:
 |---|---|
 | `worker.go` | `Worker` + `NewWorker` — the generic "reason" worker: `BaseReasonWorker` plus the default extension toolkit |
 | `defaults.go` | the default toolkit: `send_message` / `request` / `run` and `context.compress`, plus the `program.*` management extensions, each as its own event type |
-| `compactor.go` | the worker's own context strategy: shrink this worker's transcript in response to `context.compress`, and the `FallbackCompactDirective` summarizer prompt |
+| `compactor.go` | the worker's own context strategy: fork → summarize off-lock → fold the summarized prefix back in, and the `FallbackCompactDirective` summarizer prompt + the reason-keyed outcome notes |
+| `compaction.go` | the single-flight coordination, the synchronous ack for a model call, the completion notes/wake, and the safety rails (timeout, panic recovery, failure backoff, abort suppression) |
 
 Self-contained sub-domains extracted as subpackages:
 
 | Package | Responsibility |
 |---|---|
-| `core/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with meta-edit buffering |
+| `core/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with a fork/fold window that keeps the live transcript writable |
 | `core/workers/reason/requesttracker` | `RequestTracker` — lifecycle of the requests this worker issued under each capability's own event type (Pending/Parked, late results) + `PreemptCause` (why a wait/round was preempted) |
 
 Note on vocabulary: a tool call has two names. On the **LLM side** the
@@ -120,12 +121,13 @@ worker's core state; it is a projection of facts plus working memory, held in a
 transcript; the `[system]` prompt comes from the worker's programs
 (`systemprompt.go`), not the transcript.
 
-The transcript is self-synchronized: it carries its own lock and an editing
-state (`BeginEdit`/`CommitEdit`/`AbortEdit`). An edit that must rewrite it
-over a long, off-transcript computation (an LLM summary) begins by taking a
-snapshot, computes without holding any lock, then commits; concurrent external
-inputs are buffered and merged on commit, so the event loop never blocks and
-inputs are never lost or torn.
+The transcript is self-synchronized: it carries its own lock and a fork pair
+(`Fork`/`FoldHead`). A rewrite that must be computed over a long, off-transcript
+computation (an LLM summary) starts by taking a fork — a pure read-only
+snapshot — computes without holding any lock, then folds the **stable** prefix
+back in. The live transcript keeps accepting every write meanwhile (inputs, tool
+results, round outputs), so the event loop never blocks and nothing is buffered,
+dropped or torn.
 
 ### Event dispatch
 
@@ -147,7 +149,7 @@ Other events are dispatched by `process`:
 | timer.timeout | park leftover tools (cause=timeout) + schedule | yes | yes |
 | worker.ready/gone | record/forget the peer's type (presence only) | no | no |
 | request.completed/failed/rejected | resolve or park-late + update transcript + queue the result | yes | no (the gate opens when the last Pending settles) |
-| capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); an async meta op queues a context edit when done | meta op: yes | no |
+| capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); a context.compress starts or joins the single compaction flight and schedules nothing itself | no (the flight's completion note queues the round) | no |
 | worker.input | handle per the three input_mode levels (a reminder timer's fire is delivered here too) | yes | depends on level |
 
 ### Tools, extensions and the request-response convention
@@ -166,10 +168,13 @@ A meta extension (context.compress, provider.switch, ...) is a direct edit of
 this worker's own state — it is registered with its **own event type**, not
 multiplexed into a single shared update event. When the LLM calls one, `handleToolCalls`
 reroutes it into that event type sent to self (e.g. `context.compress`), on
-the same auditable bus path as every other invocation. The completion echoes
-the request's id via the same `request.*` convention. The system-side
-compaction triggers (hard budget, `ErrorContextLength`) funnel through the
-same `context.compress` event.
+the same auditable bus path as every other invocation. The system-side
+compaction triggers (hard budget, pre-flight, `ErrorContextLength`) funnel
+through the same `context.compress` event, and it carries the reason it fired.
+`context.compress` is the one meta extension that answers synchronously: the
+model's call is acknowledged in place ("started" / "already running") and the
+real outcome arrives later as a `[system]` note — see "Context budget and
+compaction".
 
 ### System prompt stability and the program ledger
 
@@ -298,31 +303,55 @@ All four triggers funnel into one auditable path: each emits the
 `context.compress` convention event to this worker (a meta operation on its own
 state, registered under its own event type — never multiplexed into a single
 shared update event), so compaction is always reachable through the same bus
-event — never a bespoke side channel.
+event — never a bespoke side channel. The event's payload carries the **reason**
+it fired (`model` / `budget` / `preflight` / `overflow`), so the compaction can
+word its outcome and decide what should follow; the worker itself never keeps a
+"why" around.
 
 - ≥ soft line (0.85) → the system injects a reminder; the LLM decides and calls
   `context.compress`.
 - ≥ hard line (0.97) → the system emits `context.compress` itself, without
   waiting for the LLM.
 - the pre-flight estimate exceeds the window → `context.compress` is emitted
-  before the request, so the first round after a smaller-model switch never
-  pays a provider rejection.
-- opening the stream hits `ErrorContextLength` → the round ends (a non-retriable
-  error: retrying cannot shrink an over-length context); `context.compress` is
-  emitted, compaction completes asynchronously, and the next round starts on the
-  shrunk context.
+  and the round ends as `reason.end(compacting)`; the compaction's completion
+  wakes the worker, so the over-length request is never sent.
+- opening the stream hits `ErrorContextLength` → the round ends as
+  `reason.end(compacting)` (not an error): the compaction takes over and its
+  completion schedules the retry on the shrunk transcript.
 
-Compaction = snapshot via `BeginEdit` → summarize the projected transcript →
-`CommitEdit(digest, tailTokens)`. The summarizer prompt is overridable via
-`compact_directive` (program/config); a built-in fallback exists, and when a
-digest is already present the merge is incremental (early goals/constraints
-survive). Projection comes first: strips image/thinking, truncates oversized
-tool results. The retained tail is bounded by a **token budget** (`tailTokens`,
-not a fixed message count) and the cut snaps to pairing boundaries, so a tool
-call and its results are never split. Because the transcript is
-self-synchronized, compaction runs on its own goroutine: the summary is
-computed without holding any lock, and inputs arriving meanwhile are buffered
-and merged on commit, so the event loop never blocks.
+Compaction is a **side operation**: fork → summarize the projected transcript
+off-lock → fold the stable prefix back in (`Fork` / `FoldHead`). The live
+transcript keeps accepting writes for the whole summary, so inputs, tool
+results and round outputs that arrive meanwhile survive the fold — nothing is
+buffered, dropped or torn. The fold slices the *live* transcript, never the fork,
+and never cuts past a message that can still change: the fork records
+`safe = min(in-flight round cursor, first pending placeholder)` and `cut` is
+capped there. Everything settled is foldable, including recent content; a fork
+that arrives after a rewrite is `Stale` and dropped; a cut of 0 is a no-op that
+changes no bytes and does not advance the generation (a warm prompt cache
+survives).
+
+At most one compaction runs at a time. A second trigger joins it: a model call
+is answered **immediately** in place ("compaction started … you do not need to
+wait; a `[system]` note will report the outcome"), or "already running"; an
+automatic trigger only records a note and schedules nothing. The completion note
+is what wakes the worker, so the model never pays a round on a transcript that is
+about to be replaced.
+
+The summarizer prompt is overridable via `compact_directive` (program/config); a
+built-in fallback exists, and when a digest is already present the merge is
+incremental (early goals/constraints survive). Projection strips image/thinking
+and truncates oversized tool results. The retained tail is bounded by a **token
+budget** (`tailTokens`, not a fixed message count) and the cut snaps to pairing
+boundaries, so a tool call and its results are never split.
+
+Safety rails: a summarization is bounded by a timeout (a hung provider turns into
+one failed attempt instead of a permanently live flight that would pin the
+prefix); a panic is recovered into a failed attempt; and a failure streak blocks
+new flights for a backoff window, so a broken summarizer cannot drive a retry
+loop. A request that cannot be made to fit (pre-flight/overflow + no foldable
+history) ends with the explicit "switch to a larger model" error. An abort
+suppresses the completion's wake until new input arrives.
 
 ### Tool-call timeout
 

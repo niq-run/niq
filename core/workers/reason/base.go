@@ -309,37 +309,23 @@ func (w *BaseReasonWorker) newClient() (llm.LLMProvider, error) {
 func (w *BaseReasonWorker) CurrentTraceID() string { return w.currentTraceID }
 
 // Transcript returns the worker's transcript for in-place editing. The context
-// strategy (e.g. the default worker's context.compress handler) rewrites it to
-// shrink the context; the caller already holds w.mu or edits inside a
-// BeginEdit..Commit window.
+// strategy (e.g. the default worker's context.compress handler) forks it to
+// summarize off-lock and folds the summarized prefix back in (see compactor.go).
 func (w *BaseReasonWorker) Transcript() transcript.Transcript { return w.transcript }
-
-// CommitTranscript ends a transcript edit (BeginEdit..Commit) and, when the edit
-// installed a new head, records the prompt-cache reset it pays for: the front of
-// the transcript is gone, so the round that follows is also where the program
-// ledger reaches the system prompt. The commit and the arming share one critical
-// section, so no request can be built between the new transcript and the prompt
-// that must accompany it.
-//
-// The boundary is read from the edit, not declared by the caller: a head IS the
-// new front (the digest that replaced older history), while a commit carrying no
-// head only ends the edit — it merges inputs buffered during it and leaves the
-// transcript an extension of the previous one, whose prefix cache is still warm.
-// A no-op compression must therefore still commit, just with no head. A strategy
-// that rewrites the front some other way owes the arming itself, via
-// ApplyProgramsAtNextRound.
-func (w *BaseReasonWorker) CommitTranscript(head, tail []llm.Message) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.transcript.Commit(head, tail) && len(head) > 0 {
-		w.programs.ApplyPending = true
-	}
-}
 
 // TailTokens returns the token budget the default context strategy retains from
 // the tail of the transcript when compressing (the worker's own policy; the
 // mechanism does not use it).
 func (w *BaseReasonWorker) TailTokens() int { return w.tailTokens }
+
+// ContextWindow returns the resolved context window of the currently selected
+// model (0 = unknown/disabled). It takes the lock: a provider switch can change
+// it while a compaction is wording its notes.
+func (w *BaseReasonWorker) ContextWindow() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.contextWindow
+}
 
 // TryReason asks the mechanism to schedule the next reasoning round after the
 // worker has finished a context edit. The rewrite is model-unseen content, so
@@ -364,6 +350,7 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 
 	runCtx, cancelFn := context.WithCancel(ctx)
 	w.cancelRun = cancelFn
+	w.runCtx = runCtx
 
 	busCh, _ := w.Channel.Receive(runCtx)
 	w.beginPreloadLocked(runCtx)
@@ -434,6 +421,19 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 
 	w.isReasoning = true
 	go w.reason(ctx)
+}
+
+// endRoundLocked closes the in-flight round. It is the single place that clears
+// isReasoning, so "a round is running" has one lifecycle: opened by tryReason,
+// closed by whichever terminal path the round took. wake decides whether the
+// gate is re-evaluated immediately; a round that yielded to a mechanism (429
+// backoff, compaction) leaves the waking to that mechanism. Caller holds w.mu.
+func (w *BaseReasonWorker) endRoundLocked(ctx context.Context, wake bool) {
+	w.isReasoning = false
+	w.mu.Unlock()
+	if wake {
+		w.tryReason(ctx)
+	}
 }
 
 // roundInsertAt returns the transcript position the in-flight round's output
@@ -691,6 +691,24 @@ type BaseReasonWorker struct {
 
 	started     bool
 	isReasoning bool
+	// compaction is the single in-flight context compaction, or nil. One at a
+	// time: a second trigger joins it instead of starting another summary. The
+	// flight forks the transcript (pinning its prefix) and folds the summarized
+	// prefix back in when the summary lands; the live transcript keeps accepting
+	// writes for the whole flight.
+	compaction *compaction
+	// compactionFailures counts consecutive failed compactions; a streak blocks
+	// new flights until the backoff expires (a failing summarizer must not drive
+	// a retry loop). Reset by any successful fold.
+	compactionFailures int
+	compactionCooldown time.Time
+	// suppressWake keeps an automatic wakeup (a compaction completing) from
+	// starting a round after an abort: abort parks the worker until new input.
+	suppressWake bool
+
+	// runCtx is the worker's run context (set by Start), the parent of the
+	// compaction timeout. nil for a worker used without Start (tests, embedded).
+	runCtx context.Context
 	// unhandledCount is the number of transcript changes the model has not
 	// handled yet; a round consumes the snapshot present when its request is
 	// built (prepareReasoning), so arrivals during a round stay queued and are

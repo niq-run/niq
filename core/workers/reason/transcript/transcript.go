@@ -15,11 +15,20 @@ import (
 // data structure that folds lifecycle facts (TranscriptPatch) into a working
 // transcript and renders it into LLM messages per reasoning round.
 //
-// It is concurrency-safe by itself: an edit that must rewrite the transcript
-// over a long, off-transcript computation can BeginEdit (snapshot), compute
-// freely without holding any lock, then Commit to apply. While an edit is in
-// progress, Apply calls are buffered and merged on commit, so they are neither
-// lost nor torn by the edit's overwrite.
+// It is concurrency-safe by itself: a caller that must rewrite the transcript
+// over a long, off-transcript computation (an LLM summary) takes a Fork — a
+// plain read-only snapshot — computes freely without holding any lock, then
+// FoldHead to replace the *stable* prefix with the digest it produced. The live
+// transcript keeps accepting Apply while the forked computation runs, and a
+// live fork changes nothing about how Apply behaves.
+//
+// "Stable" is the only boundary that matters, and it is a fact, not a policy:
+// a message is stable when no later Apply can change it. Within the sealed
+// patch algebra only two writes are ever owed against existing history — an
+// in-flight round inserting its output at the cursor it was built from, and a
+// tool result replacing a [pending] placeholder. Everything else appends. The
+// stable prefix therefore ends at the earliest of those two positions, and
+// FoldHead refuses to cut past it.
 //
 // Design invariants:
 //   - Each method acquires and releases its lock internally; methods never
@@ -33,17 +42,16 @@ import (
 //   - Render is an identity projection of the state: the system prompt comes
 //     from the worker's programs (not here); the transcript renders only
 //     messages, verbatim. Prefix stability (prompt cache) holds because
-//     messages only append, and rewrites happen only via Commit.
+//     messages only append, and rewrites happen only via FoldHead.
 //
 // The interface is evolving: a single implementation (Accumulate) for now.
 type Transcript interface {
-	// Apply folds one lifecycle fact into the transcript. If an edit is in
-	// progress (BeginEdit..Commit), the input is buffered and merged on
-	// commit, not lost.
+	// Apply folds one lifecycle fact into the transcript. It always takes
+	// effect, in arrival order; a live fork changes nothing about that.
 	Apply(input TranscriptPatch)
 
 	// Render returns the message list for the next LLM round. The returned
-	// slice must be treated as read-only.
+	// slice is a copy and must not be mutated.
 	Render() []llm.Message
 
 	// Snapshot returns the message list together with the cursor (message
@@ -56,29 +64,37 @@ type Transcript interface {
 	// round uses to validate its recorded anchor before inserting its output.
 	Mark() (cursor int, generation uint64)
 
-	// BeginEdit starts an edit: marks the transcript as being edited and returns
-	// a snapshot. The lock is released before returning, so the caller
-	// may compute on the snapshot (e.g. an LLM summary) without holding any
-	// lock; Apply calls during this window are buffered.
-	BeginEdit() []llm.Message
+	// Fork takes a read-only snapshot for off-transcript work (e.g. an LLM
+	// summary).
+	//
+	// writeAt is the caller's promise about the one positional write it may
+	// still owe: the cursor an in-flight round will insert its output at. Pass
+	// -1 when the caller owes no such write. The fork records the stable
+	// boundary as min(writeAt, firstPendingPlaceholder): nothing at or after
+	// that position may be folded, because it can still change.
+	//
+	// A fork is a pure read: it is not released, it pins nothing, and dropping
+	// it leaves no trace.
+	Fork(writeAt int) Fork
 
-	// Commit ends an edit: rewrites the transcript to the caller-supplied head
-	// messages followed by the caller-selected retained tail, then merges any
-	// Apply inputs buffered during the edit and strips dangling tool calls.
-	// head is the caller's new leading content (e.g. a digest message it built);
-	// tail is the retained recent history it chose (see TailTokensBudget for the
-	// pairing-safe selector). How to trim, whether to
-	// fold, and what head to prepend are the caller's policy — this only
-	// assembles head + tail and finalizes the editing state. It returns true if
-	// an edit was in progress (the rewrite was applied); false if no edit was in
-	// progress (no-op).
-	Commit(head []llm.Message, tail []llm.Message) bool
-
-	// AbortEdit cancels an edit without applying: clears the editing state
-	// and drops nothing (buffered Apply inputs are kept in the main transcript;
-	// if the edit was going to overwrite them, aborting returns it to normal
-	// append-only). No-op if no edit is in progress.
-	AbortEdit()
+	// FoldHead ends a forked computation by replacing the live transcript's
+	// stable prefix with head:
+	//
+	//	cut = min(tailCut(live, tailTokens), fork.Safe())
+	//	cut snapped back so the retained tail never opens on an orphan tool_result
+	//	new = head + live[cut:]
+	//
+	// Only the LIVE transcript is sliced, so everything at or after the stable
+	// boundary — the current turn, a pending tool result, everything that
+	// arrived during the fork — is preserved verbatim. The fold applies only
+	// while the live generation still equals fork.Generation(); a transcript
+	// rewritten in the meantime makes the fork's view meaningless, so the
+	// result is dropped (Stale) instead of corrupting the history.
+	//
+	// A cut of 0 is a no-op: nothing is folded, no bytes change, and the
+	// generation does NOT advance (a no-op must not invalidate a warm prompt
+	// cache).
+	FoldHead(f Fork, head []llm.Message, tailTokens int) FoldResult
 
 	// EstimatedTokens returns a rough estimate of the current transcript's token
 	// size (messages only, excluding the system prompt). It is a heuristic used
@@ -93,12 +109,59 @@ type Transcript interface {
 	Restore(state []byte) error
 }
 
+// Fork is a read-only view of the transcript taken for off-transcript work,
+// tagged with the cursor, generation and stable boundary it was taken at. Its
+// fields are unexported so a caller cannot fabricate one.
+type Fork struct {
+	id   uint64
+	msgs []llm.Message
+	base int
+	gen  uint64
+	safe int
+}
+
+// Messages returns the fork's message snapshot. The slice is the fork's own
+// copy (a shallow copy of the message structs at fork time); callers must not
+// mutate it.
+func (f Fork) Messages() []llm.Message { return f.msgs }
+
+// Base is the message count at fork time: what the digest covers.
+func (f Fork) Base() int { return f.base }
+
+// Generation is the transcript generation at fork time. A fold applies only
+// while the live generation still matches it.
+func (f Fork) Generation() uint64 { return f.gen }
+
+// Safe is the stable boundary: messages before it may be folded, at or after
+// it may still change (see Transcript.Fork).
+func (f Fork) Safe() int { return f.safe }
+
+// Valid reports whether the handle came from Fork (a zero Fork is invalid).
+func (f Fork) Valid() bool { return f.id != 0 }
+
+// FoldResult reports what a FoldHead call did. It is the caller's only input
+// for wording a note and deciding whether the worker should run again: a no-op
+// must not pull the model back for a fruitless round, and a stale result is not
+// a success.
+type FoldResult struct {
+	// Applied is true when the transcript was rewritten (head installed and at
+	// least one message folded away).
+	Applied bool
+	// Stale is true when the live generation no longer matched the fork: the
+	// digest describes history that has since been rewritten, so it was dropped.
+	Stale bool
+	// Cut is the number of leading messages folded away (0 when nothing folded).
+	Cut int
+	// Kept is the number of messages retained after the fold.
+	Kept int
+}
+
 // TranscriptPatch is a sealed lifecycle fact translated by the reason worker.
 // Exactly one variant is carried per Apply call; Apply order is history.
 type TranscriptPatch interface{ isTranscriptPatch() }
 
 // InputPatch carries externally-sourced messages (user input, reminders,
-// timeout notices, abort records) into the
+// timeout notices, abort records) into the transcript.
 type InputPatch struct {
 	Messages []llm.Message
 }

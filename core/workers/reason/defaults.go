@@ -215,25 +215,27 @@ func handleSendMessage(w *BaseReasonWorker, callID, toolName, callerID, traceID 
 }
 
 // handleContextOp responds to a context.compress request: it is the default
-// worker's context strategy. It shrinks the transcript itself
-// (compactTranscript).
+// worker's context strategy. It starts (or joins) the worker's single
+// compaction flight (see compaction.go).
 //
-// Two paths: when the request carries a tool call id (the model called the
-// compress tool), the call is already tracked as a normal tool with its
-// placeholder in the transcript — the replace with the placeholder survives the
-// edit because compaction keeps a token-budgeted, pairing-preserved tail —
-// so the handler
-// replies with a self-directed request.completed echoing that id. That resolves
-// the tracked request through the ordinary tool-result pairing (filling the
-// placeholder and queuing the result), scheduling the next round naturally.
-// When the request has no tool call id (the mechanism auto-fired
-// context.compress under hard budget pressure), it does not go through the tool
-// machinery at all: it compacts and broadcasts request.completed only for
-// observation, leaving the transcript untouched by any tool marker, and
-// schedules the next round directly via TryReason.
+// Two paths, told apart by the tool-call id in RequestId:
+//
+//   - The model called the compress tool. The call is already tracked as a
+//     normal tool with its placeholder in the transcript, so the handler
+//     answers it immediately — "started, you do not need to wait" or "already
+//     compacting" — and does not schedule a round. The compaction's completion
+//     note is what wakes the worker, so the model never pays a round on a
+//     transcript that is about to be replaced.
+//   - The mechanism fired the event (hard budget, pre-flight, overflow). There
+//     is no tool pair, so the attempt is recorded as a [system] note and the
+//     call stays silent: no round is scheduled, which is what makes an auto
+//     compaction invisible to the round schedule.
+//
 // overrideDirective is the program-provided summarizer prompt (empty for the
 // built-in fallback); the requester may additionally carry a directive (compress
 // focus) in the payload, which is appended to the resolved compaction directive.
+// The requester also names the reason it fired (payload "reason"); a missing
+// reason on the auto path defaults to the budget threshold.
 func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective string) {
 	traceID := evt.TraceID
 
@@ -249,55 +251,61 @@ func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective str
 	// a change that has not reached the prompt yet.
 	directive = directive + programDigestHint
 
-	// The model-invoked path carries the compress tool call id in
-	// RequestId; the auto-fired event (hard budget) has none.
+	reason := ReasonBudget
+	if r, _ := evt.Payload["reason"].(string); r != "" {
+		reason = compactionReason(r)
+	}
 	callID := evt.RequestId
+	if callID != "" {
+		reason = ReasonModel
+	}
 
-	go func() {
-		rewrote, err := compactTranscript(w, context.Background(), directive)
-		log.Printf("[reason %s] context op %s done: rewrote=%v err=%v", w.ID(), evt.Type, rewrote, err)
-		if callID != "" {
-			// Model-invoked: resolve the already-tracked request via the normal
-			// pairing (fills the placeholder that survived the edit); the
-			// resolution queues the tool result and schedules the next round.
-			if err != nil {
-				w.ReplyFailed(w.ID(), callID, err.Error(), traceID)
-				return
-			}
-			// Tell the model the real outcome, including how much of the tail budget
-			// the transcript currently occupies so it can size tail_tokens sensibly
-			// when compression is a no-op.
-			usedTokens := w.Transcript().EstimatedTokens()
-			w.ReplyCompleted(w.ID(), callID, compactionNote(rewrote, usedTokens, w.TailTokens()), traceID)
-			return
+	req := compactionRequest{reason: reason, directive: directive, traceID: traceID, callID: callID}
+	started, refused := w.beginCompactionLocked(req)
+
+	if callID != "" {
+		switch {
+		case started:
+			w.ackCompactionLocked(callID, compactionStartedAck, traceID)
+		case refused:
+			w.ackCompactionLocked(callID, compactionUnavailableAck, traceID)
+			// The model asked and must see the refusal; the ack alone would sit
+			// unread until some other event. A round here is bounded: the model
+			// gets the explicit "unavailable" answer, and an over-length context
+			// ends in the fatal below.
+			w.enqueue()
+		default:
+			w.ackCompactionLocked(callID, compactionAlreadyAck, traceID)
 		}
-		// Auto-fired (hard budget): no tool call, so no pairing — broadcast a
-		// completion only for observation; the transcript sees no tool marker.
-		typ := event.TypeRequestCompleted
-		payload := map[string]any{"error": "", "rewrote": rewrote}
-		if err != nil {
-			typ = event.TypeRequestFailed
-			payload["error"] = err.Error()
+		return
+	}
+
+	// Auto path: no tool pair. Record the attempt so the transcript explains the
+	// pause, and stay silent about scheduling — the completion wakes the worker.
+	if started {
+		w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{systemMessage(compactionStartedNote)}})
+		log.Printf("[reason %s] context compaction started (reason=%s)", w.ID(), reason)
+		return
+	}
+	if refused {
+		// Compaction is backing off after repeated failures. A request that was
+		// never sent has no other exit, so report it instead of leaving the round
+		// silently parked.
+		if reason == ReasonPreflight || reason == ReasonOverflow {
+			w.broadcastFatal(traceID, compactionFatalNote(
+				w.contextWindow, w.transcript.EstimatedTokens(), w.tailTokens))
 		}
-		// An auto compression is only ever fired when the hard budget threshold was
-		// crossed, so it always rewrites the transcript (never a no-op). Record the
-		// completion in the transcript as a system note so the model still sees
-		// that a compression ran. Only on success: on error the edit was aborted.
-		if err == nil && rewrote {
-			w.Transcript().Apply(transcript.InputPatch{Messages: []llm.Message{{
-				Role:    llm.RoleUser,
-				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: autoCompressDoneNote}},
-			}}})
-		}
-		done := event.New(typ, w.ID(), payload)
-		done.TraceID = traceID
-		_ = w.Channel.Broadcast(context.Background(), done)
-		// Only schedule the next round when something actually changed; a no-op
-		// compress must not pull the model back for another (fruitless) round.
-		if rewrote {
-			w.TryReason(context.Background())
-		}
-	}()
+		return
+	}
+	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{systemMessage(compactionJoinedNote)}})
+	log.Printf("[reason %s] context compaction joined (reason=%s)", w.ID(), reason)
+}
+
+// systemMessage wraps a note as a user-role transcript message: it must read as
+// system-provided context to the model without violating any pairing invariant.
+func systemMessage(text string) llm.Message {
+	return llm.Message{Role: llm.RoleUser,
+		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: text}}}
 }
 
 // handleProgramQuery serves the program.query tool: it returns the programs

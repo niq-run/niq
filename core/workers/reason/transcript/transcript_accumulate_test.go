@@ -47,11 +47,18 @@ func TestParkReasonNeutralCauses(t *testing.T) {
 }
 
 // digestHead builds the caller-supplied head messages a compaction passes to
-// Commit: a single user message carrying the digest under the [context digest]
-// marker (mirroring what the worker's compactor builds).
+// FoldHead: a single user message carrying the digest under the [context
+// digest] marker (mirroring what the worker's compactor builds).
 func digestHead(text string) []llm.Message {
 	return []llm.Message{{Role: llm.RoleUser,
 		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "[context digest] " + text}}}}
+}
+
+// foldAs runs a full fork → fold cycle the way a compactor does, with no
+// positional write owed (writeAt = -1).
+func foldAs(b *AccumulateTranscript, head []llm.Message, tailTokens int) FoldResult {
+	f := b.Fork(-1)
+	return b.FoldHead(f, head, tailTokens)
 }
 
 // TestApplyLifecycle walks the full lifecycle through Apply and asserts the
@@ -152,11 +159,11 @@ func TestToolResultUnknownCallIsSafe(t *testing.T) {
 	}
 }
 
-// TestCompactAppliesDigestAndKeepsTail verifies Compact replaces everything
+// TestFoldAppliesDigestAndKeepsTail verifies FoldHead replaces everything
 // before the retained tail with a digest message, keeps the tail within the
 // token budget (not a fixed count), preserves order, and is a no-op when the
 // whole transcript already fits within the budget.
-func TestCompactAppliesDigestAndKeepsTail(t *testing.T) {
+func TestFoldAppliesDigestAndKeepsTail(t *testing.T) {
 	b := NewAccumulateTranscript()
 	for i := 0; i < 5; i++ {
 		b.Apply(InputPatch{Messages: []llm.Message{userMsg(fmt.Sprintf("m%d", i))}})
@@ -165,8 +172,10 @@ func TestCompactAppliesDigestAndKeepsTail(t *testing.T) {
 	// exactly the newest two (the budget, not a count, bounds the tail).
 	twoMsgTokens := estimateMessageTokens(userMsg("m0")) * 2
 
-	msgs := b.BeginEdit()
-	b.Commit(digestHead("summary of m0-m2"), TailTokensBudget(msgs, twoMsgTokens))
+	res := foldAs(b, digestHead("summary of m0-m2"), twoMsgTokens)
+	if !res.Applied || res.Cut != 3 || res.Kept != 3 {
+		t.Fatalf("fold result = %+v, want applied with cut=3 kept=3", res)
+	}
 
 	got := b.Render()
 	if len(got) != 3 {
@@ -179,21 +188,25 @@ func TestCompactAppliesDigestAndKeepsTail(t *testing.T) {
 		t.Fatalf("tail order disturbed: %q, %q", got[1].Content[0].Text, got[2].Content[0].Text)
 	}
 
-	// No-op when everything fits in the budget: nothing folded, so no head is
-	// applied (nil) and the retained tail is the whole transcript.
-	msgs = b.BeginEdit()
-	tail := TailTokensBudget(msgs, estimateMessageTokens(userMsg("m0"))*10)
-	b.Commit(nil, tail)
+	// No-op when everything fits in the budget: nothing folded, no head applied,
+	// and the generation must not advance (a warm prompt cache survives).
+	_, before := b.Mark()
+	res = foldAs(b, digestHead("should not apply"), estimateMessageTokens(userMsg("m0"))*10)
+	if res.Applied || res.Stale {
+		t.Fatalf("fold within budget must be a no-op, got %+v", res)
+	}
 	if len(b.Render()) != 3 {
-		t.Fatal("compact within budget must be a no-op")
+		t.Fatal("fold within budget must not change the transcript")
+	}
+	if _, after := b.Mark(); after != before {
+		t.Fatal("a no-op fold must not advance the generation")
 	}
 }
 
-// TestCompactAlignsCutToPairing verifies the cut never leaves orphan
-// tool_results at the tail head: a budget that would cut between an
-// assistant(tool_calls) and its placeholder drops the placeholder so the tail
-// never opens with an orphan tool_result.
-func TestCompactAlignsCutToPairing(t *testing.T) {
+// TestFoldAlignsCutToPairing verifies the cut never leaves orphan tool_results
+// at the tail head: a budget that would cut between an assistant(tool_calls)
+// and its placeholder pulls the assistant into the tail.
+func TestFoldAlignsCutToPairing(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("q")}})
 	b.Apply(AssistantOutputPatch{Message: llm.Message{
@@ -207,8 +220,7 @@ func TestCompactAlignsCutToPairing(t *testing.T) {
 
 	// A tiny budget keeps only the newest message and its pairing; the tail must
 	// not open with an orphan tool_result.
-	msgs := b.BeginEdit()
-	b.Commit(digestHead("digest"), TailTokensBudget(msgs, 1))
+	foldAs(b, digestHead("digest"), 1)
 
 	got := b.Render()
 	if got[0].Role != llm.RoleUser || !strings.Contains(got[0].Content[0].Text, "digest") {
@@ -224,11 +236,11 @@ func TestCompactAlignsCutToPairing(t *testing.T) {
 	}
 }
 
-// TestCompactBudgetKeepsToolPairingTogether verifies the token-budget cut snaps
+// TestFoldBudgetKeepsToolPairingTogether verifies the token-budget cut snaps
 // back to include an assistant tool_call when a small budget would otherwise
 // retain an orphan tool_result at the tail head. The tail must never split a
 // tool call from its results, even if that keeps slightly more than the budget.
-func TestCompactBudgetKeepsToolPairingTogether(t *testing.T) {
+func TestFoldBudgetKeepsToolPairingTogether(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("older")}})
 	b.Apply(AssistantOutputPatch{Message: llm.Message{
@@ -242,8 +254,7 @@ func TestCompactBudgetKeepsToolPairingTogether(t *testing.T) {
 	// A tiny budget would naturally fit only the newest tool_result; the cut
 	// must snap back to keep its assistant tool_call so the pair survives.
 	tailBudget := estimateMessageTokens(userMsg("older")) - 1
-	msgs := b.BeginEdit()
-	b.Commit(digestHead("digest"), TailTokensBudget(msgs, tailBudget))
+	foldAs(b, digestHead("digest"), tailBudget)
 
 	got := b.Render()
 	if len(got) != 3 {
@@ -257,15 +268,14 @@ func TestCompactBudgetKeepsToolPairingTogether(t *testing.T) {
 	}
 }
 
-// TestCompactTurnsThePage verifies tailTokens <= 0 starts a fresh episode from
-// the digest alone.
-func TestCompactTurnsThePage(t *testing.T) {
+// TestFoldTurnsThePage verifies tailTokens <= 0 starts a fresh episode from the
+// digest alone.
+func TestFoldTurnsThePage(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
 	b.Apply(AssistantOutputPatch{Message: assistantMsg("b")})
 
-	msgs := b.BeginEdit()
-	b.Commit(digestHead("episode summary"), TailTokensBudget(msgs, 0))
+	foldAs(b, digestHead("episode summary"), 0)
 
 	got := b.Render()
 	if len(got) != 1 {
@@ -276,57 +286,160 @@ func TestCompactTurnsThePage(t *testing.T) {
 	}
 }
 
-// TestEditBuffersApply verifies the meta-edit semantics: Apply inputs during
-// BeginEdit..Commit are buffered (not appended), and are merged after the
-// head on commit, so they are neither lost nor torn by the edit's overwrite.
-func TestEditBuffersApply(t *testing.T) {
+// TestForkKeepsLiveWrites verifies a live fork changes nothing about Apply:
+// a tool result landing on a pending placeholder is written in place
+// immediately, the fence keeps that turn intact, and the fold preserves it.
+func TestForkKeepsLiveWrites(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("b")}})
+	b.Apply(AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, StopReason: "tool_calls",
+		Content: []llm.ContentBlock{toolCall("c1", "bash")},
+	}})
+	b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+
+	f := b.Fork(-1) // the summary starts here; the result arrives meanwhile
+	if f.Safe() != 3 {
+		t.Fatalf("fence = %d, want 3 (the pending placeholder's index)", f.Safe())
+	}
+	b.Apply(ToolResultPatch{CallID: "c1", Name: "bash", Content: resultContent("R")})
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("during")}})
+
+	// The fork's view is the pre-write snapshot: the placeholder, not the result.
+	if got := f.Messages(); !strings.Contains(got[3].Content[0].Text, "[pending]") {
+		t.Fatalf("fork must be a snapshot: %+v", got[3])
+	}
+
+	res := b.FoldHead(f, digestHead("digest"), 0)
+	if !res.Applied {
+		t.Fatalf("fold should apply, got %+v", res)
+	}
+	if res.Cut != 2 {
+		t.Fatalf("fold must stop at the fence, cut = %d, want 2", res.Cut)
+	}
+	got := b.Render()
+	// digest + the whole current turn (assistant, resolved result) + the input.
+	if len(got) != 4 {
+		t.Fatalf("got %d messages, want 4 (digest + current turn): %+v", len(got), got)
+	}
+	if got[0].Role != llm.RoleUser || !strings.Contains(got[0].Content[0].Text, "digest") {
+		t.Fatalf("digest head missing: %+v", got[0])
+	}
+	if got[2].Role != llm.RoleToolResult || got[2].Content[0].Text != "R" {
+		t.Fatalf("the result that arrived during the fork must be preserved: %+v", got[2])
+	}
+	if got[3].Content[0].Text != "during" {
+		t.Fatalf("live write lost: %+v", got[3])
+	}
+}
+
+// TestForkFoldsSettledTail verifies the anti-deadlock property: a large but
+// settled newest turn is foldable. Nothing about "the last turn" is protected —
+// only what can still change.
+func TestForkFoldsSettledTail(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("older")}})
+	// The newest content: a huge input and a huge resolved tool result, both
+	// final. If the fence were "the last turn", this would fold nothing.
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg(strings.Repeat("big ", 200))}})
+	b.Apply(AssistantOutputPatch{Message: llm.Message{
+		Role: llm.RoleAssistant, StopReason: "tool_calls",
+		Content: []llm.ContentBlock{toolCall("c1", "bash")},
+	}})
+	b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+	b.Apply(ToolResultPatch{CallID: "c1", Name: "bash", Content: resultContent(strings.Repeat("R", 400))})
+
+	f := b.Fork(-1)
+	if f.Safe() != 4 {
+		t.Fatalf("fence = %d, want 4 (nothing is pending, nothing is in flight)", f.Safe())
+	}
+	res := b.FoldHead(f, digestHead("digest"), 0)
+	if !res.Applied || res.Cut != 4 {
+		t.Fatalf("a settled tail must be foldable, got %+v", res)
+	}
+	if got := b.Render(); len(got) != 1 {
+		t.Fatalf("everything settled should fold into the digest, got %+v", got)
+	}
+}
+
+// TestForkFencesAtTheRoundCursor verifies the caller's fence: an in-flight
+// round that will insert at a cursor caps the fold at that cursor, so its
+// output can never be folded away.
+func TestForkFencesAtTheRoundCursor(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("b")}})
 
-	// Begin an edit; the snapshot is the pre-edit messages.
-	msgs := b.BeginEdit()
+	// The round was built when the transcript was 2 messages long and will
+	// insert its output there.
+	f := b.Fork(2)
+	if f.Safe() != 2 {
+		t.Fatalf("fence = %d, want 2", f.Safe())
+	}
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("arrived during the round")}})
+	at := 2
+	b.Apply(AssistantOutputPatch{Message: assistantMsg("late output"), Before: &at})
 
-	// While editing, an external input arrives: it must be buffered, not
-	// appended to the visible transcript.
-	b.Apply(InputPatch{Messages: []llm.Message{userMsg("during-edit")}})
-
-	// Commit: the head (digest) is prepended, the tail (none, budget 0) is
-	// empty, then the buffered input is appended after the head.
-	b.Commit(digestHead("summary of a.."), TailTokensBudget(msgs, 0))
-
+	res := b.FoldHead(f, digestHead("digest"), 0)
+	if res.Cut != 2 {
+		t.Fatalf("cut = %d, want 2 (the fence)", res.Cut)
+	}
 	got := b.Render()
-	if len(got) != 2 {
-		t.Fatalf("expected digest + buffered input, got %d: %+v", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
 	}
-	if !strings.Contains(got[0].Content[0].Text, "summary of a..") {
-		t.Fatalf("digest head missing: %+v", got[0])
-	}
-	if len(got[1].Content) == 0 || got[1].Content[0].Text != "during-edit" {
-		t.Fatalf("buffered Apply input should be merged after digest: %+v", got[1])
+	if got[1].Content[0].Text != "late output" || got[2].Content[0].Text != "arrived during the round" {
+		t.Fatalf("the round's output and the mid-round input must survive in order: %+v", got)
 	}
 }
 
-// TestAbortEditPreserves verifies AbortEdit clears the editing state and the
-// transcript keeps its prior content (buffered inputs are preserved for a
-// later commit, not silently dropped into the visible transcript).
-func TestAbortEditPreserves(t *testing.T) {
+// TestFoldStaleAfterRewrite verifies a fold taken before a rewrite is dropped:
+// the digest describes history that no longer exists.
+func TestFoldStaleAfterRewrite(t *testing.T) {
 	b := NewAccumulateTranscript()
-	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a"), userMsg("b")}})
 
-	b.BeginEdit()
-	b.Apply(InputPatch{Messages: []llm.Message{userMsg("during")}})
-	b.AbortEdit()
+	stale := b.Fork(-1)
+	foldAs(b, digestHead("first"), 0) // rewrites the transcript, bumping generation
 
-	// Abort: no digest applied; the visible transcript is unchanged.
+	res := b.FoldHead(stale, digestHead("second"), 0)
+	if !res.Stale || res.Applied {
+		t.Fatalf("a fold across a rewrite must be stale, got %+v", res)
+	}
 	got := b.Render()
-	if len(got) != 1 || got[0].Content[0].Text != "a" {
-		t.Fatalf("abort should leave transcript unchanged, got %+v", got)
+	if len(got) != 1 || !strings.Contains(got[0].Content[0].Text, "first") {
+		t.Fatalf("stale fold must not touch the transcript: %+v", got)
 	}
 }
 
-// TestSanitizeDanglingToolCalls verifies tool_calls are stripped from assistant
-// messages lacking a following tool_result, while paired calls are kept.
+// TestForkIsPureRead verifies a live fork does not change how Apply behaves:
+// insertions and in-place replacements land exactly as they would without it.
+func TestForkIsPureRead(t *testing.T) {
+	plain := NewAccumulateTranscript()
+	forked := NewAccumulateTranscript()
+	for _, b := range []*AccumulateTranscript{plain, forked} {
+		b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
+		b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+	}
+	forked.Fork(-1) // held for the rest of the test
+	before := 0
+	for _, b := range []*AccumulateTranscript{plain, forked} {
+		b.Apply(AssistantOutputPatch{Message: assistantMsg("out"), Before: &before})
+		b.Apply(ToolResultPatch{CallID: "c1", Name: "bash", Content: resultContent("R")})
+	}
+	got := forked.Render()
+	want := plain.Render()
+	if len(got) != len(want) {
+		t.Fatalf("a live fork changed Apply: %d vs %d messages", len(got), len(want))
+	}
+	for i := range got {
+		if got[i].Role != want[i].Role || got[i].Content[0].Text != want[i].Content[0].Text {
+			t.Fatalf("a live fork changed message %d: %+v vs %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestSanitizeDanglingToolCalls(t *testing.T) {
 	// Dangling meta tool call (no following tool result): the tool_calls block
 	// is dropped, thinking/text kept.
@@ -359,10 +472,10 @@ func TestSanitizeDanglingToolCalls(t *testing.T) {
 	}
 }
 
-// TestCommitStripsDanglingMetaToolCall verifies a compaction that keeps a
+// TestFoldStripsDanglingMetaToolCall verifies a compaction that keeps a
 // meta tool call (which never produces a result) in its tail yields a valid
-// transcript: the tool_calls block is stripped after the edit.
-func TestCommitStripsDanglingMetaToolCall(t *testing.T) {
+// transcript: the tool_calls block is stripped after the fold.
+func TestFoldStripsDanglingMetaToolCall(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("hi")}})
 	b.Apply(AssistantOutputPatch{Message: llm.Message{
@@ -370,9 +483,8 @@ func TestCommitStripsDanglingMetaToolCall(t *testing.T) {
 		Content: []llm.ContentBlock{toolCall("m1", "context.compress")},
 	}})
 
-	msgs := b.BeginEdit()
-	b.Commit(digestHead("digest"), TailTokensBudget(msgs, 1))
-	msgs = b.Render()
+	foldAs(b, digestHead("digest"), 1)
+	msgs := b.Render()
 	if len(msgs) != 2 {
 		t.Fatalf("got %d messages, want 2 (digest + assistant)", len(msgs))
 	}
@@ -381,7 +493,7 @@ func TestCommitStripsDanglingMetaToolCall(t *testing.T) {
 		t.Fatalf("last message role = %q, want assistant", last.Role)
 	}
 	if len(last.Content) != 0 {
-		t.Fatalf("dangling meta tool_call survived Commit: %+v", last.Content)
+		t.Fatalf("dangling meta tool_call survived the fold: %+v", last.Content)
 	}
 }
 
@@ -508,24 +620,24 @@ func TestPayloadDefaultLimit(t *testing.T) {
 	}
 }
 
-// TestPayloadTruncationDuringEdit verifies inputs buffered across an edit are
-// truncated too — a large payload must not bypass the cap through the edit
-// buffer.
-func TestPayloadTruncationDuringEdit(t *testing.T) {
+// TestPayloadTruncationDuringFork verifies payloads that land while a fork is
+// live are truncated the same way — a large payload must not bypass the cap
+// because a compaction is running.
+func TestPayloadTruncationDuringFork(t *testing.T) {
 	b := NewAccumulateTranscript(WithMaxPayloadBytes(64))
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("a")}})
 
-	msgs := b.BeginEdit()
+	f := b.Fork(-1)
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg(strings.Repeat("q", 300))}})
-	b.Commit(digestHead("digest"), TailTokensBudget(msgs, 0))
+	b.FoldHead(f, digestHead("digest"), 0)
 
 	got := b.Render()
 	if len(got) != 2 {
-		t.Fatalf("got %d messages, want 2 (digest + buffered)", len(got))
+		t.Fatalf("got %d messages, want 2 (digest + live write)", len(got))
 	}
 	text := got[1].Content[0].Text
 	if !strings.Contains(text, "[truncated, kept") || len(text) > 64 {
-		t.Fatalf("buffered input during edit must be truncated: %q (%d bytes)", text, len(text))
+		t.Fatalf("input during a fork must be truncated: %q (%d bytes)", text, len(text))
 	}
 }
 
@@ -562,8 +674,8 @@ func TestAnchoredOutputLandsBeforeMidRoundInput(t *testing.T) {
 	}
 }
 
-// TestMarkGenerationChangesOnRewrite verifies an edit commit bumps the
-// generation, so a cursor recorded before it cannot be used for insertion.
+// TestMarkGenerationChangesOnRewrite verifies a fold bumps the generation, so a
+// cursor recorded before it cannot be used for insertion.
 func TestMarkGenerationChangesOnRewrite(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("first")}})
@@ -572,8 +684,7 @@ func TestMarkGenerationChangesOnRewrite(t *testing.T) {
 		t.Fatalf("mark cursor = %d, want 1", cursor)
 	}
 
-	b.BeginEdit()
-	b.Commit(digestHead("digest"), nil)
+	foldAs(b, digestHead("digest"), 0)
 	if _, after := b.Mark(); after == gen {
 		t.Fatal("a rewrite must change the transcript generation")
 	}
@@ -650,14 +761,14 @@ func TestToolResultElapsedSurvivesTruncation(t *testing.T) {
 }
 
 // TestLateResultElapsedFooter verifies a late result words its footer as
-// "since dispatch" (the span may include parked time), and the duration is
-// carried through the buffered (edit-in-progress) path too.
+// "since dispatch" (the span may include parked time), and that a late result
+// arriving while a fork is live still lands (it is append-only, so the fold
+// keeps it).
 func TestLateResultElapsedFooter(t *testing.T) {
 	b := NewAccumulateTranscript()
-	b.BeginEdit() // late results arriving during an edit are buffered
+	b.Fork(-1) // a late result arriving during a compaction must not be lost
 	b.Apply(LateResultPatch{CallID: "c1", Name: "bash", Content: resultContent("late"),
 		Cause: "timeout", Duration: 3 * time.Minute})
-	b.Commit(nil, nil)
 
 	msgs := b.Render()
 	if len(msgs) != 1 {
@@ -665,5 +776,89 @@ func TestLateResultElapsedFooter(t *testing.T) {
 	}
 	if f := footerText(msgs[0]); f != "\n\n[elapsed 3m0s since dispatch]" {
 		t.Fatalf("late footer = %q", f)
+	}
+}
+
+// TestStabilityClassification pins the maintenance contract behind the fence:
+// the sealed patch algebra has exactly one property that matters for a fold —
+// whether a variant can still change history that already exists. The two
+// "yes" kinds (a positional insert from a round, an in-place placeholder
+// replacement) are what Fork's `safe` boundary accounts for; everything else
+// only appends. Adding a variant that rewrites history without extending the
+// fence rule must fail here.
+func TestStabilityClassification(t *testing.T) {
+	newFixture := func() *AccumulateTranscript {
+		b := NewAccumulateTranscript()
+		b.Apply(InputPatch{Messages: []llm.Message{userMsg("old")}})
+		b.Apply(AssistantOutputPatch{Message: llm.Message{
+			Role: llm.RoleAssistant, StopReason: "tool_calls",
+			Content: []llm.ContentBlock{toolCall("c1", "bash")},
+		}})
+		b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c1", "bash")}})
+		return b
+	}
+
+	cases := []struct {
+		name       string
+		apply      func(b *AccumulateTranscript)
+		rewrites   bool // can it change history that already exists?
+		positional bool // is it the in-flight round's positional insert?
+	}{
+		{"InputPatch", func(b *AccumulateTranscript) {
+			b.Apply(InputPatch{Messages: []llm.Message{userMsg("new")}})
+		}, false, false},
+		{"LateResultPatch", func(b *AccumulateTranscript) {
+			b.Apply(LateResultPatch{CallID: "c1", Name: "bash", Content: resultContent("late"), Cause: "timeout"})
+		}, false, false},
+		{"AssistantOutputPatch", func(b *AccumulateTranscript) {
+			at := 1
+			b.Apply(AssistantOutputPatch{Message: assistantMsg("out"), Before: &at})
+		}, true, true},
+		{"PartialOutputPatch", func(b *AccumulateTranscript) {
+			at := 1
+			b.Apply(PartialOutputPatch{Message: assistantMsg("partial"), Before: &at})
+		}, true, true},
+		{"ToolPlaceholdersPatch", func(b *AccumulateTranscript) {
+			at := 1
+			b.Apply(ToolPlaceholdersPatch{Calls: []llm.ContentBlock{toolCall("c2", "bash")}, Before: &at})
+		}, true, true},
+		{"ToolResultPatch", func(b *AccumulateTranscript) {
+			b.Apply(ToolResultPatch{CallID: "c1", Name: "bash", Content: resultContent("R")})
+		}, true, false},
+		{"ToolParkedPatch", func(b *AccumulateTranscript) {
+			b.Apply(ToolParkedPatch{CallID: "c1", Name: "bash", Cause: "timeout"})
+		}, true, false},
+	}
+
+	for _, c := range cases {
+		b := newFixture()
+		before := b.Render()
+		f := b.Fork(-1) // the fence for "no positional write owed"
+		c.apply(b)
+		after := b.Render()
+
+		// "Rewrites history" means the prefix that already existed is no longer
+		// the one it was: a replacement, or an insertion that shifted it. A pure
+		// append leaves every earlier index untouched.
+		changed := len(after) < len(before)
+		for i := 0; !changed && i < len(before); i++ {
+			if after[i].Role != before[i].Role || after[i].Content[0].Text != before[i].Content[0].Text ||
+				after[i].ToolCallID != before[i].ToolCallID {
+				changed = true
+			}
+		}
+		if changed != c.rewrites {
+			t.Errorf("%s: rewrites history = %v, want %v (the fence rule must match the algebra)",
+				c.name, changed, c.rewrites)
+		}
+		if c.positional && f.Safe() < 0 {
+			t.Errorf("%s: a positional insert must be cappable by the caller's writeAt", c.name)
+		}
+		if c.name == "ToolResultPatch" || c.name == "ToolParkedPatch" {
+			if f.Safe() != 2 {
+				t.Errorf("%s: the fence must stop at the pending placeholder (got %d, want 2)",
+					c.name, f.Safe())
+			}
+		}
 	}
 }

@@ -2,10 +2,10 @@
 // in response to the context.compress convention event. This
 // is NOT a reason-package interface implementation — it is the worker's own
 // strategy. The mechanism fires context.compress under window pressure; this
-// package responds by editing the transcript directly (via the exported
-// Transcript / LLMProvider / TailTokens accessors) and books the completion
-// itself. A custom reason worker replaces this by handling the event its own
-// way; there is no second, parallel compression.
+// package responds by forking the transcript, summarizing off-transcript, and
+// folding the summarized prefix back in (see compactTranscript). A custom
+// reason worker replaces this by handling the event its own way; there is no
+// second, parallel compression.
 package reason
 
 import (
@@ -38,79 +38,192 @@ const programDigestHint = "\n\nThe worker's mounted programs live in the system 
 	"as a [system] note in the transcript may not have reached the system prompt yet — keep " +
 	"the essentials of such a note (the rule it states), without copying long text verbatim."
 
-// compactTranscript rewrites w's transcript to shrink it: it summarizes older
-// history into a carried digest (context.compress) and keeps a token-budgeted,
-// pairing-preserved tail. The summarize call runs without the mechanism lock;
-// the transcript self-buffers concurrent Apply inputs during the edit and merges
-// them on commit. It returns whether the transcript was actually rewritten: a
-// compress can be a no-op when the whole transcript already fits within the tail
-// token budget (no digest head applied), which callers must observe rather than
-// report a misleading success.
-func compactTranscript(w *BaseReasonWorker, ctx context.Context, directive string) (bool, error) {
-	t := w.Transcript()
-	msgs := t.BeginEdit()
-	projection := projectTranscript(msgs)
-	previousDigest := currentDigest(msgs)
+// compactionReason says why a compaction was requested. It travels WITH the
+// compaction: in its request, out through its outcome's notes. It is never
+// worker state — once a compaction is started, the worker does not care why,
+// it only applies what the outcome says.
+type compactionReason string
 
+const (
+	// ReasonModel: the model called the context_compress tool.
+	ReasonModel compactionReason = "model"
+	// ReasonBudget: a completed round reported usage at or above the hard line.
+	ReasonBudget compactionReason = "budget"
+	// ReasonPreflight: the request about to be sent does not fit the window.
+	ReasonPreflight compactionReason = "preflight"
+	// ReasonOverflow: the provider rejected the request with ErrorContextLength.
+	ReasonOverflow compactionReason = "overflow"
+)
+
+// compactionRequest is one ask to shrink the transcript.
+type compactionRequest struct {
+	reason    compactionReason
+	directive string
+	traceID   string
+	// callID is the model's tool-call id when the model asked (ReasonModel);
+	// empty for a system-triggered compaction (no tool pair exists).
+	callID string
+}
+
+// compactionOutcome is what one compaction did and what should happen next.
+// The compaction itself decides all of it — the worker applies the notes and
+// obeys wake/fatal without knowing the reason.
+type compactionOutcome struct {
+	applied bool
+	failed  bool
+	cut     int
+	kept    int
+	// notes are [system] lines appended to the transcript, already worded for
+	// the reason that requested the compaction.
+	notes []string
+	// wake asks for a reasoning round after the notes are applied: the
+	// transcript changed (or the model asked and must learn the outcome).
+	wake bool
+	// fatal is a terminal, user-visible failure: the request cannot be made to
+	// fit and nothing else will retry it.
+	fatal string
+	// errText carries the failure text for the observation event.
+	errText string
+}
+
+// ── notes ──
+//
+// They are the only in-context record of an auto compaction (there is no tool
+// pair to carry the outcome), and the notification the model is promised by the
+// "started" ack on the model-invoked path.
+
+const compactionStartedNote = "[system] context compaction started: older history is being summarized in the " +
+	"background. Work continues meanwhile; a [system] note will report the outcome."
+
+const compactionStartedAck = "[system] context compaction started: older history is being summarized in the " +
+	"background. You do not need to wait — continue with other work or handle new events; a [system] note " +
+	"will report the outcome when it completes."
+
+const compactionAlreadyAck = "[system] a context compaction is already running; this call was not started. " +
+	"The running compaction's [system] note will report the outcome."
+
+const compactionJoinedNote = "[system] a context compaction is already running; this request was joined to it " +
+	"and will be covered when it completes."
+
+const compactionUnavailableAck = "[system] context compaction is unavailable: recent attempts failed. " +
+	"This call was not started; continue without compaction, or report the failure."
+
+const autoCompressDoneNote = "[system] context compaction completed: %d older messages were folded into a " +
+	"digest; the %d most recent messages were kept. Continue the task with the recent context."
+
+func compactionSkippedNote(usedTokens, tailTokens int) string {
+	return fmt.Sprintf("[system] context compaction was skipped: the transcript is ~%d tokens, within the "+
+		"%d-token tail budget, so nothing was folded.", usedTokens, tailTokens)
+}
+
+const compactionStaleNote = "[system] a context compaction finished but its result was discarded: the " +
+	"transcript had been rewritten in the meantime."
+
+func compactionFailedNote(err error) string {
+	return fmt.Sprintf("[system] context compaction failed: %v. The transcript is unchanged.", err)
+}
+
+func compactionFatalNote(contextWindow, usedTokens, tailTokens int) string {
+	if contextWindow <= 0 {
+		return fmt.Sprintf("the context cannot be shrunk enough to fit: the transcript is ~%d tokens and the "+
+			"retained tail budget is %d, so compression has nothing left to fold",
+			usedTokens, tailTokens)
+	}
+	return fmt.Sprintf("the context cannot be shrunk enough to fit the selected model's %d-token window: the "+
+		"transcript is ~%d tokens and the retained tail budget is %d, so compression has nothing left to "+
+		"fold; switch to a model with a larger context window (or lower tail_tokens)",
+		contextWindow, usedTokens, tailTokens)
+}
+
+// compactTranscript runs one compaction: fork, summarize off-transcript, fold
+// the summarized prefix back in. The live transcript keeps accepting writes
+// for the whole summarization, so inputs, tool results and round outputs that
+// arrive meanwhile are preserved by the fold rather than buffered or dropped.
+func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction) compactionOutcome {
+	req := c.req
+	tr := w.Transcript()
+	fork := c.fork
+
+	directive := req.directive
 	if directive == "" {
 		directive = FallbackCompactDirective
 	}
+	projection := projectTranscript(fork.Messages())
+	previousDigest := currentDigest(fork.Messages())
 
 	prov, err := w.newClient()
 	if err != nil {
-		t.AbortEdit()
-		return false, fmt.Errorf("no LLM provider available for summarization: %w", err)
+		return w.failedOutcome(req, fmt.Errorf("no LLM provider available for summarization: %w", err))
 	}
 	digest, err := summarize(ctx, prov, projection, directive, previousDigest)
 	if err != nil {
-		t.AbortEdit()
-		return false, fmt.Errorf("summarize: %w", err)
+		return w.failedOutcome(req, fmt.Errorf("summarize: %w", err))
 	}
 
-	head := []llm.Message{digestMessage(digest)}
-	tail := transcript.TailTokensBudget(msgs, w.TailTokens())
-	// The digest head is only added when something was actually folded away;
-	// otherwise the whole transcript already fits within the tail budget and the
-	// edit is a no-op (no digest, no fold).
-	rewrote := len(tail) < len(msgs)
-	if !rewrote {
-		head = nil
+	res := w.foldTranscript(fork, []llm.Message{digestMessage(digest)})
+	used := tr.EstimatedTokens()
+	if res.Stale {
+		log.Printf("[reason %s] compaction result discarded: the transcript was rewritten mid-flight", w.ID())
+		return compactionOutcome{notes: []string{compactionStaleNote}, kept: res.Kept}
 	}
-	// A real rewrite installs the digest as the transcript's new head, and that is
-	// what CommitTranscript reads to record the reset boundary: the next round
-	// pays a cache reset anyway, so it is also where a pending program change
-	// reaches the system prompt. A no-op compression commits with no head and
-	// therefore changes no bytes, leaving the prompt (and its warm cache) alone.
-	w.CommitTranscript(head, tail)
-	log.Printf("[reason] transcript compacted (tailTokens=%d, digest=%d chars, update=%v, rewrote=%v)",
-		w.TailTokens(), len(digest), previousDigest != "", rewrote)
-	return rewrote, nil
+	if !res.Applied {
+		// Nothing folded: the whole transcript already fits the tail budget.
+		// Report the numbers so the model can judge its tail_tokens, and do not
+		// pull it back for a fruitless round.
+		out := compactionOutcome{
+			notes: []string{compactionSkippedNote(used, w.TailTokens())},
+			kept:  res.Kept,
+			wake:  req.reason == ReasonModel,
+		}
+		if req.reason == ReasonPreflight || req.reason == ReasonOverflow {
+			out.fatal = compactionFatalNote(w.ContextWindow(), used, w.TailTokens())
+		}
+		return out
+	}
+
+	log.Printf("[reason %s] transcript compacted (tailTokens=%d, digest=%d chars, cut=%d, kept=%d, reason=%s)",
+		w.ID(), w.TailTokens(), len(digest), res.Cut, res.Kept, req.reason)
+	return compactionOutcome{
+		applied: true,
+		cut:     res.Cut,
+		kept:    res.Kept,
+		notes:   []string{fmt.Sprintf(autoCompressDoneNote, res.Cut, res.Kept)},
+		wake:    true,
+	}
 }
 
-// compactionNote is the human-readable description of a completed compaction,
-// used as the tool result text the model sees for the compress tool (and the
-// completion echoed to observers). rewrote distinguishes a real rewrite from a
-// no-op (already within budget). On a no-op it reports the current transcript
-// token estimate and the tail budget, so the model can judge whether its
-// tail_tokens parameter is larger than necessary.
-func compactionNote(rewrote bool, usedTokens, tailTokens int) string {
-	if !rewrote {
-		// Record the attempted action factually: a compression was triggered
-		// (there is a matching assistant tool_call for this result), but the
-		// transcript was already within the tail budget, so nothing was folded.
-		return fmt.Sprintf("[system] A context compression was attempted but skipped: the transcript is ~%d tokens, within the %d-token tail budget, so nothing was folded.",
-			usedTokens, tailTokens)
+// failedOutcome classifies a failed (or timed-out) compaction. A model-triggered
+// failure wakes the worker so the model learns its call did not succeed; an
+// auto-triggered one stays quiet (a failing summarizer must not drive a retry
+// loop). A request that was never sent (preflight/overflow) ends in a fatal
+// note, because nothing else will ever retry it.
+func (w *BaseReasonWorker) failedOutcome(req compactionRequest, err error) compactionOutcome {
+	out := compactionOutcome{
+		failed:  true,
+		notes:   []string{compactionFailedNote(err)},
+		errText: err.Error(),
+		wake:    req.reason == ReasonModel,
 	}
-	return "[system] context compressed: older messages were summarized into a digest. Continue the task with the recent context. The system prompt now carries this worker's currently mounted programs."
+	if req.reason == ReasonPreflight || req.reason == ReasonOverflow {
+		out.fatal = compactionFatalNote(w.ContextWindow(), w.Transcript().EstimatedTokens(), w.TailTokens())
+	}
+	return out
 }
 
-// autoCompressDoneNote is the system note appended to the transcript after an
-// auto-fired context compression (hard budget / no tool call). Unlike the
-// model-invoked path there is no tool pair to carry the outcome, so the note
-// is the only in-context record that the compression ran. An auto compression
-// is only fired when the hard budget threshold was crossed, so it always
-// rewrites the transcript; there is intentionally no "skipped" variant here.
-const autoCompressDoneNote = "[system] auto context compression done: the transcript now begins with a digest of the older history, followed by the most recent retained messages."
+// foldTranscript folds a fork into the live transcript and, when the fold
+// actually rewrote the front, records the prompt-cache reset it pays for: the
+// front of the transcript is gone, so the round that follows is also where the
+// program ledger reaches the system prompt. A no-op fold changes no bytes and
+// therefore arms nothing.
+func (w *BaseReasonWorker) foldTranscript(fork transcript.Fork, head []llm.Message) transcript.FoldResult {
+	res := w.transcript.FoldHead(fork, head, w.tailTokens)
+	if res.Applied && len(head) > 0 {
+		w.mu.Lock()
+		w.programs.ApplyPending = true
+		w.mu.Unlock()
+	}
+	return res
+}
 
 // summarize calls the LLM over a stream and accumulates the digest from the
 // streamed text. Some gateways only support streaming (rejecting non-streaming

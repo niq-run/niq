@@ -224,10 +224,15 @@ func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.E
 
 // invokeContextCompress is the self convention: ask THIS worker (through the bus,
 // for audit) to shrink its own context. It is the single path every compress
-// trigger (hard budget, ErrorContextLength) converges on; the worker's own
-// handler implements the shrink and does its own bookkeeping.
-func (w *BaseReasonWorker) invokeContextCompress(ctx context.Context) {
-	w.invokeCapability(ctx, TypeContextCompress, w.ID(), nil, "", w.currentTraceID)
+// trigger (hard budget, pre-flight estimate, ErrorContextLength) converges on;
+// the worker's own handler implements the shrink and does its own bookkeeping.
+//
+// reason names why the trigger fired. It rides in the payload so the compaction
+// can word its outcome and decide whether a no-op/failure needs a terminal
+// error — the worker itself never remembers the reason.
+func (w *BaseReasonWorker) invokeContextCompress(ctx context.Context, reason compactionReason) {
+	w.invokeCapability(ctx, TypeContextCompress, w.ID(),
+		map[string]any{"reason": string(reason)}, "", w.currentTraceID)
 }
 
 // invokeElapseReminder is the service convention: ask whichever peer offers the

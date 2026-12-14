@@ -39,11 +39,11 @@ func (w *BaseReasonWorker) decideLLMError(reasonCtx context.Context, traceID str
 	case llm.ErrorContextLength:
 		// Context is over the hard limit: retrying cannot help. Ask the
 		// worker to compress via the convention event (single auditable
-		// path), and return a non-retriable error so this round ends; the
-		// worker responds by shrinking its transcript and scheduling the next
-		// round itself.
-		w.invokeContextCompress(reasonCtx)
-		return false, callErr
+		// path), and end the round quietly: this round yields to the
+		// compaction, which wakes the worker when it finishes. A new round
+		// now would only overflow again and burn another provider call.
+		w.invokeContextCompress(reasonCtx, ReasonOverflow)
+		return false, errCompactionDeferred
 	case llm.ErrorRateLimit:
 		// Decide here, at 429 detection time, whether more retries remain: if
 		// the budget is exhausted no reminder is scheduled and the round
@@ -74,6 +74,12 @@ const (
 // errRateLimitBackoff ends the current round quietly: a retry reminder has
 // been scheduled, and reasoning resumes when it fires.
 var errRateLimitBackoff = fmt.Errorf("rate limit: backoff scheduled")
+
+// errCompactionDeferred ends the current round quietly: the request overflowed
+// the model window and a compaction is now running. This round yields to it —
+// the compaction's completion wakes the worker, so no round is scheduled here
+// (a new one would only overflow again on the same transcript).
+var errCompactionDeferred = fmt.Errorf("context overflow: compaction in progress")
 
 // scheduleRateLimitBackoff records one more 429. The 429 is always recorded in
 // the transcript so the LLM sees it. If the retry budget remains, a reminder

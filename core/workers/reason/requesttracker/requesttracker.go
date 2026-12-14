@@ -161,6 +161,26 @@ func (m *RequestTracker) HandleResponse(evt event.Event) *TrackedRequest {
 	return run
 }
 
+// Settle removes a Pending request by call id without requiring an event,
+// returning it so the caller can fill the transcript placeholder itself. It is
+// how a synchronous acknowledgement resolves a call in place ("compaction
+// started") without going through the normal tool-result path — that path would
+// queue the result as new work and schedule a round the ack does not deserve.
+// Returns nil when the call is unknown or already parked/resolved.
+func (m *RequestTracker) Settle(callID string) *TrackedRequest {
+	if callID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run, ok := m.pending[callID]
+	if !ok || run.Status != RequestPending {
+		return nil
+	}
+	delete(m.pending, callID)
+	return run
+}
+
 // ParkAll marks every still-Pending request as Parked with the given cause and
 // returns them. Parked requests are kept in the tracker so late results can be
 // matched and given context. Already-parked or resolved requests are untouched.
