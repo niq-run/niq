@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Config holds the configuration for the Responses API provider.
@@ -381,8 +382,8 @@ func buildInput(ctx *llm.Context) []responseInputItem {
 						Type:      "function_call",
 						ID:        b.ToolCallID,
 						CallID:    b.ToolCallID,
-						Name:      b.ToolName,
-						Arguments: b.ToolArguments,
+						Name:      helper.NormalizeToolName(b.ToolName),
+						Arguments: helper.NormalizeToolArguments(b.ToolArguments),
 					})
 				}
 			}

@@ -60,6 +60,7 @@ If a worker seems to need another worker's Go package, prefer one of:
 | `kit/iface` | the interface-worker template: a bus seam, backends injected |
 | `kit/wsbackend` | filesystem / bash backend (was `embedws`) |
 | `kit/provider/{anthropic,openai,openairesponses}` | LLM provider adapters |
+| `kit/helper` | small shared helpers (tool-call name/argument replay repair) |
 | `runtime/eventbus` (+ `api`, `registryapi`) | the routing engine and its HTTP faces |
 | `runtime/transport/{httptrans,inprocess}` | remote SSE and same-process channels |
 | `runtime/workerctl` | live instances: build/spawn/snapshot/suspend/resume/restart/destroy |
