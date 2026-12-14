@@ -430,7 +430,9 @@ export const zh: Record<StringKey, string> = {
 
   'response.jump.tooltip': '跳转到原消息',
   'response.quote.loading': '引用内容加载中…',
-  'response.copy': '复制',
+  'response.copy': '复制全文',
+  'response.copySelection': '复制选中内容',
+  'response.copyLink': '复制链接',
   'response.copied': '已复制',
   'response.copy.tooltip': '复制这条回复到剪贴板',
   'response.fullscreen': '全屏查看',
