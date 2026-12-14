@@ -484,6 +484,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     // turn was cut after that run started (an abort, a cancelled request or an
     // interrupt involving this worker at or after its first event): then no more
     // events are coming, the span is final, and the chip must stop counting.
+    //
+    // Any newer visible block (a reply, an approval card, the next user
+    // message) ends the tail, so the chip freezes there: the run is no longer
+    // the edge of the conversation, and its wait is somebody else's time.
     const runStart = run.rows.length > 0 ? run.rows[0] : -1
     const runStopped = runStart >= 0 && stopSignals.some((s) => s.at >= runStart && s.workers.has(run.workerId))
     const ongoing = block.key === tailRunKey && !runStopped

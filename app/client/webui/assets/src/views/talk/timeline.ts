@@ -56,8 +56,11 @@ export interface RowRun {
   thinking: number
   replies: number
   other: number
-  // Span of the events inside the run, in event milliseconds (normalized).
-  // Elapsed shown on the folded chip is lastAt - firstAt (live while ongoing).
+  // Span of the work shown in the run, in event milliseconds (normalized).
+  // Elapsed on the folded chip is lastAt - firstAt (live while ongoing). A
+  // process event is stamped when it is emitted, which for a thinking block is
+  // the END of the thinking, so firstAt reaches back by a row's own duration:
+  // the chip can then never read shorter than one of its children's badges.
   firstAt: number
   lastAt: number
 }
@@ -94,6 +97,11 @@ export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => 
   for (let i = 0; i < rowFacts.length; i++) {
     const fact = rowFacts[i]
     const ts = fact.evt.timestamp || 0
+    // When the row's work began: a thinking/response row carries its own
+    // duration and is stamped at its end, so the span it contributes starts
+    // earlier than its timestamp.
+    const round = getRoundMeta(fact.evt)
+    const startAt = ts > 0 && round && round.durationMs > 0 ? Math.max(0, ts - round.durationMs) : ts
     // Nested rows (a delegated program.run's sub-calls) are not laid out at the
     // top level: they render inside their parent card (see TalkRows). Skipping
     // them here keeps the timeline a flat sequence of top-level blocks while the
@@ -122,12 +130,13 @@ export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => 
         thinking: 0,
         replies: 0,
         other: 0,
-        firstAt: ts,
+        firstAt: startAt,
         lastAt: ts,
       }
     }
     run.rows.push(i)
     run.ids.push(fact.evt.id)
+    if (startAt < run.firstAt) run.firstAt = startAt
     if (ts > run.lastAt) run.lastAt = ts
     if (fact.evt.type === 'reason.thinking') run.thinking++
     else if (fact.evt.type === 'reason.response') run.replies++
