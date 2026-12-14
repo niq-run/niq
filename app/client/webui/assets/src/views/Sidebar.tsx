@@ -1433,8 +1433,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     gap: 12,
   }
   // A row in the footer's "⋯" menu: the same rhythm as the input actions menu.
+  // Every row is two columns: the label on the left, its value (or control) on
+  // the right edge, so the three rows line up as one list.
   const footerMenuRow: CSSProperties = {
-    cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'baseline', gap: 0,
+    cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 12,
+    justifyContent: 'space-between',
     padding: '8px 12px', fontSize: fontSizes.sm, color: colors.text,
     lineHeight: 1.4, whiteSpace: 'normal',
   }
@@ -1446,12 +1449,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const footerMenuState: CSSProperties = {
     color: colors.text, minWidth: 0, overflow: 'hidden',
     textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-  }
-  // The action hint that closes each row: always visible, in a dimmer and
-  // smaller type, rather than a hover-only tooltip.
-  const footerMenuHint: CSSProperties = {
-    color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0,
-    marginLeft: 8, whiteSpace: 'nowrap',
   }
 
   // Line the project nav's block up with the composer when the block sits BELOW
@@ -2492,7 +2489,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
                   the other two pin a palette. Keeping the menu open lets the
                   user compare the two themes without reopening it. */}
-              <div style={{ ...footerMenuRow, cursor: 'default', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ ...footerMenuRow, cursor: 'default' }}>
                 <span style={footerMenuLabel}>{t('theme.label')}</span>
                 <ChoicePills
                   value={themeMode}
@@ -2506,42 +2503,39 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               </div>
               {notifyPermission !== 'unsupported' && (
                 <div
-                  onClick={() => {
-                    if (notifyPermission === 'denied') return
-                    onToggleNotify?.()
-                    setFooterMenuOpen(false)
-                  }}
+                  style={{ ...footerMenuRow, cursor: 'default' }}
                   title={notifyPermission === 'denied' ? t('sidebar.notify.denied') : undefined}
-                  className={notifyPermission === 'denied' ? undefined : 'btn-hover'}
-                  style={{
-                    ...footerMenuRow,
-                    cursor: notifyPermission === 'denied' ? 'default' : 'pointer',
-                  }}
                 >
-                  <span style={footerMenuLabel}>{t('sidebar.notify.label')}{t('sidebar.menu.separator')}</span>
-                  <span style={{
-                    ...footerMenuState,
-                    color: notifyPermission === 'denied' ? colors.textMuted : notifyOn ? colors.accent : colors.text,
-                  }}>
-                    {notifyPermission === 'denied'
-                      ? t('sidebar.notify.state.denied')
-                      : notifyOn ? t('sidebar.notify.state.on') : t('sidebar.notify.state.off')}
-                  </span>
-                  <span style={footerMenuHint}>
-                    {notifyPermission === 'denied'
-                      ? t('sidebar.notify.hint.denied')
-                      : notifyOn ? t('sidebar.notify.hint.on') : t('sidebar.notify.hint.off')}
+                  <span style={footerMenuLabel}>{t('sidebar.notify.label')}</span>
+                  {/* A blocked site cannot be turned back on from here, so the
+                      switch is shown inert rather than pretending to work. */}
+                  <span style={{ display: 'inline-flex', ...(notifyPermission === 'denied' ? { pointerEvents: 'none', opacity: 0.55 } : null) }}>
+                    <ChoicePills
+                      value={notifyOn ? 'on' : 'off'}
+                      options={[
+                        // A blocked site has no "off" to turn back on: the left
+                        // segment names the real state instead.
+                        { value: 'off', label: notifyPermission === 'denied' ? t('sidebar.notify.switch.blocked') : t('sidebar.notify.switch.off') },
+                        { value: 'on', label: t('sidebar.notify.switch.on') },
+                      ]}
+                      onChange={(v) => {
+                        if (notifyPermission === 'denied') return
+                        if ((v === 'on') !== notifyOn) onToggleNotify?.()
+                      }}
+                    />
                   </span>
                 </div>
               )}
-              <div
-                onClick={() => { setLang(lang === 'en' ? 'zh' : 'en'); setFooterMenuOpen(false) }}
-                className="btn-hover"
-                style={footerMenuRow}
-              >
-                <span style={footerMenuLabel}>{t('lang.label')}{t('sidebar.menu.separator')}</span>
-                <span style={footerMenuState}>{lang === 'en' ? t('lang.state.en') : t('lang.state.zh')}</span>
-                <span style={footerMenuHint}>{lang === 'en' ? t('lang.hint.toZh') : t('lang.hint.toEn')}</span>
+              <div style={{ ...footerMenuRow, cursor: 'default' }}>
+                <span style={footerMenuLabel}>{t('lang.label')}</span>
+                <ChoicePills
+                  value={lang}
+                  options={[
+                    { value: 'zh', label: t('lang.state.zh') },
+                    { value: 'en', label: t('lang.state.en') },
+                  ]}
+                  onChange={(v) => setLang(v === 'en' ? 'en' : 'zh')}
+                />
               </div>
             </div>
           )}

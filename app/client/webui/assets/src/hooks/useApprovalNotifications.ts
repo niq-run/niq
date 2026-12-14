@@ -4,6 +4,7 @@ import { getContentText, oneLine } from '../components/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
 
 // Where the opt-in is remembered across reloads.
+// Kept under its original key so an existing opt-in survives the rename.
 const NOTIFY_KEY = 'niq-approval-notify'
 
 // The browser's answer to "may this page show notifications?".
@@ -21,7 +22,8 @@ function readOptIn(): boolean {
   try { return localStorage.getItem(NOTIFY_KEY) === '1' } catch { return false }
 }
 
-// Browser notifications for approval requests.
+// Browser notifications: approval requests and finished turns. The sidebar's
+// switch is one opt-in for all of them.
 //
 // The Notification API only exists in a secure context and needs an explicit
 // permission grant, which browsers accept only from inside a user gesture —
