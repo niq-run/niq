@@ -199,7 +199,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // An abort is a human-originated message to one worker ("stop what you are
   // doing"), so it reads like a message: the same sender @ addressee header, in
   // the same bubble, with a lifecycle line saying what it did below it.
-  const target = evt.target_worker_id
+  const target = ctx.addressee(evt)
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -571,6 +571,16 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
               {elapsedBadge(segSep)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+              {ctx.onShowEvent && (
+                <span
+                  onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
+                  className="btn-hover"
+                  title={t('talk.eventDetail.hint')}
+                  style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs, padding: '1px 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap' }}
+                >
+                  {t('talk.eventDetail')}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -580,6 +590,16 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
             <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
               {usage && <UsageLabel usage={usage} isMobile compact />}
               <span>{formatTime(evt.timestamp)}</span>
+              {ctx.onShowEvent && (
+                <span
+                  onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
+                  className="btn-hover"
+                  title={t('talk.eventDetail.hint')}
+                  style={{ cursor: 'pointer', color: colors.textDimmed, padding: '1px 6px', borderRadius: 4, userSelect: 'none' }}
+                >
+                  {t('talk.eventDetail')}
+                </span>
+              )}
             </span>
           </div>
         )}

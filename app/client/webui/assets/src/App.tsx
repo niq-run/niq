@@ -1496,6 +1496,14 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // Opens one event in the detail drawer from the conversation (a tool card's
+  // detail link). The events view has its own selection state; this is the same
+  // panel, reached from the talk timeline.
+  const openEventDetail = useCallback((evt: EventPayload) => {
+    setDetailEvt(evt)
+    setDetailStack([])
+  }, [])
+
   const handleTraceClick = useCallback((traceId: string) => {
     setTraceFilter(traceId)
     setView('events')
@@ -2087,6 +2095,7 @@ export default function App() {
                       events={events}
                       talkWorkers={scoped}
                       onTraceClick={handleTraceClick}
+                      onShowEvent={openEventDetail}
                       onLoadMore={loadMore}
                       hasOlder={!noMore}
                       onMention={handleMention}
@@ -2295,21 +2304,22 @@ export default function App() {
                 />
               )}
             </div>
-            {/* Detail panel anchored to the page-level column, so it spans the
-                full height including the Events title — same as the workers view. */}
-            {detailEvt && view === 'events' && (
-              isMobile ? (
-                <MobileDetailPanel>
-                  <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-                </MobileDetailPanel>
-              ) : (
-                <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
-                  <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-                </ResizablePanel>
-              )
-            )}
           </>
         )}
+
+          {/* Detail panel anchored to the page-level column, so it spans the
+              full height including the Events title — same as the workers view. */}
+          {detailEvt && (view === 'events' || view === 'talk') && (
+            isMobile ? (
+              <MobileDetailPanel>
+                <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+              </MobileDetailPanel>
+            ) : (
+              <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
+                <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+              </ResizablePanel>
+            )
+          )}
       </div>
 
       {/* In-place worker detail overlay (opened from talk via right-click), so

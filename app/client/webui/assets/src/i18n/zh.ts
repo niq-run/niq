@@ -338,6 +338,8 @@ export const zh: Record<StringKey, string> = {
   'talk.approval.reject': '拒绝',
   'talk.approval.approved': '已批准',
   'talk.approval.rejected': '已拒绝',
+  'talk.eventDetail': '详情',
+  'talk.eventDetail.hint': '在详情抽屉里查看这个事件',
   'talk.trace': '调用链',
   'talk.trace.tooltip': '查看该调用链的全部事件',
   'talk.wrap.tooltip': '切换代码块的自动换行显示',

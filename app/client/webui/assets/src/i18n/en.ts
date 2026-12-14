@@ -342,6 +342,8 @@ export const en = {
   'talk.approval.reject': 'Reject',
   'talk.approval.approved': 'Approved',
   'talk.approval.rejected': 'Rejected',
+  'talk.eventDetail': 'detail',
+  'talk.eventDetail.hint': 'open this event in the detail drawer',
   'talk.trace': 'trace',
   'talk.trace.tooltip': 'View all events in this trace',
   'talk.wrap.tooltip': 'toggle soft-wrapping of the code body',

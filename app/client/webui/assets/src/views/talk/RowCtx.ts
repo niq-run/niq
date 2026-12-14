@@ -35,6 +35,11 @@ export interface RowCtx {
   // isPartner reports whether a worker is a talk partner (reason / coding / niq) — the gate for ⌘-click avatar mention.
   isPartner: (id: string) => boolean
   directionOf: (evt: EventPayload, alignRight?: boolean) => string
+  // Who an event was aimed at: the explicit target, else — for a tool call,
+  // which names no target — the single worker that received it.
+  addressee: (evt: EventPayload) => string
+  // Opens the event in the detail drawer (the same panel the events list uses).
+  onShowEvent?: (evt: EventPayload) => void
   expandedContent: Set<string>
   toggleExpanded: (key: string) => void
   // Tool/request cards are an accordion: at most one is open (openToolId), so

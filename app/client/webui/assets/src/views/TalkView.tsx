@@ -3,7 +3,7 @@ import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
-import { isToolResult } from '../components/talk-utils'
+import { isToolInvocation, isToolResult } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
@@ -24,6 +24,8 @@ interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
+  // Opens one event in the detail drawer.
+  onShowEvent?: (evt: EventPayload) => void
   onLoadMore?: () => void | Promise<boolean>
   // False once the store has nothing older for the current paging scope. The
   // "load earlier" control hides and the top-of-list wheel stops asking, so an
@@ -93,7 +95,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -129,15 +131,31 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // someone sent it in). Right-aligned blocks sit visually as outgoing
   // toward the reason worker, so they always read "to <reason worker>" —
   // regardless of who the sender was.
+  // Who an event went to. A tool call carries no target_worker_id — the bus
+  // delivers it to whichever worker serves that capability — so its single
+  // recipient is the address. A fan-out has no one addressee to name.
+  const addressee = useCallback((evt: EventPayload): string => {
+    if (evt.target_worker_id) return evt.target_worker_id
+    if (!isToolInvocation(evt.type)) return ''
+    const recipients = (evt.recipients || []).filter((r) => r !== evt.worker_id && r !== humanId)
+    return recipients.length === 1 ? recipients[0] : ''
+  }, [humanId])
+
+  // Direction of the worker identity in a block title. Left-aligned blocks
+  // read from the reason worker's side ("to X" = it sends, "from: X" =
+  // someone sent it in). Right-aligned blocks sit visually as outgoing
+  // toward the reason worker, so they always read "to <reason worker>" —
+  // regardless of who the sender was.
   const directionOf = useCallback((evt: EventPayload, alignRight?: boolean): string => {
-    if (alignRight && evt.target_worker_id) {
-      return `to ${displayName(evt.target_worker_id)}`
+    const to = addressee(evt)
+    if (alignRight && to) {
+      return `to ${displayName(to)}`
     }
     if (isReason(evt.worker_id)) {
-      return evt.target_worker_id ? `to ${displayName(evt.target_worker_id)}` : ''
+      return to ? `to ${displayName(to)}` : ''
     }
     return evt.worker_id ? `from: ${displayName(evt.worker_id)}` : ''
-  }, [displayName, isReason])
+  }, [displayName, isReason, addressee])
 
   const [expandedContent, setExpandedContent] = useState<Set<string>>(new Set())
   // Tool/request cards are an accordion: at most one open, so only one code
@@ -298,13 +316,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf, addressee,
+    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf, addressee,
+    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, active,
   ])
 
