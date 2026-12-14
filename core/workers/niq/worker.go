@@ -1,12 +1,12 @@
-// Package niq provides the niq worker: a worker whose backend is another niq
-// instance.
+// Package niq provides the niq worker: a worker whose outward half is another
+// niq instance.
 //
-// It is the concrete case of an interface worker (core/kit/iface). One side
-// faces this bus — it is an ordinary managed worker there, with an identity,
-// ACL, presence and tools. The other side is a BACKEND that dials another niq
-// instance's bus as a plain HTTP-transport remote worker, presenting the
-// identity + credential that instance issued for it. The far side sees an
-// ordinary remote worker; it neither knows nor cares that this package exists.
+// It embeds baseworker.BaseWorker. One side faces this bus — it is an ordinary
+// managed worker there, with an identity, ACL, presence and tools. The other
+// side dials another niq instance's bus as a plain HTTP-transport remote worker,
+// presenting the identity + credential that instance issued for it. The far side
+// sees an ordinary remote worker; it neither knows nor cares that this package
+// exists.
 //
 // One niq worker carries a BIDIRECTIONAL link, modelled on the lark worker's
 // signal flow (an external endpoint bound to one internal worker via a DIRECTED
@@ -35,7 +35,6 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/kit/iface"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 )
 
@@ -61,6 +60,9 @@ const (
 type Config struct {
 	// ID is this worker's identity on the local bus.
 	ID string
+	// Bus is the local worker-side channel, provided by the assembly exactly
+	// like any other managed worker.
+	Bus corebus.WorkerSideChannel
 	// Recipient seeds the LOCAL recipient (which local worker receives far-side
 	// messages). The live binding is a runtime property; empty means unbound.
 	Recipient string
@@ -89,31 +91,17 @@ type Config struct {
 	OnDurableChange func()
 }
 
-// ToolHost is the part of an interface worker a backend uses to serve its own
-// tools. *iface.Worker satisfies it.
-type ToolHost interface {
-	Register(ext baseworker.Extension, h baseworker.ExtensionHandler)
-	RegisterReadme(description string, text func() string, params map[string]any)
-	ReplyCompleted(callerID, callID string, result any, traceID string)
-	ReplyFailed(callerID, callID, errMsg, traceID string)
-	// PatchConfig persists a merge patch to this worker's own declaration
-	// (baseworker.PatchConfig). It is the sanctioned way for a worker to change
-	// its config: the assembly injected the writer, so the control plane keeps
-	// ownership, validation and the "next start" contract.
-	PatchConfig(patch map[string]any) error
-}
+// Worker is the niq link: it links this bus to another niq instance. One side
+// is this bus — an ordinary managed worker with an identity, presence and tools.
+// The other side is the far-side connection it dials and keeps alive.
+type Worker struct {
+	// BaseWorker is the bus half: the serve loop, outbound Request, inbound
+	// subscriptions, the extension registry and the reply helpers.
+	baseworker.BaseWorker
 
-// Backend is the far side of a niq worker: the link to another niq instance.
-// It implements the interfaces the interface worker looks for — SetHandler
-// (injection), Start/Stop (a lifetime of its own) and Snapshot/Restore (its
-// bindings are durable).
-type Backend struct {
 	id              string
 	cfg             Config
 	onDurableChange func()
-
-	// Injected by SetHandler, before Start.
-	h iface.Handler
 
 	// dialCh wakes the link loop so a caller can force an immediate (re)dial
 	// instead of waiting out the backoff.
@@ -148,22 +136,31 @@ type remoteTarget struct {
 }
 
 // resolveCredential expands the configured credential value.
-func (b *Backend) resolveCredential(raw string) string {
+func (b *Worker) resolveCredential(raw string) string {
 	if b.cfg.ResolveCredential != nil {
 		return b.cfg.ResolveCredential(raw)
 	}
 	return raw
 }
 
-// New builds the backend. It is pure construction: nothing dials until Start.
-func New(cfg Config) *Backend {
-	b := &Backend{
+// New builds the worker. It is pure construction: nothing dials or connects
+// until Start.
+func New(cfg Config) *Worker {
+	b := &Worker{
 		id:              cfg.ID,
 		cfg:             cfg,
 		onDurableChange: cfg.OnDurableChange,
 		dialCh:          make(chan struct{}, 1),
 		localRecip:      cfg.Recipient,
 		remoteRecip:     cfg.RemoteRecipient,
+	}
+	b.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Bus)
+	b.SetPresence(baseworker.Presence{
+		Type:        Type,
+		Description: "Remote niq link: bridges input and tools between two niq instances.",
+	})
+	if cfg.OnDurableChange != nil {
+		b.SetOnDurableChange(cfg.OnDurableChange)
 	}
 	b.target = remoteTarget{
 		url:      cfg.RemoteURL,
@@ -174,32 +171,32 @@ func New(cfg Config) *Backend {
 	return b
 }
 
-// ID is the worker id this backend belongs to.
-func (b *Backend) ID() string { return b.id }
+// Start joins the local bus, registers the link's tools and inbound interest,
+// then launches the far-side link. It never fails for a remote that is down: the
+// worker stays locally online and cooperates while the link retries, exactly as
+// if reaching the far side were "call an API".
+func (b *Worker) Start(ctx context.Context) error {
+	b.registerTools()
+	// Local worker.input is the only thing worth forwarding: the far side
+	// receives a conversation, not this bus's lifecycle or broadcast noise.
+	b.OnEvent(b.onLocalInput, event.TypeWorkerInput)
 
-// SetHandler receives the bus handles and registers the backend's interest in
-// inbound traffic. Local worker.input is the only thing worth forwarding: the
-// far side receives a conversation, not this bus's lifecycle or broadcast noise.
-func (b *Backend) SetHandler(h iface.Handler) {
-	b.h = h
-	h.OnEvent(b.onLocalInput, event.TypeWorkerInput)
-}
-
-// Start launches the far-side link. It never fails for a remote that is down:
-// the worker stays locally online and cooperates while the link retries, exactly
-// as if reaching the far side were "call an API".
-func (b *Backend) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	b.mu.Lock()
 	b.cancel = cancel
 	b.mu.Unlock()
 	go b.runLink(runCtx)
+
+	if err := b.StartServing(ctx); err != nil {
+		cancel()
+		return err
+	}
 	log.Printf("[niq %s] started; link to %s running in background", b.id, b.cfg.RemoteURL)
 	return nil
 }
 
-// Stop tears the link down.
-func (b *Backend) Stop() error {
+// Stop tears the link down and leaves the bus.
+func (b *Worker) Stop() error {
 	b.mu.Lock()
 	cancel := b.cancel
 	b.cancel = nil
@@ -210,6 +207,10 @@ func (b *Backend) Stop() error {
 	if r := b.remoteNow(); r != nil {
 		_ = r.Close()
 		b.setRemote(nil)
+	}
+	_ = b.StopServing()
+	if b.Channel != nil {
+		_ = b.Channel.Close()
 	}
 	return nil
 }
@@ -229,13 +230,13 @@ type bindingsState struct {
 // declaration), where a credential may stay a `env:` / `file:` reference. The
 // state file is plain JSON on disk, so persisting the resolved token here would
 // be a secret leak.
-func (b *Backend) Snapshot() ([]byte, error) {
+func (b *Worker) Snapshot() ([]byte, error) {
 	l, r := b.bindings()
 	return json.Marshal(bindingsState{Local: l, Remote: r})
 }
 
 // Restore replays the bindings.
-func (b *Backend) Restore(data []byte) error {
+func (b *Worker) Restore(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
@@ -252,27 +253,27 @@ func (b *Backend) Restore(data []byte) error {
 
 // ── Bindings ──
 
-func (b *Backend) bindings() (local, remote string) {
+func (b *Worker) bindings() (local, remote string) {
 	b.muBindings.RLock()
 	defer b.muBindings.RUnlock()
 	return b.localRecip, b.remoteRecip
 }
 
-func (b *Backend) setLocalRecipient(id string) {
+func (b *Worker) setLocalRecipient(id string) {
 	b.muBindings.Lock()
 	b.localRecip = id
 	b.muBindings.Unlock()
 	b.notifyDurable()
 }
 
-func (b *Backend) setRemoteRecipient(id string) {
+func (b *Worker) setRemoteRecipient(id string) {
 	b.muBindings.Lock()
 	b.remoteRecip = id
 	b.muBindings.Unlock()
 	b.notifyDurable()
 }
 
-func (b *Backend) notifyDurable() {
+func (b *Worker) notifyDurable() {
 	if b.onDurableChange != nil {
 		b.onDurableChange()
 	}
@@ -282,7 +283,7 @@ func (b *Backend) notifyDurable() {
 
 // runLink keeps the far-side link alive: connect → bridge → on drop, clear the
 // channel and retry with backoff.
-func (b *Backend) runLink(runCtx context.Context) {
+func (b *Worker) runLink(runCtx context.Context) {
 	const (
 		initial = time.Second
 		max     = 30 * time.Second
@@ -338,20 +339,20 @@ func (b *Backend) runLink(runCtx context.Context) {
 	}
 }
 
-func (b *Backend) currentTarget() remoteTarget {
+func (b *Worker) currentTarget() remoteTarget {
 	b.targetMu.RLock()
 	defer b.targetMu.RUnlock()
 	return b.target
 }
 
-func (b *Backend) setTarget(t remoteTarget) {
+func (b *Worker) setTarget(t remoteTarget) {
 	b.targetMu.Lock()
 	b.target = t
 	b.targetMu.Unlock()
 }
 
 // wakeDial nudges the link loop to dial immediately, coalescing bursts.
-func (b *Backend) wakeDial() {
+func (b *Worker) wakeDial() {
 	select {
 	case b.dialCh <- struct{}{}:
 	default:
@@ -359,7 +360,7 @@ func (b *Backend) wakeDial() {
 }
 
 // sleepOrDial sleeps d unless the context ends or a manual dial is requested.
-func (b *Backend) sleepOrDial(ctx context.Context, d time.Duration) bool {
+func (b *Worker) sleepOrDial(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -380,13 +381,13 @@ func nextBackoff(d, max time.Duration) time.Duration {
 	return d
 }
 
-func (b *Backend) setRemote(r corebus.WorkerSideChannel) {
+func (b *Worker) setRemote(r corebus.WorkerSideChannel) {
 	b.remoteMu.Lock()
 	b.remote = r
 	b.remoteMu.Unlock()
 }
 
-func (b *Backend) remoteNow() corebus.WorkerSideChannel {
+func (b *Worker) remoteNow() corebus.WorkerSideChannel {
 	b.remoteMu.RLock()
 	defer b.remoteMu.RUnlock()
 	return b.remote
@@ -398,7 +399,7 @@ func (b *Backend) remoteNow() corebus.WorkerSideChannel {
 // FAR-SIDE worker named by the far side, never a broadcast. That bus enforces
 // the remote identity's PublishAllow on the send, so a mis-granted target is
 // rejected there rather than silently leaking.
-func (b *Backend) onLocalInput(evt event.Event) {
+func (b *Worker) onLocalInput(evt event.Event) {
 	remote := b.remoteNow()
 	if remote == nil {
 		return
@@ -424,7 +425,7 @@ func (b *Backend) onLocalInput(evt event.Event) {
 // broadcast traffic (worker.ready/gone/discover, reason.start/end, other
 // workers' input) is not the conversation and must not be retransmitted as a
 // worker.input flood.
-func (b *Backend) deliverToLocalRecipient(evt event.Event) {
+func (b *Worker) deliverToLocalRecipient(evt event.Event) {
 	if evt.Type != event.TypeWorkerInput {
 		return
 	}
@@ -437,7 +438,7 @@ func (b *Backend) deliverToLocalRecipient(evt event.Event) {
 	out.RequestId = evt.RequestId
 	out.TraceID = evt.TraceID
 	out.Transient = evt.Transient
-	if err := b.h.Send(context.Background(), out, localRecip); err != nil {
+	if err := b.Send(context.Background(), out, localRecip); err != nil {
 		log.Printf("[niq %s] deliver to recipient %s: %v", b.id, localRecip, err)
 	}
 }
@@ -447,7 +448,7 @@ func (b *Backend) deliverToLocalRecipient(evt event.Event) {
 // watchRemote drains the far-side channel. A control event from the far side
 // rebinds the REMOTE recipient (the far side deciding who on its bus receives
 // our input); any other event is delivered to the LOCAL recipient.
-func (b *Backend) watchRemote(ctx context.Context, remoteCh <-chan event.Event) {
+func (b *Worker) watchRemote(ctx context.Context, remoteCh <-chan event.Event) {
 	for {
 		select {
 		case evt, ok := <-remoteCh:
@@ -475,7 +476,7 @@ func (b *Backend) watchRemote(ctx context.Context, remoteCh <-chan event.Event) 
 	}
 }
 
-func (b *Backend) handleRemoteSet(evt event.Event) {
+func (b *Worker) handleRemoteSet(evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	wid := baseworker.ArgString(tc.Args, "worker_id")
 	if wid == "" {
@@ -487,14 +488,14 @@ func (b *Backend) handleRemoteSet(evt event.Event) {
 	log.Printf("[niq %s] remote recipient set to %s by %s", b.id, wid, tc.CallerID)
 }
 
-func (b *Backend) handleRemoteUnset(evt event.Event) {
+func (b *Worker) handleRemoteUnset(evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	b.setRemoteRecipient("")
 	b.replyRemote(tc, true, "remote recipient cleared")
 }
 
 // replyRemote answers a far-side control event back over the far-side channel.
-func (b *Backend) replyRemote(tc baseworker.ToolCall, ok bool, msg string) {
+func (b *Worker) replyRemote(tc baseworker.ToolCall, ok bool, msg string) {
 	remote := b.remoteNow()
 	if remote == nil {
 		return
@@ -519,7 +520,7 @@ const remoteDescription = "Remote niq link: accepts recipient control events and
 
 // remoteRespondsTo is the far-side contract: the controls the FAR side may use
 // on us. It is rendered on demand for worker.discover.
-func (b *Backend) remoteRespondsTo() []map[string]any {
+func (b *Worker) remoteRespondsTo() []map[string]any {
 	return []map[string]any{
 		{"event": string(TypeRecipientSet), "desc": "Bind which of our workers receives the far side's input.",
 			"parameters": map[string]any{
@@ -536,7 +537,7 @@ func (b *Backend) remoteRespondsTo() []map[string]any {
 
 // remoteReadyPayload is the presence this remote identity announces on the far
 // side: type + description only.
-func (b *Backend) remoteReadyPayload() map[string]any {
+func (b *Worker) remoteReadyPayload() map[string]any {
 	return map[string]any{
 		"type":        Type,
 		"description": remoteDescription,
@@ -545,7 +546,7 @@ func (b *Backend) remoteReadyPayload() map[string]any {
 
 // remoteContract is the peer-facing contract payload answered to a far-side
 // worker.discover.
-func (b *Backend) remoteContract() map[string]any {
+func (b *Worker) remoteContract() map[string]any {
 	return map[string]any{
 		"worker_id":   b.cfg.RemoteWorkerID,
 		"type":        Type,
@@ -555,7 +556,7 @@ func (b *Backend) remoteContract() map[string]any {
 }
 
 // replyRemoteContract answers a far-side worker.discover with request.completed.
-func (b *Backend) replyRemoteContract(evt event.Event) {
+func (b *Worker) replyRemoteContract(evt event.Event) {
 	if evt.WorkerId == "" || evt.RequestId == "" {
 		log.Printf("[niq %s] ignoring far-side discover without worker/request id", b.id)
 		return
@@ -575,7 +576,7 @@ func (b *Backend) replyRemoteContract(evt event.Event) {
 // announceRemoteNow broadcasts this worker's presence on the far side. Best
 // effort: the far side's PublishAllow for this identity gates it, which is the
 // "far side controls what a remote worker may publish" model.
-func (b *Backend) announceRemoteNow(remote corebus.WorkerSideChannel) {
+func (b *Worker) announceRemoteNow(remote corebus.WorkerSideChannel) {
 	out := event.New(event.TypeWorkerReady, b.cfg.RemoteWorkerID, b.remoteReadyPayload())
 	out.ExcludeWorkerID = b.cfg.RemoteWorkerID
 	out.Transient = true
@@ -588,7 +589,7 @@ func (b *Backend) announceRemoteNow(remote corebus.WorkerSideChannel) {
 // replyRemotePresence answers a far-side worker.health request with a
 // request.completed carrying our presence, mirroring baseworker.AnswerHealth
 // across the bridge.
-func (b *Backend) replyRemotePresence(evt event.Event) {
+func (b *Worker) replyRemotePresence(evt event.Event) {
 	if evt.WorkerId == "" || evt.RequestId == "" {
 		log.Printf("[niq %s] ignoring far-side health without worker/request id", b.id)
 		return
@@ -611,8 +612,8 @@ func (b *Backend) replyRemotePresence(evt event.Event) {
 // RegisterTools registers this backend's tools on the interface worker that
 // hosts it. It is the builder that calls this, because it is the one that knows
 // both halves.
-func (b *Backend) RegisterTools(host ToolHost) {
-	host.Register(baseworker.Extension{
+func (b *Worker) registerTools() {
+	b.Register(baseworker.Extension{
 		Event:       TypeRecipientSet,
 		Response:    baseworker.StringSchema("confirmation naming the local recipient"),
 		Description: "Bind which local worker receives the far side's messages.",
@@ -627,35 +628,35 @@ func (b *Backend) RegisterTools(host ToolHost) {
 		tc := baseworker.ParseToolCall(evt)
 		wid := baseworker.ArgString(tc.Args, "worker_id")
 		if wid == "" {
-			host.ReplyFailed(tc.CallerID, tc.CallID, "worker_id is required", tc.TraceID)
+			b.ReplyFailed(tc.CallerID, tc.CallID, "worker_id is required", tc.TraceID)
 			return
 		}
 		b.setLocalRecipient(wid)
-		host.ReplyCompleted(tc.CallerID, tc.CallID, "local recipient set to "+wid, tc.TraceID)
+		b.ReplyCompleted(tc.CallerID, tc.CallID, "local recipient set to "+wid, tc.TraceID)
 		log.Printf("[niq %s] local recipient set to %s by %s", b.id, wid, tc.CallerID)
 	})
 
-	host.Register(baseworker.Extension{
+	b.Register(baseworker.Extension{
 		Event:       TypeRecipientUnset,
 		Response:    baseworker.StringSchema("confirmation"),
 		Description: "Clear the local recipient: stop delivering far-side messages locally.",
 	}, func(evt event.Event) {
 		tc := baseworker.ParseToolCall(evt)
 		b.setLocalRecipient("")
-		host.ReplyCompleted(tc.CallerID, tc.CallID, "local recipient cleared", tc.TraceID)
+		b.ReplyCompleted(tc.CallerID, tc.CallID, "local recipient cleared", tc.TraceID)
 	})
 
-	host.Register(baseworker.Extension{
+	b.Register(baseworker.Extension{
 		Event:       TypeRecipientGet,
 		Response:    baseworker.ObjectSchema(map[string]any{"local": map[string]any{"type": "string"}, "remote": map[string]any{"type": "string"}}),
 		Description: "Return the current local/remote recipient bindings as JSON.",
 	}, func(evt event.Event) {
 		tc := baseworker.ParseToolCall(evt)
 		l, r := b.bindings()
-		host.ReplyCompleted(tc.CallerID, tc.CallID, map[string]any{"local": l, "remote": r}, tc.TraceID)
+		b.ReplyCompleted(tc.CallerID, tc.CallID, map[string]any{"local": l, "remote": r}, tc.TraceID)
 	})
 
-	host.Register(baseworker.Extension{
+	b.Register(baseworker.Extension{
 		Event:       TypeDial,
 		Response:    baseworker.StringSchema("connection outcome"),
 		Description: "Connect/reconnect the link to the far side. A repoint with remote_url / remote_worker_id / remote_credential is saved to this worker's config, so it survives a restart.",
@@ -669,16 +670,16 @@ func (b *Backend) RegisterTools(host ToolHost) {
 		},
 	}, func(evt event.Event) {
 		tc := baseworker.ParseToolCall(evt)
-		b.handleDial(tc, host)
+		b.handleDial(tc)
 	})
 
-	host.Register(baseworker.Extension{
+	b.Register(baseworker.Extension{
 		Event:       TypeStatus,
 		Response:    baseworker.ObjectSchema(map[string]any{"connected": map[string]any{"type": "boolean"}, "remote_url": map[string]any{"type": "string"}, "remote_worker_id": map[string]any{"type": "string"}, "remote_cred_set": map[string]any{"type": "boolean"}, "local_recipient": map[string]any{"type": "string"}, "remote_recipient": map[string]any{"type": "string"}}),
 		Description: "Return the current link status: connected, far-side target, and recipient bindings.",
-	}, func(evt event.Event) { b.handleStatus(evt, host) })
+	}, func(evt event.Event) { b.handleStatus(evt) })
 
-	host.RegisterReadme(readmeDescription, b.readmeText, nil)
+	b.RegisterReadme(readmeDescription, b.readmeText, nil)
 }
 
 // statusState is the live link status served by niq.status.
@@ -694,11 +695,11 @@ type statusState struct {
 // handleStatus reports the live link state: connectivity, the far-side target and
 // the two recipient bindings. The credential is reported as configured, never
 // rendered.
-func (b *Backend) handleStatus(evt event.Event, host ToolHost) {
+func (b *Worker) handleStatus(evt event.Event) {
 	tc := baseworker.ParseToolCall(evt)
 	tgt := b.currentTarget()
 	l, r := b.bindings()
-	host.ReplyCompleted(tc.CallerID, tc.CallID, statusState{
+	b.ReplyCompleted(tc.CallerID, tc.CallID, statusState{
 		Connected:       b.remoteNow() != nil,
 		RemoteURL:       tgt.url,
 		RemoteWorkerID:  tgt.workerID,
@@ -716,7 +717,7 @@ func (b *Backend) handleStatus(evt event.Event, host ToolHost) {
 // link itself, so persistence is the normal path and a failed write leaves the
 // old target in place (reported as a failure) rather than splitting memory and
 // disk.
-func (b *Backend) handleDial(tc baseworker.ToolCall, host ToolHost) {
+func (b *Worker) handleDial(tc baseworker.ToolCall) {
 	url, _ := tc.Args["remote_url"].(string)
 	workerID, _ := tc.Args["remote_worker_id"].(string)
 	credRaw, _ := tc.Args["remote_credential"].(string)
@@ -753,14 +754,14 @@ func (b *Backend) handleDial(tc baseworker.ToolCall, host ToolHost) {
 			patch["remote_credential"] = credRaw
 		}
 
-		switch err := host.PatchConfig(patch); {
+		switch err := b.PatchConfig(patch); {
 		case err == nil:
 			saved = true
 		case errors.Is(err, baseworker.ErrConfigUnavailable):
 			// No declaration store on this host (embedded use): the repoint lives
 			// for this process only, and the reply says so below.
 		default:
-			host.ReplyFailed(tc.CallerID, tc.CallID,
+			b.ReplyFailed(tc.CallerID, tc.CallID,
 				"dial not applied: could not save the target ("+err.Error()+")", tc.TraceID)
 			return
 		}
@@ -789,10 +790,10 @@ func (b *Backend) handleDial(tc baseworker.ToolCall, host ToolHost) {
 		suffix = " (not saved: this host has no config store)"
 	}
 	if connected {
-		host.ReplyCompleted(tc.CallerID, tc.CallID, "already connected to "+next.url+suffix, tc.TraceID)
+		b.ReplyCompleted(tc.CallerID, tc.CallID, "already connected to "+next.url+suffix, tc.TraceID)
 		return
 	}
-	host.ReplyCompleted(tc.CallerID, tc.CallID, "dialing "+next.url+suffix, tc.TraceID)
+	b.ReplyCompleted(tc.CallerID, tc.CallID, "dialing "+next.url+suffix, tc.TraceID)
 	log.Printf("[niq %s] manual dial requested by %s -> %s (saved=%t)", b.id, tc.CallerID, next.url, saved)
 }
 

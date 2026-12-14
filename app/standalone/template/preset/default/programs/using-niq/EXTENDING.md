@@ -29,7 +29,7 @@ language that speaks the protocol works, and a Go SDK also exists).
 - Start from the reference worker: `npx @niq.run/hello-worker --state-dir ~/.hello`.
   It already has durable state, declared events, `worker.readme`, config patching,
   graceful shutdown and fake-bus tests; copy it and rename the events.
-- Use `BaseWorker` for a worker with a domain of its own, `InterfaceWorker` for a
+- Use `BaseWorker` for every worker, with a backend class for an outward-facing
   service or bridge, and `InterfaceSession` for a one-shot client.
 - Declare each event's `parameters` and `response`. That contract is what peers
   see through `worker.discover`, so any reason worker can call it without

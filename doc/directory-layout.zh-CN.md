@@ -21,8 +21,7 @@ niq/
 │   │   ├── program/              #   program 的读写契约
 │   │   └── llm/                  #   模型调用契约
 │   ├── kit/                      # 零件层：能塞进别人写的 worker 里；自己不成为总线身份，也不自己启动
-│   │   ├── baseworker/           #   工具 / presence / extension 的公共实现
-│   │   ├── iface/                #   interface worker 模板（id / type / backend 由调用方注入）
+│   │   ├── baseworker/           #   工具 / presence / extension / 总线循环（request + onEvent + approvals）的公共实现
 │   │   ├── wsbackend/            #   文件系统与 bash 后端（原 embedws，按包名改名）
 │   │   └── provider/             #   LLM 供应商实现（anthropic / openai / openairesponses）
 │   ├── runtime/                  # 机制层：自己不干活，但让 worker 能存在、连通、恢复
@@ -36,7 +35,7 @@ niq/
 │   │   ├── workspace/            #   文件 / 命令 / 读图
 │   │   ├── program/              #   脚本 program（quickjsexec/、pgbackend/）
 │   │   ├── directory/            #   名册观察者（只听总线）
-│   │   ├── history/ host/ mcp/ niq/ timer/
+│   │   ├── history/ host/ user/ mcp/ niq/ timer/
 │   │   └── …
 │   └── archtest/                 # 仅测试：core 的分层规则（无生产代码）
 │
@@ -49,7 +48,7 @@ niq/
 │   │   ├── launcher/             #   实例：List/Start/Stop/Restart + 私有子进程入口
 │   │   ├── project/              #   项目定义 + 单 project 运行时
 │   │   │   ├── run.go            #     启动编排（持有信号 ctx）
-│   │   │   ├── api/              #     项目 HTTP API（JSON/SSE、审批、上传、program）+ 它作为 iface.Backend 的那一半
+│   │   │   ├── api/              #     项目 HTTP API（JSON/SSE、审批、上传、program）+ 它的总线半边（BusHandle）
 │   │   │   ├── project.go        #     创建/列出/链接（读写经 store）
 │   │   │   ├── export.go         #     项目 → 模板导出
 │   │   │   └── types.go          #     包文档 + 项目自己的词汇别名
@@ -87,7 +86,7 @@ niq/
 │       ├── desktop/              #   桌面分发通道：release.sh（戳版本、sidecar、签名、dist/）+ 说明
 │       └── releases/             #   每版本归档 + LATEST.md（当前草稿）
 │
-├── sdk/ts/                       # 进程外 TypeScript SDK（HTTP 客户端 + InterfaceWorker）
+├── sdk/ts/                       # 进程外 TypeScript SDK（HTTP 客户端 + 带 serve/request/onEvent 的 BaseWorker）
 ├── e2e/                          # 黑盒套件：harness + suites/{cli,bus,worker}，由 `e2e` 标签保护
 ├── doc/                          # 仓库内文档：安装与 CLI、构建与测试、本文，均中英各一份
 └── Makefile / go.mod / README.md
@@ -174,7 +173,7 @@ go test ./core/archtest/                                                     # �
 | 新增实例生命周期能力 | `core/runtime/workerctl` |
 | 新增部署形态 | `app/<form>/`，实现 `worker.Backend` 与自己的一套存储/placement |
 | 新的形态内存储 | 该形态的 `store/` 子包（例如 `store/identity`） |
-| 新的上层界面 | 实现 `iface.Backend`，由形态装配一个 interface worker（不需要 manifest） |
+| 新的上层界面 | 写一个基于 `BaseWorker` 的 worker（`core/workers/*`），由形态装配（不需要 manifest） |
 | 新的 CLI 命令 / 发行配置 | `app/publish` |
 | 浏览器界面与前端 | `app/client/webui`（含 `assets/`）；cluster 自带 UI，公共组件等它出现后再从 assets 抽 |
 

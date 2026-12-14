@@ -104,7 +104,7 @@ Where the tests live, roughly by area:
 | entry and instances | `app/standalone/cli`, `launcher`, `project`, `project/api`, `gateway` |
 | worker control plane | `app/standalone/worker`, `worker/builtin` (+ `worker/builtin/workers`), `worker/process` |
 | storage and config | `app/standalone/store`, `store/migrate`, `template` |
-| mechanisms and parts | `core/runtime/eventbus` (+ `transport/httptrans`), `workerctl`, `busctl`, `transport/*`; `core/kit/{baseworker,iface,wsbackend}` |
+| mechanisms and parts | `core/runtime/eventbus` (+ `transport/httptrans`), `workerctl`, `busctl`, `transport/*`; `core/kit/{baseworker,wsbackend}` |
 | layering | `core/archtest` (checks the `go list` edges, no production code) |
 | workers | `core/workers/reason`, `core/workers/*` |
 | providers | `core/kit/provider/{openai,openairesponses,anthropic}` |

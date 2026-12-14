@@ -415,7 +415,7 @@ const BUILTIN_TYPES = new Set([
   'history',
   'program',
   'niq',
-  'interface',
+  'user',
 ])
 
 export function getWorkerTypeColor(type: string, colors: import('../theme').Palette): string {

@@ -13,11 +13,11 @@ import (
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/kit/iface"
 	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 	"github.com/niq-run/niq/core/runtime/workerctl"
+	"github.com/niq-run/niq/core/workers/niq"
 )
 
 func TestParseMountsParamTildeExpansion(t *testing.T) {
@@ -118,11 +118,11 @@ func TestBuildNIQSpecReadsParams(t *testing.T) {
 		t.Fatalf("unexpected spec: type=%s id=%s", spec.Type(), spec.ID())
 	}
 	// The Build closure carries the config; invoke it with a nil channel to
-	// confirm it constructs an interface worker over the niq backend.
+	// confirm it constructs the niq worker directly.
 	if w := spec.Build(nil); w == nil {
 		t.Fatal("Build returned nil worker")
-	} else if _, ok := w.(*iface.Worker); !ok {
-		t.Fatalf("build returned %T, want *iface.Worker", w)
+	} else if _, ok := w.(*niq.Worker); !ok {
+		t.Fatalf("build returned %T, want *niq.Worker", w)
 	}
 }
 

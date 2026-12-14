@@ -5,9 +5,9 @@
 // authenticates the operator and serves the bundle, then proxies here. It
 // serves no SPA and performs no auth.
 //
-// The other half is iface.Backend (iface.go): the app is the backend of the
-// project's interface worker, so it speaks to the human over HTTP and to the
-// bus through the handler that worker injects.
+// The other half is BusHandle (bus.go): the app speaks to the human over HTTP
+// and to the bus through the project's user worker, which the assembly
+// installs before that worker starts serving.
 package api
 
 import (
@@ -34,7 +34,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	programBase "github.com/niq-run/niq/core/workers/program"
@@ -107,10 +107,10 @@ type WorkerCreated struct {
 
 // Server is the WebUI HTTP server.
 type Server struct {
-	// bus is the interface worker's handler, injected through iface.Backend's
-	// SetHandler before that worker starts. Every bus WRITE goes through it.
+	// bus is the user worker's handle, installed through SetWorker before that
+	// worker starts. Every bus WRITE goes through it.
 	busMu sync.RWMutex
-	bus   iface.Handler
+	bus   BusHandle
 
 	server   *http.Server
 	listener net.Listener
@@ -229,7 +229,7 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 
 	// Approvals: the HIW owns the approval state (it receives the
 	// approval.request events); the server is a thin view — list what HIW
-	// tracks, and forward the human's decision through HIW.
+	// tracks, and forward the user's decision through the user worker.
 	mux.HandleFunc("GET /api/approvals", s.handleApprovals)
 	mux.HandleFunc("POST /api/approvals/{id}/decision", s.handleApprovalDecision)
 
@@ -1224,7 +1224,7 @@ func (s *Server) ask(ctx context.Context, target string, evt event.Event, want .
 	if err != nil {
 		// A failed/rejected reply is still a REPLY: callers turn it into a message
 		// for the user, so hand it back instead of only the error.
-		var rerr *iface.ReplyError
+		var rerr *baseworker.ReplyError
 		if errors.As(err, &rerr) {
 			return reply, nil
 		}
@@ -1414,7 +1414,7 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 	if body.Effort != "" {
 		payload["effort"] = body.Effort
 	}
-	req := event.New(reason.TypeProviderSwitch, projbuiltin.DefaultWebUIID, payload)
+	req := event.New(reason.TypeProviderSwitch, projbuiltin.DefaultUserWorkerID, payload)
 	req.Transient = true
 	reply, err := s.ask(r.Context(), id, req,
 		event.TypeRequestCompleted, event.TypeRequestFailed)
@@ -1483,7 +1483,7 @@ func (s *Server) handleWorkerMounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := event.New(workspaceBase.TypeMountList, projbuiltin.DefaultWebUIID, nil)
+	req := event.New(workspaceBase.TypeMountList, projbuiltin.DefaultUserWorkerID, nil)
 	req.Transient = true // read-only query
 	reply, err := s.ask(r.Context(), id, req,
 		event.TypeRequestCompleted, event.TypeRequestFailed)
@@ -1505,7 +1505,7 @@ func (s *Server) handleWorkerMounts(w http.ResponseWriter, r *http.Request) {
 // handleWorkerMountAdd / handleWorkerMountRemove ask a workspace worker to
 // mount / unmount a directory. add is approval-gated worker-side: the
 // workspace's default approver is this UI's interface worker
-// (builtin.DefaultWebUIID), so a UI request applies directly; a project with a
+// (builtin.DefaultUserWorkerID), so a UI request applies directly; a project with a
 // different approver parks it behind an approval and ask() times out —
 // surfaced as a gateway timeout. The sender id must match that default: a
 // stale id here reads as "some other worker asking" and parks even the UI's
@@ -1536,7 +1536,7 @@ func (s *Server) workerMountMutate(w http.ResponseWriter, r *http.Request, evtTy
 	}
 
 	reply, err := s.ask(r.Context(), id,
-		event.New(evtType, projbuiltin.DefaultWebUIID, map[string]any{"path": body.Path}),
+		event.New(evtType, projbuiltin.DefaultUserWorkerID, map[string]any{"path": body.Path}),
 		event.TypeRequestCompleted, event.TypeRequestFailed)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusGatewayTimeout)
@@ -1819,7 +1819,7 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleApprovalDecision serves POST /api/approvals/{id}/decision: forward the
-// human's verdict through HIW to the requesting worker. The entry is looked up
+// user's verdict through the user worker to the requesting worker. The entry is looked up
 // by its approval.request event id; the requester must still be online.
 func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

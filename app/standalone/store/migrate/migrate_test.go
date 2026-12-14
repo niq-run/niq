@@ -273,7 +273,7 @@ func TestNormalizeNamesRewritesRetiredVocabulary(t *testing.T) {
 			t.Errorf("worker %s: type = %q, want %q (all: %v)", id, got[id], typ, got)
 		}
 	}
-	if _, ok := got["webui"]; ok {
+	if _, ok := got["user"]; ok {
 		t.Errorf("the webui declaration survived: %v", got)
 	}
 	if _, ok := got["webui-hiw"]; ok {
@@ -283,7 +283,7 @@ func TestNormalizeNamesRewritesRetiredVocabulary(t *testing.T) {
 		if w.ID != "ws" {
 			continue
 		}
-		if w.Params.Approver != "webui" {
+		if w.Params.Approver != "user" {
 			t.Errorf("approver = %q, want webui", w.Params.Approver)
 		}
 		if len(w.Publish) != 0 || len(w.Subscriptions) != 0 {
@@ -494,7 +494,7 @@ func TestMigrateWorkspaceMountsMovesStateToParams(t *testing.T) {
 		"snapshot": map[string]any{
 			"mounts":   []any{"/seed", "/added"},
 			"mode":     "readonly",
-			"approver": "webui",
+			"approver": "user",
 		},
 	})
 	write(t, filepath.Join(dir, "workers", "w2", "state.json"), map[string]any{
@@ -545,7 +545,7 @@ func TestMigrateWorkspaceMountsMovesStateToParams(t *testing.T) {
 		if _, ok := snap["mounts"]; ok {
 			t.Fatalf("%s snapshot still carries mounts", id)
 		}
-		if id == "w1" && (snap["mode"] != "readonly" || snap["approver"] != "webui") {
+		if id == "w1" && (snap["mode"] != "readonly" || snap["approver"] != "user") {
 			t.Fatalf("w1 snapshot lost unrelated state: %v", snap)
 		}
 	}

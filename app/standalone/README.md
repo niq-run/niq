@@ -24,7 +24,7 @@ the one-page version.
 | [`gateway`](gateway/README.md) | the only entry point into niq: auth, `/api/*`, `/p/{id}/` proxy, the `UIMount` table | know a concrete UI; assume the caller is a browser; run a project in its own process |
 | [`launcher`](launcher/README.md) | instances: `List`/`Start`/`Stop`/`Restart`/`IsRunning`, and the private child-process protocol | render; listen on a port; import `cli` or `app/client` |
 | [`project`](project/README.md) | the project definition (create/list/link/load) and one project's runtime assembly | know other projects; import `launcher` or `gateway` |
-| [`project/api`](project/api/README.md) | the project's HTTP surface (JSON, SSE, approvals, uploads, programs) and its `iface.Backend` half, which is how it speaks on the bus | serve the SPA; do auth; touch `store` or `worker` |
+| [`project/api`](project/api/README.md) | the project's HTTP surface (JSON, SSE, approvals, uploads, programs) and its bus half (`BusHandle` to the user worker) | serve the SPA; do auth; touch `store` or `worker` |
 | [`template`](template/README.md) | project templates: built-in presets, parse/validate, zip import, instantiation input | know a project instance |
 | [`store`](store/README.md) | where things live and what shape they have: the layout it derives, `project.json`'s `Project`, the worker manifest files, the runtime state files | import `project`, `launcher` or `app/client` |
 | [`provider`](provider/README.md) | provider config *semantics*: `Find`, `Default`, `Build`, `NewProviderSources`, the startup gate | read or write files; have instances or a lifecycle |

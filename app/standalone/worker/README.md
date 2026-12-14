@@ -121,7 +121,7 @@ what it cannot, the assembly injects.**
 |---|---|---|
 | `reason`, `coding`, `workspace`, `program`, `mcp`, `timer`, `history`, `directory` | builder, from `params` (goal, mounts, roots, servers, …) | derivable from the manifest |
 | `host` (lifecycle), `niq` (far-side link) | builder, from `params` + ambient services (`WorkerBackend`, `Manager`) | params are the input; the rest is process infrastructure |
-| interface worker (`webui`, type `interface`) | **assembly**, through `iface.Config.Backends` | its backend is a process-local object (the app), which no manifest can express |
+| user worker (`user`, type `user`) | **assembly**, through `user.New` | it is a process-local worker holding the app as its surface, which no manifest can express |
 
 Those ten are exactly what `workers.Register` registers. `type: interface` is the
 eleventh label: no builder, not spawnable.

@@ -20,12 +20,12 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
-	"github.com/niq-run/niq/core/kit/iface"
 	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 	"github.com/niq-run/niq/core/workers/reason"
+	"github.com/niq-run/niq/core/workers/user"
 )
 
 // New only dereferences its dependencies inside route handlers, so a bare
@@ -71,7 +71,7 @@ func TestHandleUpdateAllowGoesThroughBusControl(t *testing.T) {
 		return http.DefaultClient.Do(req)
 	}
 
-	resp, err := put("webui", `{"subscribe_allow":[{"type":"request.completed","source_id":"timer"},{"type":"worker.ready"}]}`)
+	resp, err := put("user", `{"subscribe_allow":[{"type":"request.completed","source_id":"timer"},{"type":"worker.ready"}]}`)
 	if err != nil {
 		t.Fatalf("PUT allow: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestHandleUpdateAllowGoesThroughBusControl(t *testing.T) {
 		t.Fatalf("PUT allow status = %d, want 200", resp.StatusCode)
 	}
 
-	idt, ok := rig.bus.Lookup("webui")
+	idt, ok := rig.bus.Lookup("user")
 	if !ok {
 		t.Fatal("identity missing from the bus store")
 	}
@@ -98,7 +98,7 @@ func TestHandleUpdateAllowGoesThroughBusControl(t *testing.T) {
 		t.Fatalf("an omitted source must be stored as the any-source wildcard: %+v", idt.SubscribeAllow[1])
 	}
 	// The change reached the runtime registry in the same call.
-	runtime, ok := rig.server.registry.Lookup("webui")
+	runtime, ok := rig.server.registry.Lookup("user")
 	if !ok || len(runtime.SubscribeAllow) != 2 {
 		t.Fatalf("runtime identity = %+v (ok=%v)", runtime, ok)
 	}
@@ -503,14 +503,14 @@ func (s *inputStubChannel) Close() error { return nil }
 // the interface worker would inject it.
 func inputServer(ch *inputStubChannel) *Server {
 	s := &Server{}
-	s.SetHandler(stubHandler{ch: ch})
+	s.SetWorker(stubHandler{ch: ch})
 	return s
 }
 
-// stubHandler adapts a recording channel to iface.Handler.
+// stubHandler adapts a recording channel to the app's BusHandle.
 type stubHandler struct{ ch *inputStubChannel }
 
-func (h stubHandler) ID() string { return "webui" }
+func (h stubHandler) ID() string { return "user" }
 func (h stubHandler) Send(_ context.Context, evt event.Event, targets ...string) error {
 	return h.ch.Send(context.Background(), evt, targets...)
 }
@@ -520,13 +520,7 @@ func (h stubHandler) Broadcast(_ context.Context, evt event.Event) error {
 func (h stubHandler) Request(context.Context, string, event.Event) (event.Event, error) {
 	return event.Event{}, nil
 }
-func (h stubHandler) OnEvent(func(event.Event), ...event.EventType) iface.Subscription {
-	return nopSub{}
-}
-
-type nopSub struct{}
-
-func (nopSub) Close() {}
+func (h stubHandler) Inbox() baseworker.Inbox { return nil }
 
 func postInput(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -630,7 +624,7 @@ func (s *memStore) All() ([]corebus.Identity, error) {
 }
 
 // lifecycleRig stands up the real thing the lifecycle endpoints talk to: the
-// webui interface worker holding a bus channel, a host worker that answers restart,
+// the user worker holding a bus channel, a host worker that answers restart,
 // and an event log so the server's ask/reply correlation works.
 type lifecycleRig struct {
 	server   *Server
@@ -655,7 +649,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	}
 	bus := busctl.New(newMemStore(), registry)
 	for _, id := range []corebus.Identity{
-		{WorkerID: "webui", Type: "interface", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
+		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "host", Type: "host", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
 	} {
 		if err := bus.Register(id); err != nil {
@@ -681,17 +675,18 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 		}
 	}()
 
-	// The app-hosted interface worker: the app IS its backend, and receives the
-	// bus handler through SetHandler just as in production.
+	// The app-hosted user worker: the app receives its handle through SetWorker
+	// just as in production.
 	uiApp := New(log, engine, &stubCatalog{}, registry, ":0", false)
 	uiApp.SetBusControl(bus)
-	uiCh := inprocess.NewWorkerSide("webui", listener)
+	uiCh := inprocess.NewWorkerSide("user", listener)
 	if err := uiCh.Connect(ctx, "inproc://test"); err != nil {
-		t.Fatalf("connect webui: %v", err)
+		t.Fatalf("connect user: %v", err)
 	}
-	uiWorker := iface.New(iface.Config{ID: "webui", Type: "interface", Bus: uiCh, Backends: []iface.Backend{uiApp}})
+	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	uiApp.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
-		t.Fatalf("start webui worker: %v", err)
+		t.Fatalf("start user worker: %v", err)
 	}
 	t.Cleanup(func() { _ = uiWorker.Stop() })
 
@@ -734,7 +729,7 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	}()
 
 	// The app was constructed (production order) before its worker, and the bus
-	// handle already arrived through SetHandler.
+	// handle already arrived through SetWorker.
 	s := uiApp
 	addr, err := s.Bind()
 	if err != nil {
@@ -1104,7 +1099,7 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 	}
 	bus := busctl.New(newMemStore(), registry)
 	for _, id := range []corebus.Identity{
-		{WorkerID: "webui", Type: "interface", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
+		{WorkerID: "user", Type: "user", PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")}},
 		{WorkerID: "w1", Type: "reason", PublishAllow: []event.PublishPattern{event.NewPublishPattern("request.*")}},
 	} {
 		if err := bus.Register(id); err != nil {
@@ -1130,17 +1125,18 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 		}
 	}()
 
-	// The app-hosted interface worker receives the bus handler through
-	// SetHandler, exactly as in production.
+	// The app-hosted user worker receives the app through SetWorker, exactly as
+	// in production.
 	s := New(log, engine, &stubCatalog{}, registry, ":0", false)
 	s.SetBusControl(bus)
-	uiCh := inprocess.NewWorkerSide("webui", listener)
+	uiCh := inprocess.NewWorkerSide("user", listener)
 	if err := uiCh.Connect(ctx, "inproc://test"); err != nil {
-		t.Fatalf("connect webui: %v", err)
+		t.Fatalf("connect user: %v", err)
 	}
-	uiWorker := iface.New(iface.Config{ID: "webui", Type: "interface", Bus: uiCh, Backends: []iface.Backend{s}})
+	uiWorker := user.New(user.Config{ID: "user", Type: "user", Bus: uiCh})
+	s.SetWorker(uiWorker)
 	if err := uiWorker.Start(ctx); err != nil {
-		t.Fatalf("start webui worker: %v", err)
+		t.Fatalf("start user worker: %v", err)
 	}
 	t.Cleanup(func() { _ = uiWorker.Stop() })
 

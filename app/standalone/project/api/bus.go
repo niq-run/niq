@@ -6,27 +6,29 @@ import (
 	"log"
 
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/kit/iface"
+	"github.com/niq-run/niq/core/kit/baseworker"
 )
 
-// This file is the api package's iface.Backend: the half of *Server that faces
-// the bus, next to server.go's half that faces the human. It is named for the
-// interface it implements, not for a server-side "backend" — there is no other
-// backend in this package.
-//
-// The WebUI is the backend of its interface worker: the worker faces the bus,
-// the app faces the human. SetHandler is the injection point — it arrives before
-// the worker starts, which is exactly when the app needs to know how to reach
-// inward.
-//
-// Everything the app does on the bus goes through this one handle: sending input
-// as the human, asking a worker a question, answering an approval. Reads that are
-// not about "who am I on the bus" (the global event stream, the identity table)
-// stay on the app's own bus handles; routing them through the worker would add a
-// hop and hide what they are.
+// This file is the api package's half on the bus: every WRITE the app makes goes
+// through the handle installed by SetWorker, which is the project's user
+// worker (core/workers/user). The app faces the user over HTTP; the worker
+// faces the bus. Reads that are not about "who am I on the bus" (the global
+// event stream, the identity table) stay on the app's own bus handles, because
+// routing them through the worker would add a hop and hide what they are.
 
-// SetHandler implements iface.Backend.
-func (s *Server) SetHandler(h iface.Handler) {
+// BusHandle is the part of the user worker the app uses: sending input,
+// asking a worker a question, and the approval inbox.
+type BusHandle interface {
+	ID() string
+	Send(ctx context.Context, evt event.Event, targets ...string) error
+	Broadcast(ctx context.Context, evt event.Event) error
+	Request(ctx context.Context, target string, evt event.Event) (event.Event, error)
+	Inbox() baseworker.Inbox
+}
+
+// SetWorker installs the human's worker as this app's bus handle. It is called
+// by the assembly before the worker starts serving.
+func (s *Server) SetWorker(h BusHandle) {
 	s.busMu.Lock()
 	s.bus = h
 	s.busMu.Unlock()
@@ -34,10 +36,10 @@ func (s *Server) SetHandler(h iface.Handler) {
 	log.Printf("[webui] joined the bus as %s", h.ID())
 }
 
-// busHandler returns the injected handler, or an error explaining that the
+// busHandler returns the installed handle, or an error explaining that the
 // worker is not on the bus yet (the UI stays usable for reading, but nothing can
 // be sent until it is).
-func (s *Server) busHandler() (iface.Handler, error) {
+func (s *Server) busHandler() (BusHandle, error) {
 	s.busMu.RLock()
 	defer s.busMu.RUnlock()
 	if s.bus == nil {
@@ -97,17 +99,17 @@ func (s *Server) sendEvent(ctx context.Context, evtType event.EventType, target 
 
 // ── Approvals ──
 
-// inbox returns the interface worker's approval inbox, if it serves approvals.
-// The mechanism (parking, listing, publishing the decision, declaring the
-// capability in the worker's watch contract) lives in iface, because every
-// outward surface needs it; the app only renders and answers it.
-func (s *Server) inbox() (iface.Inbox, error) {
+// inbox returns the worker's approval inbox. The mechanism (parking, listing,
+// publishing the decision, declaring the capability in the watch contract) lives
+// in baseworker, because every surface needs the same inbox; the app renders and
+// answers it.
+func (s *Server) inbox() (baseworker.Inbox, error) {
 	h, err := s.busHandler()
 	if err != nil {
 		return nil, err
 	}
-	in, ok := h.(iface.Inbox)
-	if !ok {
+	in := h.Inbox()
+	if in == nil {
 		return nil, fmt.Errorf("this worker does not serve approvals")
 	}
 	return in, nil
@@ -130,12 +132,12 @@ func (s *Server) approvals() []ApprovalEntry {
 	return out
 }
 
-// ApprovalEntry is the interface worker's inbox entry, re-exported so the HTTP
-// layer keeps talking in webui types.
-type ApprovalEntry = iface.ApprovalEntry
+// ApprovalEntry is the worker's inbox entry, re-exported so the HTTP layer keeps
+// talking in webui types.
+type ApprovalEntry = baseworker.ApprovalEntry
 
-// ApprovalDecision mirrors the interface worker's verdict.
-type ApprovalDecision = iface.ApprovalDecision
+// ApprovalDecision mirrors the worker's verdict.
+type ApprovalDecision = baseworker.ApprovalDecision
 
 // sendApprovalDecision answers a parked request.
 func (s *Server) sendApprovalDecision(ctx context.Context, requestID string, approved bool, note string) error {

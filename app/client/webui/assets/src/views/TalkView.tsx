@@ -5,7 +5,7 @@ import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -96,7 +96,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -211,7 +211,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       if (evt.type === 'worker.discover' && evt.worker_id === humanId) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
       // not a conversation row; an agent reading a peer's readme is kept. Keyed
-      // on the human's id, not its type: the type label ("interface") is shared
+      // on the human's id, not its type: the type label ("user") is shared
       // by any other interface worker, and keying on a type string is what let
       // this filter go stale when the worker was renamed.
       if (evt.type === 'worker.readme' && evt.worker_id === humanId) return false

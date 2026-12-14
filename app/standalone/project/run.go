@@ -27,12 +27,12 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/worker"
-	"github.com/niq-run/niq/core/kit/iface"
 	"github.com/niq-run/niq/core/runtime/busctl"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
+	"github.com/niq-run/niq/core/workers/user"
 )
 
 // ProjectRunOptions controls running a single project instance (its own bus and
@@ -185,6 +185,11 @@ type assemblyOptions struct {
 // suspend, restart or destroy it.
 const hostWorkerID = projbuiltin.DefaultHostWorkerID
 
+// retiredUserWorkerID is the id the user worker used while it was WebUI-only.
+// The assembly revokes it on start so an existing project does not keep a
+// phantom identity after the rename.
+const retiredUserWorkerID = "webui"
+
 // runAssembly is the core: build the bus, host the workers from the
 // persisted store, and (optionally) expose an HTTP transport bus and a WebUI.
 // Used by RunProject to bring a project instance up.
@@ -315,7 +320,7 @@ func runAssembly(opts assemblyOptions) error {
 	// injects the providers and starts/stops it.
 	protected := []string{hostWorkerID}
 	if opts.WebUIAddr != "" {
-		protected = append(protected, projbuiltin.DefaultWebUIID)
+		protected = append(protected, projbuiltin.DefaultUserWorkerID)
 	}
 	// One secret provider for the whole assembly: the control plane validates
 	// references and expands them into a process environment, and every worker
@@ -396,10 +401,9 @@ func runAssembly(opts assemblyOptions) error {
 		return fmt.Errorf("project: recover workers: %w", err)
 	}
 
-	// Optional WebUI: the app IS the backend of its interface worker. It is built
-	// first (it holds no bus handle yet), injected into the worker the assembly
-	// joins here, and only then binds HTTP — the handle it sends with arrives
-	// through SetHandler before the worker starts.
+	// Optional WebUI: the app holds the project's user worker. It is built first,
+	// given the worker through SetWorker, and only then binds HTTP — the handle it
+	// sends with is installed before the worker starts serving.
 	var webUIAddr string
 	if opts.WebUIAddr != "" {
 		app := api.New(eventLog, engine, cp.Manifest(), registry, opts.WebUIAddr, false)
@@ -542,11 +546,11 @@ func joinWebUIWorker(
 	bus corebus.Control,
 	listener *inprocess.InProcListener,
 	cp *projworker.ControlPlane,
-) (*iface.Worker, error) {
-	id := projbuiltin.DefaultWebUIID
+) (*user.Worker, error) {
+	id := projbuiltin.DefaultUserWorkerID
 	identity := corebus.Identity{
 		WorkerID: id,
-		Type:     projbuiltin.TypeInterface,
+		Type:     projbuiltin.TypeUser,
 		// The human's voice: input, arbitrary worker events, approval decisions,
 		// and the replies to its own asks. `*` is required for the "drive a worker
 		// with one of its declared events" endpoint, whose type is by definition
@@ -569,6 +573,16 @@ func joinWebUIWorker(
 	} else if err := bus.Register(identity); err != nil {
 		return nil, fmt.Errorf("register identity: %w", err)
 	}
+	// Retire the old identity of this worker (it was called "webui" while it was
+	// WebUI-only). Its grants are re-declared above under the new id, so leaving
+	// it behind would only put a phantom, never-startable identity on the roster.
+	if _, ok := bus.Lookup(retiredUserWorkerID); ok {
+		if err := bus.Revoke(retiredUserWorkerID); err != nil {
+			log.Printf("[project] retire identity %s: %v", retiredUserWorkerID, err)
+		} else {
+			log.Printf("[project] retired identity %s (the user worker is %s now)", retiredUserWorkerID, id)
+		}
+	}
 
 	// The in-process listener accepts the bus side and attaches it, for this
 	// worker exactly as for every other in-process worker.
@@ -577,11 +591,11 @@ func joinWebUIWorker(
 		return nil, fmt.Errorf("connect: %w", err)
 	}
 
-	var w *iface.Worker
+	var w *user.Worker
 	// Persist the worker's own state (the approval inbox) through the control
 	// plane, which owns runtime state for the project. It is a signal, not a
-	// policy: iface says "my state changed", the control plane decides when it
-	// lands.
+	// policy: the worker says "my state changed", the control plane decides when
+	// it lands.
 	save := func() {
 		if w == nil {
 			return
@@ -595,17 +609,18 @@ func joinWebUIWorker(
 			log.Printf("[project] %s: persist state: %v", id, err)
 		}
 	}
-	w = iface.New(iface.Config{
+	w = user.New(user.Config{
 		ID:          id,
-		Type:        projbuiltin.TypeInterface,
-		Description: "Human interface worker: WebUI input, approvals, and conversation.",
+		Type:        projbuiltin.TypeUser,
+		Description: "User interface worker: WebUI input, approvals, and conversation.",
 		Bus:         ch,
-		Backends:    []iface.Backend{app},
 		// The human answers approvals here: the worker declares the capability in
 		// its watch contract and parks requests for the app to render.
-		Approvals:       true,
 		OnDurableChange: save,
 	})
+	// The app is the surface of this worker: every bus write it makes goes
+	// through the worker's handle.
+	app.SetWorker(w)
 	// Restore BEFORE Start: the worker must come up holding the inbox it had, so a
 	// request parked before the restart is still answerable.
 	if snap, ok, err := cp.State(id); err != nil {

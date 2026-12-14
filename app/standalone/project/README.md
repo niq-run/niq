@@ -61,7 +61,7 @@ resolves ports, and `runAssembly` builds the process in this order:
 | worker control plane | manifests, state, registry, bus, signer, engine, supervisor; host and WebUI ids protected |
 | provider gate | `provider.EnsureLLMConfigured` over declared in-process workers; seeds the example on failure |
 | recovery | `ControlPlane.Recover` over the declared set |
-| WebUI | `api.New(...)` joined as the interface worker's backend, then restored, bound and served |
+| WebUI | `api.New(...)` holding the user worker as its bus handle, then restored, bound and served |
 
 Ports are stable and authoritative: persisted values are reused, out-of-range
 values dropped with a warning, a stale holder killed before binding, and resolved

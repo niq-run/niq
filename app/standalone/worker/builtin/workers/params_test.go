@@ -28,7 +28,7 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 			"provider": "openai",
 		},
 		"workspace": {
-			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "webui",
+			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "user",
 		},
 		"program":   {"mounts": []any{"/tmp/programs"}},
 		"timer":     {"readme": "custom", "readme_append": "more"},

@@ -103,8 +103,8 @@ func TestMergeHistory(t *testing.T) {
 
 // TestMatchesFilter pins the worker scope: sender, single target, or recipient.
 func TestMatchesFilter(t *testing.T) {
-	ev := contract.Event{WorkerID: "reason", Recipients: []string{"webui"}}
-	if !matchesFilter(ev, "") || !matchesFilter(ev, "reason") || !matchesFilter(ev, "webui") {
+	ev := contract.Event{WorkerID: "reason", Recipients: []string{"user"}}
+	if !matchesFilter(ev, "") || !matchesFilter(ev, "reason") || !matchesFilter(ev, "user") {
 		t.Fatal("expected a match")
 	}
 	if matchesFilter(ev, "other") {
@@ -135,7 +135,7 @@ func TestClipStyled(t *testing.T) {
 // events the worker sent, received, or was targeted by.
 func TestRenderEventsFilter(t *testing.T) {
 	events := []contract.Event{
-		{ID: "1", Type: "worker.input", WorkerID: "webui", Recipients: []string{"niq"}, Payload: map[string]any{"content": []any{"hi"}}},
+		{ID: "1", Type: "worker.input", WorkerID: "user", Recipients: []string{"niq"}, Payload: map[string]any{"content": []any{"hi"}}},
 		{ID: "2", Type: "reason.response", WorkerID: "niq", Payload: map[string]any{"content": []any{"yo"}}},
 		{ID: "3", Type: "reason.response", WorkerID: "other", Payload: map[string]any{"content": []any{"nope"}}},
 	}
@@ -265,7 +265,7 @@ func TestUserBlockBandedWidth(t *testing.T) {
 // the niq link, never the interface / workspace / tool workers.
 func TestTalkPartners(t *testing.T) {
 	workers := []contract.Worker{
-		{ID: "webui", Type: "interface"},
+		{ID: "user", Type: "user"},
 		{ID: "reason", Type: "reason"},
 		{ID: "ws", Type: "workspace"},
 		{ID: "code", Type: "coding"},
@@ -301,7 +301,7 @@ func TestPickTarget(t *testing.T) {
 // their speaker prefix, joined text, and the chat marker the view uses to add
 // spacing.
 func TestDescribeConversation(t *testing.T) {
-	user := contract.Event{Type: "worker.input", WorkerID: "webui", Payload: map[string]any{
+	user := contract.Event{Type: "worker.input", WorkerID: "user", Payload: map[string]any{
 		"content": []any{map[string]any{"type": "text", "text": "hello"}},
 	}}
 	r, ok := describe(user, 80)

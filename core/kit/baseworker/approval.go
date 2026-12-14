@@ -1,26 +1,24 @@
-package iface
+package baseworker
+
+// Human-in-the-loop approvals: the capability of a worker that speaks for a
+// person (the WebUI, a terminal, a menubar notifier). Peers park an
+// approval.request; the human answers with approval.decision, which is the
+// reply — there is no request.completed.
+//
+// It is opt-in (EnableApprovals) because serving approvals is a DECLARATION on
+// the bus: the worker must advertise approval.request in its watch contract and
+// subscribe to it, and watch entries come from the worker's own extension
+// registry, not from whatever outward surface renders the inbox.
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/kit/baseworker"
 )
-
-// Approvals are the human-in-the-loop part of an interface worker, so the
-// mechanism lives here rather than in each app: every outward-facing surface
-// (a web UI, a terminal, a menubar notifier) parks the same requests, lists the
-// same inbox, and answers with the same decision.
-//
-// It is opt-in (Config.Approvals) because serving approvals is a DECLARATION on
-// the bus: the worker must advertise approval.request in its watch contract and
-// subscribe to it. That declaration belongs to the worker — an injected backend
-// cannot make it, because the watch entries come from the worker's own extension
-// registry.
 
 // ApprovalDecision is the human's verdict on one approval request.
 type ApprovalDecision struct {
@@ -49,12 +47,9 @@ type ApprovalEntry struct {
 // maxDecidedApprovals bounds the decided history kept in memory.
 const maxDecidedApprovals = 100
 
-// Inbox is the approval surface handed to a backend when Config.Approvals is on.
-// It is optional on the handler: a backend asserts it
-//
-//	if inbox, ok := h.(iface.Inbox); ok { ... }
-//
-// A backend that does not serve a human simply never asserts it.
+// Inbox is the approval surface of a worker with EnableApprovals. The worker
+// exposes it with Inbox(); a surface that does not serve a human simply never
+// asks for it.
 type Inbox interface {
 	// Pending returns the undecided entries, oldest first.
 	Pending() []ApprovalEntry
@@ -73,7 +68,7 @@ type Inbox interface {
 // approvals is the inbox implementation. One per worker, created only when the
 // feature is on.
 type approvals struct {
-	h Handler // the worker's own handler, used to publish decisions
+	w *BaseWorker
 
 	mu      sync.Mutex
 	pending []*ApprovalEntry
@@ -81,15 +76,17 @@ type approvals struct {
 	onFoo   []func()
 }
 
-func newApprovals(h Handler) *approvals { return &approvals{h: h} }
-
-// registerApprovalRequest declares the capability: peers, the directory roster
-// and the worker's own watch contract learn that this worker serves human
-// approvals, with a schema for the envelope.
-func (a *approvals) registerOn(w *Worker) {
-	w.Register(baseworker.Extension{
+// EnableApprovals declares and starts serving the approval capability. It is
+// idempotent. A worker that does not call it never answers an approval.request.
+func (w *BaseWorker) EnableApprovals() {
+	if w.inbox != nil {
+		return
+	}
+	a := &approvals{w: w}
+	w.inbox = a
+	w.Register(Extension{
 		Event: event.TypeApprovalRequest,
-		Description: "Ask the human (via this interface worker) to approve an action that needs a wider boundary " +
+		Description: "Ask the human (via this worker) to approve an action that needs a wider boundary " +
 			"or a manual go-ahead. The request is parked in the human's inbox; the answer is approval.decision " +
 			"carrying the same request id. There is no request.completed: the decision IS the reply. The payload " +
 			"is an envelope — action names what is being approved, everything else is the requester's own context.",
@@ -110,6 +107,14 @@ func (a *approvals) registerOn(w *Worker) {
 		// would break the requester's correlation.
 		a.record(evt)
 	})
+}
+
+// Inbox returns the approval surface, or nil when EnableApprovals was not called.
+func (w *BaseWorker) Inbox() Inbox {
+	if w.inbox == nil {
+		return nil
+	}
+	return w.inbox
 }
 
 // newApprovalEntry projects a request event into an inbox entry.
@@ -136,7 +141,7 @@ func (a *approvals) record(evt event.Event) {
 	a.mu.Lock()
 	a.pending = append(a.pending, entry)
 	a.mu.Unlock()
-	log.Printf("[iface %s] approval requested by %s: %s %s", a.h.ID(), entry.WorkerID, entry.Tool, entry.Path)
+	logf("%s: approval requested by %s: %s %s", a.w.ID(), entry.WorkerID, entry.Tool, entry.Path)
 	a.changed()
 }
 
@@ -185,16 +190,16 @@ func (a *approvals) Decide(ctx context.Context, requestID string, approved bool,
 	}
 	a.mu.Unlock()
 
-	evt := event.New(event.TypeApprovalDecision, a.h.ID(), map[string]any{
+	evt := event.New(event.TypeApprovalDecision, a.w.ID(), map[string]any{
 		"approved": approved,
 		"note":     note,
 	})
 	evt.RequestId = entry.RequestID
 	evt.TraceID = entry.TraceID
-	if err := a.h.Send(ctx, evt, entry.WorkerID); err != nil {
+	if err := a.w.Send(ctx, evt, entry.WorkerID); err != nil {
 		return fmt.Errorf("send decision to %s: %w", entry.WorkerID, err)
 	}
-	log.Printf("[iface %s] approval %v sent to %s (request %s)", a.h.ID(), approved, entry.WorkerID, entry.RequestID)
+	logf("%s: approval %v sent to %s (request %s)", a.w.ID(), approved, entry.WorkerID, entry.RequestID)
 	a.changed()
 	return nil
 }
@@ -230,7 +235,7 @@ func (a *approvals) changed() {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[iface %s] approval change callback panic: %v", a.h.ID(), r)
+					logf("%s: approval change callback panic: %v", a.w.ID(), r)
 				}
 			}()
 			fn()
@@ -238,27 +243,38 @@ func (a *approvals) changed() {
 	}
 }
 
-// approvalsState is the inbox's share of the worker snapshot: what was parked and
+// approvalsState is the inbox's share of a worker snapshot: what was parked and
 // what was already settled.
 type approvalsState struct {
 	Pending []*ApprovalEntry `json:"pending"`
 	Decided []*ApprovalEntry `json:"decided"`
 }
 
-// snapshot captures the inbox.
-func (a *approvals) snapshot() *approvalsState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return &approvalsState{Pending: a.pending, Decided: a.decided}
+// SnapshotApprovals captures the inbox as JSON, or nil when approvals are off.
+// A worker that owns a ManagedWorker snapshot composes this with whatever else
+// it persists.
+func (w *BaseWorker) SnapshotApprovals() ([]byte, error) {
+	if w.inbox == nil {
+		return nil, nil
+	}
+	w.inbox.mu.Lock()
+	state := approvalsState{Pending: w.inbox.pending, Decided: w.inbox.decided}
+	w.inbox.mu.Unlock()
+	return json.Marshal(state)
 }
 
-// restore rehydrates the inbox from a snapshot.
-func (a *approvals) restore(state *approvalsState) {
-	if state == nil {
-		return
+// RestoreApprovals rehydrates the inbox from SnapshotApprovals' bytes.
+func (w *BaseWorker) RestoreApprovals(data []byte) error {
+	if len(data) == 0 || w.inbox == nil {
+		return nil
 	}
-	a.mu.Lock()
-	a.pending, a.decided = state.Pending, state.Decided
-	a.mu.Unlock()
-	log.Printf("[iface %s] restored %d pending / %d decided approval(s)", a.h.ID(), len(state.Pending), len(state.Decided))
+	var state approvalsState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("baseworker: %s: restore approvals: %w", w.ID(), err)
+	}
+	w.inbox.mu.Lock()
+	w.inbox.pending, w.inbox.decided = state.Pending, state.Decided
+	w.inbox.mu.Unlock()
+	logf("%s: restored %d pending / %d decided approval(s)", w.ID(), len(state.Pending), len(state.Decided))
+	return nil
 }

@@ -799,14 +799,16 @@ func stringSlice(v any) []string {
 //	                   is a niq declaration with unmanaged-process placement
 var renamedTypes = map[string]string{
 	"niw":        "niq",
-	"hiw":        "interface",
+	"hiw":        "user", // the human's worker: now the app-hosted user worker
+	"interface":  "user", // its type label before the rename
 	"remote-niw": "niq",
 }
 
 // renamedWorkerIDs maps a retired worker id to its replacement. The WebUI's
 // worker is `webui` now, and its old id baked in the retired `hiw` type.
 var renamedWorkerIDs = map[string]string{
-	"webui-hiw": "webui",
+	"webui-hiw": "user",
+	"webui":     "user",
 }
 
 // normalizeNames rewrites the retired vocabulary in a project's declaration files.
@@ -884,11 +886,12 @@ func rewriteWorkerSet(set map[string]any) bool {
 				}
 			}
 		}
-		// The WebUI's own declaration is a leftover: its worker is app-hosted now
-		// (the assembly joins it and declares its grants in code), so keeping the
-		// declaration would only make the roster show a phantom "stopped" worker
-		// whose start can never succeed — the type has no builder.
-		if id, _ := d["id"].(string); id == "webui" {
+		// The user worker's own declaration is a leftover: it is app-hosted (the
+		// assembly joins it and declares its grants in code; its retired ids are
+		// "webui" and "webui-hiw"), so keeping the declaration would only make the
+		// roster show a phantom "stopped" worker whose start can never succeed —
+		// the type has no builder.
+		if id, _ := d["id"].(string); id == "user" || id == "webui" {
 			changed = true
 			continue
 		}

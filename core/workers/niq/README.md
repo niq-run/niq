@@ -1,11 +1,11 @@
-# niq — a worker whose backend is another niq instance
+# niq — a worker that links to another niq instance
 
-The concrete case of an interface worker (`core/kit/iface`). One side faces this
-bus: it is an ordinary managed worker there — identity, ACL, presence, tools. The
-other side is a `Backend` that dials **another niq instance's bus** as a plain
-HTTP-transport remote worker, presenting the identity + credential that instance
-issued for it. The far side sees an ordinary remote worker; it neither knows nor
-needs to know this worker type exists.
+`niq.Worker` embeds `baseworker.BaseWorker` and keeps the far-side link as its
+outward half. One side faces this bus: it is an ordinary managed worker there —
+identity, ACL, presence, tools, the bus loop. The other side dials **another niq
+instance's bus** as a plain HTTP-transport remote worker, presenting the identity
++ credential that instance issued for it. The far side sees an ordinary remote
+worker; it neither knows nor needs to know this worker type exists.
 
 ```
    this bus  ──┬── worker.input ──────────► far-side recipient
@@ -15,8 +15,8 @@ needs to know this worker type exists.
 
 | Piece | Where |
 |---|---|
-| bus participation (loop, tools dispatch, presence) | `iface.Worker` |
-| the far-side link, bindings, `niq.*` tools | `Backend` (this package) |
+| bus participation (loop, tools dispatch, presence, request/onEvent) | `baseworker.BaseWorker` |
+| the far-side link, bindings, `niq.*` tools | `niq.Worker` (this package) |
 | manifest / spawn / identity wiring | `app/standalone/worker/builders.go` (`buildNIQSpec`) |
 
 ## Two bindings, both runtime-mutable and durable
@@ -58,7 +58,7 @@ niq.dial → baseworker.PatchConfig → injected writer → control plane Update
                                                        (merge, validate, lock, log)
 ```
 
-The writer is injected by the assembly at construction (`iface.Config.PatchConfig`
+The writer is injected by the assembly at construction (`baseworker.PatchConfig`
 → `baseworker.SetConfigPatcher`), wired to `WorkerBackend.Update`, so the
 control plane keeps ownership, validation and the "applies on the next start"
 contract. The patch is a **merge** of only the keys the call changed, so an

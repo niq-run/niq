@@ -592,3 +592,165 @@ describe("worker.discover", () => {
     expect(ch.sent[1].evt.type).toBe(EventType.RequestFailed);
   });
 });
+
+// ── Bus participation: request, subscribers, the loop ──
+
+/** A channel whose event stream the test feeds, for exercising the loop. */
+class LoopChannel extends FakeChannel {
+  private controller!: ReadableStreamDefaultController<Uint8Array>;
+  private readonly encoder = new TextEncoder();
+  private readonly stream = new ReadableStream<Uint8Array>({
+    start: (c) => {
+      this.controller = c;
+    },
+  });
+
+  override async *events(): AsyncIterable<Event> {
+    const reader = this.stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (line) yield JSON.parse(line) as Event;
+      }
+    }
+  }
+
+  push(evt: Event): void {
+    this.controller.enqueue(this.encoder.encode(`${JSON.stringify(evt)}\n`));
+  }
+
+  closeInput(): void {
+    this.controller.close();
+  }
+}
+
+async function waitFor<T>(what: string, probe: () => T | undefined): Promise<T> {
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const v = probe();
+    if (v !== undefined) return v;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("bus participation", () => {
+  it("resolves a request when its reply arrives on the stream", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    await w.start();
+    expect(ch.broadcasts.some((e) => e.type === EventType.WorkerReady)).toBe(true);
+
+    const done = w.request("peer.0", makeEvent({ type: "peer.ask" }));
+    const ask = await waitFor("the outbound request", () =>
+      ch.sent.find((s) => s.evt.type === "peer.ask"),
+    );
+    expect(ask.evt.request_id).toBeTruthy();
+    expect(ask.evt.trace_id).toBeTruthy();
+
+    ch.push(
+      makeEvent({
+        type: EventType.RequestCompleted,
+        worker_id: "peer.0",
+        request_id: ask.evt.request_id,
+        payload: { result: "pong" },
+      }),
+    );
+
+    await expect(done).resolves.toMatchObject({ payload: { result: "pong" } });
+    await w.stop();
+  });
+
+  it("rejects a request with the failed reply's message", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    await w.start();
+
+    const done = w.request("peer.0", makeEvent({ type: "peer.ask" }));
+    const ask = await waitFor("the outbound request", () =>
+      ch.sent.find((s) => s.evt.type === "peer.ask"),
+    );
+    ch.push(
+      makeEvent({
+        type: EventType.RequestFailed,
+        worker_id: "peer.0",
+        request_id: ask.evt.request_id,
+        payload: { error: "nope" },
+      }),
+    );
+
+    await expect(done).rejects.toThrow("nope");
+    await w.stop();
+  });
+
+  it("times out when no reply arrives", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    await w.start();
+    await expect(
+      w.request("peer.0", makeEvent({ type: "peer.ask" }), { timeoutMs: 20 }),
+    ).rejects.toThrow(/timed out/);
+    await w.stop();
+  });
+
+  it("delivers subscribed events and does not answer them as unknown tools", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    const seen: Event[] = [];
+    w.onEvent((evt) => seen.push(evt), [EventType.WorkerInput]);
+    await w.start();
+
+    ch.push(
+      makeEvent({
+        type: EventType.WorkerInput,
+        worker_id: "peer.0",
+        request_id: "r1",
+        payload: { content: "hi" },
+      }),
+    );
+
+    const got = await waitFor("the subscription", () => seen[0]);
+    expect(got.request_id).toBe("r1");
+    // Give the loop a moment to (wrongly) answer, then assert it did not.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ch.sent.some((s) => s.evt.type === EventType.RequestFailed)).toBe(false);
+    await w.stop();
+  });
+
+  it("answers a request it serves", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    w.register({ event: "tool.invoke" }, (evt) => {
+      void w.replyCompleted(evt.worker_id, evt.request_id ?? "", "ok", evt.trace_id);
+    });
+    await w.start();
+
+    ch.push(makeEvent({ type: "tool.invoke", request_id: "call-1" }));
+
+    const reply = await waitFor("the tool reply", () =>
+      ch.sent.find((s) => s.evt.type === EventType.RequestCompleted),
+    );
+    expect(reply.targets).toEqual(["caller.0"]);
+    expect(reply.evt.request_id).toBe("call-1");
+    await w.stop();
+  });
+
+  it("fails in-flight requests when the worker stops", async () => {
+    const ch = new LoopChannel();
+    const w = makeWorker(ch);
+    await w.start();
+
+    const done = w.request("peer.0", makeEvent({ type: "peer.ask" }));
+    await waitFor("the outbound request", () => ch.sent.find((s) => s.evt.type === "peer.ask"));
+    await w.stop();
+
+    await expect(done).rejects.toThrow(/stopped/);
+  });
+});

@@ -47,7 +47,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 	}
 	approver, _ := p["approver"].(string)
 	if approver == "" {
-		approver = builtin.DefaultWebUIID // default approver: the human UI worker
+		approver = builtin.DefaultUserWorkerID // default approver: the human UI worker
 	}
 	params := p
 	params["mounts"] = mounts

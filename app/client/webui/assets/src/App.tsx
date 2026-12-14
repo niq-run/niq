@@ -33,7 +33,7 @@ import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isTalkPartnerType, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -1037,7 +1037,7 @@ export default function App() {
     const talkStream = streamKey.startsWith('talk-')
     const uiQueryIds = new Set<string>()
     const isUiHousekeeping = (evt: EventPayload): boolean => {
-      if (evt.worker_id === WEBUI_WORKER_ID &&
+      if (evt.worker_id === USER_WORKER_ID &&
         (evt.transient === true || evt.type === 'worker.discover' || evt.type === 'worker.readme')) {
         if (evt.request_id) {
           uiQueryIds.add(evt.request_id)
@@ -2114,7 +2114,7 @@ export default function App() {
                       onAddFilter={addFilterWorker}
                       onFocusWorker={filterOnlyWorker}
                       deliveries={deliveries}
-                      humanId={WEBUI_WORKER_ID}
+                      humanId={USER_WORKER_ID}
                       workerTypes={workerTypes}
                       workerLabels={workerLabels}
                       thinkingExpanded={viewSettings.thinkingExpanded}

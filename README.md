@@ -20,7 +20,7 @@ none of them is the centre.
   a real team works, not by a loop turning.
 - **A down peer is a failed call.** Each worker has its own state and lifecycle; one
   going away degrades a capability, it does not crash the agent.
-- **No human-in-the-loop either.** A person takes part through an interface worker
+- **No human-in-the-loop either.** A person takes part through a user worker
   like any other member, and that same door lets other programs, or another niq bus,
   join the collaboration.
 
