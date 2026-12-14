@@ -480,7 +480,10 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
               </div>
             )}
             {(onOpenEvents || (worker.params && Object.keys(worker.params).length > 0)) && (
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid ' + colors.border, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              // No borderTop: the last DetailRow above already owns the divider
+              // between the fields and these actions, and two hairlines a few
+              // pixels apart read as a doubled line.
+              <div style={{ marginTop: 12, paddingTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {worker.params && Object.keys(worker.params).length > 0 && (
                   <span
                     onClick={() => setParamsOpen(true)}
@@ -505,12 +508,10 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             )}
             {paramsOpen && (
               <Modal onClose={() => setParamsOpen(false)} title={t('wd.params')} width={620} maxHeight="80vh">
-                <pre style={{
-                  margin: 0, fontSize: fontSizes.sm, lineHeight: 1.5,
-                  whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: colors.text,
-                }}>
-                  {JSON.stringify(worker.params ?? {}, null, 2)}
-                </pre>
+                {/* The same code block the rest of the app uses for payloads:
+                    syntax highlighting, a wrap toggle and a fold for long JSON,
+                    instead of a bare <pre> that ran off the dialog. */}
+                <CollapsibleCode code={JSON.stringify(worker.params ?? {}, null, 2)} language="json" />
               </Modal>
             )}
           </div>
@@ -1113,6 +1114,8 @@ function ProviderSection({ workerId }: { workerId: string }) {
               options={providers.map((p) => p.name)}
               placeholder={t('wd.provider')}
               onChange={pickProvider}
+              searchable
+              maxHeight={340}
             />
           </Field>
 
@@ -1122,6 +1125,8 @@ function ProviderSection({ workerId }: { workerId: string }) {
               options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
               placeholder={t('wd.model')}
               onChange={setSelModel}
+              searchable
+              maxHeight={340}
             />
           </Field>
 

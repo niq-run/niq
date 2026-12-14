@@ -1041,6 +1041,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                     options={modelProviders.map((x) => x.name)}
                     allowClear={false}
                     placeholder={t('wd.provider')}
+                    searchable
+                    maxHeight={320}
                     onChange={(v) => {
                       const opt = modelProviders.find((x) => x.name === v)
                       const m = opt?.default || opt?.models?.[0] || ''
@@ -1058,6 +1060,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                     options={providerModels}
                     allowClear={false}
                     placeholder={t('wd.model')}
+                    searchable
+                    maxHeight={320}
                     onChange={(v) => { setSelModel(v); void commitModel(selProvider, v, selEffort) }}
                   />
                 </label>

@@ -278,6 +278,8 @@ export const en = {
   'app.menu': 'menu',
   'app.clear': 'Clear',
   'app.scrollToBottom': 'Scroll to bottom',
+  'dropdown.search': 'Search…',
+  'dropdown.noMatch': 'No matches',
   'events.role.sent': 'Sent',
   'events.role.received': 'Received',
 

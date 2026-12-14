@@ -2018,9 +2018,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
           />
           {onHideSidebar && (
+            // Fully inside the panel: straddling the divider poked the control
+            // over the conversation (and its scrollbar), where it read as a
+            // stray floating box rather than part of the sidebar.
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
+              style={{ position: 'absolute', top: '50%', right: 0, transform: 'translateY(-50%)', zIndex: 7 }}
             >
               <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
             </div>
@@ -2368,20 +2371,19 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           )}
           </div>
           </>) : (
-            // No worker list here — just a plain text button, styled like the
+            // No worker list here — just a plain text link, styled like the
             // footer's resource link: no hover background, only a tint to the
             // accent. Clicking it does exactly what clicking the talk view does.
-            // Centred in the empty list area: with nothing to list, the link is
-            // the only thing there, so a top-left corner reads as a stray label.
-            <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div
-                className="back-to-talk-link"
-                style={{ '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
-                onClick={() => { setView('talk'); onNavigate() }}
-                title={t('sidebar.backToTalk')}
-              >
-                {t('sidebar.backToTalk')}
-              </div>
+            // The whole empty area is the target (and the hover surface), not
+            // just the words: with nothing else to click there, a dead region
+            // around the only control only makes it harder to hit.
+            <div
+              className="back-to-talk-link"
+              style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
+              onClick={() => { setView('talk'); onNavigate() }}
+              title={t('sidebar.backToTalk')}
+            >
+              {t('sidebar.backToTalk')}
             </div>
           )}
 

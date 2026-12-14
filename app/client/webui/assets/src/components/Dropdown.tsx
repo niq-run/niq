@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
+import { useI18n } from '../i18n'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
@@ -53,7 +54,13 @@ interface DropdownProps<T extends string = string> {
   // panel measures the trigger, not the wrapper.
   containerStyle?: CSSProperties
   panelWidth?: number
+  // Preferred panel height. The panel still shrinks to the room on the side it
+  // opens toward, so a big cap never pushes it off screen.
   maxHeight?: number
+  // A filter box at the top of the panel: type to narrow the options by value
+  // or label (case-insensitive). The rows scroll under it.
+  searchable?: boolean
+  searchPlaceholder?: string
   ariaLabel?: string
   // Custom panel body, replacing the option rows. The trigger, the placement
   // and the outside-click/Escape closing stay Dropdown's, so a richer filter
@@ -116,16 +123,23 @@ export default function Dropdown<T extends string = string>({
   containerStyle,
   panelWidth,
   maxHeight = PANEL_MAX_H,
+  searchable = false,
+  searchPlaceholder,
   ariaLabel,
   panelContent,
 }: DropdownProps<T>) {
   const { colors } = useTheme()
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [hover, setHover] = useState(false)
+  // The search box's text. Reset on every open so a closed panel never
+  // remembers a filter the user cannot see.
+  const [query, setQuery] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
   const trigRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   const opts: DropdownOption<T>[] = options.map((o) =>
     typeof o === 'string' ? { value: o as T, label: o } : o,
@@ -151,9 +165,20 @@ export default function Dropdown<T extends string = string>({
     const limitBottom = card ? Math.min(window.innerHeight, card.bottom) : window.innerHeight
     const spaceBelow = limitBottom - r.bottom - PANEL_GAP - 8
     const spaceAbove = r.top - PANEL_GAP - limitTop
-    const cap = Math.min(PANEL_MAX_H, maxHeight)
-    const up = spaceBelow < Math.min(cap, 120) && spaceAbove > spaceBelow
-    const height = Math.max(PANEL_MIN_H, Math.min(cap, up ? spaceAbove : spaceBelow))
+    // The caller's cap is the preference, not a second ceiling (a model list
+    // asks for more than the small default).
+    const cap = Math.max(maxHeight, PANEL_MIN_H)
+    // How tall the panel would like to be: its rows, the filter box and the
+    // clear row, capped by the preference. Knowing it up front is what lets a
+    // long list open toward the roomier side instead of a side that merely has
+    // a few rows' worth of space left.
+    const rowH = 31
+    const wanted = Math.min(cap, opts.length * rowH + (searchable ? 40 : 0) + (allowClear ? rowH : 0) + 2)
+    const up = spaceBelow < Math.min(wanted, spaceAbove) && spaceAbove > spaceBelow
+    const room = Math.max(0, up ? spaceAbove : spaceBelow)
+    // Never claim more than the chosen side has: the old floor of PANEL_MIN_H
+    // could push a short panel past the viewport edge.
+    const height = Math.max(32, Math.min(cap, room))
     const cardZ = dialog ? parseInt(getComputedStyle(dialog).zIndex, 10) || 0 : 0
     setPos({
       left: Math.max(8, Math.min(r.left, window.innerWidth - (panelWidth ?? r.width) - 8)),
@@ -225,6 +250,16 @@ export default function Dropdown<T extends string = string>({
   const triggerColor = active ? colors.text : colors.textDim
   const triggerBorder = open ? colors.accent : (hover && !disabled ? colors.textDim : colors.border)
 
+  // What the panel lists: everything, or the options matching the query by
+  // value or by a string label (a rendered label has no text to match).
+  const q = query.trim().toLowerCase()
+  const shown = q
+    ? opts.filter((o) => {
+        const label = typeof o.label === 'string' ? o.label : ''
+        return o.value.toLowerCase().includes(q) || label.toLowerCase().includes(q)
+      })
+    : opts
+
   const panel = open && pos && createPortal(
     <div
       ref={panelRef}
@@ -236,7 +271,11 @@ export default function Dropdown<T extends string = string>({
         width: pos.width,
         ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }),
         maxHeight: pos.maxHeight,
-        overflowY: 'auto',
+        // A searchable list keeps its filter pinned and scrolls only the rows;
+        // everything else is one scrolling surface as before.
+        ...(searchable && !panelContent
+          ? { overflow: 'hidden', display: 'flex', flexDirection: 'column' }
+          : { overflowY: 'auto' }),
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS,
@@ -246,7 +285,40 @@ export default function Dropdown<T extends string = string>({
     >
       {panelContent ? panelContent(() => setOpen(false)) : (
         <>
-      {allowClear && (
+      {searchable && (
+        <div style={{ padding: 6, borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
+          <input
+            ref={searchRef}
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                setOpen(false)
+                trigRef.current?.focus()
+              } else if (e.key === 'Enter' && !multiple) {
+                // Enter takes the first match: the shortest path from typing
+                // a model name to switching to it.
+                const first = shown.find((o) => !o.disabled)
+                if (first) pick(first.value)
+              }
+            }}
+            placeholder={searchPlaceholder ?? t('dropdown.search')}
+            aria-label={searchPlaceholder ?? t('dropdown.search')}
+            className="niq-input"
+            style={{
+              width: '100%', boxSizing: 'border-box',
+              background: colors.inputBg, border: '1px solid ' + colors.border,
+              borderRadius: 4, padding: '5px 8px',
+              color: colors.text, fontSize: fontSizes.sm, outline: 'none',
+            }}
+          />
+        </div>
+      )}
+      <div style={searchable ? { overflowY: 'auto', flex: 1, minHeight: 0 } : { display: 'contents' }}>
+      {allowClear && !q && (
         <div
           className="dd-row"
           // Pressing a row must not begin a text selection: the panel can
@@ -270,7 +342,7 @@ export default function Dropdown<T extends string = string>({
           {clearLabel ?? placeholder}
         </div>
       )}
-      {opts.map((o) => {
+      {shown.map((o) => {
         const on = isOn(o.value)
         return (
           <div
@@ -315,6 +387,12 @@ export default function Dropdown<T extends string = string>({
           </div>
         )
       })}
+      {q && shown.length === 0 && (
+        <div style={{ padding: '7px 12px', fontSize: fontSizes.md, color: colors.textDimmed }}>
+          {t('dropdown.noMatch')}
+        </div>
+      )}
+      </div>
         </>
       )}
     </div>,
@@ -335,6 +413,7 @@ export default function Dropdown<T extends string = string>({
           e.stopPropagation()
           if (disabled) return
           setPos(null)
+          setQuery('')
           setOpen((v) => !v)
         }}
         onMouseEnter={() => setHover(true)}

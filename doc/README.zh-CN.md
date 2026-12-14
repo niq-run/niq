@@ -2,40 +2,44 @@
 
 [English](../README.md) · **简体中文**
 
-niq 是一个开源**智能体运行时**，建立在同一个理念上：**协作即扩展**。
+niq 是一个开源**智能体运行时**，核心理念只有一条：**协作即扩展**。
 
-它是“一个智能体”，由许多 **Worker** 组成——而你也是其中之一。人、另一个智能体、一个工具或
-一个服务，都是同样的成员，由它负责的那一块世界定义：一个项目里的文件、一个它对接的服务、
-一个别人交给它的目标。每个 Worker 都回应自己领域内的事件，其中一些还会在这个领域上推理；
-推理 Worker 也只是同伴之一，把工作交给另一个推理 Worker 和交给一个工具一样容易。它们通过
-事件总线协作，没有谁在中心——人也不例外，所以这里没有专门的 human-in-the-loop 机制。
+它是一个由一组 **Worker** 组成的智能体：推理 Worker、工具 Worker、围绕某个服务的
+Worker，等等。每一个都围绕自己的关注点监听并处理事件，有两张面孔——一面朝向自己的领域
+（项目里的文件、它对接的某个服务、别人交给它的一个目标），一面朝向总线，彼此通过总线
+沟通。人加入协作、一个推理单元加入协作、一个工具单元加入协作，都是完全相同的事。niq 的
+扩展，就是往总线上增加参与者，谁都不在中心。
 
-- **任何事实，任何时刻。** 事实在发生的时候就到，而不是按某个排期——来自人、定时器、另一个
+- **任何事实，任何时刻。** 事实一发生就到，不按什么排期来：它可能来自人、定时器、另一个
   Worker，或一次工具结果。
-- **没有会话，也没有 Agent Loop。** 没有谁在等轮次：事实一到就处理，彼此不阻塞，所以两次
-  消息之间智能体仍在工作。这正是它能成为真正的全天候 Agent 的原因——像一个真实的人类协作
-  空间：靠持续发生的事推进，而不是靠一个循环转动。
-- **同伴挂了只是一次失败调用。** 每个 Worker 拥有自己的状态与生命周期；一个走了只是少了一项
-  能力，不会让整个智能体崩掉。
+- **没有会话，也没有 Agent Loop。** 没有谁在等轮次：事实一到就处理，互不阻塞，所以两条
+  消息之间智能体照样在干活。它之所以能成为真正的全天候 Agent，正是因为这一点：它像一个
+  真实的协作空间，靠不断发生的事往前推，而不是靠一个循环转下去。
+- **同伴挂了只是一次失败调用。** 每个 Worker 都有自己的状态和生命周期；走了一个，只是少了
+  一项能力，整个智能体不会因此崩掉。
+- **也没有 human-in-the-loop。** 人和任何成员一样，通过 interface worker 参与进来；
+  同样借助这个入口，其他程序、乃至另一个 niq 总线也可以加入这场协作。
 
-拓展是同一件事的另一面：增加一个参与者，而不是注册一个插件 API。参与者只是总线上的一个
-身份，所以它可以活在智能体自己的进程里、第三方进程里，或你部署在别处的服务里；用什么语言
-都可以，只要能说总线协议。和插件 API 不同，扩展因此不受智能体自身进程或语言的边界限制：
-把文件系统放到另一台机器上，或者推理在这边而“手”在那边，都不需要额外的机制——它们本来就是
-“协作即扩展”的天然结果。
+参与者只是总线上的一个身份，所以它可以待在智能体自己的进程里、第三方进程里，或你部署
+在别处的服务里；用什么语言都行，只要能说总线协议。和插件 API 不同，扩展因此不受智能体
+自身进程或语言的限制：把文件系统放到另一台机器上，或者推理在这边、“手”在那边，都不需要
+任何额外机制——这本就是“协作即扩展”的自然结果。
 
 文档：[安装与 CLI](install-and-cli.zh-CN.md) · [构建与测试](build-and-test.zh-CN.md) · [目录结构](directory-layout.zh-CN.md)
 
+<!-- 用绝对 CDN 地址而不是相对路径：GitHub 会把相对路径的图片指向
+     raw.githubusercontent.com，部分网络访问不到；绝对地址会经 camo 代理。 -->
+
 <p align="center">
-  <img src="webui.png" width="49%" alt="niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户">
-  <img src="tui.jpg" width="49%" alt="niq TUI：在终端里查看同一场对话">
+  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/webui.png" width="49%" alt="niq WebUI：一个推理工作单元在总线上探索并把结果汇报给用户">
+  <img src="https://cdn.jsdelivr.net/gh/niq-run/niq@main/doc/tui.jpg" width="49%" alt="niq TUI：在终端里查看同一场对话">
 </p>
 
 ## 快速开始
 
 ### 安装
 
-三种方式，任选其一；都会把 `niq` 命令放进 PATH。
+三种方式任选其一，都会把 `niq` 命令装进 PATH。
 
 npm：
 
@@ -60,48 +64,48 @@ make build && make install
 桌面 APP 有独立的安装包（macOS、Windows、Linux），见
 [Releases](https://github.com/niq-run/niq/releases)。
 
-升级、PATH 行为、服务端部署以及每条命令与参数见
+升级、PATH 行为、服务端部署，以及每条命令和参数，见
 **[doc/install-and-cli.zh-CN.md](install-and-cli.zh-CN.md)**（[English](install-and-cli.md)）。
 
 ### 运行
 
-打开桌面 APP，或者运行 `niq`：两者都会启动网关。
+打开桌面 APP，或者运行 `niq`，两者都会启动网关。
 
-TUI 和 WebUI 都是连接到这个网关的客户端。运行 `niq` 在 TUI 里交互，或者打开网关提供的
-WebUI 地址（默认 **http://localhost:9527**；桌面 APP 会在窗口里打开它）。
+TUI 和 WebUI 都是连到这个网关的客户端。运行 `niq` 就在 TUI 里交互，也可以打开网关提供的
+WebUI（默认 **http://localhost:9527**，桌面 APP 会在窗口里打开它）。
 
-TUI 和桌面壳也可以连接远程的 niq gateway，见
+TUI 和桌面外壳也可以连远程的 niq gateway，见
 **[doc/remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)**。
 
 ## 扩展 niq：写一个 worker
 
-要增加一项能力，就增加一个 worker：一个在总线上有自己的身份、声明自己响应哪些事件的
-actor。它可以跑在项目进程里，也可以跑在另一台机器的独立进程中 —— 总线是唯一的契约。
+要增加一项能力，就增加一个 worker：它是总线上的一个 actor，有自己的身份，声明自己响应
+哪些事件。它可以跑在项目进程里，也可以跑在另一台机器上的独立进程里——总线是唯一的契约。
 
-可以用两种语言的 SDK 编写 worker，并把它们连接到总线：
+写 worker 可以用两种语言的 SDK，它们负责把 worker 连到总线：
 
 - **TypeScript** —— [`@niq.run/worker-sdk`](https://www.npmjs.com/package/@niq.run/worker-sdk)
-  把 worker 连接到总线，是最快的起点。`hello` 是标准参考 worker：持久化状态、声明式
-  事件、`worker.readme`、配置修改、优雅退出和假总线测试。用
-  `npx @niq.run/hello-worker --state-dir ~/.hello` 运行，或者复制它、改掉事件名即可；
+  负责把 worker 连到总线，是最快的起点。`hello` 是标准参考 worker，涵盖了持久化状态、
+  声明式事件、`worker.readme`、配置修改、优雅退出和假总线测试。可以用
+  `npx @niq.run/hello-worker --state-dir ~/.hello` 运行，也可以直接复制它、改掉事件名；
   它的 README 就是完整指南（[源码](https://github.com/niq-run/workers)）。
 - **Go** —— [`sdk/go/worker`](sdk/go/worker/README.md) 面向通过 HTTP/SSE 拨入网关
-  总线的 worker：它负责宣告 presence、运行分发循环，程序只需注册自己的能力。
+  总线的 worker：它负责宣告 presence、跑分发循环，你的程序只需要注册自己的能力。
 
-远程 worker 的总线身份（发布/订阅授权）随凭据一起下发，而不是由 SDK 提供。
+远程 worker 的总线身份（发布/订阅授权）是随凭据一起下发的，SDK 不管这件事。
 
 ## 项目结构
 
-`core/` 放不依赖部署形态的契约与机制；`app/` 放各形态与产品入口，其中 `app/client/` 是界面，
-`app/publish/` 是分发。
+`core/` 放不依赖部署形态的契约和机制；`app/` 放各种形态和产品入口，其中 `app/client/` 是
+界面，`app/publish/` 是分发。
 
 [doc/directory-layout.zh-CN.md](directory-layout.zh-CN.md) 是完整版本：as-built 源码树、
-背后的归属规则、新东西放哪里，以及强制这些规则的依赖校验（[English](directory-layout.md)）。
+背后的归属规则、新东西该放哪里，以及强制这些规则的依赖校验（[English](directory-layout.md)）。
 
 ## 构建与测试
 
-只装 Go 就能构建、vet 与测试后端 —— WebUI bundle 是提交进仓库并用 `go:embed` 嵌入的，
-所以编译 CLI 不需要 Node：
+只装 Go 就能构建、vet、测试后端——WebUI bundle 已提交进仓库并用 `go:embed` 嵌入，所以编译
+CLI 不需要 Node：
 
 ```sh
 go build ./... && go vet ./...
@@ -110,13 +114,14 @@ make build               # ./bin/niq（桌面壳是 make desktop）
 ```
 
 [doc/build-and-test.zh-CN.md](build-and-test.zh-CN.md) 里有 make 目标、怎么只跑一个包或
-一个测试、WebUI 开发服务器、TypeScript SDK、本地发布试跑，以及现在覆盖了什么、还缺什么
+一个测试、WebUI 开发服务器、TypeScript SDK、本地发布试跑，以及目前覆盖了什么、还缺什么
 （[English](build-and-test.md)）。
 
 ## 数据目录
 
-niq 写的一切都在 `~/.niq` 之下（`NIQ_HOME` 可迁移根目录；`NIQ_AUTH_CONFIG` 与
-`NIQ_PROVIDER_CONFIG` 可整体覆盖那两个文件）。目录树、每个文件归谁所有、每个进程读什么，
+niq 写出的一切都在 `~/.niq` 之下（`NIQ_HOME` 可以迁移根目录；`NIQ_AUTH_CONFIG` 和
+`NIQ_PROVIDER_CONFIG` 可以整体覆盖对应的两个文件）。目录树、每个文件归谁所有、每个进程
+读什么，
 见 [doc/install-and-cli.zh-CN.md §6](install-and-cli.zh-CN.md#6-它往哪里写)
 （[English](install-and-cli.md#6-where-it-writes)）。
 
