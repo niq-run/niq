@@ -247,12 +247,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
   const roundUsage = new Map<string, UsageParts>()
-  // A stop is two events: the human's abort ("请停止") and the request.cancel it
-  // causes ("请求已取消"). The abort row already says what happened, so the
-  // cancel that follows it — with no new trigger or reply in between — is the
-  // mechanical half of the same action and would just repeat it. A cancel with
-  // no abort behind it stays visible: then it is the only signal.
-  let abortSeen = false
   for (const evt of relevantEvents) {
     if (evt.type === 'reason.end') {
       const key = evt.trace_id || ''
@@ -272,11 +266,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     // the avatar bookkeeping also avoids its callee worker id advancing the
     // streak invisibly.
     if (isToolResult(evt.type) && evt.request_id) continue
-    // Aborts and triggers bracket the window in which a cancel is explained by
-    // the abort before it.
-    if (evt.type === 'worker.abort') abortSeen = true
-    else if (evt.type === 'worker.input' || evt.type === 'reason.response') abortSeen = false
-    if (evt.type === 'request.cancel' && abortSeen) continue
     const alignRight = isRightAligned(evt, ctx, talkWorkers)
     rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
