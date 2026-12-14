@@ -17,6 +17,11 @@ interface SelectDropdownProps {
   /** 'compact' (the default) is the small filter box; 'field' is a form field:
    *  full input height, page background. */
   size?: DropdownSize
+  /** A filter box at the top of the panel (long lists: models, providers). */
+  searchable?: boolean
+  searchPlaceholder?: string
+  /** Preferred panel height; it still shrinks to the room on its side. */
+  maxHeight?: number
 }
 
 // SelectDropdown is the compact single-select used by the worker filters and
@@ -33,6 +38,9 @@ export default function SelectDropdown({
   prefix,
   panelWidth,
   size = 'compact',
+  searchable,
+  searchPlaceholder,
+  maxHeight,
 }: SelectDropdownProps) {
   return (
     <Dropdown
@@ -45,6 +53,9 @@ export default function SelectDropdown({
       prefix={prefix}
       panelWidth={panelWidth}
       size={size}
+      searchable={searchable}
+      searchPlaceholder={searchPlaceholder}
+      maxHeight={maxHeight}
     />
   )
 }

@@ -1113,6 +1113,8 @@ function ProviderSection({ workerId }: { workerId: string }) {
               options={providers.map((p) => p.name)}
               placeholder={t('wd.provider')}
               onChange={pickProvider}
+              searchable
+              maxHeight={340}
             />
           </Field>
 
@@ -1122,6 +1124,8 @@ function ProviderSection({ workerId }: { workerId: string }) {
               options={(models.includes(selModel) ? models : [selModel, ...models]).filter(Boolean)}
               placeholder={t('wd.model')}
               onChange={setSelModel}
+              searchable
+              maxHeight={340}
             />
           </Field>
 

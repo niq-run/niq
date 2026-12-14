@@ -174,12 +174,16 @@ export interface SelectInputProps {
   disabled?: boolean
   title?: string
   style?: CSSProperties
+  // Long option lists (models, providers) get a filter box and a taller panel.
+  searchable?: boolean
+  searchPlaceholder?: string
+  maxHeight?: number
 }
 
 // SelectInput is a form-sized dropdown: the shared Dropdown wearing the same box
 // as TextInput, so a form row of inputs and selects lines up and every list in
 // the app opens the same panel with the same row hover.
-export function SelectInput({ value, options, onChange, placeholder, variant = 'page', disabled, title, style }: SelectInputProps) {
+export function SelectInput({ value, options, onChange, placeholder, variant = 'page', disabled, title, style, searchable, searchPlaceholder, maxHeight }: SelectInputProps) {
   const { colors } = useTheme()
   const fs = formStyles(colors)
   return (
@@ -192,6 +196,9 @@ export function SelectInput({ value, options, onChange, placeholder, variant = '
       disabled={disabled}
       title={title}
       style={{ ...(variant === 'card' ? fs.inputOnCard : fs.input), ...style }}
+      searchable={searchable}
+      searchPlaceholder={searchPlaceholder}
+      maxHeight={maxHeight}
     />
   )
 }
