@@ -14,11 +14,9 @@ at for both halves.
 
 ## The model
 
-Every reason-family worker is **one actor over one data structure**:
-
-```
-event → edit the transcript → decide → call the model → edit the transcript → emit events
-```
+Every reason-family worker is **one actor over one data structure**: an event
+arrives, the handler edits the transcript, the gate decides whether a round may
+run, the round calls the model and writes the answer back, and events go out.
 
 1. **An event arrives.** One goroutine owns the worker; it serializes every
    event under one lock.
@@ -32,6 +30,29 @@ event → edit the transcript → decide → call the model → edit the transcr
    placeholders, or preserved partial text).
 5. **Events go out.** Lifecycle (`reason.*`), tool invocations, replies. Then
    the gate is evaluated again.
+
+### Two operations, one shape
+
+The loop above has two kinds of asynchronous work, and they are the same shape
+(read the transcript, call a model, write it back, hand control back to the
+main line). The difference is **who decides to start it**:
+
+|  | a reasoning round | a compaction |
+|---|---|---|
+| started by | `tryReason` — the gate | `handleContextOp` — the trigger event |
+| why now | accumulated work the model has not seen | a `context.compress` trigger |
+| reads | `Snapshot` (the request's view) | `Fork` (a read-only view + stability fence) |
+| model call | the reasoning model | the summarizer |
+| writes | an assistant message / tool placeholders | `FoldHead` (replaces the settled prefix) |
+| emits | `reason.*` and tool invocations | a completion note and an observation event |
+| ends by | `endRoundLocked` → the gate | `enqueue` → the gate |
+| concurrency | one round at a time | one flight at a time; may run beside a round |
+
+So it is not a second event loop, not a second owner of the transcript, and not
+a second lock. It is a second **entry point into async work**: a
+self-maintenance operation, decided by its own trigger instead of by the gate.
+Naming it is what keeps "one model" true — a future feature must join one of
+these two entry points rather than invent a third.
 
 The transcript is the worker's only semantic state. Everything else is one of:
 
@@ -47,8 +68,11 @@ These are the rules the mechanism must keep. They are what keep the worker
 simple enough to reason about; a change that breaks one is a design change, not
 a feature.
 
-1. **One decision point.** Only `tryReason` opens a round, and only `reason`
-   calls the model. Handlers never do either.
+1. **One gate, one entry per operation.** A round is opened only by
+   `tryReason`, and only `reason` calls the reasoning model. A maintenance
+   operation such as compaction has exactly one trigger point and is
+   single-flight; it never calls the reasoning model and never starts a round.
+   No handler does either.
 2. **Handlers only edit and enqueue.** A handler translates an event into
    transcript writes and scheduling facts. It does not sleep, loop on IO, or
    emit work on its own behalf (replying to a request it serves is the one
@@ -74,6 +98,9 @@ a feature.
 - **New state?** First ask whether it belongs in the transcript. If it is a
   wait, track it with the thing it waits for; if it is a latch, keep it to one
   bit or one counter and say when it clears.
+- **New async work?** It is either a round (goes through the gate) or a
+  maintenance operation (one trigger event, single-flight, ends by handing back
+  to the gate). Do not invent a third entry point.
 - **New compaction behaviour?** It must not freeze the transcript, must not
   fold a message that can still change, and must converge to a no-op.
 
