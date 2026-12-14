@@ -7,11 +7,9 @@ niq is an open-source **agent runtime** built on one idea: **collaboration is ex
 It is one agent made of many **workers** — not only code: a person, another agent, a
 tool or a service is a member like any other, each defined by the piece of the world it
 is responsible for: the files in a project, a service it fronts, a goal someone gave it.
-Every worker answers events in its domain, and some reason about that domain as well; a
-reasoning worker is a peer like any other, and can hand work to another as easily as to
-a tool. They coordinate through an event bus, and none of them is the centre. The human
-included: you join the space as a worker too, which is why there is no special
-human-in-the-loop layer.
+Each worker listens to and handles events in its domain, or reasons about them, and
+reasoning workers cooperate with each other over events just as with a tool. They
+coordinate through an event bus, and none of them is the centre.
 
 - **Any fact, anytime.** Facts arrive when they happen, not on a schedule — from a
   person, a timer, another worker or a tool result.
@@ -21,6 +19,9 @@ human-in-the-loop layer.
   a real team works, not by a loop turning.
 - **A down peer is a failed call.** Each worker has its own state and lifecycle; one
   going away degrades a capability, it does not crash the agent.
+- **No human-in-the-loop either.** A person is just another member of the space,
+  taking part through an interface worker; and that same door lets other programs,
+  or another niq bus, join the collaboration.
 
 Extension is the same fact seen from the other side: adding a participant, not
 registering a plugin API. A participant is only an identity on the bus, so it can live
