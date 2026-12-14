@@ -2015,12 +2015,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
           />
           {onHideSidebar && (
-            // Fully inside the panel: straddling the divider poked the control
-            // over the conversation (and its scrollbar), where it read as a
-            // stray floating box rather than part of the sidebar.
+            // Centred on the divider line: half the control rides over the
+            // conversation, which is what makes it read as the edge's handle
+            // rather than a box parked at the end of the sidebar.
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: 0, transform: 'translateY(-50%)', zIndex: 7 }}
+              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
             >
               <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
             </div>
