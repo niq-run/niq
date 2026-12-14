@@ -11,7 +11,7 @@
 
 mod gateway;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager};
@@ -23,6 +23,25 @@ use tauri_plugin_shell::ShellExt;
 /// initialization scripts are appended after the plugins', and only that order
 /// lets this one wrap `window.Notification` instead of being overwritten.
 const NOTIFICATION_CLICKS: &str = include_str!("notify.js");
+
+/// ⌘[ / ⌘] walk the webview's history.
+///
+/// A browser's own chrome owns those shortcuts; inside the desktop shell
+/// nothing does, so the in-app history (project ↔ gateway manager ↔ the SPA's
+/// view switches) was only reachable with the mouse. The listener runs in the
+/// capture phase so a page handler cannot swallow it first. Plain `[` / `]`
+/// stay untouched: the modifier is required.
+const HISTORY_SHORTCUTS: &str = r#"
+addEventListener('keydown', (e) => {
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const back = e.key === '[' || e.code === 'BracketLeft'
+  const forward = e.key === ']' || e.code === 'BracketRight'
+  if (!back && !forward) return
+  e.preventDefault()
+  if (back) history.back()
+  else history.forward()
+}, true)
+"#;
 
 /// Shown in the About panel and opened by the GitHub menu item.
 const GITHUB_URL: &str = "https://github.com/niq-run/niq";
@@ -53,8 +72,9 @@ struct Shell {
     base: Mutex<Option<String>>,
     /// Remote gateway origins that already received a runtime capability. Tauri
     /// only lets a remote page use plugin APIs (the notification shim) when a
-    /// capability names its origin.
-    granted: Mutex<Vec<String>>,
+    /// capability names its origin. Shared with the window's navigation
+    /// handler, which treats exactly these origins as "inside the app".
+    granted: Arc<Mutex<Vec<String>>>,
 }
 
 /// Grant the gateway's own origin the notification capability. The WebUI's
@@ -799,6 +819,11 @@ fn main() {
             // the notification-click script (see NOTIFICATION_CLICKS) and reopen
             // at the size it was left at.
             let (width, height) = load_window_size(app.handle()).unwrap_or((1280.0, 820.0));
+            // The origins the navigation handler treats as "inside the app":
+            // the gateway's own origin, as recorded when it was granted its
+            // capability (see allow_gateway_origin). The shell's local pages
+            // are recognized by their tauri origin separately.
+            let app_origins = app.state::<Shell>().granted.clone();
             let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -808,12 +833,45 @@ fn main() {
             .inner_size(width, height)
             .min_inner_size(900.0, 600.0)
             .center()
+            // A link in a reply must not turn the client into a browser: any
+            // navigation outside the app's own pages is handed to the system
+            // browser and the webview stays where it is. Same-origin links (the
+            // SPA's own routes) and the shell's splash/manager pages navigate
+            // normally.
+            .on_navigation(move |url| {
+                if url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost") {
+                    return true;
+                }
+                let origin = url.origin().ascii_serialization();
+                if app_origins.lock().unwrap().iter().any(|o| *o == origin) {
+                    return true;
+                }
+                match url.scheme() {
+                    // What a link can legitimately ask the OS to open.
+                    "http" | "https" | "mailto" | "tel" => open_external(url.as_str()),
+                    // Executable in-page URLs never navigate.
+                    "javascript" => {}
+                    // Everything else has no business replacing the app either.
+                    _ => {}
+                }
+                false
+            })
+            // Links that ask for a new window (target=_blank, window.open)
+            // take the same road: hand the URL to the system browser instead of
+            // spawning a second webview.
+            .on_new_window(|url, _features| {
+                if matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
+                    open_external(url.as_str());
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
             // Let the webview own drag and drop: Tauri's own handler swallows
             // HTML5 drags (element reordering in the sidebar), and the WebUI
             // already implements file drop itself with DOM events, so nothing
             // is lost by turning the shell's handler off.
             .disable_drag_drop_handler()
             .initialization_script(NOTIFICATION_CLICKS)
+            .initialization_script(HISTORY_SHORTCUTS)
             .build()?;
             // The manager page navigates back here later; remember the exact
             // app origin (tauri://localhost or wry's http variant).
