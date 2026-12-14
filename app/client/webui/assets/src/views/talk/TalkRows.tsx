@@ -307,8 +307,12 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   for (const i of visibleIdx) {
     const f = rowFacts[i]
     const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
-    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId &&
-      f.evt.type !== 'reason.interrupted' && f.evt.type !== 'request.cancel'
+    // No type is exempt from the avatar any more: a request.cancel or an
+    // interrupted run is published by the worker that owns the turn, and
+    // without its badge the row looked like it belonged to the message above it
+    // (the human's abort). The streak check is what keeps one speaker's avatar
+    // from repeating.
+    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId
     if (f.showBadge) lastAvatarId = f.evt.worker_id
   }
 
