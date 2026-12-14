@@ -2507,9 +2507,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   title={notifyPermission === 'denied' ? t('sidebar.notify.denied') : undefined}
                 >
                   <span style={footerMenuLabel}>{t('sidebar.notify.label')}</span>
-                  {/* A blocked site cannot be turned back on from here, so the
-                      switch is shown inert rather than pretending to work. */}
-                  <span style={{ display: 'inline-flex', ...(notifyPermission === 'denied' ? { pointerEvents: 'none', opacity: 0.55 } : null) }}>
+                  {/* A blocked site cannot be turned back on from here: the
+                      browser refuses to ask again. The switch still takes a
+                      click, which re-reads the permission — so once the site is
+                      allowed in the browser's own settings, one click here
+                      turns notifications on. */}
+                  <span style={{ display: 'inline-flex', ...(notifyPermission === 'denied' ? { opacity: 0.75 } : null) }}>
                     <ChoicePills
                       value={notifyOn ? 'on' : 'off'}
                       options={[
@@ -2519,7 +2522,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                         { value: 'on', label: t('sidebar.notify.switch.on') },
                       ]}
                       onChange={(v) => {
-                        if (notifyPermission === 'denied') return
+                        // Blocked: the value cannot move, but the click still
+                        // re-checks the permission (the hook re-reads it).
+                        if (notifyPermission === 'denied') { onToggleNotify?.(); return }
                         if ((v === 'on') !== notifyOn) onToggleNotify?.()
                       }}
                     />

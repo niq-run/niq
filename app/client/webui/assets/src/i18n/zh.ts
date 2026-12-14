@@ -80,7 +80,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.notify.switch.off': '关闭',
   'sidebar.notify.switch.blocked': '阻止',
   'sidebar.notify.state.denied': '已阻止',
-  'sidebar.notify.denied': '浏览器设置中已阻止本站的通知，请先在浏览器设置中允许',
+  'sidebar.notify.denied': '浏览器已阻止本站的通知：先在浏览器设置里允许，再点这里重试',
   'sidebar.menu.separator': '：',
   'sidebar.tagFilter.label': '标签',
   'sidebar.swapOrder': '交换「工作单元」与「项目视图 / 项目资源」的位置',

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { getContentText, oneLine } from '../components/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
@@ -81,6 +81,15 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
       setOn(true)
       try { localStorage.setItem(NOTIFY_KEY, '1') } catch { /* ignore */ }
     }).catch(() => { /* the prompt was dismissed */ })
+  }, [])
+
+  // The permission can change outside the page (the site's own setting in the
+  // browser, or a policy update). Re-reading it when the tab comes back means
+  // the switch stops saying "blocked" the moment it is no longer true.
+  useEffect(() => {
+    const onFocus = () => setPermission(readPermission())
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [])
 
   // Called with every freshly polled list. Announces the requests that are

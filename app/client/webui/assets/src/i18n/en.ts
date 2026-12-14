@@ -80,7 +80,7 @@ export const en = {
   'sidebar.notify.switch.off': 'off',
   'sidebar.notify.switch.blocked': 'blocked',
   'sidebar.notify.state.denied': 'blocked',
-  'sidebar.notify.denied': 'notifications are blocked for this site in the browser settings',
+  'sidebar.notify.denied': 'the browser blocks notifications for this site: allow it there, then click again',
   'sidebar.menu.separator': ': ',
   'sidebar.tagFilter.label': 'tags',
   'sidebar.swapOrder': 'Swap the worker selector and the project sections',
