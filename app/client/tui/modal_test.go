@@ -358,7 +358,9 @@ func TestSliceStyledKeepsTheColourAtTheCut(t *testing.T) {
 	defer func() { term.Ansi, term.Truecolor = oldAnsi, oldTC }()
 	term.Ansi, term.Truecolor = true, true
 
-	line := bandLine("abcdef", 6, 0, bandTool.Bg())
+	// A background painted explicitly: the block bands are off by default, and
+	// what this test pins is sliceStyled carrying a background across the cut.
+	line := "\x1b[48;2;37;65;49mabcdef\x1b[0m"
 	got := sliceStyled(line, 2, 4)
 	if !strings.Contains(got, "48;2;37;65;49") {
 		t.Fatalf("the sliced span lost its background: %q", got)

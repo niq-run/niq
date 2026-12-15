@@ -591,32 +591,9 @@ func loadPalette() (palette, bool) {
 // Bg is the SGR sequence that fills a band, or "" when colour is off or the
 // terminal cannot show an RGB/256 background.
 func (b BandKind) Bg() string {
-	if !Ansi {
-		return ""
-	}
-	var s shade
-	switch b {
-	case BandUser:
-		s = themePalette.user
-	case BandTool:
-		s = themePalette.tool
-	case BandCode:
-		s = themePalette.code
-	case BandError:
-		s = themePalette.err
-	case BandWarn:
-		s = themePalette.warn
-	case BandScript:
-		s = themePalette.script
-	default:
-		return ""
-	}
-	if Truecolor {
-		return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", s.r, s.g, s.b)
-	}
-	if color256 {
-		return fmt.Sprintf("\x1b[48;5;%dm", s.idx)
-	}
+	// No block surfaces: the transcript, the composer and code blocks paint on
+	// the terminal's own background. The band kinds and the palette stay so a
+	// surface can be turned back on in this one place.
 	return ""
 }
 
