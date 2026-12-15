@@ -1978,11 +1978,11 @@ export default function App() {
           className="btn-hover"
           style={{ ...itemStyle, color: colors.textDim }}
         >
-          {/* Two shafts on the same span with mirrored heads: drawn from
-              different ends they used to sit 1px apart, which read as the top
-              arrow leaning right and the bottom one leaning left. */}
+          {/* Half arrows: one shaft plus a single barb, as the pair read
+              before -- the two arrows are then each other's mirror, with both
+              shafts on the same span so neither leans sideways. */}
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path d="M2 4.5h10M9.5 2l2.5 2.5-2.5 2.5M12 9.5H2M4.5 7L2 9.5 4.5 12" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M2 4.5h10M9.5 2l2.5 2.5M12 9.5H2M4.5 12L2 9.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
       </div>
