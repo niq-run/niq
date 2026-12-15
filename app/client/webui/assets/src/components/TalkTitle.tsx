@@ -12,11 +12,14 @@ import { useI18n } from '../i18n'
 // How many names the title itself shows before folding.
 const SHOWN = 2
 
-export default function TalkTitle({ ids, labels }: {
+export default function TalkTitle({ ids, labels, accent }: {
   // The selected worker ids, in selection order.
   ids: string[]
   // Display labels by worker id (remark names).
   labels?: Record<string, string>
+  // Paints the names in the theme accent: in a split view this marks the pane
+  // the sidebar and composer act on (the header line stays neutral).
+  accent?: boolean
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -50,6 +53,7 @@ export default function TalkTitle({ ids, labels }: {
         style={{
           cursor: 'pointer', padding: '2px 6px', borderRadius: 4, userSelect: 'none',
           maxWidth: 'min(42vw, 420px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          color: accent ? colors.accent : undefined,
         }}
       >
         {ids.slice(0, SHOWN).map(nameOf).join(' · ')}

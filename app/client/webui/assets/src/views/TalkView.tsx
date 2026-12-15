@@ -446,11 +446,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
-      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} />}
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
       after={approvalPill}
-      // Only a split has an active pane to point at: on its own the view is
-      // the whole surface, and a tinted header edge would just be noise.
-      accent={split && active}
       contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
