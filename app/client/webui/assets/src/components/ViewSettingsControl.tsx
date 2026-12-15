@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import FontSizeChoices from './FontSizeChoices'
@@ -55,9 +56,22 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // The panel is portalled to the body and fixed to the trigger's rect: inside
+  // a split pane the header sits in a clipping container (the timeline scrolls
+  // and the pane hides its overflow), and an absolutely positioned panel would
+  // be cut at the pane's edge instead of floating over the whole window.
+  const [anchor, setAnchor] = useState<{ cx: number; top: number } | null>(null)
   // The panel is centred on its trigger; this is the extra shift that keeps it
   // inside the window when centring would push it past an edge.
   const [shift, setShift] = useState(0)
+  const toggle = () => {
+    if (open) { setOpen(false); return }
+    const r = ref.current?.getBoundingClientRect()
+    if (!r) return
+    setAnchor({ cx: r.left + r.width / 2, top: r.bottom + 6 })
+    setShift(0)
+    setOpen(true)
+  }
   useLayoutEffect(() => {
     if (!open) { setShift(0); return }
     const el = panelRef.current
@@ -72,19 +86,26 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (ref.current?.contains(target) || panelRef.current?.contains(target)) return
+      setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // The anchor is a snapshot of the trigger's position, so a resize drops
+    // the popover rather than leaving it floating away from the header.
+    const onResize = () => setOpen(false)
     // Defer registration one frame so the click that opened the popover does
     // not immediately count as an outside click.
     const id = window.setTimeout(() => {
       document.addEventListener('mousedown', onDown)
       document.addEventListener('keydown', onKey)
+      window.addEventListener('resize', onResize)
     }, 0)
     return () => {
       window.clearTimeout(id)
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResize)
     }
   }, [open])
 
@@ -101,15 +122,16 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
     // header's (large) inherited line box and land a couple of pixels low; as a
     // shrink-wrapped flex box it simply centres on the trigger's own line.
     <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-      <TextButton band onClick={() => setOpen(v => !v)} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
+      <TextButton band onClick={toggle} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
         {t('talk.viewSettings')}
       </TextButton>
-      {open && (
+      {open && anchor && createPortal(
         <div ref={panelRef} style={{
-          // Centred on the trigger, then nudged back inside the viewport.
-          position: 'absolute', top: '100%', left: '50%',
+          // Fixed to the trigger's centre, then nudged back inside the
+          // viewport; above every pane, scroll area and split divider.
+          position: 'fixed', top: anchor.top, left: anchor.cx,
           transform: `translateX(calc(-50% + ${shift}px))`,
-          marginTop: 6, zIndex: 80,
+          zIndex: 400,
           minWidth: 288, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
@@ -152,7 +174,8 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
             </span>
             <WidthChoices value={settings.talkWidth ?? TALK_WIDTH_STANDARD} onChange={onWidth} steps={TALK_WIDTHS} />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

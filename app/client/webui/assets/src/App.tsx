@@ -102,12 +102,18 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   fullscreenWidth: 65,
   centered: false,
 }
-function loadViewSettings(): ViewSettings {
+// Split view runs two conversations side by side, each read on its own terms
+// (text size, column width, thinking expanded, streaming, …), so the right
+// pane keeps its own copy of the view settings under its own key. The left
+// pane — and the single view — keep the original key, so existing choices and
+// links between single and split stay as they were.
+const RIGHT_VIEW_SETTINGS_KEY = 'niq.view-settings.right'
+function readViewSettings(key: string): ViewSettings | null {
   // A phone starts at the full width, which is what it always had; the width
   // control can still narrow it, and a stored choice always wins.
   const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   try {
-    const raw = localStorage.getItem(VIEW_SETTINGS_KEY)
+    const raw = localStorage.getItem(key)
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ViewSettings>
       // An older build stored the width as a percentage; normalizeTalkWidth
@@ -122,7 +128,19 @@ function loadViewSettings(): ViewSettings {
       }
     }
   } catch { /* fall through to defaults */ }
-  return phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: TALK_WIDTH_FULL } : DEFAULT_VIEW_SETTINGS
+  return null
+}
+function loadViewSettings(): ViewSettings {
+  const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
+  return readViewSettings(VIEW_SETTINGS_KEY)
+    ?? (phone ? { ...DEFAULT_VIEW_SETTINGS, talkWidth: TALK_WIDTH_FULL } : DEFAULT_VIEW_SETTINGS)
+}
+// The right pane starts from the left pane's choices until it has its own.
+function loadRightViewSettings(left: ViewSettings): ViewSettings {
+  return readViewSettings(RIGHT_VIEW_SETTINGS_KEY) ?? { ...left }
+}
+function saveViewSettings(pi: 0 | 1, value: ViewSettings) {
+  try { localStorage.setItem(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value)) } catch { /* ignore */ }
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
@@ -196,9 +214,17 @@ function writeTalkWorkersToUrl(ids: Set<string>) {
 const SPLIT_KEY = 'niq-talk-split'
 // The width the single talk view had before the split took the full row.
 const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
-interface SavedSplit { split: boolean; activePane: 0 | 1; left: string[]; right: string[] }
+interface SavedSplit { split: boolean; activePane: 0 | 1; left: string[]; right: string[]; ratio: number }
+// The share of the row the left pane takes. Clamped the same way the divider
+// drag clamps it, so a stored or picked ratio can never starve a pane.
+const SPLIT_RATIO_MIN = 0.2
+const SPLIT_RATIO_MAX = 0.8
+function clampSplitRatio(v: number | undefined): number {
+  if (v === undefined || !Number.isFinite(v)) return 0.5
+  return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, v))
+}
 function loadSplitState(): SavedSplit {
-  const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [] }
+  const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [], ratio: 0.5 }
   try {
     const raw = localStorage.getItem(SPLIT_KEY)
     if (!raw) return empty
@@ -208,6 +234,7 @@ function loadSplitState(): SavedSplit {
       activePane: v.activePane === 1 ? 1 : 0,
       left: Array.isArray(v.left) ? v.left.filter((x): x is string => typeof x === 'string') : [],
       right: Array.isArray(v.right) ? v.right.filter((x): x is string => typeof x === 'string') : [],
+      ratio: clampSplitRatio(v.ratio),
     }
   } catch { return empty }
 }
@@ -453,14 +480,18 @@ export default function App() {
   // The split as it is on screen: the two-pane layout is a desktop affordance,
   // and every routing decision below follows the same condition.
   const splitShown = split && !isMobile
-  // Write the arrangement back on every change (split on/off, active pane, and
-  // each pane's filter), so reopening the app restores both conversations.
+  // Share of the row the left pane takes. The divider drag and the divider's
+  // context menu write it; remembered with the rest of the arrangement.
+  const [splitRatio, setSplitRatio] = useState(() => loadSplitState().ratio)
+  // Where the divider's context menu was opened (viewport coordinates), or null
+  // while it is closed.
+  const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number } | null>(null)
+  // Write the arrangement back on every change (split on/off, active pane, the
+  // panes' share and each pane's filter), so reopening the app restores both
+  // conversations.
   useEffect(() => {
-    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers] })
-  }, [split, activePane, leftWorkers, rightWorkers])
-  // Share of the row the left pane takes. The divider drag writes it, clamped
-  // so neither side can be dragged away.
-  const [splitRatio, setSplitRatio] = useState(0.5)
+    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio })
+  }, [split, activePane, leftWorkers, rightWorkers, splitRatio])
   // One composer per pane (see ComposerState). The sidebar and @-mentions act on
   // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
   // wired to its own entry explicitly.
@@ -577,8 +608,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [sidebarHidden, sidebarClosing])
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
-  // to localStorage so they survive reloads / new sessions.
-  const [viewSettings, setViewSettings] = useState<ViewSettings>(loadViewSettings)
+  // to localStorage so they survive reloads / new sessions. One copy per pane:
+  // the two conversations of a split do not share a font size or a column
+  // width, and changing one pane's settings leaves the other alone.
+  const [paneViewSettings, setPaneViewSettings] = useState<[ViewSettings, ViewSettings]>(() => {
+    const left = loadViewSettings()
+    return [left, loadRightViewSettings(left)]
+  })
+  const updatePaneViewSettings = useCallback((pi: 0 | 1, patch: Partial<ViewSettings> | ((vs: ViewSettings) => ViewSettings)) => {
+    setPaneViewSettings((prev) => {
+      const next: [ViewSettings, ViewSettings] = [prev[0], prev[1]]
+      next[pi] = typeof patch === 'function' ? patch(prev[pi]) : { ...prev[pi], ...patch }
+      saveViewSettings(pi, next[pi])
+      return next
+    })
+  }, [])
+  // The active pane's settings: what the sidebar and the shared controls read
+  // and write. Rendered panes use their own copy directly (see talkPane).
+  const viewSettings = paneViewSettings[pane]
   // Shared with the sidebar (the rows) and the composer (whether a lone target
   // may be configured). Persisted like the other selector preferences.
   const [workerSelectMode, setWorkerSelectMode] = useState<WorkerSelectMode>(loadWorkerSelectMode)
@@ -630,47 +677,24 @@ export default function App() {
   const talkViewIds = KEEP_TALK_VIEWS && workerSelectMode === 'single' && singleTalkWorker
     ? [singleTalkWorker, ...openTalkViews.filter(id => id !== singleTalkWorker)].slice(0, MAX_OPEN_TALK_VIEWS)
     : ['']
-  const toggleViewSetting = (k: ViewSettingKey) => {
-    setViewSettings(vs => {
-      const next = { ...vs, [k]: !vs[k] }
-      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-      return next
-    })
-  }
+  // Per-pane writers, so a pane's own header popover edits only that pane.
+  const toggleViewSettingFor = (pi: 0 | 1, k: ViewSettingKey) => updatePaneViewSettings(pi, vs => ({ ...vs, [k]: !vs[k] }))
   // Font size is a choice rather than a switch, so it has its own setter (and
   // skips toggleViewSetting, whose boolean flip would corrupt the multiplier).
-  const setFontScale = (fontScale: number) => {
-    setViewSettings(vs => {
-      const next = { ...vs, fontScale }
-      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-      return next
-    })
-  }
+  const setFontScaleFor = (pi: 0 | 1, fontScale: number) => updatePaneViewSettings(pi, { fontScale })
   // The conversation column's width, a choice like the text size.
-  const setTalkWidth = (talkWidth: number) => {
-    setViewSettings(vs => {
-      const next = { ...vs, talkWidth }
-      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-      return next
-    })
-  }
+  const setTalkWidthFor = (pi: 0 | 1, talkWidth: number) => updatePaneViewSettings(pi, { talkWidth })
   // The full-screen reader has its own multiplier, stored beside the
   // conversation's so the two never move each other.
-  const setFullscreenFontScale = (fullscreenFontScale: number) => {
-    setViewSettings(vs => {
-      const next = { ...vs, fullscreenFontScale }
-      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-      return next
-    })
-  }
+  const setFullscreenFontScaleFor = (pi: 0 | 1, fullscreenFontScale: number) => updatePaneViewSettings(pi, { fullscreenFontScale })
   // The reader's measure cap, stored with its font size.
-  const setFullscreenWidth = (fullscreenWidth: number) => {
-    setViewSettings(vs => {
-      const next = { ...vs, fullscreenWidth }
-      try { localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
-      return next
-    })
-  }
+  const setFullscreenWidthFor = (pi: 0 | 1, fullscreenWidth: number) => updatePaneViewSettings(pi, { fullscreenWidth })
+  // The sidebar (which acts on the active pane) uses the aliases.
+  const toggleViewSetting = (k: ViewSettingKey) => toggleViewSettingFor(pane, k)
+  const setFontScale = (n: number) => setFontScaleFor(pane, n)
+  const setTalkWidth = (n: number) => setTalkWidthFor(pane, n)
+  const setFullscreenFontScale = (n: number) => setFullscreenFontScaleFor(pane, n)
+  const setFullscreenWidth = (n: number) => setFullscreenWidthFor(pane, n)
   // Cmd/Ctrl + wheel over the conversation (or the full-screen reader, which
   // portals out of the view but keeps this state) scales the reading text the
   // same way the view-settings popover does, only continuously — and each
@@ -678,30 +702,29 @@ export default function App() {
   // are accumulated and committed once a frame, which keeps a single gesture
   // from racing through the whole range. Diagrams own their own Cmd+wheel zoom
   // and are left alone.
-  const fontScaleRef = useRef(viewSettings.fontScale || 1)
-  fontScaleRef.current = viewSettings.fontScale || 1
-  const fullscreenFontScaleRef = useRef(viewSettings.fullscreenFontScale || 1)
-  fullscreenFontScaleRef.current = viewSettings.fullscreenFontScale || 1
+  // The wheel listener is registered once, so it reads the current settings and
+  // the active pane through refs.
+  const paneViewSettingsRef = useRef(paneViewSettings)
+  paneViewSettingsRef.current = paneViewSettings
+  const activeViewPaneRef = useRef<0 | 1>(0)
+  activeViewPaneRef.current = pane
   useEffect(() => {
     let acc = 0
     let raf = 0
-    // Which size this gesture is changing: the reader that received the wheel.
+    // Which size this gesture is changing: the reader that received the wheel
+    // and, in a split, which pane that reader belongs to.
     let fullscreen = false
+    let targetPane: 0 | 1 = 0
     const flush = () => {
       raf = 0
       const delta = acc
       acc = 0
       if (!delta) return
-      const current = fullscreen ? fullscreenFontScaleRef.current : fontScaleRef.current
+      const vs = paneViewSettingsRef.current[targetPane]
+      const current = (fullscreen ? vs.fullscreenFontScale : vs.fontScale) || 1
       const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
       if (Math.abs(next - current) < 0.005) return
-      if (fullscreen) {
-        fullscreenFontScaleRef.current = next
-        setFullscreenFontScale(next)
-      } else {
-        fontScaleRef.current = next
-        setFontScale(next)
-      }
+      updatePaneViewSettings(targetPane, fullscreen ? { fullscreenFontScale: next } : { fontScale: next })
     }
     const onWheel = (e: WheelEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
@@ -710,6 +733,11 @@ export default function App() {
       const zone = target?.closest?.('[data-font-zoom]')
       if (!zone) return
       fullscreen = zone.getAttribute('data-font-zoom') === 'fullscreen'
+      // The pane the wheel is over (a pane carries its index); the full-screen
+      // reader portals out of the pane tree, and the press that opened it made
+      // its pane active, so that one is the fallback.
+      const paneEl = zone.closest('[data-pane]')
+      targetPane = paneEl ? (paneEl.getAttribute('data-pane') === '1' ? 1 : 0) : activeViewPaneRef.current
       // Also stops the browser's own page zoom, which Cmd+wheel would trigger.
       e.preventDefault()
       acc += e.deltaY
@@ -720,7 +748,7 @@ export default function App() {
       document.removeEventListener('wheel', onWheel, true)
       if (raf) cancelAnimationFrame(raf)
     }
-    // setFontScale is a stable closure over the state setter.
+    // updatePaneViewSettings is a stable closure over the state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // The talk input's default panel height, reported by the sidebar from its
@@ -925,9 +953,13 @@ export default function App() {
   // re-establishes the stream scoped to that worker server-side — the events
   // array holds only that conversation, so the newest-N trim can never drop it
   // and the earlier client-side re-scope fetch is unnecessary.
-  	const responseOnly = viewSettings.responseOnly
-  const streamingMode = viewSettings.streamingMode
-  const collapseEvents = viewSettings.collapseEvents
+  // Each pane's stream follows its own pane's switches (response-only changes
+  // the subscription's types, streaming the excluded deltas). The events view
+  // lives on the left instance and is a single view, so it reads the left copy.
+  const leftVS = paneViewSettings[0]
+  const rightVS = paneViewSettings[1]
+  const leftTalkSuffix = (leftVS.responseOnly ? '-ro' : '') + (leftVS.streamingMode ? '-live' : '') + (leftVS.collapseEvents ? '-fold' : '')
+  const rightTalkSuffix = (rightVS.responseOnly ? '-ro' : '') + (rightVS.streamingMode ? '-live' : '') + (rightVS.collapseEvents ? '-fold' : '')
 
   // The talk view's conversation scope: the workers the user picked in the
   // sidebar (worker_id OR target OR recipient — the same envelope semantics as
@@ -950,7 +982,8 @@ export default function App() {
   // timeline, so a newly added event type shows up without touching this list.
   // Delta partials are hidden unless streaming is on, because the live stream
   // needs them to render in-flight thinking/text while history never does.
-	const talkExclude: string[] = streamingMode ? [] : TALK_EXCLUDE
+	const leftTalkExclude: string[] = leftVS.streamingMode ? [] : TALK_EXCLUDE
+  const rightTalkExclude: string[] = rightVS.streamingMode ? [] : TALK_EXCLUDE
 
   // ── One timeline per pane ──
   // Split view runs the talk pipeline twice: each pane has its own SSE
@@ -958,7 +991,6 @@ export default function App() {
   // useTimelineStream), so neither can page, trim or scroll the other. The
   // events view runs on the first instance; the single talk view is the first
   // instance alone.
-  const talkSuffix = (responseOnly ? '-ro' : '') + (streamingMode ? '-live' : '') + (collapseEvents ? '-fold' : '')
   // The events list's stream identity: also its React key, since its rows are
   // not re-scoped in place.
   const eventsStreamKey = 'events-' + [...filterWorkers].sort().join(',') + '-' + [...filterRoles].sort().join(',') + '-' + traceFilter
@@ -972,11 +1004,11 @@ export default function App() {
   }, [workerSelectMode, singleTalkWorker, leftWorkers, openTalkViews])
   const leftScope = useMemo(() => [...leftScopeSet].sort(), [leftScopeSet])
   const rightScope = useMemo(() => [...rightWorkers].sort(), [rightWorkers])
-  const talkHistoryOpts = useCallback((scope: string[]) => ({
+  const talkHistoryOpts = useCallback((scope: string[], responseOnly: boolean) => ({
     workers: scope,
     types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
     exclude: TALK_EXCLUDE,
-  }), [responseOnly])
+  }), [])
   // Every instance subscribes to the same project; what differs is the scope.
   const streamEnabled = mode === 'project' && !!projectName && projRunning !== false && !panel
   const terminalAnnouncedRef = useRef<Set<string>>(new Set())
@@ -1016,14 +1048,14 @@ export default function App() {
     workers: view === 'events' ? [...filterWorkers] : leftScope,
     roles: view === 'events' ? [...filterRoles] : undefined,
     trace: view === 'events' ? traceFilter : undefined,
-    types: view === 'talk' && responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
-    exclude: view === 'talk' ? talkExclude : undefined,
+    types: view === 'talk' && leftVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
+    exclude: view === 'talk' ? leftTalkExclude : undefined,
     history: view === 'events'
       ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
-      : talkHistoryOpts(leftScope),
-    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + talkSuffix,
+      : talkHistoryOpts(leftScope, leftVS.responseOnly),
+    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix,
     onDropped: (v) => setPaneDropped(0, v),
-    keepSuffix: talkSuffix,
+    keepSuffix: leftTalkSuffix,
     keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
   })
   const rightStream = useTimelineStream({
@@ -1032,12 +1064,12 @@ export default function App() {
     // (its list is kept for the next split, filtered by that pane's view).
     enabled: streamEnabled && splitShown && view === 'talk',
     workers: rightScope,
-    types: responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
-    exclude: talkExclude,
-    history: talkHistoryOpts(rightScope),
-    key: 'talk-' + rightScope.join(',') + talkSuffix,
+    types: rightVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
+    exclude: rightTalkExclude,
+    history: talkHistoryOpts(rightScope, rightVS.responseOnly),
+    key: 'talk-' + rightScope.join(',') + rightTalkSuffix,
     onDropped: (v) => setPaneDropped(1, v),
-    keepSuffix: talkSuffix,
+    keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
   })
   // What the non-pane-specific code reads: the pane the reader is in.
@@ -1046,7 +1078,7 @@ export default function App() {
   const deliveries = activeStream.deliveries
   // The conversation the controls are scoped to (the pager, the usage backfill).
   const talkScope = view === 'talk' ? (split && activePane === 1 ? rightScope : leftScope) : []
-  const talkLoadOpts = useMemo(() => talkHistoryOpts(talkScope), [talkHistoryOpts, talkScope])
+  const talkLoadOpts = useMemo(() => talkHistoryOpts(talkScope, viewSettings.responseOnly), [talkHistoryOpts, talkScope, viewSettings.responseOnly])
 
 
   // ── Polling (only meaningful when a project is attached). The URL carries the
@@ -1730,14 +1762,16 @@ export default function App() {
   // setting back instead of keeping the split's. Kept in storage, not a ref, so
   // it survives a reload that lands back in the split.
   const toggleSplit = () => {
+    // Both panes have their own settings; the single view is the left copy, so
+    // its width is the one saved before the split and restored after it.
     if (!split) {
-      const single = normalizeTalkWidth(viewSettings.talkWidth)
+      const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
       try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
-      setTalkWidth(TALK_WIDTH_FULL)
+      setTalkWidthFor(0, TALK_WIDTH_FULL)
     } else {
       let single: number | null = null
       try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
-      if (single !== null) setTalkWidth(single)
+      if (single !== null) setTalkWidthFor(0, single)
     }
     setSplit(!split)
   }
@@ -1754,7 +1788,7 @@ export default function App() {
       // hairline at the edge of its bands.
       const avail = rect.width - 1
       if (avail <= 0) return
-      const left = Math.min(avail * 0.8, Math.max(avail * 0.2, ev.clientX - rect.left))
+      const left = Math.min(avail * SPLIT_RATIO_MAX, Math.max(avail * SPLIT_RATIO_MIN, ev.clientX - rect.left))
       setSplitRatio(Math.round(left) / avail)
     }
     const up = () => {
@@ -1763,6 +1797,120 @@ export default function App() {
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
+  }
+  // Exchange the two panes: each side's conversations and its composer travel
+  // together, and the active pane follows its own content, so the sidebar and
+  // the input keep acting on the same conversation the reader was typing in.
+  const swapPanes = () => {
+    setLeftWorkers(rightWorkers)
+    setRightWorkers(leftWorkers)
+    setComposers(([a, b]) => [b, a])
+    // Settings belong to the pane's content, so they travel with it.
+    setPaneViewSettings(([a, b]) => {
+      const next: [ViewSettings, ViewSettings] = [b, a]
+      saveViewSettings(0, next[0])
+      saveViewSettings(1, next[1])
+      return next
+    })
+    setActivePane((p) => (p === 0 ? 1 : 0))
+    setRatioMenu(null)
+  }
+  // The divider's context menu: close it on a click elsewhere, Escape, or a
+  // scroll/resize that would leave it floating away from the divider. Presses
+  // inside the menu are its own (closing on them would drop the click before
+  // the item could run).
+  const ratioMenuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!ratioMenu) return
+    const close = () => setRatioMenu(null)
+    const onDown = (e: MouseEvent) => {
+      if (ratioMenuRef.current?.contains(e.target as Node)) return
+      close()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('wheel', close, { passive: true })
+    window.addEventListener('resize', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('wheel', close)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ratioMenu])
+  // The divider's little menu: three share icons and "swap sides", opened at
+  // the press point. Each icon is a miniature of the row with the dividing
+  // line where it would land, so the choice is a picture rather than a label.
+  const splitRatioMenu = () => {
+    if (!ratioMenu) return null
+    const MENU_W = 124
+    const presets = [
+      { ratio: 1 / 3, label: t('talk.split.menu.left') },
+      { ratio: 0.5, label: t('talk.split.menu.even') },
+      { ratio: 2 / 3, label: t('talk.split.menu.right') },
+    ]
+    // Centred on the divider, then kept on screen when the line is near an
+    // edge.
+    const x = Math.max(8, Math.min(ratioMenu.x - MENU_W / 2, (window.innerWidth || MENU_W) - MENU_W - 8))
+    const y = Math.max(8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 48))
+    // The choices are shortcuts, not state buttons: the divider line itself
+    // shows where the split is. No per-button frame and no selected tint — a
+    // hover background marks the button under the pointer, inside the menu's
+    // own frame.
+    const itemStyle: React.CSSProperties = {
+      flex: 1, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      borderRadius: 4, cursor: 'pointer',
+    }
+    return (
+      <div
+        ref={ratioMenuRef}
+        onContextMenu={(e) => e.preventDefault()}
+        style={{
+          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
+          background: colors.overlayBg, border: '1px solid ' + colors.border,
+          borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
+          display: 'flex', gap: 2,
+        }}
+      >
+        {presets.map((p) => (
+          <span
+            key={p.label}
+            role="button"
+            aria-label={p.label}
+            title={p.label}
+            onClick={() => { setSplitRatio(p.ratio); setRatioMenu(null) }}
+            className="btn-hover"
+            style={{ ...itemStyle, color: colors.textDim }}
+          >
+            <span style={{
+              position: 'relative', width: 22, height: 15,
+              border: '1px solid currentColor', borderRadius: 2,
+            }}>
+              <span style={{
+                position: 'absolute', top: 0, bottom: 0, width: 1,
+                left: `calc(${Math.round(p.ratio * 100)}% - 0.5px)`,
+                background: 'currentColor',
+              }} />
+            </span>
+          </span>
+        ))}
+        {/* Swap is the fourth choice in the same row: an icon like the three
+            shares beside it, with its name in the tooltip. */}
+        <span
+          role="button"
+          aria-label={t('talk.split.swap')}
+          title={t('talk.split.swap')}
+          onClick={swapPanes}
+          className="btn-hover"
+          style={{ ...itemStyle, color: colors.textDim }}
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M1.5 4.5h10M8.5 1.5l3 3M12.5 9.5h-10M5.5 12.5l-3-3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      </div>
+    )
   }
   // One pane's composer, wired to that pane's own state. Focusing it activates
   // the pane, so send/abort (which read the active aliases) act on the side the
@@ -1787,7 +1935,7 @@ export default function App() {
       attachments={composers[pi].attachments}
       onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
       onFocus={() => setActivePane(pi)}
-      contentWidth={talkColumnMax(viewSettings)}
+      contentWidth={talkColumnMax(paneViewSettings[pi])}
       defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
     />
@@ -1798,9 +1946,15 @@ export default function App() {
   // takes the jump-to-bottom pulse and reports follow state to the trim gate.
   const talkPane = (key: string, paneWorkers: Set<string>, visible: boolean, active: boolean, pi: 0 | 1) => {
   const stream = pi === 1 ? rightStream : leftStream
+  // This pane's own copy of the view settings: what the header popover edits
+  // and the timeline renders with, independent of the other pane.
+  const paneVS = paneViewSettings[pi]
   return (
     <div
       key={key}
+      // Which pane this DOM belongs to (the Cmd+wheel text-size handler reads
+      // it to resize only the pane under the pointer).
+      data-pane={pi}
       style={{
         position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
         // visibility, not display: a hidden view keeps its layout and
@@ -1825,16 +1979,16 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
-        thinkingExpanded={viewSettings.thinkingExpanded}
-        collapseEvents={viewSettings.collapseEvents}
-        streamingMode={viewSettings.streamingMode}
-        responseOnly={viewSettings.responseOnly}
-        viewSettings={viewSettings}
-        onToggleViewSetting={toggleViewSetting}
-        onFontScale={setFontScale}
-        onTalkWidth={setTalkWidth}
-        onFullscreenFontScale={setFullscreenFontScale}
-        onFullscreenWidth={setFullscreenWidth}
+        thinkingExpanded={paneVS.thinkingExpanded}
+        collapseEvents={paneVS.collapseEvents}
+        streamingMode={paneVS.streamingMode}
+        responseOnly={paneVS.responseOnly}
+        viewSettings={paneVS}
+        onToggleViewSetting={(k) => toggleViewSettingFor(pi, k)}
+        onFontScale={(n) => setFontScaleFor(pi, n)}
+        onTalkWidth={(n) => setTalkWidthFor(pi, n)}
+        onFullscreenFontScale={(n) => setFullscreenFontScaleFor(pi, n)}
+        onFullscreenWidth={(n) => setFullscreenWidthFor(pi, n)}
         isMobile={isMobile}
         sidebarHidden={sidebarHidden}
         onShowSidebar={() => setSidebarHidden(false)}
@@ -2033,6 +2187,7 @@ export default function App() {
             {splitShown ? (
               // Two independent conversations, one composer each. The divider
               // between them drags the width share.
+              <>
               <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'row' }}>
                 {([0, 1] as const).map((pi) => (
                   <Fragment key={pi}>
@@ -2043,6 +2198,14 @@ export default function App() {
                       // nearly impossible to grab).
                       <div
                         onMouseDown={startSplitDrag}
+                        // Right-click picks the share instead of dragging it.
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          // Remember the divider's centre (not the pointer): the
+                          // menu opens centred on the line.
+                          const r = e.currentTarget.getBoundingClientRect()
+                          setRatioMenu({ x: r.left + r.width / 2, y: e.clientY })
+                        }}
                         title={t('talk.split.resize')}
                         style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
                       >
@@ -2067,6 +2230,8 @@ export default function App() {
                   </Fragment>
                 ))}
               </div>
+              {splitRatioMenu()}
+              </>
             ) : (
               <>
                 {/* Re-key the talk wrapper on the stream scope so switching the
