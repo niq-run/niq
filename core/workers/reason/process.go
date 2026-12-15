@@ -34,6 +34,7 @@ import (
 func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	defer w.refreshActivityLocked()
 
 	log.Printf("[reason %s] event: %s (from=%s)", w.ID(), evt.Type, evt.WorkerId)
 
@@ -108,6 +109,9 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	}}})
 
 	w.clearUnhandled()
+	w.rateLimitAttempts = 0
+	w.rateLimitWaiting = false
+	w.rateLimitRemaining = 0
 	w.immediateReasoningCause = ""
 }
 

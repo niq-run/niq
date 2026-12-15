@@ -131,6 +131,7 @@ func (w *BaseReasonWorker) finishCompaction(c *compaction, out compactionOutcome
 	if wake {
 		w.enqueue()
 	}
+	w.refreshActivityLocked()
 	w.mu.Unlock()
 
 	// An auto-triggered compaction has no tool pair to carry its outcome, so the

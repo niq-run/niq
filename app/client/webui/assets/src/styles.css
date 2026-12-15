@@ -256,6 +256,20 @@ button.btn-round { border-radius: 50% !important; }
   border-radius: 50%;
   animation: niq-spin 0.7s linear infinite;
 }
+/* Worker activity: a short static state label at the right edge of the row
+   (rate limit / compacting / working). It never shrinks or clips — the name on
+   the left truncates first when a row is tight. */
+.worker-activity-label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 18px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: rgb(60, 120, 180);
+}
+
 /* ── Event table row hover / selected ──
    Mirror the palette: dark bgLighter #404040, light bgLighter #d1d1d1;
    accentBg dark rgba(60,120,180,0.15), light rgba(60,120,180,0.1). */

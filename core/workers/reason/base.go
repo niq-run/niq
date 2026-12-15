@@ -408,6 +408,9 @@ func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) 
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// Publish activity facts whenever the gate leaves (defer LIFO: refresh runs
+	// before the unlock registered above).
+	defer w.refreshActivityLocked()
 
 	// Hold the first round until the one-time preload is in the transcript: the
 	// seed must be part of the prefix before any request goes out, or a later
@@ -434,6 +437,10 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	}
 
 	w.isReasoning = true
+	// Opening a round consumes any rate-limit wait (the reminder or other input
+	// arrived); the attempt counter keeps counting the chain until success.
+	w.rateLimitWaiting = false
+	w.rateLimitRemaining = 0
 	go w.reason(ctx)
 }
 
@@ -444,6 +451,7 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 // backoff, compaction) leaves the waking to that mechanism. Caller holds w.mu.
 func (w *BaseReasonWorker) endRoundLocked(ctx context.Context, wake bool) {
 	w.isReasoning = false
+	w.refreshActivityLocked()
 	w.mu.Unlock()
 	if wake {
 		w.tryReason(ctx)
@@ -747,6 +755,16 @@ type BaseReasonWorker struct {
 
 	// Rate-limit backoff state (429 handling); guarded by w.mu
 	rateLimitAttempts int // consecutive 429s consumed in the current backoff chain
+	// rateLimitWaiting marks the pause after a 429: a retry reminder is
+	// scheduled and the worker waits for it. rateLimitRemaining is how many
+	// retries are left after that scheduled one.
+	rateLimitWaiting   bool
+	rateLimitRemaining int
+
+	// Activity facts bookkeeping; guarded by w.mu. lastActivity is the last
+	// snapshot broadcast as worker.activity.changed.
+	activityKnown bool
+	lastActivity  ActivityFacts
 
 	cancelReason context.CancelFunc
 	cancelRun    context.CancelFunc
