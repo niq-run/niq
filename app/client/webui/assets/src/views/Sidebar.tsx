@@ -65,10 +65,6 @@ interface SidebarProps {
   // simple: the sidebar chooses which one to call.
   onSelectOnlyWorker: (id: string) => void
   onSelectOnlyFilterWorker: (id: string) => void
-  // Workers that finished since the reader last opened them: a small unread
-  // dot at the row's far right until clicked.
-  unreadWorkers?: Set<string>
-  onClearWorkerUnread?: (id: string) => void
   // Clear the whole selection (→ "all"). Backs the expanded picker's header
   // "clear selection" control; single-click-again does the same inline.
   onClearTalkWorkers?: () => void
@@ -213,7 +209,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -1151,7 +1147,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
 
   const pickWorker = (id: string, navigate: boolean) => {
-    onClearWorkerUnread?.(id)
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
     if (view === 'talk') {
@@ -1683,7 +1678,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return (
       <ContextMenuSurface
         key={w.id}
-        onClick={() => { if (showDetailHint) { onClearWorkerUnread?.(w.id); onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
+        onClick={() => { if (showDetailHint) { onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
         onMouseEnter={() => setHoverId('worker:' + w.id)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
@@ -1735,7 +1730,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const id = w.id
     const live = rowLive('worker:' + id)
     const hasMeta = !!(workerActivityLabel(w) || (!!workerFilter.showId && !workerActivityHidesId(w) && !!(w.label || '').trim()))
-    const unread = !!unreadWorkers?.has(id)
     return (
       <span
         style={{
@@ -1743,20 +1737,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
         }}
       >
-        {unread && (
-          <span
-            className="worker-unread-dot"
-            data-worker-unread=""
-            title={t('sidebar.unread')}
-          />
-        )}
         <span
           aria-hidden={!live}
           style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             height: DOTS_BTN, flexShrink: 0, overflow: 'hidden',
-            width: live ? DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
-            marginLeft: live ? (unread ? 6 : 0) : (hasMeta && !unread ? -6 : 0),
+            width: live ? DOTS_BTN : (hasMeta ? 0 : 18),
+            marginLeft: live ? 0 : (hasMeta ? -6 : 0),
             opacity: live ? 1 : 0,
             transition: 'width 0.16s ease, margin-left 0.16s ease, opacity 0.16s ease',
             pointerEvents: live ? 'auto' : 'none',

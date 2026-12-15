@@ -259,19 +259,6 @@ button.btn-round { border-radius: 50% !important; }
 /* Worker activity: a short static state label at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on
    the left truncates first when a row is tight. */
-/* Unread completion marker at the row's far right: a small static dot,
-   vertically centred on the row by its flex parent (align-items: center). */
-.worker-unread-dot {
-  display: inline-block;
-  box-sizing: border-box;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  align-self: center;
-  background-color: rgb(60, 120, 180);
-}
-
 .worker-activity-label {
   display: inline-flex;
   align-items: center;

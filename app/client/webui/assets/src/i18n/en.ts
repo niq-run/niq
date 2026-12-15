@@ -72,7 +72,6 @@ export const en = {
   'worker.activity.label.rateLimit': 'Rate-limit retry',
   'worker.activity.label.compacting': 'Compacting',
   'worker.activity.label.working': 'Working',
-  'sidebar.unread': 'New completion — click to view',
   'sidebar.rowMenu.open': 'More actions',
   'sidebar.groupMenu.collapseOthers': 'collapse other groups',
   'sidebar.rename.hint': 'Enter saves, Escape cancels; empty falls back to the worker id',
