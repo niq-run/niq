@@ -486,7 +486,9 @@ export default function App() {
   const [splitRatio, setSplitRatio] = useState(() => loadSplitState().ratio)
   // Where the divider's context menu was opened (viewport coordinates), or null
   // while it is closed.
-  const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number } | null>(null)
+  // above: the anchor is the menu's BOTTOM edge (the dots pill opens upward);
+  // otherwise it is the top-left corner (a right click at the pointer).
+  const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number; above?: boolean } | null>(null)
   // Write the arrangement back on every change (split on/off, active pane, the
   // panes' share and each pane's filter), so reopening the app restores both
   // conversations.
@@ -633,6 +635,25 @@ export default function App() {
   // The worker a single-selection sidebar has fixed on, if exactly one.
   const singleTalkWorker = workerSelectMode === 'single' && talkWorkers.size === 1 ? [...talkWorkers][0] : ''
   useEffect(() => { saveWorkerSelectMode(workerSelectMode) }, [workerSelectMode])
+  // Single mode means one: switching from multi (or restoring a multi
+  // selection while in single) keeps the first worker picked and drops the
+  // rest, in both panes -- otherwise "single" is only a label on a set of
+  // several.
+  useEffect(() => {
+    if (workerSelectMode !== 'single') return
+    const trim = (set: Set<string>) => {
+      if (set.size <= 1) return set
+      const first = [...set][0]
+      return new Set([first])
+    }
+    setLeftWorkers(trim)
+    setRightWorkers(trim)
+    const active = trim(splitShown && activePane === 1 ? rightWorkers : leftWorkers)
+    writeTalkWorkersToUrl(active)
+    if (active.size === 1) setMentionTarget([...active][0])
+    // Only on the mode itself: later pane switches already see trimmed sets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workerSelectMode])
   // One draft per worker in single mode: switching conversations swaps the
   // composer's text, so a half-written message follows the worker it was meant
   // for (and comes back when you return). Multi mode keeps the one shared draft.
@@ -1856,9 +1877,13 @@ export default function App() {
       { ratio: 2 / 3, label: t('talk.split.menu.right') },
     ]
     // Centred on the divider, then kept on screen when the line is near an
-    // edge.
+    // edge. Opened from the pill, the menu hangs ABOVE it (its bottom edge at
+    // the anchor), so it never covers the button or the panes below it.
+    const MENU_H = 34
     const x = Math.max(8, Math.min(ratioMenu.x - MENU_W / 2, (window.innerWidth || MENU_W) - MENU_W - 8))
-    const y = Math.max(8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 48))
+    const y = ratioMenu.above
+      ? Math.max(MENU_H + 8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 8))
+      : Math.max(8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 48))
     // The choices are shortcuts, not state buttons: the divider line itself
     // shows where the split is. No per-button frame and no selected tint — a
     // hover background marks the button under the pointer, inside the menu's
@@ -1873,6 +1898,7 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
         style={{
           position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
+          transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
           borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
           display: 'flex', gap: 2,
@@ -2224,7 +2250,7 @@ export default function App() {
                             const r = e.currentTarget.getBoundingClientRect()
                             // Second click on the pill closes what the first
                             // one opened.
-                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
+                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.top - 8, above: true })
                           }}
                           // The open menu keeps the pill lit, like any other
                           // control whose panel is up.

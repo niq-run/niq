@@ -94,7 +94,7 @@ export const zh: Record<StringKey, string> = {
   'talk.title.workers': '这次对话的工作单元',
   'talk.split.resize': '左右拖拽调整宽度',
   'talk.split': '分屏',
-  'talk.unsplit': '取消分屏',
+  'talk.unsplit': '关闭本分屏',
   'talk.split.menu.left': '左侧占 1/3',
   'talk.split.menu.even': '两侧对等',
   'talk.split.menu.right': '右侧占 1/3',

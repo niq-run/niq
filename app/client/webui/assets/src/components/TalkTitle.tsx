@@ -39,7 +39,7 @@ export default function TalkTitle({ ids, labels }: {
 
   const nameOf = (id: string) => (labels?.[id] || '').trim() || id
   if (ids.length === 0) return <>{t('nav.talk')}</>
-  const shown = ids.slice(0, SHOWN).map(nameOf).join(' · ') + (ids.length > SHOWN ? ' …' : '')
+  const more = ids.length > SHOWN
 
   return (
     <span ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
@@ -52,7 +52,10 @@ export default function TalkTitle({ ids, labels }: {
           maxWidth: 'min(42vw, 420px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}
       >
-        {shown}
+        {ids.slice(0, SHOWN).map(nameOf).join(' · ')}
+        {/* The fold mark is quieter than the names: it is a hint that there is
+            more, not another worker. */}
+        {more && <span style={{ color: colors.textDimmed }}>{' …'}</span>}
       </span>
       {open && (
         <div

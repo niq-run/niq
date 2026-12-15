@@ -94,7 +94,7 @@ export const en = {
   'talk.title.workers': 'workers in this conversation',
   'talk.split.resize': 'drag to resize the panes',
   'talk.split': 'split view',
-  'talk.unsplit': 'close split view',
+  'talk.unsplit': 'close this split',
   'talk.split.menu.left': 'left pane 1/3',
   'talk.split.menu.even': 'even panes',
   'talk.split.menu.right': 'right pane 1/3',
