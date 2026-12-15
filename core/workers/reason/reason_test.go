@@ -942,6 +942,87 @@ func TestFinishReasoningRepairsMissingNameAndFailsCall(t *testing.T) {
 	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
 }
 
+// TestFinishReasoningFailsTruncatedCall covers the stop_reason=length case: the
+// budget ran out mid-call, so the arguments are unreplayable. The failure names
+// the truncation (not "invalid JSON") so the model retries with a smaller
+// payload instead of resending the same oversized one.
+func TestFinishReasoningFailsTruncatedCall(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}},
+	}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
+
+	msg := llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "length",
+		Content: []llm.ContentBlock{{
+			Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: `{"cmd":"echo hi`,
+		}},
+	}
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", msg, roundTiming{})
+
+	if n := len(ch.eventsOf("bash")); n != 0 {
+		t.Fatalf("truncated call was dispatched: %d bash event(s)", n)
+	}
+	msgs := w.transcript.Render()
+	if len(msgs) != 2 {
+		t.Fatalf("transcript = %d messages, want assistant + tool_result: %+v", len(msgs), msgs)
+	}
+	if got := msgs[0].Content[0].ToolArguments; got != "{}" {
+		t.Fatalf("stored tool arguments = %q, want {}", got)
+	}
+	if !msgs[1].IsError || !strings.Contains(msgs[1].Content[0].Text, "truncated") {
+		t.Fatalf("truncated call did not produce a truncation error tool_result: %+v", msgs[1])
+	}
+
+	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+}
+
+// TestFinishReasoningDispatchesCompletedCallInTruncatedRound guards the other
+// half of the truncation rule: only the calls whose arguments were cut are
+// failed. A call that finished before the budget ran out still dispatches, so
+// truncation never throws away work that was already complete.
+func TestFinishReasoningDispatchesCompletedCallInTruncatedRound(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}},
+	}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
+
+	msg := llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "max_tokens",
+		Content: []llm.ContentBlock{
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: `{"cmd":"ls"}`},
+			{Type: llm.ContentToolCall, ToolCallID: "c2", ToolName: "bash", ToolArguments: `{"cmd":"ec`},
+		},
+	}
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", msg, roundTiming{})
+
+	if n := len(ch.eventsOf("bash")); n != 1 {
+		t.Fatalf("dispatched %d bash event(s), want only the completed call: 1", n)
+	}
+	msgs := w.transcript.Render()
+	if len(msgs) != 3 {
+		t.Fatalf("transcript = %d messages, want assistant + 2 tool_results: %+v", len(msgs), msgs)
+	}
+	if msgs[1].IsError {
+		t.Fatalf("completed call was failed: %+v", msgs[1])
+	}
+	if !msgs[2].IsError || !strings.Contains(msgs[2].Content[0].Text, "truncated") {
+		t.Fatalf("cut call did not produce a truncation error tool_result: %+v", msgs[2])
+	}
+}
+
 // m with a single content block.
 func msgImage(role llm.Role, text string) llm.Message {
 	return llm.Message{Role: role, Content: imageBlock()}

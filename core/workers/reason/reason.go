@@ -721,6 +721,14 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 			w.broadcastResponse(finalMsg, traceID, len(toolCalls), timing)
 		}
 		w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg)
+		// A round cut off by the output-token limit has no trustworthy view of
+		// the calls it meant to make: the arguments were streamed until the
+		// budget ran out. Fail the ones that cannot be replayed with the real
+		// cause — "invalid JSON" would send the model back with the same
+		// oversized payload — and dispatch the calls that did finish.
+		if isTruncatedStopReason(finalMsg.StopReason) {
+			toolCalls = w.failTruncatedCalls(toolCalls, finalMsg.StopReason)
+		}
 		w.handleToolCalls(ctx, toolCalls, traceID)
 		return
 	}
@@ -832,6 +840,31 @@ func (w *BaseReasonWorker) failToolCall(tc llm.ContentBlock, text string) {
 		IsErr:   true,
 	})
 	w.enqueue()
+}
+
+// isTruncatedStopReason reports whether the provider cut the round short
+// because the output-token budget ran out. The two spellings are OpenAI's
+// finish_reason ("length") and Anthropic's stop_reason ("max_tokens").
+func isTruncatedStopReason(reason string) bool {
+	return reason == "length" || reason == "max_tokens"
+}
+
+// failTruncatedCalls fails the calls whose arguments a truncated round cannot
+// vouch for, and returns the rest so they are dispatched normally. It runs
+// before handleToolCalls so the failure text names the real cause: the model
+// hit its output limit mid-call, not "invalid JSON" in isolation.
+func (w *BaseReasonWorker) failTruncatedCalls(calls []llm.ContentBlock, stopReason string) []llm.ContentBlock {
+	intact := make([]llm.ContentBlock, 0, len(calls))
+	for _, tc := range calls {
+		if _, err := helper.ParseToolArguments(tc.ToolArguments); err == nil {
+			intact = append(intact, tc)
+			continue
+		}
+		log.Printf("[reason %s] tool call %s truncated (stop_reason=%s) - not dispatched", w.ID(), tc.ToolCallID, stopReason)
+		w.failToolCall(tc, "Output was truncated by the model's token limit (stop_reason="+stopReason+
+			") before this call's arguments were complete. The call was not executed; retry with a smaller payload.")
+	}
+	return intact
 }
 
 func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.ContentBlock, traceID string) {
