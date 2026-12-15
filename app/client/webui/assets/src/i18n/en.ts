@@ -97,6 +97,7 @@ export const en = {
   'talk.split.menu.left': 'left pane 1/3',
   'talk.split.menu.even': 'even panes',
   'talk.split.menu.right': 'right pane 1/3',
+  'talk.split.menu.open': 'split options',
   'talk.split.swap': 'swap sides',
   'talk.nav.prev': 'previous input message',
   'talk.nav.next': 'next input message',

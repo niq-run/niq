@@ -97,6 +97,7 @@ export const zh: Record<StringKey, string> = {
   'talk.split.menu.left': '左侧占 1/3',
   'talk.split.menu.even': '两侧对等',
   'talk.split.menu.right': '右侧占 1/3',
+  'talk.split.menu.open': '分屏选项',
   'talk.split.swap': '交换位置',
   'talk.nav.prev': '上一条输入消息',
   'talk.nav.next': '下一条输入消息',

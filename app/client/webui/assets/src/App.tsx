@@ -15,6 +15,7 @@ import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
+import ChevronButton from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
 import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
@@ -2199,6 +2200,28 @@ export default function App() {
                         style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
                       >
                         <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
+                        {/* The divider's handle: the same pill as the sidebar's
+                            edge control, with three dots instead of a chevron.
+                            It opens the share menu (the right click's one);
+                            mousedown is stopped so it never starts a drag. */}
+                        <ChevronButton
+                          width={16}
+                          height={26}
+                          title={t('talk.split.menu.open')}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect()
+                            setRatioMenu({ x: r.left + r.width / 2, y: r.bottom + 2 })
+                          }}
+                          glyph={(
+                            <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              {[0, 1, 2].map((i) => (
+                                <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+                              ))}
+                            </span>
+                          )}
+                          style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1 }}
+                        />
                       </div>
                     )}
                     <div

@@ -3,7 +3,7 @@
 // be two different objects (a filled triangle vs. a drawn polyline) at two
 // different sizes with two different hover stories; this keeps them identical:
 // same box, same background, same hover.
-import { useState, type CSSProperties, type MouseEvent } from 'react'
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { useTheme } from '../theme'
 
 export type ChevronDirection = 'left' | 'right' | 'up' | 'down'
@@ -15,9 +15,9 @@ const PATHS: Record<ChevronDirection, string> = {
   down: 'M2.5 4.5 6 8l3.5-3.5',
 }
 
-export default function ChevronButton({ direction, onClick, title, width = 26, height = 16, halo, style, onMouseDown }: {
-  direction: ChevronDirection
-  onClick: () => void
+export default function ChevronButton({ direction = 'right', onClick, title, width = 26, height = 16, halo, style, onMouseDown, glyph }: {
+  direction?: ChevronDirection
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void
   title?: string
   // The same flat pill as the section-swap grip, laid along its edge: 26x16
   // when horizontal (composer), 16x26 when vertical (sidebar divider).
@@ -29,6 +29,9 @@ export default function ChevronButton({ direction, onClick, title, width = 26, h
   halo?: string
   style?: CSSProperties
   onMouseDown?: (e: MouseEvent) => void
+  // What sits inside the pill. Omitted, it is the chevron; the split divider
+  // passes three dots but keeps the identical box.
+  glyph?: ReactNode
 }) {
   const { colors } = useTheme()
   const [hover, setHover] = useState(false)
@@ -59,15 +62,17 @@ export default function ChevronButton({ direction, onClick, title, width = 26, h
         ...style,
       }}
     >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-        <path
-          d={PATHS[direction]}
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      {glyph ?? (
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path
+            d={PATHS[direction]}
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
     </button>
   )
 }
