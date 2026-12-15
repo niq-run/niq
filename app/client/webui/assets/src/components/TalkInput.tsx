@@ -11,7 +11,7 @@ import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownCompose
 import { uploadFile, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext } from '../services/api'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
 import { isTalkPartnerType, REASONING_EFFORTS, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo } from '../types'
-import type { UsageMeta } from './talk-utils'
+import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -166,12 +166,17 @@ interface TalkInputProps {
   // divider, reported by the sidebar. Used as the default box height (and the
   // height a double-click resets to); undefined when there is no such divider.
   defaultPanelHeight?: number
+  // Latest completed round's usage per worker, taken from the pane's timeline
+  // (reason.end events). The composer's own context readout prefers this over
+  // the one-shot context.status snapshot so every round — including tool-call
+  // rounds — moves it as soon as the round finishes.
+  roundUsages?: Record<string, RoundUsagePoint>
   // Opens a worker's detail overlay: the fixed target's name links there, and
   // the context popover's "View details" jumps into its context tab.
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -532,24 +537,38 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
   }, [modelOpen])
-  const ctxPercent = ctxStatus && ctxStatus.context_window > 0
-    ? Math.max(0, Math.min(100, ((ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0) / ctxStatus.context_window) * 100))
-    : null
+  // The live reason.end usage wins while it is at least as new as the fetched
+  // snapshot: the fetch happens once when the target is picked, whereas the
+  // timeline receives one reason.end per completed LLM call (tool-call rounds
+  // included). A newer snapshot (e.g. after a restart whose round event is not
+  // in the loaded history window) still wins.
+  const liveRound = loneTarget && roundUsages ? roundUsages[loneTarget] : undefined
+  const snapshotAt = ctxStatus?.last_round_at ?? 0
+  const liveUsage = liveRound && liveRound.at >= snapshotAt ? liveRound.usage : null
+  const rawPercent = liveUsage
+    ? liveUsage.contextPercent
+    : ctxStatus && ctxStatus.context_window > 0
+      ? ((ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0) / ctxStatus.context_window) * 100
+      : null
+  const hasWindow = liveUsage ? liveUsage.contextWindow > 0 : (ctxStatus?.context_window ?? 0) > 0
+  const ctxPercent = rawPercent !== null && hasWindow ? Math.max(0, Math.min(100, rawPercent)) : null
   // The panel speaks the response usage shape; the context snapshot carries
   // the same fields.
-  const ctxMeta: UsageMeta | null = ctxStatus ? {
-    input: ctxStatus.input_tokens ?? 0,
-    output: ctxStatus.output_tokens ?? 0,
-    total: ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0,
-    cacheRead: ctxStatus.cache_read_tokens ?? 0,
-    cacheCreation: ctxStatus.cache_creation_tokens ?? 0,
-    cacheReported: ctxStatus.cache_read_tokens !== undefined,
-    cacheHitPercent: ctxStatus.cache_hit_percent ?? 0,
-    model: modelInfo?.current?.model || '',
-    contextWindow: ctxStatus.context_window,
-    contextPercent: ctxPercent ?? 0,
-    breakdown: ctxStatus.breakdown ?? [],
-  } : null
+  const ctxMeta: UsageMeta | null = liveUsage
+    ? { ...liveUsage, contextPercent: ctxPercent ?? 0 }
+    : ctxStatus ? {
+      input: ctxStatus.input_tokens ?? 0,
+      output: ctxStatus.output_tokens ?? 0,
+      total: ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0,
+      cacheRead: ctxStatus.cache_read_tokens ?? 0,
+      cacheCreation: ctxStatus.cache_creation_tokens ?? 0,
+      cacheReported: ctxStatus.cache_read_tokens !== undefined,
+      cacheHitPercent: ctxStatus.cache_hit_percent ?? 0,
+      model: modelInfo?.current?.model || '',
+      contextWindow: ctxStatus.context_window,
+      contextPercent: ctxPercent ?? 0,
+      breakdown: ctxStatus.breakdown ?? [],
+    } : null
   const modelProviders = modelInfo?.providers || []
   const currentSel = modelInfo?.current || { provider: '', model: '' }
   const activeProvider = modelProviders.find((x) => x.name === selProvider)
@@ -755,7 +774,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (!row || isMobile) return
     const w = rowWidthsRef.current
     row.querySelectorAll<HTMLElement>('[data-w]').forEach((el) => {
-      const width = el.offsetWidth
+      // The recipient group clips (that is how a long @-list fits); its own
+      // scrollWidth is the natural width the collapsed chip would take.
+      const tokens = el.dataset.w === 'chip' ? el.querySelector<HTMLElement>('[data-w="chip-tokens"]') : null
+      const width = tokens ? tokens.scrollWidth + 22 : el.offsetWidth
       if (width > 0) w[el.dataset.w as string] = width
     })
     const rowW = row.clientWidth
@@ -1050,7 +1072,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       {/* The narrowest pane keeps only the worker's name: the model and the
           usage readout are what it can look up elsewhere. */}
       {!hideModel && (
-      <span ref={modelRef} data-w="model" style={{ position: 'relative', display: 'inline-flex', minWidth: 0 }}>
+      <span ref={modelRef} data-w="model" style={{ position: 'relative', display: 'inline-flex', minWidth: 0, flexShrink: 0 }}>
         <TextButton
           band
           onClick={(e) => {
@@ -1169,7 +1191,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       </span>
       )}
       {!hideModel && ctxPercent !== null && (
-        <span data-w="pct" style={{ display: 'inline-flex' }}>
+        <span data-w="pct" style={{ display: 'inline-flex', flexShrink: 0 }}>
         <TextButton
           band
           onClick={(e) => {
@@ -1226,7 +1248,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {/* Recipients as tokens rather than a comma-separated string. The
               group clips (never wraps) so the mobile button row keeps its
               height; the tooltip lists every recipient. */}
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
+          <span data-w="chip-tokens" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
             {recipients.length === 0 ? (
               <span style={{ whiteSpace: 'nowrap' }}>{t('talk.input.noTarget')}</span>
             ) : (
@@ -1451,7 +1473,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       {/* In a narrow pane the row never wraps: the chip (whose recipient group
           already clips) gives way instead, and the controls keep their one
           line. Everywhere else the row is allowed to wrap. */}
-      <div ref={rowRef} style={{ display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <div ref={rowRef} style={{ display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (hideModel ? 4 : compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
         {targetChip}
         {/* File picker: non-image files upload to the project's upload dir
             and enter the input as path references. */}
@@ -1493,7 +1515,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: actionFont, lineHeight: '20px',
                 color: moreOpen ? colors.text : colors.textDim,
                 border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 4,
-                padding: '4px 10px',
+                padding: '4px 8px',
                 cursor: 'pointer', userSelect: 'none', flexShrink: 0,
               }}
             >
@@ -1550,7 +1572,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             background: 'none',
             color: colors.textDim,
             border: '1px solid ' + colors.border,
-            padding: '4px 10px',
+            padding: '4px 8px',
             borderRadius: 4,
             cursor: 'pointer',
             fontSize: actionFont,
@@ -1612,7 +1634,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             background: 'none',
             color: canSend ? colors.text : colors.textDimmed,
             border: '1px solid ' + colors.border,
-            padding: '4px 10px',
+            padding: '4px 8px',
             borderRadius: 4,
             cursor: canSend ? 'pointer' : 'default',
             fontSize: actionFont,

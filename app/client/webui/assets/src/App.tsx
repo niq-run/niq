@@ -17,7 +17,7 @@ import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import ChevronButton from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
-import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
+import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -1094,6 +1094,11 @@ export default function App() {
     keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
   })
+  // Each pane's latest completed round per worker, from its own timeline's
+  // reason.end events: the composer's context readout follows these as they
+  // land (tool-call rounds included), without refetching context.status.
+  const leftRoundUsages = useMemo(() => latestRoundUsages(leftStream.events), [leftStream.events])
+  const rightRoundUsages = useMemo(() => latestRoundUsages(rightStream.events), [rightStream.events])
   // What the non-pane-specific code reads: the pane the reader is in.
   const activeStream = view === 'talk' && splitShown && activePane === 1 ? rightStream : leftStream
   const events = activeStream.events
@@ -2003,6 +2008,7 @@ export default function App() {
       contentWidth={talkColumnMax(paneViewSettings[pi])}
       defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
+      roundUsages={pi === 1 ? rightRoundUsages : leftRoundUsages}
     />
   )
 
