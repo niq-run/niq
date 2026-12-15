@@ -15,7 +15,7 @@ import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
-import ChevronButton from './components/ChevronButton'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
 import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
@@ -2298,8 +2298,8 @@ export default function App() {
                           style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1, display: 'flex' }}
                         >
                         <ChevronButton
-                          width={16}
-                          height={26}
+                          width={GRIP_THICKNESS}
+                          height={GRIP_LENGTH}
                           title={t('talk.split.menu.open')}
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {

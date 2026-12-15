@@ -6,7 +6,7 @@ import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
-import ChevronButton from '../components/ChevronButton'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ChevronButton'
 import ChoicePills from '../components/ChoicePills'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
@@ -193,7 +193,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
         style={{
           position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          width: 26, height: 16, borderRadius: 4,
+          width: GRIP_LENGTH, height: GRIP_THICKNESS, borderRadius: 4,
           pointerEvents: 'none',
         }}
       >
@@ -2020,9 +2020,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // rather than a box parked at the end of the sidebar.
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
+              style={{ position: 'absolute', top: '50%', right: -(GRIP_THICKNESS / 2), transform: 'translateY(-50%)', zIndex: 7 }}
             >
-              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
+              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={GRIP_THICKNESS} height={GRIP_LENGTH} />
             </div>
           )}
         </>

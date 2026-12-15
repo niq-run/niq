@@ -861,7 +861,9 @@ export function formatElapsed(seconds: number): string {
   const s = whole % 60
   if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
   const h = Math.floor(m / 60)
-  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+  // Seconds stay at hour scale: a running counter must keep ticking, and the
+  // last unit is what makes "still going" visible at a glance.
+  return `${h}h ${m % 60}m ${s}s`
 }
 
 // linkImageTokens rewrites the draft's inline image references ("[图片 #1]" /

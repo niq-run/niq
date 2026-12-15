@@ -8,6 +8,12 @@ import { useTheme } from '../theme'
 
 export type ChevronDirection = 'left' | 'right' | 'up' | 'down'
 
+// The grip's box: a long thin pill along an edge. Every edge control -- the
+// fold chevrons, the swap marks, the split handle -- takes these, whether it
+// is a ChevronButton or (the sidebar's swap mark) its own span.
+export const GRIP_LENGTH = 26
+export const GRIP_THICKNESS = 13
+
 const PATHS: Record<ChevronDirection, string> = {
   left: 'M7.5 2.5 4 6l3.5 3.5',
   right: 'M4.5 2.5 8 6l-3.5 3.5',
@@ -15,7 +21,7 @@ const PATHS: Record<ChevronDirection, string> = {
   down: 'M2.5 4.5 6 8l3.5-3.5',
 }
 
-export default function ChevronButton({ direction = 'right', onClick, title, width = 26, height = 16, halo, style, onMouseDown, glyph }: {
+export default function ChevronButton({ direction = 'right', onClick, title, width = GRIP_LENGTH, height = GRIP_THICKNESS, halo, style, onMouseDown, glyph }: {
   direction?: ChevronDirection
   onClick: (e: MouseEvent<HTMLButtonElement>) => void
   title?: string

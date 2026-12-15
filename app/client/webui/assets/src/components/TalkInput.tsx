@@ -3,7 +3,7 @@ import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
-import ChevronButton from './ChevronButton'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './ChevronButton'
 import SelectDropdown from './SelectDropdown'
 import TextButton from './TextButton'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
@@ -1374,8 +1374,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             direction={boxState.expanded ? 'down' : 'up'}
             onClick={toggleExpand}
             title={boxState.expanded ? t('talk.input.collapse.tooltip') : t('talk.input.expand.tooltip')}
-            width={isMobile ? 30 : 26}
-            height={isMobile ? 22 : 16}
+            width={isMobile ? 30 : GRIP_LENGTH}
+            height={isMobile ? 18 : GRIP_THICKNESS}
             halo={colors.inputBg}
             style={{ position: 'absolute', top: 6, right: 0, zIndex: 3 }}
           />
