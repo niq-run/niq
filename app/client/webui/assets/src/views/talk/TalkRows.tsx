@@ -2,11 +2,12 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
   getUsageParts, computeTurnUsage, formatElapsed, inputContent, getRoundMeta,
+  isAgentNarrativeType,
   type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
@@ -15,6 +16,7 @@ import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
+import { normalizeAgentEvents } from './agentEvents'
 import {
   InputRow, AbortRow, TimeoutRow,
   CancelRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
@@ -205,10 +207,22 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
   const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // Agent-bridge events (pi / codex) are reshaped into the vocabulary the rows
+  // already render; reason events pass through untouched. See agentEvents.ts.
+  const displayEvents = useMemo(() => normalizeAgentEvents(relevantEvents), [relevantEvents])
+  // The synthetic tool results of that reshaping pair with their invocations
+  // through the same request-id lookup the bus replies use.
+  const resultsForRows = useMemo(() => {
+    const merged: Record<string, EventPayload> = { ...resultByRequestId }
+    for (const evt of displayEvents) {
+      if (isToolResult(evt.type) && evt.request_id) merged[evt.request_id] = evt
+    }
+    return merged
+  }, [displayEvents, resultByRequestId])
   // Per-trigger totals, keyed by the response that displays them (see
   // computeTurnUsage). Computed once per render over the scoped list; a turn
   // whose trigger is above the window comes from the backfill instead.
-  const turnUsage = { ...computeTurnUsage(relevantEvents), ...turnUsageExtra }
+  const turnUsage = { ...computeTurnUsage(displayEvents), ...turnUsageExtra }
   // The quoted trigger for each response, resolved in one forward pass: at the
   // moment a response is reached, the map holds the last input of its trace.
   // Rows are memoized by this quote's identity, so a trigger that only arrives
@@ -247,7 +261,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
   const roundUsage = new Map<string, UsageParts>()
-  for (const evt of relevantEvents) {
+  for (const evt of displayEvents) {
     if (evt.type === 'reason.end') {
       const key = evt.trace_id || ''
       const u = getUsageParts(evt, ctx.t)
@@ -306,7 +320,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   let lastAvatarId = ''
   for (const i of visibleIdx) {
     const f = rowFacts[i]
-    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
+    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || ctx.isVisible(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
     // No type is exempt from the avatar any more: a request.cancel or an
     // interrupted run is published by the worker that owns the turn, and
     // without its badge the row looked like it belonged to the message above it
@@ -367,6 +381,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
+    // Agent-bridge narrative, reshaped by agentEvents.ts: reuse the thinking
+    // and answer blocks without teaching the generic dispatch new types.
+    if (isAgentNarrativeType(evt.type)) {
+      return evt.type.endsWith('.thinking')
+        ? <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
+        : <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
+    }
     switch (evt.type) {
       case 'worker.input':
         return <InputRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
@@ -394,7 +415,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       }
       default: {
         const callId = toolCallId(evt)
-        const resultEvt = resultByRequestId[callId]
+        const resultEvt = resultsForRows[callId]
         const partial = toolPartials[callId] || ''
         // See stoppedAt: a dropped call has no reply coming.
         const interrupted = !resultEvt && stoppedAt > i

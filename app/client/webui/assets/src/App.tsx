@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import Sidebar from './views/Sidebar'
 import ChevronButton from './components/ChevronButton'
 import EventRow from './views/EventRow'
@@ -31,6 +31,7 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
+import { isDesktopShell } from './services/desktop'
 import { isVisibleRow } from './views/talk/timeline'
 import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
 import { isTalkPartnerType, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
@@ -299,6 +300,19 @@ function FreezeWhenHidden({ active, children }: { active: boolean; children: Rea
   return <>{last.current}</>
 }
 
+// One pane's composer: its draft, who the draft goes to, what is staged with
+// it and whether a send is in flight. Split view keeps one per pane, so the
+// two sides never share a draft, a recipient set or a pending send.
+interface ComposerState {
+  text: string
+  targets: string[]
+  attachments: StagedAttachment[]
+  mentionTarget: string
+  sending: boolean
+}
+
+const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
+
 export default function App() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -323,6 +337,16 @@ export default function App() {
   // ── State ──
   const [events, setEvents] = useState<EventPayload[]>([])
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
+  // The human's bus identity, read from the roster instead of the constant: an
+  // older project that has not been restarted since the rename still calls it
+  // "webui". The UI must recognise the human either way (right-aligned input,
+  // housekeeping queries), so the roster is the source of truth when it can be.
+  const humanId = useMemo(() => {
+    const byType = workers.find(w => w.type === 'user')
+    if (byType) return byType.id
+    const legacy = workers.find(w => w.id === 'webui') ?? workers.find(w => w.type === 'interface')
+    return legacy?.id ?? USER_WORKER_ID
+  }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
   const [panel, setPanel] = useState<Panel | null>(() => {
@@ -361,14 +385,11 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [refreshContext])
   const [archived, setArchived] = useState<Set<string>>(new Set())
-  const [input, setInput] = useState('')
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
   const [inputModes, setInputModes] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem(INPUT_MODES_KEY) || '{}') } catch { return {} }
   })
-  const [attachments, setAttachments] = useState<StagedAttachment[]>([])
-  const [sending, setSending] = useState(false)
   // Set while the live event stream is down / auto-reconnecting, so we can
   // surface a visible "grab the logs" banner instead of silently missing new
   // messages.
@@ -405,7 +426,68 @@ export default function App() {
   const [deliveries, setDeliveries] = useState<Record<string, string[]>>({})
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
-  const [talkWorkers, setTalkWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  //
+  // Split view keeps one selection per pane: the sidebar and the composer act
+  // on the ACTIVE pane (see talkWorkers below), and the stream subscribes to
+  // the union so neither pane loses its events.
+  const [leftWorkers, setLeftWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  const [split, setSplit] = useState(false)
+  const [activePane, setActivePane] = useState<0 | 1>(0)
+  // Share of the row the left pane takes. The divider drag writes it, clamped
+  // so neither side can be dragged away.
+  const [splitRatio, setSplitRatio] = useState(0.5)
+  // One composer per pane (see ComposerState). The sidebar and @-mentions act on
+  // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
+  // wired to its own entry explicitly.
+  const [composers, setComposers] = useState<[ComposerState, ComposerState]>(() => [emptyComposer(), emptyComposer()])
+  // The pane everything reads from: the active one while split, the only one
+  // otherwise (leaving split with the right pane active falls back to the left).
+  const pane: 0 | 1 = split ? activePane : 0
+  const composer = composers[pane]
+  const input = composer.text
+  const targets = composer.targets
+  const attachments = composer.attachments
+  const mentionTarget = composer.mentionTarget
+  const sending = composer.sending
+  // The pane the controls act on. Everything below keeps reading `talkWorkers`
+  // and calling `setTalkWorkers`, so switching panes redirects the sidebar, the
+  // composer, its targets and drafts without touching each call site.
+  const talkWorkers = split && activePane === 1 ? rightWorkers : leftWorkers
+  const paneRef = useRef({ split, activePane })
+  paneRef.current = { split, activePane }
+  // Stable on purpose: callbacks capture it once (useCallback deps hold their
+  // own lists) and it still writes to whichever pane is active when called.
+  const setTalkWorkers = useCallback((next: Set<string>) => {
+    if (paneRef.current.split && paneRef.current.activePane === 1) setRightWorkers(next)
+    else setLeftWorkers(next)
+  }, [])
+  const patchComposer = useCallback((pane: 0 | 1, patch: Partial<ComposerState>) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], ...patch }
+      return next
+    })
+  }, [])
+  const setPaneInput = useCallback((pane: 0 | 1, v: string | ((prev: string) => string)) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], text: typeof v === 'function' ? v(prev[pane].text) : v }
+      return next
+    })
+  }, [])
+  const setPaneAttachments = useCallback((pane: 0 | 1, v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], attachments: typeof v === 'function' ? v(prev[pane].attachments) : v }
+      return next
+    })
+  }, [])
+  const setInput = useCallback((v: string | ((prev: string) => string)) => setPaneInput(paneRef.current.activePane, v), [setPaneInput])
+  const setTargets = useCallback((v: string[]) => patchComposer(paneRef.current.activePane, { targets: v }), [patchComposer])
+  const setAttachments = useCallback((v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(paneRef.current.activePane, v), [setPaneAttachments])
+  const setMentionTarget = useCallback((v: string) => patchComposer(paneRef.current.activePane, { mentionTarget: v }), [patchComposer])
+  const setSending = useCallback((v: boolean) => patchComposer(paneRef.current.activePane, { sending: v }), [patchComposer])
   // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
   // left button restores it). Persisted like the other UI prefs.
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
@@ -454,7 +536,22 @@ export default function App() {
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
   }, [])
-  const [mentionTarget, setMentionTarget] = useState('')
+  // ⌘B (ctrl+B off macOS) folds the sidebar away and back -- the same toggle
+  // the header button and the edge chevron drive. Only in the desktop shell:
+  // in a browser tab ⌘B belongs to the browser (bookmarks bar) and is not
+  // reliably cancellable. A dialog owns the keyboard while it is open.
+  useEffect(() => {
+    if (!isDesktopShell()) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (e.key.toLowerCase() !== 'b') return
+      if (document.querySelector('[role="dialog"]')) return
+      e.preventDefault()
+      setSidebarHidden(!sidebarHidden)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sidebarHidden, sidebarClosing])
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
   const [viewSettings, setViewSettings] = useState<ViewSettings>(loadViewSettings)
@@ -470,6 +567,9 @@ export default function App() {
   const talkDraftsRef = useRef<Record<string, string>>({})
   const draftOwnerRef = useRef('')
   useLayoutEffect(() => {
+    // Split view has a composer per pane: each keeps its own text, so there is
+    // nothing to swap between panes.
+    if (split) return
     if (workerSelectMode !== 'single') {
       if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = input
       draftOwnerRef.current = ''
@@ -481,7 +581,7 @@ export default function App() {
     if (prev) talkDraftsRef.current[prev] = input
     draftOwnerRef.current = next
     setInput(next ? talkDraftsRef.current[next] ?? '' : '')
-  }, [workerSelectMode, singleTalkWorker, input])
+  }, [workerSelectMode, singleTalkWorker, input, split])
   // Single mode shows one conversation at a time, but switching back should
   // land where you left. Up to MAX_OPEN_TALK_VIEWS worker views stay mounted
   // (hidden) with their own scroll position, open runs and full-screen reader,
@@ -853,11 +953,21 @@ export default function App() {
   // now means no worker filter at all — TalkView's relevantEvents still drops
   // out-of-conversation rows locally.
   const streamTalkWorkers = useMemo(() => {
+    // Split: the stream serves both panes, so it subscribes to their union. A
+    // pane with no pick watches everything, and a union filter would hide those
+    // events from it -- so one empty pane means no worker filter at all (each
+    // TalkView still narrows locally).
+    if (split) {
+      if (leftWorkers.size === 0 || rightWorkers.size === 0) return new Set<string>()
+      const ids = new Set(leftWorkers)
+      for (const id of rightWorkers) ids.add(id)
+      return ids
+    }
     if (!KEEP_TALK_VIEWS || workerSelectMode !== 'single' || !singleTalkWorker) return talkWorkers
     const ids = new Set(talkWorkers)
     for (const id of openTalkViews) ids.add(id)
     return ids
-  }, [workerSelectMode, singleTalkWorker, talkWorkers, openTalkViews])
+  }, [split, leftWorkers, rightWorkers, workerSelectMode, singleTalkWorker, talkWorkers, openTalkViews])
   const talkScope = useMemo(() => [...streamTalkWorkers].sort(), [streamTalkWorkers])
 
   // The history query for the talk timeline. Shared by the load-more pager and
@@ -890,7 +1000,7 @@ export default function App() {
   // The scope the timeline currently holds, so a stream change that only ADDS
   // a conversation (another cached single-mode view) can keep its events: the
   // new stream is a superset, so nothing on screen can be stale.
-  const streamScopeRef = useRef<{ ids: string[]; suffix: string }>({ ids: [], suffix: '' })
+  const streamScopeRef = useRef<{ ids: string[]; suffix: string; talk: boolean }>({ ids: [], suffix: '', talk: false })
 
   // The stream handler runs below the notifications hook's declaration order,
   // so it reaches it through a ref: a terminal response (a reply that asked
@@ -947,8 +1057,14 @@ export default function App() {
     // their scroll position instead of being emptied and refilled.
     const suffix = view === 'talk' ? streamKey.slice('talk-'.length + talkScopeKey.length) : ''
     const prevScope = streamScopeRef.current
-    const kept = KEEP_TALK_VIEWS && view === 'talk' && prevScope.ids.length > 0 && prevScope.suffix === suffix
-    streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix }
+    // Split keeps its timeline across a scope change too: the stream only
+    // re-subscribes (the union changed), each pane filters rows by its own
+    // worker set, and wiping the list would re-pin both panes to the bottom
+    // under a reader who was halfway up. Only talk-to-talk counts: coming back
+    // from the events view must not keep that view's timeline.
+    const kept = view === 'talk' && prevScope.talk && prevScope.suffix === suffix &&
+      (split || (KEEP_TALK_VIEWS && prevScope.ids.length > 0))
+    streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix, talk: view === 'talk' }
     if (!kept) {
       setEvents([])
       eventsRef.current = []
@@ -1037,7 +1153,7 @@ export default function App() {
     const talkStream = streamKey.startsWith('talk-')
     const uiQueryIds = new Set<string>()
     const isUiHousekeeping = (evt: EventPayload): boolean => {
-      if (evt.worker_id === USER_WORKER_ID &&
+      if (evt.worker_id === humanId &&
         (evt.transient === true || evt.type === 'worker.discover' || evt.type === 'worker.readme')) {
         if (evt.request_id) {
           uiQueryIds.add(evt.request_id)
@@ -1274,21 +1390,19 @@ export default function App() {
     return !!w && isTalkPartnerType(w.type)
   }, [workers])
 
-  // The message's target set — who the next send goes to. It is its own state:
-  // the worker selector seeds it (one-way) whenever that selection changes, and
-  // the input's recipient picker edits it. Picking a recipient here must NOT
-  // reach back into the selector — they are different things (the selector is
-  // the conversation you are watching, the target is who this message is for).
-  const [targets, setTargets] = useState<string[]>([])
-
   // Default recipients: the workers checked in the sidebar selector.
   const defaultTargets = useMemo(() => [...talkWorkers].filter(isPartnerId), [talkWorkers, isPartnerId])
   // Seed/reset the target set once per selection change. Keyed by the joined ids
   // so a background workers poll (which recreates the array) is not a change.
+  // The key is remembered per pane: activating the other pane must not reset the
+  // target set it already had.
   const selectionKey = defaultTargets.join(',')
+  const lastSelectionRef = useRef<[string, string]>(['', ''])
   useEffect(() => {
-    setTargets(defaultTargets)
-  }, [selectionKey])
+    if (lastSelectionRef.current[activePane] === selectionKey) return
+    lastSelectionRef.current[activePane] = selectionKey
+    patchComposer(activePane, { targets: defaultTargets })
+  }, [selectionKey, activePane, defaultTargets, patchComposer])
 
   // A fleet with exactly one addressable worker has no choice to make, so that
   // worker is selected by default: the talk scope and the input's @-prefix both
@@ -1321,7 +1435,9 @@ export default function App() {
     lastProjectBaseRef.current = projectBase
     if (!prev || prev === projectBase) return
     const empty = new Set<string>()
-    setTalkWorkers(empty)
+    setLeftWorkers(empty)
+    setRightWorkers(empty)
+    setActivePane(0)
     writeTalkWorkersToUrl(empty)
     setMentionTarget('')
     setOpenTalkViews([])
@@ -1913,6 +2029,141 @@ export default function App() {
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined
 
+  // ── Split view ──
+  const workersOfPane = (pi: 0 | 1) => (pi === 0 ? leftWorkers : rightWorkers)
+  // The reason worker a pane's composer is aimed at: the first talk partner in
+  // its selection (typed @-mentions refine it as usual).
+  const paneReasonId = (pi: 0 | 1) => {
+    for (const id of workersOfPane(pi)) {
+      const w = workers.find((x) => x.id === id)
+      if (w && isTalkPartnerType(w.type)) return id
+    }
+    return ''
+  }
+  const setModeFor = (workerId: string, m: string) => {
+    setInputModes((prev) => {
+      const next = { ...prev, [workerId]: m }
+      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Entering split goes full width: two conversations in one row do not fit the
+  // single-column cap.
+  const toggleSplit = () => {
+    if (!split) setTalkWidth(TALK_WIDTH_FULL)
+    setSplit(!split)
+  }
+  // Drag the mid divider: it sets the share of the row the left pane takes,
+  // clamped so neither side can be dragged away.
+  const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const row = e.currentTarget.parentElement
+    if (!row) return
+    const rect = row.getBoundingClientRect()
+    const move = (ev: MouseEvent) => {
+      // Share of the space the panes actually divide (the row minus the 1px
+      // divider), snapped to a whole pixel: a fractional pane width leaves a
+      // hairline at the edge of its bands.
+      const avail = rect.width - 1
+      if (avail <= 0) return
+      const left = Math.min(avail * 0.8, Math.max(avail * 0.2, ev.clientX - rect.left))
+      setSplitRatio(Math.round(left) / avail)
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+  // One pane's composer, wired to that pane's own state. Focusing it activates
+  // the pane, so send/abort (which read the active aliases) act on the side the
+  // reader is typing in.
+  const composerFor = (pi: 0 | 1) => (
+    <TalkInput
+      talkPartner={''}
+      input={composers[pi].text}
+      inputMode={inputModes[paneReasonId(pi)] || DEFAULT_INPUT_MODE}
+      onInputChange={(v) => setPaneInput(pi, v)}
+      onSend={sendMessage}
+      onAbort={handleAbort}
+      onModeChange={(m) => setModeFor(paneReasonId(pi), m)}
+      workers={workers}
+      archived={archived}
+      mentionKey={mentionKey}
+      targets={composers[pi].targets}
+      onTargetsChange={(next) => patchComposer(pi, { targets: next })}
+      isMobile={isMobile}
+      singleSelect={workerSelectMode === 'single' && workersOfPane(pi).size > 0}
+      fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
+      attachments={composers[pi].attachments}
+      onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
+      onFocus={() => setActivePane(pi)}
+      contentWidth={talkColumnMax(viewSettings)}
+      defaultPanelHeight={composerDefaultHeight}
+      onOpenDetail={openWorkerDetail}
+    />
+  )
+
+  // One conversation pane. In split view each pane keeps its own worker scope
+  // and both stay visible; `active` (the pane the controls act on) decides who
+  // takes the jump-to-bottom pulse and reports follow state to the trim gate.
+  const talkPane = (key: string, paneWorkers: Set<string>, visible: boolean, active: boolean) => (
+    <div
+      key={key}
+      style={{
+        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        // visibility, not display: a hidden view keeps its layout and
+        // therefore its scroll position.
+        visibility: visible ? 'visible' : 'hidden',
+        pointerEvents: visible ? 'auto' : 'none',
+      }}
+    >
+      <FreezeWhenHidden active={visible}>
+      <TalkView
+        events={events}
+        talkWorkers={paneWorkers}
+        onTraceClick={handleTraceClick}
+        onShowEvent={openEventDetail}
+        onLoadMore={loadMore}
+        hasOlder={!noMore}
+        onMention={handleMention}
+        onOpenDetail={openWorkerDetail}
+        onAddFilter={addFilterWorker}
+        onFocusWorker={filterOnlyWorker}
+        deliveries={deliveries}
+        humanId={humanId}
+        workerTypes={workerTypes}
+        workerLabels={workerLabels}
+        thinkingExpanded={viewSettings.thinkingExpanded}
+        collapseEvents={viewSettings.collapseEvents}
+        streamingMode={viewSettings.streamingMode}
+        responseOnly={viewSettings.responseOnly}
+        viewSettings={viewSettings}
+        onToggleViewSetting={toggleViewSetting}
+        onFontScale={setFontScale}
+        onTalkWidth={setTalkWidth}
+        onFullscreenFontScale={setFullscreenFontScale}
+        onFullscreenWidth={setFullscreenWidth}
+        isMobile={isMobile}
+        sidebarHidden={sidebarHidden}
+        onShowSidebar={() => setSidebarHidden(false)}
+        onDecide={handleDecide}
+        pendingApprovals={approvals.filter(a => !a.decision)}
+        onOpenApprovals={() => selectView('approvals')}
+        split={split && !isMobile}
+        onToggleSplit={toggleSplit}
+        // A pane that is not the active one must not steer the other: only the
+        // active conversation reports follow state or takes the pulse.
+        scrollToBottomSignal={active ? sendPulse : undefined}
+        onFollowChange={active ? setActiveFollowing : undefined}
+        fetchOlder={fetchTalkOlder}
+        active={active}
+      />
+      </FreezeWhenHidden>
+    </div>
+  )
+
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
@@ -2085,94 +2336,63 @@ export default function App() {
         // Multi mode keeps the one combined view, re-keyed on the stream scope
         // as before.
         ) : view === 'talk' ? (
-          <div key={workerSelectMode === 'single' ? 'talk-single' : streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-              {[...talkViewIds].sort().map((id) => {
-                const scoped = id ? new Set([id]) : talkWorkers
-                const shown = id === talkViewIds[0]
-                return (
-                  <div
-                    key={id || 'all'}
-                    style={{
-                      position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-                      // visibility, not display: a hidden view keeps its layout and
-                      // therefore its scroll position.
-                      visibility: shown ? 'visible' : 'hidden',
-                      pointerEvents: shown ? 'auto' : 'none',
-                    }}
-                  >
-                    <FreezeWhenHidden active={shown}>
-                    <TalkView
-                      events={events}
-                      talkWorkers={scoped}
-                      onTraceClick={handleTraceClick}
-                      onShowEvent={openEventDetail}
-                      onLoadMore={loadMore}
-                      hasOlder={!noMore}
-                      onMention={handleMention}
-                      onOpenDetail={openWorkerDetail}
-                      onAddFilter={addFilterWorker}
-                      onFocusWorker={filterOnlyWorker}
-                      deliveries={deliveries}
-                      humanId={USER_WORKER_ID}
-                      workerTypes={workerTypes}
-                      workerLabels={workerLabels}
-                      thinkingExpanded={viewSettings.thinkingExpanded}
-                      collapseEvents={viewSettings.collapseEvents}
-                      streamingMode={viewSettings.streamingMode}
-                      responseOnly={viewSettings.responseOnly}
-                      viewSettings={viewSettings}
-                      onToggleViewSetting={toggleViewSetting}
-                      onFontScale={setFontScale}
-                      onTalkWidth={setTalkWidth}
-                      onFullscreenFontScale={setFullscreenFontScale}
-                      onFullscreenWidth={setFullscreenWidth}
-                      isMobile={isMobile}
-                      sidebarHidden={sidebarHidden}
-                      onShowSidebar={() => setSidebarHidden(false)}
-                      onDecide={handleDecide}
-                      pendingApprovals={approvals.filter(a => !a.decision)}
-                      onOpenApprovals={() => selectView('approvals')}
-                      // A hidden view must not steer the visible one: only the
-                      // shown conversation reports follow state or takes the
-                      // jump-to-bottom pulse.
-                      scrollToBottomSignal={shown ? sendPulse : undefined}
-                      onFollowChange={shown ? setActiveFollowing : undefined}
-                      fetchOlder={fetchTalkOlder}
-                      active={shown}
-                    />
-                    </FreezeWhenHidden>
-                  </div>
-                )
-              })}
-            </div>
-
-            <TalkInput
-
-              talkPartner={''}
-              input={input}
-              inputMode={currentInputMode}
-              onInputChange={setInput}
-              onSend={sendMessage}
-              onAbort={handleAbort}
-              onModeChange={handleInputModeChange}
-              workers={workers}
-              archived={archived}
-              mentionKey={mentionKey}
-              targets={targets}
-              onTargetsChange={setTargets}
-              isMobile={isMobile}
-              // Single-target editing only applies once a worker is actually
-              // fixed. With nothing selected the composer stays the multi
-              // recipient chip, so mentions can accumulate as usual.
-              singleSelect={workerSelectMode === 'single' && talkWorkers.size > 0}
-              fixedWorker={singleTalkWorker || undefined}
-              attachments={attachments}
-              onAttachmentsChange={setAttachments}
-              contentWidth={talkColumnMax(viewSettings)}
-              defaultPanelHeight={composerDefaultHeight}
-              onOpenDetail={openWorkerDetail}
-            />
+          <div key={split && !isMobile ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            {split && !isMobile ? (
+              // Two independent conversations, one composer each. The divider
+              // between them drags the width share.
+              <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'row' }}>
+                {([0, 1] as const).map((pi) => (
+                  <Fragment key={pi}>
+                    {pi === 1 && (
+                      // One hairline between the panes: the panes themselves meet
+                      // it edge to edge, so no band is cut short by a gap. The
+                      // hit area is a wider, layout-free overlay (a 1px line is
+                      // nearly impossible to grab).
+                      <div
+                        onMouseDown={startSplitDrag}
+                        title={t('talk.split.resize')}
+                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
+                      >
+                        <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
+                      </div>
+                    )}
+                    <div
+                      // Any press inside a pane makes it the one the sidebar and
+                      // its composer drive; capture so it wins over the pane's own
+                      // handlers (a link, a selection, a menu).
+                      onMouseDownCapture={() => setActivePane(pi)}
+                      style={{
+                        flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
+                        minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+                        {talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, true, activePane === pi)}
+                      </div>
+                      {composerFor(pi)}
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+            ) : (
+              <>
+                {/* Re-key the talk wrapper on the stream scope so switching the
+                    selected conversation remounts with a fresh list instead of
+                    keeping a stale one. In single mode each open conversation
+                    keeps its own mounted view (hidden when not shown), so
+                    switching back restores its scroll position, open runs and
+                    full-screen reader instead of remounting. Multi mode keeps
+                    the one combined view. */}
+                <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+                  {[...talkViewIds].sort().map((id) => {
+                    const scoped = id ? new Set([id]) : talkWorkers
+                    const shown = id === talkViewIds[0]
+                    return talkPane(id || 'all', scoped, shown, shown)
+                  })}
+                </div>
+                {composerFor(pane)}
+              </>
+            )}
           </div>
         ) : view === 'approvals' ? (
           <div key="approvals" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

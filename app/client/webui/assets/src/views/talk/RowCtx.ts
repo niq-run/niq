@@ -30,6 +30,8 @@ export interface RowCtx {
   fontScale: number
   itemSep: CSSProperties
   humanId: string
+  // Whether a worker can appear in talk (partner or agent-bridge observer).
+  isVisible: (id: string) => boolean
   displayName: (id?: string) => string
   isReason: (id: string) => boolean
   // isPartner reports whether a worker is a talk partner (reason / coding / niq) — the gate for ⌘-click avatar mention.

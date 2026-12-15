@@ -106,6 +106,12 @@ export const USER_WORKER_ID = 'user'
 // and the talk worker selector use.
 export const TALK_PARTNER_TYPES = ['reason', 'coding', 'niq'] as const
 
+// TALK_OBSERVER_TYPES are workers whose traffic is worth reading in talk even
+// though they are not conversation partners: coding-agent bridges (pi / codex)
+// do not consume worker.input, so they are selectable for viewing but stay out
+// of the @-mention target list.
+export const TALK_OBSERVER_TYPES = ['pi', 'codex'] as const
+
 // The reason FAMILY: workers built on the shared reasoning mechanism. They all
 // emit the reason.* event stream and produce left-side conversation bubbles, so
 // talk-view layout (avatars, alignment, direction) must treat them alike.
@@ -119,6 +125,18 @@ export function isReasonFamilyType(type: string): boolean {
 // isTalkPartnerType reports whether a worker type can be a talk partner.
 export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
+}
+
+// isTalkVisibleType reports whether a worker can be selected in the talk view's
+// worker picker: partners plus read-only observers (agent bridges).
+export function isTalkVisibleType(type: string): boolean {
+  return isTalkPartnerType(type) || isAgentBridgeType(type)
+}
+
+// isAgentBridgeType reports whether a worker is a coding-agent bridge (pi /
+// codex): its events are adapted for the talk rows (see views/talk/agentEvents).
+export function isAgentBridgeType(type: string): boolean {
+  return (TALK_OBSERVER_TYPES as readonly string[]).includes(type)
 }
 
 // RESPONSE_ONLY_TYPES is the whitelist the talk view's response-only mode keeps:
@@ -417,5 +435,6 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting, 'model' its
 // model/provider configuration and 'programs' the programs mounted on it; all
-// three are only offered for reason-family workers.
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'model' | 'programs' | 'events' | 'perms'
+// three are only offered for reason-family workers. 'io' is the input/output
+// history of an agent-bridge worker (pi / codex).
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'events' | 'perms'

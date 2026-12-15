@@ -677,6 +677,22 @@ export async function loadEventsBefore(anchorId: string, limit = 50, opts: Event
   return res.json()
 }
 
+// fetchWorkerEvents returns the most recent persisted events involving one
+// worker (source, target or broadcast recipient), newest first. It is the
+// per-worker history behind the detail panel's agent I/O tab.
+export async function fetchWorkerEvents(
+  workerId: string,
+  limit = 200,
+  types: string[] = [],
+): Promise<EventPayload[]> {
+  const params = new URLSearchParams()
+  params.set('limit', String(limit))
+  for (const t of types) params.append('type', t)
+  const res = await fetch(p(`/api/workers/${encodeURIComponent(workerId)}/events?${params}`))
+  const body: unknown = await res.json()
+  return Array.isArray(body) ? (body as EventPayload[]) : []
+}
+
 // fetchEventsByRequest returns all persisted events carrying the given
 // request_id — the invocation plus its request.* answer. It is a one-shot
 // historical query, decoupled from the live event stream. A missing list (an

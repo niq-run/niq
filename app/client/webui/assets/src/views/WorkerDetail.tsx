@@ -9,6 +9,7 @@ import ContextUsageReport from '../components/ContextUsageReport'
 import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
 import ProgramsSection from '../components/ProgramsSection'
+import WorkerIOSection, { isAgentBridgeType } from './WorkerIO'
 import DetailRow from '../components/DetailRow'
 import Modal from '../components/Modal'
 import CollapsibleCode from '../components/CollapsibleCode'
@@ -79,10 +80,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // A workspace's mounted directories are its read/write boundary, so they get
   // their own tab right after Info instead of living under Events.
   const isWorkspace = worker.type === 'workspace'
+  // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
+  // input/output history gets a tab of its own.
+  const isAgentBridge = isAgentBridgeType(worker.type)
   const tabs: { key: WorkerDetailTab; label: string }[] = [
     { key: 'info', label: t('wd.tab.info') },
     ...(isWorkspace ? [{ key: 'mounts' as WorkerDetailTab, label: t('wd.tab.mounts') }] : []),
     { key: 'readme', label: t('wd.tab.readme') },
+    ...(isAgentBridge ? [{ key: 'io' as WorkerDetailTab, label: t('wd.tab.io') }] : []),
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
@@ -97,7 +102,11 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // or 'context' on a type that lost it) falls back to Info instead of landing
   // on a panel with every card hidden.
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
-    ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) || (k === 'mounts' && !isWorkspace) ? 'info' : (k ?? 'info')
+    ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
+    (k === 'mounts' && !isWorkspace) ||
+    (k === 'io' && !isAgentBridge)
+      ? 'info'
+      : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
   const [draftTags, setDraftTags] = useState('')
@@ -724,6 +733,15 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 							workerId={worker.id}
 							supported={watch.length === 0 || watch.some((w) => w.event === 'worker.readme')}
 						/>
+						</div>
+					)}
+
+					{/* Agent-bridge I/O: the prompts sent to pi/codex, their streamed
+							 process events and the final results. Reads the worker's own event
+							 history, so it works without the global stream being loaded. */}
+					{isAgentBridge && visitedRef.current.has('io') && (
+						<div style={{ display: tab === 'io' ? undefined : 'none' }}>
+							<WorkerIOSection key={worker.id + '-io'} workerId={worker.id} />
 						</div>
 					)}
 

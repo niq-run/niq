@@ -631,6 +631,7 @@ type lifecycleRig struct {
 	addr     string
 	hostReqs chan map[string]any
 	bus      corebus.Control
+	store    *eventbus.MemoryEventStore
 }
 
 // fakeHost is a minimal host worker: it receives lifecycle events and answers
@@ -738,7 +739,57 @@ func newLifecycleRig(t *testing.T) *lifecycleRig {
 	done := make(chan error, 1)
 	go func() { done <- s.Start(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &lifecycleRig{server: s, addr: addr, hostReqs: host.reqs, bus: bus}
+	return &lifecycleRig{server: s, addr: addr, hostReqs: host.reqs, bus: bus, store: store}
+}
+
+// TestHandleWorkerEventsReturnsOneWorkersTraffic verifies the per-worker
+// history endpoint: only events involving that worker (source or target), newest
+// first, with an optional type filter.
+func TestHandleWorkerEventsReturnsOneWorkersTraffic(t *testing.T) {
+	rig := newLifecycleRig(t)
+
+	prompt := event.New("pi.prompt", "user", map[string]any{"text": "hi"})
+	prompt.TargetWorkerID = "pi"
+	started := event.New("pi.event", "pi", map[string]any{"type": "agent_start"})
+	result := event.New("pi.result", "pi", map[string]any{"ok": true, "response": "done"})
+	result.TargetWorkerID = "user"
+	unrelated := event.New("other.event", "other", nil)
+	if err := rig.store.Append(context.Background(), prompt, started, result, unrelated); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	get := func(query string) []event.Event {
+		resp, err := http.Get("http://" + rig.addr + "/api/workers/pi/events" + query)
+		if err != nil {
+			t.Fatalf("GET: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+		var out []event.Event
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return out
+	}
+
+	all := get("?limit=10")
+	// Newest first: result, started, prompt. The unrelated event is excluded.
+	if len(all) != 3 {
+		t.Fatalf("got %d events, want 3: %+v", len(all), all)
+	}
+	want := []event.EventType{"pi.result", "pi.event", "pi.prompt"}
+	for i, evt := range all {
+		if evt.Type != want[i] {
+			t.Fatalf("event[%d] = %s, want %s", i, evt.Type, want[i])
+		}
+	}
+
+	only := get("?limit=10&type=pi.event")
+	if len(only) != 1 || only[0].Type != "pi.event" {
+		t.Fatalf("type filter = %+v", only)
+	}
 }
 
 // TestLifecycleEndpointsGoThroughHost verifies the WebUI has no privileged

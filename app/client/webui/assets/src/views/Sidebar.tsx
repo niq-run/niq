@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
@@ -1162,7 +1162,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // The worker-selector rows shown inline and in the expanded picker: talk
   // partners (reason / niq) when choosing whom to talk to, all
   // workers when filtering events, archived ones always hidden.
-  const selectorWorkers = workers.filter(w => (view !== 'talk' || isTalkPartnerType(w.type)) && !archived.has(w.id))
+  const selectorWorkers = workers.filter(w => (view !== 'talk' || isTalkVisibleType(w.type)) && !archived.has(w.id))
   const selectorSelected = view === 'talk' ? talkWorkers : filterWorkers
   // The tag vocabulary offered by the view menu: tags that exist in the
   // currently selectable set, so a filter can never point at nothing.

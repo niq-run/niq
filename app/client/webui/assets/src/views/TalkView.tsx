@@ -5,7 +5,7 @@ import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -64,6 +64,10 @@ interface TalkViewProps {
   // The reader's column-width setter, offered beside its text size in the
   // full-screen corner control.
   onFullscreenWidth?: (n: number) => void
+  // Split view: two independent conversations side by side. The header offers
+  // the toggle; App lays the panes out and routes the controls to the active one.
+  split?: boolean
+  onToggleSplit?: () => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -96,7 +100,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -114,6 +118,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // A talk-partner check (reason / niq) gates single-click avatar
   // mention: any partner's badge can be clicked to @mention it into the input.
   const isPartner = useCallback((wid: string) => isTalkPartnerType(workerTypes[wid]), [workerTypes])
+  // Everyone whose traffic this view can show: partners plus agent bridges.
+  const isVisible = useCallback((wid: string) => isTalkVisibleType(workerTypes[wid]), [workerTypes])
   // Convert the human worker's id into a friendlier "you" for display. The
   // [webui] channel marker stays untranslated (it is a transport name): the
   // same human also speaks through other transports (lark bridge, ...), each
@@ -314,12 +320,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, active,
   ])
@@ -430,6 +436,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       title={t('nav.talk')}
       after={approvalPill}
       leading={headerLeading}
+      // Only a split has an active pane to point at: on its own the view is
+      // the whole surface, and a tinted header edge would just be noise.
+      accent={split && active}
       contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -439,6 +448,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
             {arrow(false)}
           </span>
+          {onToggleSplit && (
+            // Two panes to open the split; once it is open the same button is
+            // the way out, so it turns into a close mark.
+            <span className="btn-hover" onClick={onToggleSplit} title={split ? t('talk.unsplit') : t('talk.split')} style={arrowBtn}>
+              {split ? (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              ) : (
+                <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
+                  <rect x="0.6" y="0.6" width="12.8" height="10.8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="7" y1="0.6" x2="7" y2="11.4" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </span>
+          )}
           <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
         </div>
       }

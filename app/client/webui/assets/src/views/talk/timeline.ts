@@ -8,7 +8,7 @@
 // run's first process event. That keeps the block's DOM node, open state, and
 // scroll anchor stable while its member events change.
 import type { EventPayload } from '../../types'
-import { getRoundMeta } from '../../components/talk-utils'
+import { getRoundMeta, isAgentResponseType } from '../../components/talk-utils'
 
 export interface BlockRowFact {
   evt: EventPayload
@@ -34,6 +34,9 @@ function keepsVisible(evt: EventPayload): boolean {
     const round = getRoundMeta(evt)
     return !round || round.toolCalls === 0
   }
+  // A coding agent's answer is conversation content, like reason.response: it
+  // never folds into the process run (its thinking and tool calls still do).
+  if (isAgentResponseType(evt.type)) return true
   return KEEP_VISIBLE.has(evt.type)
 }
 

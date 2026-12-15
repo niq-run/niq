@@ -143,6 +143,19 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
             <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{t('talk.broadcast')}</span>
           )}
           {modeKey && <span title={t(`mode.${modeKey}.hint`)} style={{ fontSize: fontSizes.xs, color: colors.textDimmed, userSelect: 'none' }}>{t(`mode.${modeKey}`)}</span>}
+          {/* On the human's own (right-side) messages the call chain rides the
+              first line, just left of the time, instead of a line at the bottom:
+              it is metadata of the message, and the bottom line broke the
+              bubble's reading flow. Left-side rows keep their footer. */}
+          {alignRight && evt.trace_id && (
+            <span
+              onClick={() => ctx.onTraceClick(evt.trace_id!)}
+              style={{ cursor: 'pointer', fontSize: fontSizes.xs, color: colors.textDimmed, textDecoration: 'underline', textDecorationStyle: 'dotted' }}
+              title={t('talk.trace.tooltip')}
+            >
+              {t('talk.trace')}
+            </span>
+          )}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
         </div>
         <div className="md-content">
@@ -184,8 +197,8 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
             )}
           </div>
         )}
-        {evt.trace_id && (
-          <div style={{ marginTop: 6, textAlign: alignRight ? 'right' : 'left' }}>
+        {evt.trace_id && !alignRight && (
+          <div style={{ marginTop: 6 }}>
             <span onClick={() => ctx.onTraceClick(evt.trace_id!)} style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDimmed, textDecoration: 'underline', textDecorationStyle: 'dotted' }} title={t('talk.trace.tooltip')}>{t('talk.trace')}</span>
           </div>
         )}

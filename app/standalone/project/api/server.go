@@ -215,6 +215,7 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 
 	// Events pagination: load events before a given anchor.
 	mux.HandleFunc("GET /api/events/before/{id}", s.handleLoadBefore)
+	mux.HandleFunc("GET /api/workers/{id}/events", s.handleWorkerEvents)
 
 	// Events by request_id: one-shot lookup of a request → response pair.
 	mux.HandleFunc("GET /api/events/by-request/{requestId}", s.handleListByRequest)
@@ -1908,6 +1909,30 @@ func (s *Server) handleLoadBefore(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	json.NewEncoder(w).Encode(events)
+}
+
+// handleWorkerEvents returns the most recent persisted events involving one
+// worker (as source, target or broadcast recipient), newest first. It is the
+// per-worker history the detail panel uses to show what a worker received and
+// produced without loading the whole project stream. Optional `type` params
+// narrow it exactly like the global history endpoint.
+func (s *Server) handleWorkerEvents(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	filter := eventbusapi.Filter{
+		WorkerIDs: []string{id},
+		Types:     cleanTypeList(r.URL.Query()["type"]),
+	}
+	events, err := s.eventLog.LoadBefore(r.Context(), filter, "", limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// A nil slice encodes as JSON null; callers expect a list.
+	if events == nil {
+		events = []event.Event{}
 	}
 	json.NewEncoder(w).Encode(events)
 }
