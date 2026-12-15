@@ -387,27 +387,10 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       }}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
-      onMouseDown={(e) => {
-        // opt+click goes back to the top, and the mousedown is claimed so the
-        // gesture cannot also start a text selection (preventing the click
-        // alone is too late: selection begins here). shift is deliberately not
-        // used -- on macOS shift+click (with or without cmd) extends the text
-        // selection from the previous click. Links and the footer's controls
-        // keep their own gestures.
-        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer]')) {
-          e.preventDefault()
-        }
-      }}
       onClick={(e) => {
-        const el = e.target as Element | null
-        // Back to the top of this message: the quoted trigger and the reply
-        // are one unit, and the row's top is where that unit starts.
-        if (e.altKey) {
-          if (!onScrollToTop || el?.closest?.('a[href], [data-response-footer]')) return
-          e.preventDefault()
-          onScrollToTop()
-          return
-        }
+        // Cmd+click opens the reading view (the same fullscreen the footer
+        // link opens). The back-to-top gesture lives on the whole row, not
+        // here: it also covers the quoted trigger and the badge (see rows).
         if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) }
       }}
       style={{

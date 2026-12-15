@@ -335,7 +335,24 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
   const round = getRoundMeta(evt)
   const quoteIt = !round || round.toolCalls === 0
   return (
-    <div key={evt.id} data-evt-id={evt.id} data-response-row="" style={{ ...rowBox(ctx, false, true) }}>
+    <div
+      key={evt.id}
+      data-evt-id={evt.id}
+      data-response-row=""
+      // opt+click goes back to the top of this message (quote and reply are one
+      // unit). Claiming the mousedown keeps the gesture from also starting a
+      // text selection; shift is left alone -- on macOS it extends the previous
+      // click's selection. Links and the footer's controls keep their clicks.
+      onMouseDown={(e) => {
+        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) e.preventDefault()
+      }}
+      onClick={(e) => {
+        if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) return
+        e.preventDefault()
+        ctx.scrollToEvent(evt.id)
+      }}
+      style={{ ...rowBox(ctx, false, true) }}
+    >
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
       <ResponseBlock
         evt={evt}
