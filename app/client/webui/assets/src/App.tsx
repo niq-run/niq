@@ -207,6 +207,26 @@ function writeTalkWorkersToUrl(ids: Set<string>) {
     window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''))
   } catch { /* replaceState can throw in odd contexts */ }
 }
+// ── Worker completion unread marker ──
+// A worker is "working" while any of its activity facts says there is work in
+// flight or queued. When a worker we previously saw working turns idle, its
+// row keeps a small unread dot until the reader opens it.
+function workerIsWorking(w: WorkerInfo): boolean {
+  const a = w.activity
+  if (!a || w.online === false) return false
+  return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0 || a.compacting || a.rate_limit_pending
+}
+function unreadWorkersKey(): string {
+  const m = window.location.pathname.match(/^\/p\/([^/]+)/)
+  return 'niq-unread-workers:' + (m ? decodeURIComponent(m[1]) : '')
+}
+function loadUnreadWorkers(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(unreadWorkersKey()) || '[]')
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [])
+  } catch { return new Set() }
+}
+
 // ── Split view, remembered ──
 // Whether the talk view is split, which pane was active and what each pane was
 // watching. The URL keeps mirroring the active pane (?talk=), so a link still
@@ -512,6 +532,62 @@ export default function App() {
   // and calling `setTalkWorkers`, so switching panes redirects the sidebar, the
   // composer, its targets and drafts without touching each call site.
   const talkWorkers = splitShown && activePane === 1 ? rightWorkers : leftWorkers
+  // Unread completion dots: a worker seen working that becomes idle (while not
+  // currently open in the visible conversation) gets marked until clicked.
+  const [unreadWorkers, setUnreadWorkers] = useState<Set<string>>(loadUnreadWorkers)
+  useEffect(() => {
+    try { localStorage.setItem(unreadWorkersKey(), JSON.stringify([...unreadWorkers])) } catch { /* ignore */ }
+  }, [unreadWorkers])
+  const clearWorkerUnread = useCallback((id: string) => {
+    setUnreadWorkers(prev => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }, [])
+  // Workers whose conversation is open right now (both panes in a split): a
+  // completion there is already visible, and selecting a worker marks it read.
+  const visibleWorkers = view === 'talk'
+    ? (splitShown ? new Set([...leftWorkers, ...rightWorkers]) : talkWorkers)
+    : filterWorkers
+  const visibleWorkersRef = useRef(visibleWorkers)
+  visibleWorkersRef.current = visibleWorkers
+  const prevWorkingRef = useRef<Record<string, boolean> | null>(null)
+  useEffect(() => {
+    const prev = prevWorkingRef.current
+    const next: Record<string, boolean> = {}
+    const completed: string[] = []
+    for (const w of workers) {
+      const working = workerIsWorking(w)
+      next[w.id] = working
+      if (prev && prev[w.id] === true && !working && w.online !== false && !visibleWorkersRef.current.has(w.id)) {
+        completed.push(w.id)
+      }
+    }
+    prevWorkingRef.current = next
+    if (completed.length > 0) {
+      setUnreadWorkers(prevSet => {
+        let changed = false
+        const nextSet = new Set(prevSet)
+        for (const id of completed) {
+          if (!nextSet.has(id)) { nextSet.add(id); changed = true }
+        }
+        return changed ? nextSet : prevSet
+      })
+    }
+  }, [workers])
+  useEffect(() => {
+    setUnreadWorkers(prev => {
+      if (prev.size === 0) return prev
+      let changed = false
+      const next = new Set(prev)
+      for (const id of prev) {
+        if (visibleWorkersRef.current.has(id)) { next.delete(id); changed = true }
+      }
+      return changed ? next : prev
+    })
+  }, [view, talkWorkers, filterWorkers, leftWorkers, rightWorkers, splitShown])
   const paneRef = useRef({ split, activePane })
   paneRef.current = { split, activePane }
   // Stable on purpose: callbacks capture it once (useCallback deps hold their
@@ -1415,9 +1491,10 @@ export default function App() {
   // talk badge), without navigating away from the current view. An optional tab
   // lands directly on it — the badge menu's Readme entry uses that.
   const openWorkerDetail = useCallback((id: string, tab?: WorkerDetailTab) => {
+    clearWorkerUnread(id)
     setDetailOverlayTab(tab ?? null)
     setDetailOverlayId(id)
-  }, [])
+  }, [clearWorkerUnread])
 
   // ResizablePanel reports width changes during drag; mark as dragged so the
   // 40%-of-viewport resize-follow stops applying.
@@ -2104,6 +2181,8 @@ export default function App() {
         onToggleWorker={toggleWorker}
         onSelectOnlyWorker={selectOnlyWorker}
         onSelectOnlyFilterWorker={selectOnlyFilterWorker}
+        unreadWorkers={unreadWorkers}
+        onClearWorkerUnread={clearWorkerUnread}
         onClearTalkWorkers={clearTalkWorkers}
         onClearFilterWorkers={clearFilterWorkers}
         mode={mode}
