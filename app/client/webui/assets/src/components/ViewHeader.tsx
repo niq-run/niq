@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
+import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 
 // Height aligned with the sidebar logo area (16px sidebar padding + 36px
 // logo + 4px margin): every view's bottom border sits on the same line as
@@ -28,6 +29,11 @@ export default function ViewHeader({ title, count, after, right, leading, conten
   accent?: boolean
 }) {
   const { colors } = useTheme()
+  // Every page header gets the "show sidebar" button from the shared context
+  // whenever the desktop sidebar is hidden; a caller can still override the
+  // leading slot explicitly.
+  const reveal = useSidebarReveal()
+  const lead = leading ?? (reveal.hidden ? <SidebarRevealButton onClick={reveal.show} /> : null)
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
   return (
     <div style={{
@@ -37,11 +43,11 @@ export default function ViewHeader({ title, count, after, right, leading, conten
       fontSize: fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
       // leading button so the title never sits under it.
-      padding: leading ? '0 24px 0 48px' : '0 24px',
+      padding: lead ? '0 24px 0 48px' : '0 24px',
     }}>
-      {leading && (
+      {lead && (
         <div style={{ position: 'absolute', left: 10, top: 0, height: '100%', display: 'flex', alignItems: 'center', zIndex: 1 }}>
-          {leading}
+          {lead}
         </div>
       )}
       <div style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}>

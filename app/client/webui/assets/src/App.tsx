@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import Sidebar from './views/Sidebar'
-import ChevronButton from './components/ChevronButton'
 import EventRow from './views/EventRow'
 import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
@@ -14,6 +13,7 @@ import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
+import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import Onboarding from './components/Onboarding'
 import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
@@ -1990,8 +1990,6 @@ export default function App() {
         onFullscreenFontScale={(n) => setFullscreenFontScaleFor(pi, n)}
         onFullscreenWidth={(n) => setFullscreenWidthFor(pi, n)}
         isMobile={isMobile}
-        sidebarHidden={sidebarHidden}
-        onShowSidebar={() => setSidebarHidden(false)}
         onDecide={handleDecide}
         pendingApprovals={approvals.filter(a => !a.decision)}
         onOpenApprovals={() => selectView('approvals')}
@@ -2013,6 +2011,7 @@ export default function App() {
 
   // ── Render ──
   return (
+    <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
@@ -2054,16 +2053,6 @@ export default function App() {
       ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
-        {/* Desktop, sidebar hidden, outside the talk view: the talk header's
-            own "show sidebar" control is not on screen here, so the approvals
-            view (and every other page reached from a notification) would have
-            no way back. One edge strip on every non-talk view keeps the
-            sidebar recoverable from wherever the user lands. */}
-        {!isMobile && sidebarHidden && !sidebarClosing && !(mode === 'project' && !panel && view === 'talk') && (
-          <div style={{ position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)', zIndex: 30 }}>
-            <ChevronButton direction="right" onClick={() => setSidebarHidden(false)} title={t('sidebar.show')} width={16} height={26} />
-          </div>
-        )}
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
             current view. Absent on desktop where the sidebar is always visible.
             Fixed border-box height keeps the detail overlay's top aligned to
@@ -2450,5 +2439,6 @@ export default function App() {
         )
       })()}
     </div>
+    </SidebarRevealContext.Provider>
   )
 }

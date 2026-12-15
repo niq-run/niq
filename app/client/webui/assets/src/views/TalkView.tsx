@@ -71,10 +71,6 @@ interface TalkViewProps {
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
-  // Desktop only: the sidebar is hidden, so the header shows a "show sidebar"
-  // button at its far left.
-  sidebarHidden?: boolean
-  onShowSidebar?: () => void
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
@@ -100,7 +96,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -442,20 +438,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       />
     </svg>
   )
-  // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
-  // the header (drawn icon: a panel with a left rail).
-  const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
-    <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
-      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
-        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
-      </span>
-    </span>
-  ) : null
   const header = !isMobile ? (
     <ViewHeader
       title={t('nav.talk')}
       after={approvalPill}
-      leading={headerLeading}
       // Only a split has an active pane to point at: on its own the view is
       // the whole surface, and a tinted header edge would just be noise.
       accent={split && active}
