@@ -29,6 +29,24 @@ export default function QuickSend({ onSend }: {
     return pushEscape(() => setOpen(false))
   }, [open])
 
+  // Space opens the box while reading. The reader is a read-only surface, so
+  // the key has no other job there; Shift+Space still scrolls up (and the
+  // wheel/drag work as before). Ignored while something editable has focus, or
+  // when another handler already claimed the key.
+  useEffect(() => {
+    if (open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented || e.isComposing) return
+      const el = document.activeElement as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      e.preventDefault()
+      setOpen(true)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
   const send = () => {
     if (!canSend) return
     setSending(true)
