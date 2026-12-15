@@ -197,14 +197,13 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
           pointerEvents: 'none',
         }}
       >
-        <svg width="14" height="9" viewBox="0 0 14 9" aria-hidden>
-          {/* Two arrows side by side with a small gap: up on the left, down on
-              the right. Heads stay narrow relative to their height — a wide,
-              flat triangle stops reading as an arrow at this size. */}
-          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" />
-          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" />
-          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" />
-          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" />
+        {/* The same drawn arrows as the split menu's swap, turned upright:
+            up on the left, down on the right, in the grip's original box. */}
+        <svg width="14" height="9" viewBox="0 0 14 9" fill="none" aria-hidden>
+          <path
+            d="M4.5 8V2M2.7 3.8L4.5 2l1.8 1.8M9.5 1v6M7.7 5.2L9.5 7l1.8-1.8"
+            stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"
+          />
         </svg>
       </span>
     </div>
