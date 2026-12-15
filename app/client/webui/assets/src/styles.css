@@ -234,6 +234,22 @@ button { border-radius: 4px !important; }
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }
 
+/* ── Rolling counters and live breathing (process run tallies) ──
+   A changed digit leaves upward while its replacement rises from below; the
+   cell clips both, so the line never grows. A run still in progress keeps its
+   numbers breathing. */
+@keyframes niq-digit-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes niq-digit-out { from { transform: translateY(0); visibility: visible; } to { transform: translateY(-100%); visibility: hidden; } }
+.digit-in { animation: niq-digit-in 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
+.digit-out { animation: niq-digit-out 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
+@keyframes niq-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.num-live { animation: niq-breathe 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .digit-in, .digit-out, .num-live { animation: none; }
+  /* Without the slide the two glyphs would overlap: keep only the new one. */
+  .digit-out { display: none; }
+}
+
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
 .niq-spinner {
