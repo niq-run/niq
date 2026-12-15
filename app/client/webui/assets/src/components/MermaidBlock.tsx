@@ -42,6 +42,12 @@ async function renderMermaid(code: string, dark: boolean): Promise<string> {
   const mermaid = (await import('mermaid')).default
   mermaid.initialize({
     startOnLoad: false,
+    // Mermaid 12 changed the unconfigured defaults (ELK layout, `neo` look).
+    // Pin the pre-12 pair so existing diagrams keep the layout and the clean
+    // line look the app was built against; upgrading the library should not
+    // silently redraw every flowchart.
+    layout: 'dagre',
+    look: 'classic',
     // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
     // "default" theme whose purple nodes clash with the app's light palette.
     theme: dark ? 'dark' : 'neutral',
