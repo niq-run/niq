@@ -2283,6 +2283,17 @@ export default function App() {
                             mousedown is stopped so it never starts a drag. */}
                         <span
                           data-split-handle=""
+                          // Right-click on the handle does what a left click
+                          // does: the share menu, hanging above the pill. It
+                          // is handled here (and kept from the divider) so
+                          // the button works the same whatever a browser
+                          // bubbles out of a <button>.
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            const r = e.currentTarget.getBoundingClientRect()
+                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.top - 8, above: true })
+                          }}
                           style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1, display: 'flex' }}
                         >
                         <ChevronButton
