@@ -389,17 +389,17 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       onMouseLeave={() => setHovering(false)}
       onClick={(e) => {
         const el = e.target as Element | null
-        // shift+click reads as "take me back to the top of this message": the
-        // quoted trigger and the reply are one unit, and the row's top is
-        // where that unit starts. Links and the footer's own controls keep
-        // their gestures.
-        if (e.shiftKey) {
+        // cmd+shift+click reads as "take me back to the top of this message":
+        // the quoted trigger and the reply are one unit, and the row's top is
+        // where that unit starts. Shift alone stays free for text selection,
+        // and links and the footer's own controls keep their gestures.
+        if (e.shiftKey && (e.metaKey || e.ctrlKey)) {
           if (!onScrollToTop || el?.closest?.('a[href], [data-response-footer]')) return
           e.preventDefault()
           onScrollToTop()
           return
         }
-        if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) }
+        if (e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); setFull(true) }
       }}
       style={{
         // Same message surface as the input bubbles and the composer.
