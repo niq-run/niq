@@ -5,13 +5,14 @@
 // actually ran on, so switching lives in the composer's target chip instead.
 // The occupancy and cache-hits part opens ContextUsagePanel, the breakdown
 // behind the numbers.
-import { useState } from 'react'
-import { fontSizes, useTheme } from '../theme'
+import { useEffect, useState } from 'react'
+import { fontSizes, POPUP_RADIUS, useTheme } from '../theme'
 import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import TextButton from './TextButton'
-import type { WorkerDetailTab } from '../types'
+import type { ProviderSelection, WorkerDetailTab } from '../types'
+import { fetchWorkerProviders } from '../services/api'
 
 interface UsageLabelProps {
   usage: UsageParts
@@ -32,6 +33,19 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
   const meta = usage.meta
   const canOpen = !!meta?.breakdown?.length
   const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
+  // The model line's hover tip. A round records only its model, so the
+  // provider and thinking effort come from the worker itself, asked while the
+  // tip is up (and dropped when it leaves).
+  const [tip, setTip] = useState(false)
+  const [tipSel, setTipSel] = useState<ProviderSelection | null>(null)
+  useEffect(() => {
+    if (!tip || !workerId) return
+    const ac = new AbortController()
+    fetchWorkerProviders(workerId, ac.signal)
+      .then((res) => { if (!ac.signal.aborted) setTipSel(res.current) })
+      .catch(() => { /* the tip keeps what it knows */ })
+    return () => ac.abort()
+  }, [tip, workerId])
 
   const openContext = (e: React.MouseEvent<HTMLElement>) => {
     if (!canOpen) return
@@ -73,15 +87,42 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
           <>
             {meta?.model && (
               // Same footprint as the TextButton bands around it, but inert:
-              // this name is what the round ran on, not a switch.
+              // this name is what the round ran on, not a switch. Hovering it
+              // opens a small tip underneath with the provider, the model and
+              // the thinking effort -- the model is the round's own record,
+              // the other two are the worker's current answer.
               <span
-                title={meta.model}
+                onMouseEnter={() => setTip(true)}
+                onMouseLeave={() => setTip(false)}
                 style={{
-                  display: 'inline-flex', alignItems: 'center', height: 24, padding: '0 8px',
-                  whiteSpace: 'nowrap', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                  position: 'relative', display: 'inline-flex', alignItems: 'center',
+                  height: 24, padding: '0 8px', minWidth: 0,
                 }}
               >
-                {meta.model}
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {meta.model}
+                </span>
+                {tip && (
+                  <div style={{
+                    position: 'absolute', top: '100%', left: 0, marginTop: 2, zIndex: 30,
+                    background: colors.overlayBg, border: '1px solid ' + colors.border,
+                    borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+                    padding: '6px 10px', pointerEvents: 'none',
+                    display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 10, rowGap: 2,
+                    fontSize: fontSizes.xs, color: colors.text, whiteSpace: 'nowrap', textAlign: 'left',
+                  }}>
+                    {tipSel?.provider && (<>
+                      <span style={{ color: colors.textDimmed }}>{t('wd.provider')}</span>
+                      <span>{tipSel.provider}</span>
+                    </>)}
+                    <span style={{ color: colors.textDimmed }}>{t('wd.model')}</span>
+                    <span>{meta.model}</span>
+                    {tipSel?.effort && (<>
+                      <span style={{ color: colors.textDimmed }}>{t('wd.effort')}</span>
+                      <span>{tipSel.effort}</span>
+                    </>)}
+                  </div>
+                )}
               </span>
             )}
             {(ctxText || cacheText) && (
