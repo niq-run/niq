@@ -72,6 +72,7 @@ export const zh: Record<StringKey, string> = {
   'worker.activity.label.rateLimit': '限流重试中',
   'worker.activity.label.compacting': '压缩中',
   'worker.activity.label.working': '工作中',
+  'sidebar.unread': '有新的完成结果，点击查看',
   'sidebar.rowMenu.open': '更多操作',
   'sidebar.groupMenu.collapseOthers': '折叠其他分组',
   'sidebar.rename.hint': '回车保存，Esc 取消；留空则显示 worker id',
