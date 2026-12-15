@@ -168,11 +168,8 @@ function loadWorkersFirst(): boolean {
 function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
   return (
     <div
-      role="button"
       data-swap-divider
       className="swap-divider"
-      onClick={onSwap}
-      title={label}
       style={{
         '--swap-bg': colors.bgLight,
         '--swap-bg-hover': colors.bgLighter,
@@ -181,20 +178,21 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
         '--swap-glyph': colors.textDim,
         '--swap-glyph-hover': colors.textMuted,
         position: 'relative', height: 17, margin: '8px ' + x + 'px', flexShrink: 0,
-        display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
+        display: 'flex', alignItems: 'center', userSelect: 'none',
       } as CSSProperties}
     >
       <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
-      {/* Always visible: the divider is a control, not a reveal. Hover only
-          brightens it, the way the width grip on the right edge does. */}
       <span
-        aria-hidden
+        role="button"
+        aria-label={label}
+        title={label}
+        onClick={onSwap}
         className="swap-grip"
         style={{
           position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           width: GRIP_LENGTH, height: GRIP_THICKNESS, borderRadius: 4,
-          pointerEvents: 'none',
+          cursor: 'pointer',
         }}
       >
         {/* The split menu's half arrows, turned upright: up on the left, down

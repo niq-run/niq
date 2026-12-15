@@ -104,13 +104,11 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
 // folded, expandable in place. Because a run is one speaker on one side, the
 // chip's badge and its edge are unambiguous; the run's trailing marker still
 // renders below the chip when folded, so the block keeps its speaker hint.
-function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed, live }: {
+function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed }: {
   run: RowRun
   open: boolean
   blockKey: string
   elapsed?: string
-  // The run is still the edge of the conversation: its numbers breathe.
-  live?: boolean
   // The run's opening speaker badge, shown only while folded: expanded, the
   // first row renders its own.
   badge: React.ReactNode
@@ -119,24 +117,18 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   ctx: RowCtx
 }) {
   const { colors, t, centered, columnMax } = ctx
-  // A label whose {n} is a rolling number: the words around it stay still, so
-  // only the digits breathe while the run is live. The template is queried
-  // with a sentinel to find where the number sits in each translation.
+  // A label whose {n} is a rolling number: the words around it stay still.
+  // The template is queried with a sentinel to find where the number sits in
+  // each translation.
   const withCount = (key: StringKey, n: number) => {
     const [pre, post] = t(key, { n: '\u0001' }).split('\u0001')
-    return <>{pre}<RollingNumber value={n} live={live} />{post}</>
+    return <>{pre}<RollingNumber value={n} />{post}</>
   }
   const detailCounts: { key: StringKey; n: number }[] = []
   if (run.tools > 0) detailCounts.push({ key: 'talk.processGroup.tools', n: run.tools })
   if (run.replies > 0) detailCounts.push({ key: 'talk.processGroup.replies', n: run.replies })
   if (run.thinking > 0) detailCounts.push({ key: 'talk.processGroup.thinking', n: run.thinking })
   if (run.other > 0) detailCounts.push({ key: 'talk.processGroup.other', n: run.other })
-  // Every digit run in a formatted string rolls on its own ("1m 5s" holds two
-  // counters); the units and words between them stay still.
-  const rollDigits = (text: string) => text.split(/(\d+)/).map((part, i) =>
-    /^\d+$/.test(part)
-      ? <RollingNumber key={i} value={Number(part)} />
-      : <Fragment key={i}>{part}</Fragment>)
   return (
     // Full-width wrapper, NOT capped at columnMax: the rows inside carry their
     // own maxWidth (a percentage), so capping the parent would shrink them to a
@@ -190,7 +182,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
         />
         <span style={{ flexShrink: 0 }}>{withCount('talk.processGroup', run.rows.length)}</span>
         {elapsed && (
-          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'\u00b7'} {rollDigits(t('response.duration', { duration: elapsed }))}</span>
+          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'\u00b7'} {t('response.duration', { duration: elapsed })}</span>
         )}
         {detailCounts.length > 0 && (
           <span style={{ color: colors.textDimmed, marginLeft: 'auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -549,7 +541,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         ctx={ctx}
         blockKey={block.key}
         elapsed={elapsed}
-        live={ongoing}
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null

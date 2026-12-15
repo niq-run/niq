@@ -362,7 +362,12 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
         onScrollToTop={() => ctx.scrollToEvent(evt.id, 0)}
-        onQuickSend={ctx.onQuickSend}
+        onQuickSend={ctx.onQuickSend && (async (text: string) => {
+          // Sending from the full-screen reader must not move the conversation
+          // behind it: drop follow before the new events arrive.
+          ctx.deactivateFollow?.()
+          return ctx.onQuickSend!(text)
+        })}
         turnUsage={turnUsage}
         viewShown={ctx.viewShown}
       />

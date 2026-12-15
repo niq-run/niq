@@ -201,9 +201,9 @@ html, body {
   border: 1px solid var(--swap-border);
   transition: background 0.15s, border-color 0.15s;
 }
-.swap-divider:hover .swap-grip { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
+.swap-grip:hover { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
 .swap-grip svg path { fill: none; stroke: var(--swap-glyph); transition: stroke 0.15s; }
-.swap-divider:hover .swap-grip svg path { stroke: var(--swap-glyph-hover); }
+.swap-grip:hover svg path { stroke: var(--swap-glyph-hover); }
 
 /* Project list rows open on a plain click; the background makes the whole card
    read as one target. Only rows that can navigate get it. */
@@ -234,18 +234,15 @@ button { border-radius: 4px !important; }
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }
 
-/* ── Rolling counters and live breathing (process run tallies) ──
+/* ── Rolling counters (process run tallies) ──
    A changed digit leaves upward while its replacement rises from below; the
-   cell clips both, so the line never grows. A run still in progress keeps its
-   numbers breathing. */
+   cell clips both, so the line never grows. */
 @keyframes niq-digit-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes niq-digit-out { from { transform: translateY(0); visibility: visible; } to { transform: translateY(-100%); visibility: hidden; } }
 .digit-in { animation: niq-digit-in 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
 .digit-out { animation: niq-digit-out 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
-@keyframes niq-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-.num-live { animation: niq-breathe 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .digit-in, .digit-out, .num-live { animation: none; }
+  .digit-in, .digit-out { animation: none; }
   /* Without the slide the two glyphs would overlap: keep only the new one. */
   .digit-out { display: none; }
 }

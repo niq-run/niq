@@ -1,8 +1,7 @@
 // A number that rolls like an odometer: when it changes, each changed digit
 // slides up -- the old one leaves through the top, the new one rises from
 // below -- while digits the two values share stay put. Only the digits move;
-// the text around the number is untouched. While `live` (a run still in
-// progress) the digits also breathe.
+// the text around the number is untouched.
 import { useRef, type ReactNode } from 'react'
 
 // One digit cell. The outgoing and the incoming glyph sit in the same grid
@@ -22,11 +21,7 @@ function Cell({ from, to }: { from: string; to: string }) {
   )
 }
 
-export default function RollingNumber({ value, live }: {
-  value: number
-  // The owning run is still going: the digits breathe until it ends.
-  live?: boolean
-}) {
+export default function RollingNumber({ value }: { value: number }) {
   const text = String(value)
   const prevRef = useRef(text)
   const prev = prevRef.current
@@ -46,10 +41,7 @@ export default function RollingNumber({ value, live }: {
   }
   cells.reverse()
   return (
-    <span
-      className={live ? 'num-live' : undefined}
-      style={{ fontVariantNumeric: 'tabular-nums' }}
-    >
+    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
       {cells}
     </span>
   )

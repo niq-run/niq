@@ -1315,7 +1315,6 @@ export default function App() {
     const msgTargets = mergeTargets(base, mentionsIn(text, reasonWorkers))
     const msgText = leadingMentions(text, reasonWorkers).rest.trim()
     if (msgTargets.length === 0 || !msgText) return false
-    setSendPulse(p => p + 1)
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {
       await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
@@ -2311,11 +2310,9 @@ export default function App() {
                           // A fresh pill per menu state: closing the menu
                           // remounts it, dropping any hover the pointer left
                           // behind, so it cannot stay lit once the menu is
-                          // gone. No transition either -- the frame and the
-                          // two dots switch on the same frame, never one
-                          // fading while the other is already there.
+                          // gone. Its colours ease like the sidebar grips'
+                          // (ChevronButton's own transition).
                           key={ratioMenu ? 'split-handle-open' : 'split-handle-closed'}
-                          style={{ transition: 'none' }}
                           glyph={(
                             <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                               {[0, 1].map((i) => (
