@@ -335,7 +335,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
   const round = getRoundMeta(evt)
   const quoteIt = !round || round.toolCalls === 0
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ ...rowBox(ctx, false, true) }}>
+    <div key={evt.id} data-evt-id={evt.id} data-response-row="" style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
       <ResponseBlock
         evt={evt}
@@ -344,6 +344,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotedEvtId={quoteIt ? ref?.evtId : undefined}
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
+        onScrollToTop={() => ctx.scrollToEvent(evt.id)}
         turnUsage={turnUsage}
         viewShown={ctx.viewShown}
       />

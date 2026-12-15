@@ -337,17 +337,20 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
   ) : null
 
-  // Jump the conversation to the nearest previous/next RIGHT-SIDE input
-  // message (the human's own messages align right). Right-aligned inputs are
-  // marked in the DOM (data-align="right"), so this walks the rendered rows by
-  // their content offset rather than re-deriving alignment from events.
-  const jumpToInput = useCallback(async (dir: -1 | 1) => {
+  // The gap left above a jumped-to row (shared with scrollToEvent's own jump).
+  const GAP = 12
+  // Jump the conversation to the nearest previous/next marked row: the
+  // human's own messages (right-aligned inputs, for the plain arrows) or the
+  // replies (data-response-row, for cmd+click). Rows are measured by their
+  // content offset rather than re-derived from events, so a folded run or a
+  // quote above the reply does not shift the target.
+  const jumpToMarked = useCallback(async (selector: string, dir: -1 | 1) => {
     const sc = scrollRef.current
     if (!sc) return
     // Rebuilt on demand: paging (below) lands older rows asynchronously, so the
     // nearest previous/next is recomputed after each page.
     const targetFor = (): number | null => {
-      const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
+      const rows = Array.from(sc.querySelectorAll(selector)) as HTMLElement[]
       if (rows.length === 0) return null
       const scRect = sc.getBoundingClientRect()
       const items = rows
@@ -355,32 +358,38 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         .sort((a, b) => a.top - b.top)
       const cur = sc.scrollTop
       const EPS = 4
-      const AT_TOP = 12
+      // A row this close to the viewport top counts as "here": the jump lands
+      // one gap above its top (see GAP), so an exact match never happens and a
+      // strict test would keep re-targeting the row we just left.
+      const AT_TOP = 16
       if (dir < 0) {
         // Messages whose top is at/above the viewport top (a prefix of the
         // sorted list). The nearest one above is the last of these.
         const above = items.filter(it => it.top <= cur + EPS)
         if (above.length === 0) {
-          // Viewport sits above every input: go to the first.
+          // Viewport sits above every message: go to the first.
           return items[0].top
         }
         const li = above.length - 1
         // If we are sitting ON that message (top ~= viewport top), step to the
         // one before it; if it is merely the nearest one ABOVE (we are scrolled
-        // below it, possibly past the last input), jump straight to it.
+        // below it, possibly past the last message), jump straight to it.
         const onIt = cur - items[li].top <= AT_TOP
         const idx = onIt ? Math.max(0, li - 1) : li
         return items[idx].top
       }
-      // The next input strictly below the viewport top.
+      // The next message strictly below the viewport top; if we are sitting on
+      // it (within the gap), step past it so "next" keeps moving.
       const ni = items.findIndex(it => it.top > cur + EPS)
-      return ni === -1 ? null : items[ni].top
+      if (ni === -1) return null
+      const onIt = items[ni].top - cur <= AT_TOP
+      return items[onIt && ni+1 < items.length ? ni+1 : ni].top
     }
     let target = targetFor()
     if (dir < 0) {
       // The header arrows only see rows already rendered, so paging back used to
-      // dead-end at the oldest loaded input. Pull earlier history in until prev
-      // has an older input to land on (or the store is exhausted), then jump.
+      // dead-end at the oldest loaded message. Pull earlier history in until
+      // prev has an older one to land on (or the store is exhausted), then jump.
       for (let guard = 0; guard < 15; guard++) {
         if (target != null && target < sc.scrollTop - 4) break
         const loaded = await loadEarlier()
@@ -391,8 +400,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       }
     }
     if (target == null) return
-    sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+    // Land a little above the row, the same breathing room scrollToEvent leaves
+    // when it jumps to a quote: the message never starts flush with the header.
+    sc.scrollTo({ top: Math.max(0, target - GAP), behavior: 'smooth' })
   }, [scrollRef, loadEarlier])
+
+  const jumpToInput = useCallback((dir: -1 | 1) => {
+    void jumpToMarked('[data-align="right"][data-evt-id]', dir)
+  }, [jumpToMarked])
+
+  // Cmd+click on the same arrows: walk the replies instead of the inputs.
+  const jumpToResponse = useCallback((dir: -1 | 1) => {
+    void jumpToMarked('[data-response-row]', dir)
+  }, [jumpToMarked])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
@@ -442,10 +462,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
+          {/* Plain click walks the human's messages; cmd+click walks the
+              replies (the tooltips say so). */}
+          <span
+            className="btn-hover"
+            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(-1); else jumpToInput(-1) }}
+            title={t('talk.nav.prev') + ' · ' + t('talk.nav.cmdHint')}
+            style={arrowBtn}
+          >
             {arrow(true)}
           </span>
-          <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
+          <span
+            className="btn-hover"
+            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(1); else jumpToInput(1) }}
+            title={t('talk.nav.next') + ' · ' + t('talk.nav.cmdHint')}
+            style={arrowBtn}
+          >
             {arrow(false)}
           </span>
           {onToggleSplit && (

@@ -55,6 +55,9 @@ interface ResponseBlockProps {
   // False while the owning conversation view is cached but hidden: the
   // full-screen reader keeps its state but must not cover the visible view.
   viewShown?: boolean
+  // Scrolls the conversation back to the top of this reply (its quoted trigger
+  // included). Wired by the talk rows to the scroller's event jump.
+  onScrollToTop?: () => void
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -306,7 +309,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop }: {
   text: string
   // When the response landed; shown in the footer, at the end of the copy row.
   // Undefined while streaming, when there is no final time yet.
@@ -320,6 +323,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   t: (k: any, vars?: Record<string, string | number>) => string
   // See ResponseBlockProps.viewShown.
   viewShown?: boolean
+  // See ResponseBlockProps.onScrollToTop.
+  onScrollToTop?: () => void
 }) {
   const [copied, setCopied] = useState(false)
   // What the right-click menu will copy: the link under the pointer, the
@@ -382,7 +387,20 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       }}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
-      onClick={(e) => { if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) } }}
+      onClick={(e) => {
+        const el = e.target as Element | null
+        // shift+click reads as "take me back to the top of this message": the
+        // quoted trigger and the reply are one unit, and the row's top is
+        // where that unit starts. Links and the footer's own controls keep
+        // their gestures.
+        if (e.shiftKey) {
+          if (!onScrollToTop || el?.closest?.('a[href], [data-response-footer]')) return
+          e.preventDefault()
+          onScrollToTop()
+          return
+        }
+        if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) }
+      }}
       style={{
         // Same message surface as the input bubbles and the composer.
         background: colors.inputBg,
@@ -400,8 +418,10 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       <div className="md-content">
         <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
       </div>
-      {/* Footer: copy + fullscreen on the left, when the reply landed on the right. */}
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
+      {/* Footer: copy + fullscreen + back-to-top on the left, when the reply
+          landed on the right. Marked so the card's shift-click gesture leaves
+          these controls alone. */}
+      <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
           <TextButton
             size="xs"
@@ -420,6 +440,16 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           >
             {t('response.fullscreen')}
           </TextButton>
+          {onScrollToTop && (
+            <TextButton
+              size="xs"
+              tone="dim"
+              onClick={onScrollToTop}
+              title={t('response.top.tooltip')}
+            >
+              {t('response.top')}
+            </TextButton>
+          )}
         </span>
         {timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
@@ -455,6 +485,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               : t('response.copy')}
           onCopy={() => copy(menu.link ?? menu.selection ?? text)}
           onFullscreen={() => setFull(true)}
+          onScrollToTop={onScrollToTop}
           onClose={() => setMenu(null)} t={t} colors={colors}
         />
       )}
@@ -471,7 +502,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 // CopyMenu is the right-click menu on a response card: read full screen, or
 // copy. Rendered through a portal so it escapes the message's stacking context;
 // closes on outside click / Escape, mirroring WorkerBadgeMenu.
-function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onClose, t, colors }: {
+function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop, onClose, t, colors }: {
   x: number
   y: number
   copied: boolean
@@ -479,6 +510,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onClose, t, c
   copyLabel: string
   onCopy: () => void
   onFullscreen: () => void
+  onScrollToTop?: () => void
   onClose: () => void
   t: (k: any) => string
   colors: any
@@ -514,6 +546,15 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onClose, t, c
         padding: 0, overflow: 'hidden',
       }}
     >
+      {onScrollToTop && (
+        <div
+          className="btn-hover"
+          onClick={() => { onScrollToTop(); onClose() }}
+          style={rowStyle}
+        >
+          {t('response.top')}
+        </div>
+      )}
       <div
         className="btn-hover"
         onClick={() => { onFullscreen(); onClose() }}
@@ -533,7 +574,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onClose, t, c
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -551,7 +592,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} />
       </div>
     )
   }
@@ -610,7 +651,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} />
     </div>
   )
 }
