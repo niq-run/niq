@@ -366,7 +366,6 @@
   <section class="manager" id="manager" hidden>
     <header class="view-header">
       <strong class="view-title">网关</strong>
-      <span class="view-count" id="gw-count"></span>
       <button type="button" class="icon-btn" id="settings-btn" title="设置"
         aria-haspopup="dialog" aria-expanded="false">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -695,7 +694,6 @@
   }
 
   function render() {
-    $('gw-count').textContent = `(${state.gateways.length})`;
     const list = $('list');
     list.textContent = '';
     list.appendChild(localRow());
@@ -707,8 +705,10 @@
     }
   }
 
-  function rowShell(active) {
-    const row = el('div', 'gw-row' + (active ? '' : ' open'));
+  function rowShell() {
+    // Every row is clickable -- the gateway in use included: clicking it is
+    // how you get back to where you were.
+    const row = el('div', 'gw-row open');
     const main = el('div', 'gw-main');
     row.appendChild(main);
     return { row, main, actions: el('div', 'gw-actions') };
@@ -716,26 +716,24 @@
 
   function localRow() {
     const active = !state.active;
-    const { row, main, actions } = rowShell(active);
+    const { row, main, actions } = rowShell();
     const name = el('div', 'gw-name', '本机网关');
     if (active) name.appendChild(el('span', 'gw-badge', '当前'));
     main.appendChild(name);
     main.appendChild(el('div', 'gw-meta', '由桌面端自动启动'));
-    if (!active) {
-      const use = button('连接', 'primary');
-      use.addEventListener('click', () => connect(''));
-      actions.appendChild(use);
-      row.addEventListener('click', (event) => {
-        if (!event.target.closest('button')) connect('');
-      });
-    }
+    const use = button(active ? '重新连接' : '连接', active ? '' : 'primary');
+    use.addEventListener('click', () => connect(''));
+    actions.appendChild(use);
+    row.addEventListener('click', (event) => {
+      if (!event.target.closest('button')) connect('');
+    });
     row.appendChild(actions);
     return row;
   }
 
   function gatewayRow(gateway) {
     const active = state.active === gateway.id;
-    const { row, main, actions } = rowShell(active);
+    const { row, main, actions } = rowShell();
     const name = el('div', 'gw-name', gateway.id);
     if (active) name.appendChild(el('span', 'gw-badge', '当前'));
     main.appendChild(name);
