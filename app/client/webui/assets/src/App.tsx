@@ -1884,13 +1884,16 @@ export default function App() {
             className="btn-hover"
             style={{ ...itemStyle, color: colors.textDim }}
           >
+            {/* The pane share as a solid block (the left pane's part filled),
+                the way the sidebar's fold marks are drawn: outline for the row,
+                fill for the choice. */}
             <span style={{
-              position: 'relative', width: 22, height: 15,
+              position: 'relative', width: 22, height: 15, overflow: 'hidden',
               border: '1px solid currentColor', borderRadius: 2,
             }}>
               <span style={{
-                position: 'absolute', top: 0, bottom: 0, width: 1,
-                left: `calc(${Math.round(p.ratio * 100)}% - 0.5px)`,
+                position: 'absolute', top: 0, bottom: 0, left: 0,
+                width: `${Math.round(p.ratio * 100)}%`,
                 background: 'currentColor',
               }} />
             </span>
