@@ -2080,6 +2080,7 @@ export default function App() {
         onFollowChange={visible ? stream.setFollowing : undefined}
         fetchOlder={fetchTalkOlder}
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
+        hideSidebarReveal={pi === 1}
         active={active}
       />
       </FreezeWhenHidden>
