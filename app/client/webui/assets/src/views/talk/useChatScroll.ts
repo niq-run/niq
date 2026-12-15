@@ -335,12 +335,15 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // the follow loop repinning; they re-follow by scrolling back down.
   const deactivateFollow = useCallback(() => setFollow(false), [setFollow])
 
-  const scrollToEvent = useCallback((evtId: string) => {
+  // gap is the breathing room left above the row. The default keeps a quote
+  // jump from starting flush with the header; "back to the top" passes 0, so
+  // the block above (its bottom border included) is exactly out of view.
+  const scrollToEvent = useCallback((evtId: string, gap = 12) => {
     const el = scrollRef.current
     if (!el) return
     const target = el.querySelector(`[data-evt-id="${CSS.escape(evtId)}"]`) as HTMLElement | null
     if (!target) return
-    const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12
+    const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - gap
     // Jumping to a row that is effectively the last one is still "at the end";
     // stopping follow there would leave the jump button showing.
     setFollow(top >= el.scrollHeight - el.clientHeight - AT_BOTTOM_PX)

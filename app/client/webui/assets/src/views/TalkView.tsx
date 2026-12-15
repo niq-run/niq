@@ -333,7 +333,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
   ) : null
 
-  // The gap left above a jumped-to row (shared with scrollToEvent's own jump).
+  // The gap left above a row the arrows land on. Back-to-top uses 0 instead
+  // (scrollToEvent's gap argument): it must not reveal the block above.
   const GAP = 12
   // Jump the conversation to the nearest previous/next marked row: the
   // human's own messages (right-aligned inputs, for the plain arrows) or the

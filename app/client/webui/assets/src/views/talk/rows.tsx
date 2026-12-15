@@ -349,7 +349,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
       onClick={(e) => {
         if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) return
         e.preventDefault()
-        ctx.scrollToEvent(evt.id)
+        ctx.scrollToEvent(evt.id, 0)
       }}
       style={{ ...rowBox(ctx, false, true) }}
     >
@@ -361,7 +361,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotedEvtId={quoteIt ? ref?.evtId : undefined}
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
-        onScrollToTop={() => ctx.scrollToEvent(evt.id)}
+        onScrollToTop={() => ctx.scrollToEvent(evt.id, 0)}
         turnUsage={turnUsage}
         viewShown={ctx.viewShown}
       />
