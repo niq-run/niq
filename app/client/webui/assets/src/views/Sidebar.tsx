@@ -198,12 +198,12 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
         }}
       >
         {/* The split menu's half arrows, turned upright: up on the left, down
-            on the right, each with a single barb, in the grip's original box
-            (they run the full height, as the triangles did). */}
+            on the right, each with a single barb. Shorter than the grip's full
+            height so they read as marks, not as a fence. */}
         <svg width="14" height="9" viewBox="0 0 14 9" fill="none" aria-hidden>
           <path
-            d="M4.5 8.5V0.5M2.7 2.3L4.5 0.5M9.5 0.5V8.5M11.3 6.7L9.5 8.5"
-            stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"
+            d="M4.5 7.5V1.5M2.7 3.3L4.5 1.5M9.5 1.5V7.5M11.3 5.7L9.5 7.5"
+            stroke="var(--swap-glyph)" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"
           />
         </svg>
       </span>

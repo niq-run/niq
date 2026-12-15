@@ -202,8 +202,8 @@ html, body {
   transition: background 0.15s, border-color 0.15s;
 }
 .swap-divider:hover .swap-grip { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
-.swap-grip svg path { fill: var(--swap-glyph); transition: fill 0.15s; }
-.swap-divider:hover .swap-grip svg path { fill: var(--swap-glyph-hover); }
+.swap-grip svg path { fill: none; stroke: var(--swap-glyph); transition: stroke 0.15s; }
+.swap-divider:hover .swap-grip svg path { stroke: var(--swap-glyph-hover); }
 
 /* Project list rows open on a plain click; the background makes the whole card
    read as one target. Only rows that can navigate get it. */
