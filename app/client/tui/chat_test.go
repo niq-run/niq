@@ -180,8 +180,7 @@ func TestBandLinePads(t *testing.T) {
 	term.Ansi, term.Truecolor = true, true
 	defer func() { term.Ansi, term.Truecolor = oldA, oldT }()
 
-	// The surface is passed explicitly: block bands are off by default now.
-	bg := "\x1b[48;2;46;58;76m"
+	bg := bandUser.Bg()
 	line := bandLine(bold("hi")+" there", 20, 1, bg)
 	if w := visibleWidth(line); w != 20 {
 		t.Fatalf("band width = %d, want 20", w)
@@ -243,24 +242,21 @@ func TestDockFillsWidth(t *testing.T) {
 	}
 }
 
-// TestUserBlockHasNoSurface checks a user block is plain text on the terminal's
-// own background: no card, no padding row, nothing wider than the frame.
-func TestUserBlockHasNoSurface(t *testing.T) {
+// TestUserBlockBandedWidth checks a user block is painted as a full-width card
+// with a top/bottom padding row (every line spans the row).
+func TestUserBlockBandedWidth(t *testing.T) {
 	oldA, oldT := term.Ansi, term.Truecolor
 	term.Ansi, term.Truecolor = true, true
 	defer func() { term.Ansi, term.Truecolor = oldA, oldT }()
 
 	r, _ := describe(contract.Event{Type: "worker.input", Recipients: []string{"niq"}, Payload: map[string]any{"content": []any{"hello there friend"}}}, 40)
 	lines := renderBlock(blockBody(r, 40), r.band, 40)
-	if len(lines) == 0 {
-		t.Fatal("no lines")
+	if len(lines) < 3 {
+		t.Fatalf("expected padding + content, got %d lines", len(lines))
 	}
 	for i, ln := range lines {
-		if strings.Contains(ln, "48;2;") {
-			t.Fatalf("user line %d carries a background: %q", i, ln)
-		}
-		if w := visibleWidth(ln); w > 40 {
-			t.Fatalf("user line %d width = %d, want <= 40", i, w)
+		if w := visibleWidth(ln); w != 40 {
+			t.Fatalf("user line %d width = %d, want 40", i, w)
 		}
 	}
 }
