@@ -20,7 +20,7 @@ import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 // of the neutral divider -- the same 1px line, just coloured: in a split view
 // it marks which pane the sidebar and the composer are acting on.
 export default function ViewHeader({ title, count, after, right, leading, contentWidth, accent }: {
-  title: string
+  title: ReactNode
   count?: number
   after?: ReactNode
   right?: ReactNode

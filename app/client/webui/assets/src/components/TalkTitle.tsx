@@ -1,0 +1,87 @@
+// The talk header's title: which worker(s) this conversation is about.
+//
+// The header used to say a generic "Talk", which said nothing in a split view,
+// where each pane watches its own set. It now names the selected workers by
+// remark name (falling back to the id): at most two, the rest folded behind an
+// ellipsis. Clicking the title opens the full list -- in a split, that is how
+// you tell the panes apart.
+import { useEffect, useRef, useState } from 'react'
+import { fontSizes, useTheme, POPUP_RADIUS } from '../theme'
+import { useI18n } from '../i18n'
+
+// How many names the title itself shows before folding.
+const SHOWN = 2
+
+export default function TalkTitle({ ids, labels }: {
+  // The selected worker ids, in selection order.
+  ids: string[]
+  // Display labels by worker id (remark names).
+  labels?: Record<string, string>
+}) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const nameOf = (id: string) => (labels?.[id] || '').trim() || id
+  if (ids.length === 0) return <>{t('nav.talk')}</>
+  const shown = ids.slice(0, SHOWN).map(nameOf).join(' · ') + (ids.length > SHOWN ? ' …' : '')
+
+  return (
+    <span ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
+      <span
+        onClick={() => setOpen(v => !v)}
+        className="btn-hover"
+        title={t('talk.title.workers')}
+        style={{
+          cursor: 'pointer', padding: '2px 6px', borderRadius: 4, userSelect: 'none',
+          maxWidth: 'min(42vw, 420px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }}
+      >
+        {shown}
+      </span>
+      {open && (
+        <div
+          style={{
+            position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 50,
+            minWidth: 180, maxWidth: 360, maxHeight: 280, overflowY: 'auto',
+            background: colors.overlayBg, border: '1px solid ' + colors.border,
+            borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: '6px 0',
+          }}
+        >
+          {ids.map((id) => {
+            const label = (labels?.[id] || '').trim()
+            return (
+              <div
+                key={id}
+                style={{
+                  display: 'flex', alignItems: 'baseline', gap: 8, padding: '4px 12px',
+                  fontSize: fontSizes.md, color: colors.text, whiteSpace: 'nowrap',
+                }}
+              >
+                <span>{label || id}</span>
+                {label && (
+                  <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{id}</span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </span>
+  )
+}

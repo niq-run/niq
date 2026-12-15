@@ -1825,7 +1825,11 @@ export default function App() {
     if (!ratioMenu) return
     const close = () => setRatioMenu(null)
     const onDown = (e: MouseEvent) => {
-      if (ratioMenuRef.current?.contains(e.target as Node)) return
+      const target = e.target as Element | null
+      // The pill toggles the menu itself, so an outside press that lands on it
+      // must not close the menu first (the click would reopen it).
+      if (target?.closest?.('[data-split-handle]')) return
+      if (ratioMenuRef.current?.contains(target as Node)) return
       close()
     }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
@@ -2207,6 +2211,10 @@ export default function App() {
                             edge control, with three dots instead of a chevron.
                             It opens the share menu (the right click's one);
                             mousedown is stopped so it never starts a drag. */}
+                        <span
+                          data-split-handle=""
+                          style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1, display: 'flex' }}
+                        >
                         <ChevronButton
                           width={16}
                           height={26}
@@ -2214,17 +2222,22 @@ export default function App() {
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             const r = e.currentTarget.getBoundingClientRect()
-                            setRatioMenu({ x: r.left + r.width / 2, y: r.bottom + 2 })
+                            // Second click on the pill closes what the first
+                            // one opened.
+                            setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
                           }}
+                          // The open menu keeps the pill lit, like any other
+                          // control whose panel is up.
+                          style={ratioMenu ? { background: colors.bgLighter, borderColor: colors.textDim, color: colors.textMuted } : undefined}
                           glyph={(
                             <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              {[0, 1, 2].map((i) => (
+                              {[0, 1].map((i) => (
                                 <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
                               ))}
                             </span>
                           )}
-                          style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 1 }}
                         />
+                        </span>
                       </div>
                     )}
                     <div
