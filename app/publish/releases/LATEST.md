@@ -1,69 +1,58 @@
-# niq v0.24.0
+# niq v0.24.1
 
-One worker base instead of two. The bus loop, outbound request correlation,
-inbound subscriptions and the approval inbox now live on `BaseWorker`; there is
-no separate interface worker. The human's identity is `user` (id and type),
-shared by the WebUI and the TUI over HTTP. The talk view can select the pi and
-codex coding-agent bridges and renders their traffic with its own rows, and it
-gained a split view. Workspace mounts moved into the declaration, the TUI keeps
-its block surfaces with a plain composer, and the desktop shell hands links to
-the system browser.
+A small patch on v0.24.0. A round cut short by the output-token limit now says
+so when it fails a tool call, instead of blaming the model's JSON, and the WebUI
+moved to Mermaid 12, which fixes the low-severity KaTeX advisory reached through
+it.
 
-54 commits since v0.23.0.
+4 commits since v0.24.0.
 
 ## Highlights
 
-- **One worker base.** `BaseWorker` owns serving (`Serve` / `StartServing` /
-  `StopServing` / `Step`), outbound `Request` (correlation, timeout,
-  `ReplyError`, fail-fast on stop), inbound `OnEvent` subscriptions and the
-  optional approval inbox. `core/kit/iface` is gone, and so is the TS
-  `InterfaceWorker`: the TypeScript SDK is 0.13.0 and `BusHandle` / `ToolHost`
-  are structural slices of `BaseWorker` for backends and their tests.
-- **The user worker.** The identity that speaks for a person is `user` now, id
-  and type. It is joined by the assembly (never declared in `workers.json`), its
-  grants are reconciled in code on every start, and the old `webui` identity is
-  revoked. The migration maps `webui-hiw` / `webui` / `interface` to `user`,
-  rewrites the workspace approver and drops the leftover declaration.
-- **Coding agents in the talk view.** pi and codex are selectable observers
-  (not `worker.input` partners). Their prompts render as input bubbles, tool
-  start/end pair into one card with arguments and result, thinking and answers
-  reuse the thinking/response blocks, and their results are always directed to
-  one worker instead of broadcast. A new per-worker event endpoint backs the
-  detail panel's Agent I/O tab.
-- **Workspace mounts are declaration.** `mount.add` / `mount.remove` and an
-  approved expansion patch `params.mounts`; the snapshot no longer keeps a
-  second mount set, and legacy snapshots migrate. `approval.request` is slimmer,
-  and the WebUI approval pill opens an inline approve/reject popover.
-- **Talk rows and chips.** A cancelled request is an ordinary row again, every
-  lifecycle row has the same detail link, tool calls name their addressee, a
-  run's span starts where its rows' work started and its chip stops when the
-  work does. The right-click copy takes what was hit (link, selection, reply).
-- **Desktop (macOS).** Links in a reply open in the system browser instead of
-  navigating the chrome-less webview; `⌘[` / `⌘]` walk the in-app history.
+- **Truncated rounds fail honestly.** When a provider stops a round at the
+  output-token limit (`stop_reason` `length` / `max_tokens`), every tool call in
+  it is checked before dispatch. A call whose arguments finished is dispatched
+  as usual; a call whose arguments were cut mid-JSON now fails with a
+  `tool_result` that names the real cause — the token limit — and asks for a
+  smaller payload, instead of the generic "invalid JSON" that invites the same
+  oversized payload again.
+- **Mermaid 12.** The WebUI's diagram renderer moved from Mermaid 11.17.2 to
+  12.4.1, and with it KaTeX from 0.16.47 to 0.18.11, closing
+  GHSA-238p-pmpm-9mq7. The renderer's pre-12 defaults (`layout: dagre`,
+  `look: classic`) are pinned, so existing diagrams keep the layout and line
+  style the app was built against; the theme choice is unchanged.
 
-## Also
+## Reason
 
-- **Reason.** Tool calls that cannot be replayed (no name, malformed arguments)
-  are repaired before they reach the transcript, and an argument parse error
-  becomes a failed tool result instead of an empty-argument dispatch. Side
-  compaction no longer freezes the transcript, and the two async entry points
-  are named for what they do.
-- **TUI.** The block surfaces stay; the composer is plain text without
-  background bands.
-- **WebUI polish.** Split view (one talk instance per pane), dialogs at the
-  document root, a linked usage bar, a filterable dropdown, a tidier worker
-  detail block, and one switch group per sidebar footer setting (a blocked
-  notification switch re-checks the permission instead of going dead).
-- **Docs.** A rewritten README around the shape of the system, one install path
-  with three channels, and refreshed WebUI/TUI screenshots.
+`finishReasoning` now runs the truncation check on the raw model output it
+already collected for dispatch, before `NormalizeToolCalls` can rewrite a bad
+argument string to `{}` and make it look complete. The check is per call, not
+per round, so a `max_tokens` round that emitted one complete call and one cut
+call still executes the complete one.
+
+## WebUI
+
+- `mermaid` 12.4.1, `katex` 0.18.11. KaTeX is only reached through Mermaid, so
+  the upgrade fixes the advisory on the dependency line upstream itself uses
+  rather than forcing a version through an override.
+- `MermaidBlock` pins `layout: 'dagre'` and `look: 'classic'` next to the theme
+  it already chose. Mermaid 12 changed both unconfigured defaults (ELK, `neo`),
+  and pinning them is what keeps existing flowcharts from silently redrawing.
+- `dist` is rebuilt in the release commit.
 
 ## Notes for upgrade
 
-- **Worker API.** If you implemented the interface worker (`iface.Backend` /
-  `ToolHost` in Go, `InterfaceWorker` / `Backend` in TS), move to
-  `BaseWorker`: the worker itself is the handle, and it now provides `Request`
-  and `OnEvent`. Existing `BaseWorker` users only gain methods.
-- **Identity.** A project started on this build migrates its human worker to
-  `user`; clients that keyed on the literal `webui` should read the roster.
-- **Workspace state.** The mounted set lives in `params.mounts`; the snapshot's
-  copy migrates on load.
+- Mermaid 12 is an ES2024 build: the desktop webview and browsers need Safari
+  17.4+ (macOS 14.4+). Vite transpiles the syntax for the bundle, but the
+  runtime floor does move.
+- Nothing to configure. Diagram source, themes and the render path are
+  unchanged; a diagram that renders in v0.24.0 renders the same here.
+
+## Verification
+
+- `go build ./...`, `go vet ./...`, `go test ./core/...` on the release commit.
+- `make webui` (type check plus Vite build) passes, and rebuilding produces no
+  change against the committed `dist`.
+- Checked in a live gateway against the `test` project: a flowchart with a
+  subgraph and a `$$E = mc^2$$` node label rendered with KaTeX, alongside a
+  sequence diagram, with no console or `mermaid.render` errors.
