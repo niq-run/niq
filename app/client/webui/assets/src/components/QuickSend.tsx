@@ -43,7 +43,7 @@ export default function QuickSend({ onSend }: {
 
   return (
     <div style={{
-      position: 'fixed', right: 18, bottom: 52, zIndex: 602,
+      position: 'fixed', right: 18, bottom: 18, zIndex: 602,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
     }}>
       {open && (
@@ -103,20 +103,18 @@ export default function QuickSend({ onSend }: {
         onClick={() => setOpen(v => !v)}
         className="btn-hover"
         style={{
-          cursor: 'pointer', width: 34, height: 34, borderRadius: 17,
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          // A word button rather than a bare icon dot: a frame big enough to
+          // hit, sized like the other small controls (32px tall), with the
+          // label saying what it does.
+          cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+          display: 'inline-flex', alignItems: 'center',
           background: colors.bg, border: '1px solid ' + colors.border,
           color: open ? colors.accent : colors.textMuted,
+          fontSize: fontSizes.sm, whiteSpace: 'nowrap',
           boxShadow: '0 2px 8px rgba(0,0,0,0.15)', userSelect: 'none',
         }}
       >
-        {/* A pencil: writing a message, not navigating away. */}
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M2.5 13.5l1-3.5 7-7a1.4 1.4 0 0 1 2 2l-7 7-3 1.5z"
-            stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"
-          />
-        </svg>
+        {t('response.quick.tooltip')}
       </span>
     </div>
   )

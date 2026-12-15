@@ -183,12 +183,23 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
   if (!setScale) return null
 
   return (
-    <div
-      ref={ref}
-      style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 601, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}
-    >
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex' }}>
+      <span
+        onClick={() => setOpen(v => !v)}
+        title={t('view.fontSize.hint')}
+        className="btn-hover"
+        style={{
+          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
+          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
+          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
+        }}
+      >
+        {t('view.fontSize')}
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
+      </span>
       {open && (
         <div style={{
+          position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 601,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)', padding: '10px 12px',
           display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
@@ -205,22 +216,6 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
           )}
         </div>
       )}
-      {/* The same trigger the conversation's view settings use: a quiet text
-          control that paints the shared hover band, with no frame of its own.
-          The percentage rides along so the size reads without opening it. */}
-      <span
-        onClick={() => setOpen(v => !v)}
-        title={t('view.fontSize.hint')}
-        className="btn-hover"
-        style={{
-          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
-          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
-          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
-        }}
-      >
-        {t('view.fontSize')}
-        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
-      </span>
     </div>
   )
 }
@@ -291,22 +286,29 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
           </div>
         </div>
       </div>
-      <span
-        onClick={onClose}
-        className="btn-hover"
-        title={t('response.fullscreen.exit')}
-        style={{
-          position: 'fixed', top: 14, right: 18, zIndex: 601,
-          cursor: 'pointer', userSelect: 'none',
-          border: '1px solid ' + colors.border, borderRadius: 4,
-          padding: '1px 8px', lineHeight: '20px',
-          fontSize: fontSizes.sm, color: colors.textDim,
-          background: colors.bg,
-        }}
-      >
-        {'\u2715'}
-      </span>
-      <FullscreenSizeControl colors={colors} t={t} />
+      {/* The reader's controls, top right: text size beside the close mark
+          (the reading surface owns its own size, so the control belongs to
+          the page chrome, not the corner). */}
+      <div style={{
+        position: 'fixed', top: 14, right: 18, zIndex: 601,
+        display: 'flex', alignItems: 'center', gap: 10,
+      }}>
+        <FullscreenSizeControl colors={colors} t={t} />
+        <span
+          onClick={onClose}
+          className="btn-hover"
+          title={t('response.fullscreen.exit')}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            border: '1px solid ' + colors.border, borderRadius: 4,
+            padding: '1px 8px', lineHeight: '20px',
+            fontSize: fontSizes.sm, color: colors.textDim,
+            background: colors.bg,
+          }}
+        >
+          {'\u2715'}
+        </span>
+      </div>
       {onQuickSend && <QuickSend onSend={onQuickSend} />}
     </>,
     document.body,
