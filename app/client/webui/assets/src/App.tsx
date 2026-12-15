@@ -1950,18 +1950,21 @@ export default function App() {
             className="btn-hover"
             style={{ ...itemStyle, color: colors.textDim }}
           >
-            {/* The pane share as a solid block (the left pane's part filled),
-                the way the sidebar's fold marks are drawn: outline for the row,
-                fill for the choice. */}
+            {/* Two panes, both solid, with the divider between them at the
+                share: the line is the gap, not an empty side. */}
             <span style={{
               position: 'relative', width: 22, height: 15, overflow: 'hidden',
-              border: '1px solid currentColor', borderRadius: 2,
+              border: '1px solid currentColor', borderRadius: 2, boxSizing: 'border-box',
             }}>
-              <span style={{
-                position: 'absolute', top: 0, bottom: 0, left: 0,
-                width: `${Math.round(p.ratio * 100)}%`,
-                background: 'currentColor',
-              }} />
+              <span style={{ position: 'absolute', inset: 0, display: 'flex' }}>
+                {/* Half the gap comes off each side, so the two panes stay equal
+                    around the divider instead of the right one losing it all. */}
+                <span style={{ width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor' }} />
+                {/* The divider: a clear gap of the menu's own surface, so
+                    the two panes read as equals rather than one filled side. */}
+                <span style={{ width: 2, flexShrink: 0, background: colors.overlayBg }} />
+                <span style={{ flex: 1, background: 'currentColor' }} />
+              </span>
             </span>
           </span>
         ))}
