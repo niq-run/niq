@@ -362,6 +362,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
         onScrollToTop={() => ctx.scrollToEvent(evt.id, 0)}
+        onQuickSend={ctx.onQuickSend}
         turnUsage={turnUsage}
         viewShown={ctx.viewShown}
       />

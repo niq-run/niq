@@ -10,6 +10,7 @@ import TurnUsagePopover from './TurnUsagePopover'
 import FontSizeChoices from './FontSizeChoices'
 import WidthChoices from './WidthChoices'
 import TextButton from './TextButton'
+import QuickSend from './QuickSend'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../types'
@@ -58,6 +59,9 @@ interface ResponseBlockProps {
   // Scrolls the conversation back to the top of this reply (its quoted trigger
   // included). Wired by the talk rows to the scroller's event jump.
   onScrollToTop?: () => void
+  // Sends a message from the full-screen reader's quick input (the corner
+  // button). Absent outside the talk view, where there is nowhere to send.
+  onQuickSend?: (text: string) => Promise<boolean>
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -229,12 +233,15 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
 // Dismissal is Escape or the corner button; the backdrop deliberately does not
 // close it, because a click that ends a text selection would otherwise throw
 // the reader out mid-sentence.
-function FullscreenResponse({ text, dark, colors, t, onClose }: {
+function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
   text: string
   dark: boolean
   colors: any
   t: (k: any) => string
   onClose: () => void
+  // The quick message box in the corner; omitted when the reader has no way
+  // to send (it is opened outside a conversation).
+  onQuickSend?: (text: string) => Promise<boolean>
 }) {
   // The reader's own size and measure, not the conversation's: the two are
   // independent, so Cmd+wheel or the corner control in one leaves the other
@@ -300,6 +307,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
         {'\u2715'}
       </span>
       <FullscreenSizeControl colors={colors} t={t} />
+      {onQuickSend && <QuickSend onSend={onQuickSend} />}
     </>,
     document.body,
   )
@@ -309,7 +317,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose }: {
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend }: {
   text: string
   // When the response landed; shown in the footer, at the end of the copy row.
   // Undefined while streaming, when there is no final time yet.
@@ -325,6 +333,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   viewShown?: boolean
   // See ResponseBlockProps.onScrollToTop.
   onScrollToTop?: () => void
+  // See ResponseBlockProps.onQuickSend.
+  onQuickSend?: (text: string) => Promise<boolean>
 }) {
   const [copied, setCopied] = useState(false)
   // What the right-click menu will copy: the link under the pointer, the
@@ -485,6 +495,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         <FullscreenResponse
           text={text} dark={dark} colors={colors} t={t}
           onClose={() => setFull(false)}
+          onQuickSend={onQuickSend}
         />
       )}
     </div>
@@ -566,7 +577,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend }: ResponseBlockProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
@@ -584,7 +595,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
       </div>
     )
   }
@@ -643,7 +654,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
     </div>
   )
 }

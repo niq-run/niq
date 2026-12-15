@@ -1292,6 +1292,37 @@ export default function App() {
     })
   }, [input, currentInputMode, sending, workers, attachments, targets])
 
+  // A one-off message from the full-screen reader's corner input. Same
+  // recipients and wire shape as a composer send, but for the pane the reader
+  // belongs to and without touching that pane's draft. The ref keeps the
+  // callback identity stable for the memoized rows while it still reads the
+  // current pane state.
+  const quickSendRef = useRef<(pi: 0 | 1, text: string) => Promise<boolean>>(async () => false)
+  quickSendRef.current = async (pi, text) => {
+    const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
+    const paneWorkers = pi === 1 ? rightWorkers : leftWorkers
+    // The composer's target set is what a normal send would use; when it is
+    // empty (nothing selected), fall back to the pane's watched workers so a
+    // quick message still has an addressee.
+    const base = composers[pi].targets.length
+      ? composers[pi].targets
+      : [...paneWorkers].filter(id => reasonWorkers.some(w => w.id === id))
+    const msgTargets = mergeTargets(base, mentionsIn(text, reasonWorkers))
+    const msgText = leadingMentions(text, reasonWorkers).rest.trim()
+    if (msgTargets.length === 0 || !msgText) return false
+    setSendPulse(p => p + 1)
+    lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
+    try {
+      await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const quickSend = useCallback((pi: 0 | 1, text: string) => quickSendRef.current(pi, text), [])
+  const quickSendLeft = useCallback((text: string) => quickSend(0, text), [quickSend])
+  const quickSendRight = useCallback((text: string) => quickSend(1, text), [quickSend])
+
   const handleAbort = useCallback(() => {
     const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
     const isReason = (id: string) => reasonWorkers.some(r => r.id === id)
@@ -2036,6 +2067,7 @@ export default function App() {
         // cached view must not speak for the visible one.
         onFollowChange={visible ? stream.setFollowing : undefined}
         fetchOlder={fetchTalkOlder}
+        onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         active={active}
       />
       </FreezeWhenHidden>
