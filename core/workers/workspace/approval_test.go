@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,12 +19,28 @@ import (
 const testTimeout = 2 * time.Second
 
 // approvalHarness builds a worker over a single-mount backend with a stub
-// channel, plus an out-of-mount directory containing a file.
+// channel, plus an out-of-mount directory containing a file. Declaration
+// patches are recorded so a test can assert what the worker wrote to its own
+// config (mounts, approver).
 type approvalHarness struct {
 	w           *WorkspaceWorker
 	b           *backend.EmbeddedBackend
 	ch          *stubChannel
 	outsideFile string
+
+	patchMu sync.Mutex
+	patch   map[string]any
+}
+
+// patched returns the last declaration patch the worker wrote.
+func (h *approvalHarness) patched() map[string]any {
+	h.patchMu.Lock()
+	defer h.patchMu.Unlock()
+	out := make(map[string]any, len(h.patch))
+	for k, v := range h.patch {
+		out[k] = v
+	}
+	return out
 }
 
 func newApprovalHarness(t *testing.T, approver string) *approvalHarness {
@@ -35,9 +53,22 @@ func newApprovalHarness(t *testing.T, approver string) *approvalHarness {
 	}
 	b := backend.NewEmbeddedBackend([]string{primary})
 	ch := &stubChannel{}
-	w := New(Config{ID: "ws-approval", Bus: ch, Backend: b, Approver: approver})
+	h := &approvalHarness{b: b, ch: ch, outsideFile: outsideFile}
+	w := New(Config{ID: "ws-approval", Bus: ch, Backend: b, Approver: approver, PatchConfig: func(p map[string]any) error {
+		// Merge like the real declaration writer: each patch is partial.
+		h.patchMu.Lock()
+		defer h.patchMu.Unlock()
+		if h.patch == nil {
+			h.patch = map[string]any{}
+		}
+		for k, v := range p {
+			h.patch[k] = v
+		}
+		return nil
+	}})
 	w.buildHandlers() // no Start(): assemble the handler map directly
-	return &approvalHarness{w: w, b: b, ch: ch, outsideFile: outsideFile}
+	h.w = w
+	return h
 }
 
 func toolCall(name, caller string, args map[string]any) baseworker.ToolCall {
@@ -289,6 +320,81 @@ func TestMountAddFromOtherWorkerDenied(t *testing.T) {
 	}
 	if len(h.b.Mounts()) != mountsBefore {
 		t.Fatalf("mounts must be unchanged, got %v", h.b.Mounts())
+	}
+}
+
+// TestUndeliveredApprovalFailsTheParkedCall: an approval request the bus could
+// not deliver comes back as a failure for its request id. The parked call must
+// fail with that diagnosis instead of waiting forever for a decision that can
+// never arrive — the approver never saw the request, so no surface offers one.
+func TestUndeliveredApprovalFailsTheParkedCall(t *testing.T) {
+	h := newApprovalHarness(t, "gone-approver")
+
+	// A tool call whose path escapes the boundary parks behind the approval.
+	h.w.dispatchHandler(context.Background(), toolCall("read", "caller-1", map[string]any{"path": h.outsideFile}))
+	req := h.ch.sent[0]
+	if len(h.w.parkedApprovals()) != 1 {
+		t.Fatalf("pending approvals = %d, want 1", len(h.w.parkedApprovals()))
+	}
+
+	// The bus answers the undeliverable send, echoing the request id.
+	failed := event.New(event.TypeRequestFailed, "gone-approver", map[string]any{"error": "target is not online: gone-approver"})
+	failed.RequestId = req.RequestId
+	h.w.process(context.Background(), failed)
+
+	reply := h.ch.sent[len(h.ch.sent)-1]
+	if reply.Type != event.TypeRequestFailed || reply.RequestId != "caller-1-read" {
+		t.Fatalf("reply = %v request %s, want a failure for the parked call", reply.Type, reply.RequestId)
+	}
+	if msg, _ := reply.Payload["error"].(string); !strings.Contains(msg, "gone-approver") || !strings.Contains(msg, "not online") {
+		t.Fatalf("error = %q, want the approver and the bus's reason", msg)
+	}
+	if len(h.w.parkedApprovals()) != 0 {
+		t.Fatalf("pending approvals = %d, want the request dropped", len(h.w.parkedApprovals()))
+	}
+}
+
+// TestUndeliveredMountApprovalAnswersTheRequester covers the mount.add flow: a
+// non-approver's request that never reached the approver answers the requester
+// (who is waiting on that reply) rather than lingering.
+func TestUndeliveredMountApprovalAnswersTheRequester(t *testing.T) {
+	h := newApprovalHarness(t, "gone-approver")
+	extra := t.TempDir()
+
+	h.w.handleMountAdd(event.New(TypeMountAdd, "reason-1", map[string]any{"path": extra}))
+	req := h.ch.sent[0]
+	if len(h.w.parkedApprovals()) != 1 {
+		t.Fatalf("pending approvals = %d, want 1", len(h.w.parkedApprovals()))
+	}
+
+	rejected := event.New(event.TypeRequestRejected, "gone-approver", map[string]any{"reason": "worker gone-approver does not accept calls from ws-approval"})
+	rejected.RequestId = req.RequestId
+	h.w.process(context.Background(), rejected)
+
+	last := h.ch.sent[len(h.ch.sent)-1]
+	if last.Type != event.TypeRequestFailed {
+		t.Fatalf("reply = %v, want request.failed", last.Type)
+	}
+	if msg, _ := last.Payload["error"].(string); !strings.Contains(msg, "does not accept calls") {
+		t.Fatalf("error = %q, want the bus's reason", msg)
+	}
+	if len(h.w.parkedApprovals()) != 0 {
+		t.Fatalf("pending approvals = %d, want 0", len(h.w.parkedApprovals()))
+	}
+	if mountsContain(h.b.Mounts(), extra) {
+		t.Fatalf("mounts = %v, want the path not mounted", h.b.Mounts())
+	}
+}
+
+// TestUnrelatedRequestFailureIsLeftAlone: only a failure matching a parked
+// approval is consumed; anything else still reaches the extension dispatch.
+func TestUnrelatedRequestFailureIsLeftAlone(t *testing.T) {
+	h := newApprovalHarness(t, "approver-w")
+
+	other := event.New(event.TypeRequestFailed, "someone", map[string]any{"error": "not mine"})
+	other.RequestId = "someone-else"
+	if h.w.failUndeliveredApproval(other) {
+		t.Fatal("an unrelated failure resolved a parked approval")
 	}
 }
 

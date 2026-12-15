@@ -473,6 +473,98 @@ func TestMigrateProviderSelectionMovesSnapshotToParams(t *testing.T) {
 	}
 }
 
+// TestMigrateApproverMovesStateToParams: the approval role is configuration, so
+// a snapshot's approver moves into params.approver — renamed through the retired
+// ids on the way, or the old `webui` would come straight back and address a
+// worker that no longer exists. Pending requests keep their approver (renamed),
+// because that is who holds the request.
+func TestMigrateApproverMovesStateToParams(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "w1", "type": "workspace", "params": map[string]any{"mounts": []any{"/m"}}},
+			map[string]any{"id": "w2", "type": "workspace", "params": map[string]any{"mounts": []any{"/m"}}},
+			map[string]any{"id": "w3", "type": "workspace", "params": map[string]any{"mounts": []any{"/m"}, "approver": "auto-approver"}},
+		},
+	})
+	write(t, filepath.Join(dir, "workers", "w1", "state.json"), map[string]any{
+		"state": "running",
+		"snapshot": map[string]any{
+			"approver": "webui",
+			"mode":     "readwrite",
+			"pending_approvals": []any{
+				map[string]any{"approval_id": "a1", "approver": "webui-hiw", "path": "/x"},
+			},
+		},
+	})
+	// A worker that already disabled the flow keeps that decision.
+	write(t, filepath.Join(dir, "workers", "w2", "state.json"), map[string]any{
+		"snapshot": map[string]any{"approver": ""},
+	})
+	// No approver in the snapshot at all: the declaration stands.
+	write(t, filepath.Join(dir, "workers", "w3", "state.json"), map[string]any{
+		"snapshot": map[string]any{"mode": "readonly"},
+	})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		params[w["id"].(string)], _ = w["params"].(map[string]any)
+	}
+	if got := params["w1"]["approver"]; got != "user" {
+		t.Fatalf("w1 approver = %v, want user (renamed)", got)
+	}
+	if got, ok := params["w2"]["approver"]; !ok || got != "" {
+		t.Fatalf("w2 approver = %v (present=%v), want an explicit empty value", got, ok)
+	}
+	if got := params["w3"]["approver"]; got != "auto-approver" {
+		t.Fatalf("w3 approver = %v, want the declaration untouched", got)
+	}
+
+	read := func(id string) map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "workers", id, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file map[string]any
+		if err := json.Unmarshal(data, &file); err != nil {
+			t.Fatal(err)
+		}
+		snap, _ := file["snapshot"].(map[string]any)
+		return snap
+	}
+	w1 := read("w1")
+	if _, ok := w1["approver"]; ok {
+		t.Fatalf("w1 snapshot still carries the approver: %v", w1)
+	}
+	if w1["mode"] != "readwrite" {
+		t.Fatalf("w1 snapshot lost unrelated state: %v", w1)
+	}
+	pendings, _ := w1["pending_approvals"].([]any)
+	if len(pendings) != 1 {
+		t.Fatalf("w1 pendings = %v", w1["pending_approvals"])
+	}
+	if got := pendings[0].(map[string]any)["approver"]; got != "user" {
+		t.Fatalf("w1 pending approver = %v, want user", got)
+	}
+}
+
 // TestMigrateWorkspaceMountsMovesStateToParams: a workspace's runtime mount set
 // used to ride the state snapshot. The declaration is its home now, so the
 // migration replaces params.mounts with the snapshot's set and strips the
@@ -523,9 +615,9 @@ func TestMigrateWorkspaceMountsMovesStateToParams(t *testing.T) {
 	if mounts := p1["mounts"].([]any); len(mounts) != 2 || mounts[1] != "/added" {
 		t.Fatalf("w1 mounts = %v, want the runtime set", p1["mounts"])
 	}
-	// Unrelated declaration fields survive.
-	if p1["approver"] != "auto" {
-		t.Fatalf("w1 params = %v, want approver kept", p1)
+	// The snapshot's approval role moved into the declaration too.
+	if p1["approver"] != "user" {
+		t.Fatalf("w1 params = %v, want the snapshot's approver moved in", p1)
 	}
 	p2 := byID["w2"]["params"].(map[string]any)
 	if mounts := p2["mounts"].([]any); len(mounts) != 1 || mounts[0] != "/only" {
@@ -545,8 +637,13 @@ func TestMigrateWorkspaceMountsMovesStateToParams(t *testing.T) {
 		if _, ok := snap["mounts"]; ok {
 			t.Fatalf("%s snapshot still carries mounts", id)
 		}
-		if id == "w1" && (snap["mode"] != "readonly" || snap["approver"] != "user") {
-			t.Fatalf("w1 snapshot lost unrelated state: %v", snap)
+		if id == "w1" {
+			if snap["mode"] != "readonly" {
+				t.Fatalf("w1 snapshot lost unrelated state: %v", snap)
+			}
+			if _, ok := snap["approver"]; ok {
+				t.Fatalf("w1 snapshot still carries the approver: %v", snap)
+			}
 		}
 	}
 }

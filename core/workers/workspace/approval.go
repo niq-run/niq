@@ -286,6 +286,47 @@ func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
 	w.ReplyCompleted(pending.CallerID, pending.CallID, mountSnapshot("", mm), pending.TraceID)
 }
 
+// failUndeliveredApproval resolves a parked approval whose REQUEST never
+// reached the approver. A directed send the bus could not deliver (unknown
+// worker, offline worker, denied publish, a worker that does not accept calls
+// from us) is answered with request.failed / request.rejected addressed to the
+// intended target and echoing the request id. Nobody else can resolve the
+// parked operation — the approver never saw it, so no surface will ever offer a
+// decision — and without this the caller waited forever while the pending set
+// grew. The caller gets the bus's own diagnosis instead.
+//
+// Returns true when the event resolved a pending approval (and was consumed).
+func (w *WorkspaceWorker) failUndeliveredApproval(evt event.Event) bool {
+	if evt.Type != event.TypeRequestFailed && evt.Type != event.TypeRequestRejected {
+		return false
+	}
+	if evt.RequestId == "" {
+		return false
+	}
+	w.pendingMu.Lock()
+	pending, ok := w.pendingApprovals[evt.RequestId]
+	if ok {
+		delete(w.pendingApprovals, evt.RequestId)
+	}
+	w.pendingMu.Unlock()
+	if !ok {
+		return false
+	}
+
+	reason, _ := evt.Payload["error"].(string)
+	if reason == "" {
+		reason, _ = evt.Payload["reason"].(string)
+	}
+	if reason == "" {
+		reason = string(evt.Type)
+	}
+	msg := "approval request to " + pending.Approver + " failed: " + reason
+	log.Printf("[workspace %s] %s (parked call %s failed)", w.ID(), msg, pending.CallID)
+	w.ReplyFailed(pending.CallerID, pending.CallID, msg, pending.TraceID)
+	w.NotifyDurableChange() // the pending set changed
+	return true
+}
+
 // parkedApprovals snapshots the pending set for Snapshot.
 func (w *WorkspaceWorker) parkedApprovals() []pendingApproval {
 	w.pendingMu.Lock()

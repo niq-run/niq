@@ -30,15 +30,17 @@ type Config struct {
 	Mode    Mode
 	// Approver is the worker ID boundary-expansion requests (approval.request)
 	// are sent to when a tool path escapes every mount. Empty disables the
-	// approval flow — escapes fail immediately. It seeds the runtime role: the
-	// approver may hand it over via approver.set, and the current value is what
-	// the Snapshot carries.
+	// approval flow — escapes fail immediately. It is configuration
+	// (params.approver) seeded at construction; a runtime handover
+	// (approver.set) patches that same param, so the declaration stays the one
+	// durable home and the snapshot carries no copy.
 	Approver string
 	// PatchConfig writes a merge patch back to this worker's own declaration.
-	// The mount set is configuration: runtime mount.add / mount.remove patch
-	// params.mounts through this, so the declaration and the live boundary stay
-	// one set instead of two copies. Nil leaves the declaration unreachable
-	// (a test backend, or a host with no control plane).
+	// The mount set and the approval role are configuration: runtime mount.add /
+	// mount.remove / approver.set patch params.mounts / params.approver through
+	// this, so the declaration and the live worker stay one source of truth.
+	// Nil leaves the declaration unreachable (a test backend, or a host with no
+	// control plane).
 	PatchConfig func(map[string]any) error
 	// OnDurableChange is invoked when the worker changed state that must
 	// survive a restart (the approval inbox, the mode, the approver). Baseworker
@@ -126,44 +128,38 @@ func (w *WorkspaceWorker) Stop() error {
 	return nil
 }
 
-// workspaceState is the worker's durable execution state: the read/write mode,
-// the approver and the tool calls parked awaiting approval. The mount set is
-// NOT here: it is configuration (params.mounts), written through PatchConfig by
-// mount.add / mount.remove / an approved boundary expansion, so the declaration
-// is its single durable home. Older snapshots still carry a "mounts" field; the
-// store migration moves it into the declaration and Restore ignores it.
-//
-// Approver is a pointer so an explicit empty approver ("no approver", set via
-// approver.set) is distinguishable from a field absent in an older snapshot —
-// the former must persist, the latter must leave config standing.
+// workspaceState is the worker's durable execution state: the read/write mode
+// and the tool calls parked awaiting approval. The mount set and the approver
+// are NOT here: both are configuration (params.mounts / params.approver),
+// written through PatchConfig by the events that own them, so the declaration is
+// each one's single durable home. Older snapshots still carry a "mounts" or
+// "approver" field; the store migration moves them into the declaration and
+// Restore ignores them.
 type workspaceState struct {
 	Mode             string            `json:"mode,omitempty"`
-	Approver         *string           `json:"approver,omitempty"`
 	PendingApprovals []pendingApproval `json:"pending_approvals,omitempty"`
 }
 
-// Snapshot captures the worker's durable execution state. The mount set is
-// deliberately absent: it lives in the declaration (params.mounts), and a
-// second copy here would override a param edit on the next restore. State lives
-// behind the worker's pendingMu (approvals), so this is safe to call from the
-// durable goroutine while the event loop is running.
+// Snapshot captures the worker's durable execution state. Configuration (the
+// mount set, the approver) is deliberately absent: a second copy here would
+// override a params edit on the next restore. State lives behind the worker's
+// pendingMu (approvals), so this is safe to call from the durable goroutine
+// while the event loop is running.
 func (w *WorkspaceWorker) Snapshot() ([]byte, error) {
 	w.mu.Lock()
 	mode := modeName(w.mode)
-	approver := w.approver
 	w.mu.Unlock()
 	state := workspaceState{
 		Mode:             mode,
-		Approver:         &approver,
 		PendingApprovals: w.parkedApprovals(),
 	}
 	return json.Marshal(state)
 }
 
-// Restore rehydrates the worker from a Snapshot blob, re-applying the mode,
-// the approver and the parked approvals. Mounts are configuration and are
-// already on the backend from params; an older snapshot's "mounts" field is
-// ignored here (the store migration moves it into the declaration first).
+// Restore rehydrates the worker from a Snapshot blob, re-applying the mode and
+// the parked approvals. Mounts and the approver are configuration and are
+// already in effect from params; an older snapshot's "mounts"/"approver" fields
+// are ignored here (the store migration moves them into the declaration first).
 //
 //	Called after construction and before Start.
 func (w *WorkspaceWorker) Restore(state []byte) error {
@@ -180,11 +176,6 @@ func (w *WorkspaceWorker) Restore(state []byte) error {
 		default:
 			log.Printf("[workspace %s] restore: unknown mode %q ignored", w.ID(), s.Mode)
 		}
-	}
-	if s.Approver != nil {
-		w.mu.Lock()
-		w.approver = *s.Approver
-		w.mu.Unlock()
 	}
 	w.restoreParkedApprovals(s.PendingApprovals)
 	log.Printf("[workspace %s] restore: mode %s, approver %q, %d pending approval(s)",
@@ -209,6 +200,12 @@ func (w *WorkspaceWorker) watch(ctx context.Context, busCh <-chan event.Event) {
 }
 
 func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
+	// An approval request the bus could not deliver comes back as a failure for
+	// that request id. Resolve the parked operation first: nothing else will,
+	// and the call would otherwise wait forever.
+	if w.failUndeliveredApproval(evt) {
+		return
+	}
 	switch evt.Type {
 	case event.TypeRequestCancel:
 		callID := evt.RequestId

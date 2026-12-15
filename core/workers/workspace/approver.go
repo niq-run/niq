@@ -14,6 +14,7 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -39,9 +40,11 @@ func (w *WorkspaceWorker) registerApproverExtension() {
 	}, w.handleApproverSet)
 }
 
-// handleApproverSet reassigns the approver. The role is a durable attribute
-// (Snapshot), so a handover survives a restart; requests already parked keep
-// the approver they were sent to and stay answerable by it.
+// handleApproverSet reassigns the approver. The role is configuration: the new
+// value is written to the worker's declaration (params.approver), so a handover
+// survives a restart for the same reason a params edit does — there is only one
+// copy. Requests already parked keep the approver they were sent to and stay
+// answerable by it.
 func (w *WorkspaceWorker) handleApproverSet(evt event.Event) {
 	target, ok := evt.Payload["approver"].(string)
 	if !ok {
@@ -68,14 +71,41 @@ func (w *WorkspaceWorker) handleApproverSet(evt event.Event) {
 	w.approver = target
 	w.mu.Unlock()
 
+	// Persist before reporting success and roll the in-memory role back if the
+	// declaration write fails, so the running worker and its declaration never
+	// disagree. An empty target is written as an explicit empty string (not a
+	// key deletion): "no approver" is a decision, not "use the default".
+	if err := w.persistApprover(target); err != nil {
+		w.mu.Lock()
+		w.approver = current
+		w.mu.Unlock()
+		w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist approver: "+err.Error(), evt.TraceID)
+		return
+	}
+
 	reason, _ := evt.Payload["reason"].(string)
 	if reason != "" {
 		log.Printf("[workspace %s] approver %q -> %q (by %s): %s", w.ID(), current, target, evt.WorkerId, reason)
 	} else {
 		log.Printf("[workspace %s] approver %q -> %q (by %s)", w.ID(), current, target, evt.WorkerId)
 	}
-	w.NotifyDurableChange()
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{"approver": target}, evt.TraceID)
+}
+
+// persistApprover writes the approval role into the worker's declaration
+// (params.approver). The declaration is its single durable home; keeping a
+// second copy in the state snapshot is what let a stale id survive a rename and
+// address a worker that no longer exists.
+//
+// A host with no declaration writer cannot persist the change: that is logged
+// and the in-memory role stands (the same degradation as a mount change).
+func (w *WorkspaceWorker) persistApprover(target string) error {
+	err := w.PatchConfig(map[string]any{"approver": target})
+	if errors.Is(err, baseworker.ErrConfigUnavailable) {
+		log.Printf("[workspace %s] approver not persisted: %v", w.ID(), err)
+		return nil
+	}
+	return err
 }
 
 // approverID reads the configured approver. It is guarded by w.mu because tool
