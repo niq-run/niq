@@ -43,8 +43,8 @@ the means to read or inject them.
 For the **data plane**, an external client has two ways in — pick by what your
 surface is:
 
-1. **Use the interface worker the project already runs, over HTTP.** Every running
-   project hosts an *interface worker* and exposes its data port at
+1. **Use the user worker the project already runs, over HTTP.** Every running
+   project hosts a *user worker* and exposes its data port at
    `/p/<id>/api/*` (JSON + SSE). You write no worker — you talk to that port. This
    is exactly how the **WebUI** and the **TUI** work.
 2. **Bring your own worker.** When your surface must be a *participant on the
@@ -69,7 +69,7 @@ Two invariants decide the rest:
   discovery or proxying. Those each exist exactly once, in the gateway.
 - **Only the long-running processes build the runtime; a client never does.**
   The gateway daemon builds the gateway; each **project process** builds its own
-  bus, event store, worker control plane and interface worker.
+  bus, event store, worker control plane and user worker.
 
 ```mermaid
 flowchart TB
@@ -87,7 +87,7 @@ flowchart TB
 
     subgraph proj["project process (one per project, independent)"]
         API["project/api data port · loopback · no auth · no SPA"]
-        IFW["interface worker (type = interface)"]
+        IFW["user worker (type = user)"]
         BUS["event bus"]
         subgraph builtin["built-in workers · in-process"]
             R["reason · workspace · program"]
@@ -117,7 +117,7 @@ flowchart TB
 | **Client** | a surface a human uses; always a gateway client | `app/client/{webui,tui,mac}`, or your own |
 | **Gateway** | the entry point: the one HTTP endpoint everything reaches — auth, `/api/*`, `/p/{id}` proxy, UI mounts. It lists projects, manages the shared resources, and starts/stops a project instance, but never runs one | `app/standalone/gateway` |
 | **Launcher** | starts/stops/restarts a project by `exec`-ing the binary with a private verb | `app/standalone/launcher` |
-| **Project process** | one project's runtime — an independent process: bus, event store, worker control plane, and its interface worker + data port | `app/standalone/project` (+ `project/api`) |
+| **Project process** | one project's runtime — an independent process: bus, event store, worker control plane, and its user worker + data port | `app/standalone/project` (+ `project/api`) |
 | **Core** | contracts (`core/itfs/*`) and deployment-agnostic implementations, in three layers: `core/kit/*` (parts), `core/runtime/*` (mechanisms), `core/workers/*` (products) | `core/` |
 
 Dependencies only point **`app → core`**. Forms (`standalone`, `cluster`) are
@@ -130,7 +130,7 @@ form, so the same client package can talk to a local or a remote gateway.
 |---|---|---|
 | CLI front end (`niq`, `niq i`, `niq c`) | short | almost nothing: reads paths, decides what to start, then becomes a client |
 | gateway daemon | long-lived | the gateway (auth, route table, UI mounts, project list) |
-| project process × N | one per project, independent | the bus, event store, worker control plane, the **interface worker**, and the `project/api` data port |
+| project process × N | one per project, independent | the bus, event store, worker control plane, the **user worker**, and the `project/api` data port |
 
 The CLI's `niq i` (picker) and `niq c <project>` (chat) are **clients**: they
 resolve the gateway address, then hand off to the TUI package, which speaks HTTP
@@ -174,37 +174,36 @@ project only through the gateway.
 | **Worker** | an actor on the bus: an id, its own state, changed only while handling a message. The single extension point. |
 | **Event** | the only language between workers, delivered over the bus. |
 | **Bus** | routes events by type; owns identity (who may publish/subscribe), channels (a live connection), and subscriptions (persistent type matches). Transport-agnostic — the same protocol runs in-process and over HTTP+SSE. |
-| **Interface worker** | a worker whose job is a *seam*: one half faces the bus (identity, ACL, presence, tools), the other faces an external world via one or more **Backends**. |
-| **Backend** | the outward half of an interface worker — an HTTP server, a terminal UI, a chat bridge. It receives the bus handle through `SetHandler`, once, before the worker starts. |
-| **Handler** | what a backend may do on the bus as the worker's identity: `Send`, `Broadcast`, `Request`, `OnEvent`. The bus's own verbs, nothing more. |
+| **Bus participation** | what every worker gets from `BaseWorker`: identity, tools, presence, and the bus loop — `send`/`broadcast`, `request` (ask a peer and await the correlated reply), and `onEvent` (observe what the worker forwards). |
+| **Backend** | a worker's outward half — an HTTP server, a terminal UI, a chat bridge, an agent SDK. It is an ordinary object the worker holds, and it receives the worker itself as its bus handle. There is no separate worker base class. |
 | **Gateway** | the single origin clients reach; proxies `/p/{id}/api/*` to a project's loopback data port. |
-| **project/api** | one project's **data port**: JSON + SSE on loopback, no auth, no SPA. The HTTP half. The same `*Server` is also the interface worker's **Backend** — the other half. |
+| **project/api** | one project's **data port**: JSON + SSE on loopback, no auth, no SPA. The HTTP half. The same `*Server` holds the project's user worker (`core/workers/user`) as its bus handle. |
 | **contract** | the wire shapes (`View`, `Instance`, `Event`, `Block`, …) plus a small stdlib-only HTTP client. What a client depends on. |
 | **Placement** | where a worker runs: `in-process` (built by the host), `managed-process` (an OS child the host launches and supervises), `unmanaged-process` (a worker that dials in on its own). |
 
-### The interface worker's two halves
+### A worker's two halves
 
 ```
         bus ──┬── inbound: events addressed to this worker
-              │        ├── request.* replies  → resolve a pending Request
-              │        ├── its own tools      → extension registry (answers)
-              │        └── everything else    → fan out to Backends
-              └── outbound: Handler{Send, Broadcast, Request, OnEvent}
+              │        ├── request.* replies  → resolve a pending request
+              │        ├── subscribed events  → onEvent observers (not answered as tools)
+              │        └── everything else    → extension registry (answers)
+              └── outbound: BaseWorker{send, broadcast, request, onEvent}
 ```
 
-The worker owns the bus. Everything outward is the backend's: how to render,
-how to reach a remote system, what durable state it keeps. The injection is one
-call — `SetHandler` — before `Start`, so the backend can build its outward side
-already knowing how to reach inward.
+The worker owns the bus. Everything outward is its backend's: how to render, how
+to reach a remote system, what durable state it keeps. The backend receives the
+worker itself — one object, no injection lifecycle — so it can build its outward
+side already knowing how to reach inward.
 
-The WebUI is exactly this shape: `project/api`'s `*Server` is the backend; the
-interface worker (`core/kit/iface`) is joined at process startup
-(`joinWebUIWorker` in `project/run.go`), and `SetHandler` hands the app its bus
-handle before it binds HTTP.
+The WebUI is exactly this shape: `project/api`'s `*Server` holds the project's
+user worker (`core/workers/user`, a `BaseWorker` with approvals), built and
+joined at process startup (`joinWebUIWorker` in `project/run.go`); `SetWorker`
+hands the app that worker before it binds HTTP.
 
 ## 3. The two ways to connect
 
-### Path A — use the interface worker the project already provides (over HTTP)
+### Path A — use the user worker the project already provides (over HTTP)
 
 This is how the **WebUI** and the **TUI** work. You do not write a worker; you
 talk to the project's data port.
@@ -220,10 +219,9 @@ client ──► gateway (auth, SPA) ──proxy /p/{id}/api/*──► project/
 - **The project's shell lives under `/p/<id>/`.** Use `contract.ProjectURL` (Go)
   to build it; never paste the path.
 - **Reads are served by the data port itself** (its own `EventLog` and worker
-  registry). **The human's writes go through the interface worker**: input,
-  arbitrary events, and approval decisions all publish via the injected
-  `iface.Handler`, so a human action and an agent action land on the same event
-  stream. Lifecycle writes (start/stop/restart, spawn, archive) are requests to
+  registry). **The human's writes go through the user worker**: input, arbitrary
+  events, and approval decisions all publish via the `BaseWorker` handle the app
+  was given, so a human action and an agent action land on the same event stream. Lifecycle writes (start/stop/restart, spawn, archive) are requests to
   the `host` worker; ACL edits go straight to the bus identity control plane.
 
 Minimal Go client:
@@ -302,26 +300,26 @@ runs over HTTP+SSE with any language; the TypeScript SDK
 ```mermaid
 flowchart TB
     BUS["niq bus — routing · identity · ACL · persistence"]
-    SEAM["interface seam (SDK) — identity · subscribe · dispatch · reply · request/reply correlation · timeouts"]
+    SEAM["bus seam (SDK) — identity · subscribe · dispatch · reply · request/reply correlation · timeouts"]
     FORM["your outward form (your product) — a desktop UI · a chat bridge · a probe …"]
     BUS <-->|"events / publishes"| SEAM
     SEAM <-->|"dispatch / calls"| FORM
 ```
 
-**Two base classes (TypeScript SDK).** Pick by who owns presence:
+**Two shapes (TypeScript SDK).** Pick by who owns presence:
 
 - `InterfaceSession` — dial, work, close. No `worker.ready`, no tools, no claim
   to be callable. A **client** of the bus. Use it for CLIs, scripts, one-shot
   tools.
-- `InterfaceWorker` — connect, announce presence, serve tools, run backends. A
-  **service** on the bus. Use it for a bridge, a daemon, a UI backend.
+- `BaseWorker` — connect, announce presence, serve tools, run the loop
+  (`request` / `onEvent`). A **service** on the bus. Use it for a worker of any
+  kind: a domain worker, or a bridge that holds an outward backend.
 
-`BaseWorker` is the raw contract underneath both (identity, an extension
-registry, replies, presence) — use it for a worker that has a domain of its own.
-It also carries two optional capabilities: a config-patch hook the composing
-code may inject (the worker asks, the owner writes; applies on next start) and
-durable state (a file under an injected `NIQ_STATE_DIR`, or a store you supply).
-Both stay off when nothing is injected.
+`BaseWorker` is the whole contract: identity, an extension registry, replies,
+presence, and the bus loop. It also carries two optional capabilities: a
+config-patch hook the composing code may inject (the worker asks, the owner
+writes; applies on next start) and durable state (a file under an injected
+`NIQ_STATE_DIR`, or a store you supply). Both stay off when nothing is injected.
 
 **Registering it in the project.** A worker is declared by a manifest
 (`workers.json`): `id`, `type`, `params`, and a `placement`. For a worker a
@@ -362,7 +360,7 @@ Structurally, your worker joins the project's bus like this:
 flowchart TB
     subgraph yours["your side"]
         C["your client"]
-        W["your worker — embedded in the client, or a process it starts · SDK: BaseWorker / InterfaceWorker"]
+        W["your worker — embedded in the client, or a process it starts · SDK: BaseWorker / InterfaceSession"]
         C -.->|"starts / hosts"| W
     end
 
@@ -479,7 +477,7 @@ the same data port (`/p/<id>/api/…`).
 The split: **managing** a worker (its existence, declaration, ACL) is the control
 plane; **talking to** a worker (messages, events, runtime commands, approvals) is
 the data plane. A client never reaches the raw, unfiltered global event stream or
-the ACL store through the interface worker — those are the app's own bus handle
+the ACL store through the user worker — those are the app's own bus handle
 and the bus identity control plane.
 
 ## 5. Choosing a path
@@ -497,7 +495,7 @@ flowchart TD
 - **A new UI / dashboard / mobile client** → Path A. Reuse the gateway, get auth,
   proxying and every domain for free.
 - **A bridge to another product (chat, protocol, a desktop-native bus client)** →
-  Path B with `InterfaceWorker` + a backend for the outward side.
+  Path B with a `BaseWorker` + a backend class for the outward side.
 - **A CLI, a script, a CI step, an agent** → Path B with `InterfaceSession`, or
   just use `@niq.run/interface-worker` as-is.
 - **A worker with a domain of its own** (timers, search, a queue) → Path B with
@@ -521,8 +519,8 @@ flowchart TD
   through `/p/{id}/api/*`.
 - **One identity = one live session.** The bus keeps a single SSE connection per
   worker id; a second connection replaces the first. Two processes need two ids.
-- **The human's writes go through the interface worker.** If the handler is
-  missing, writes are a loud error, never a silent no-op.
+- **The human's writes go through the user worker.** If the handle is missing,
+  writes are a loud error, never a silent no-op.
 
 ## 7. Files worth reading
 
@@ -530,9 +528,10 @@ flowchart TD
 |---|---|
 | mirror the reference out-of-tree client | `app/client/tui` (esp. `chat.go`, `picker/`, `live/`) |
 | see the in-tree SPA's data contract | `app/standalone/contract/talk.go`, `app/client/webui` |
-| understand the interface worker | `core/kit/iface/README.md`, `iface.go` |
-| see the data port and its bus half | `app/standalone/project/api/README.md`, `iface.go`, `server.go` |
+| understand the bus loop (`request` / `onEvent` / serve) | `core/kit/baseworker/serve.go`, `request.go`, `subscribe.go` |
+| understand the user worker (approvals inbox) | `core/workers/user/worker.go`, `core/kit/baseworker/approval.go` |
+| see the data port and its bus half | `app/standalone/project/api/README.md`, `bus.go`, `server.go` |
 | wire the WebUI worker in | `app/standalone/project/run.go` (`joinWebUIWorker`, `runAssembly`) |
 | declare a third-party process | `app/standalone/worker/README.md`, `backend.go`, `process/` |
-| build a worker (any language) | `sdk/ts/README.md`; reference: https://github.com/niq-run/workers (`hello`, `interface`, `lark`, `msp`) |
+| build a worker (any language) | `sdk/ts/README.md`; reference: https://github.com/niq-run/workers (`hello`, `lark`, `msp`, `codex`, `pi`, `interface`) |
 | the bus protocol itself | `core/itfs/bus/README.md` |

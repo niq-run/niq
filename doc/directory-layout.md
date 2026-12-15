@@ -27,8 +27,7 @@ niq/
 │   │   ├── program/              #   the program read/write contract
 │   │   └── llm/                  #   the model-call contract
 │   ├── kit/                      # parts: put inside a worker someone else wrote; never a bus identity, never starts itself
-│   │   ├── baseworker/           #   shared tools / presence / extension plumbing
-│   │   ├── iface/                #   the interface-worker template (id / type / backend injected by the caller)
+│   │   ├── baseworker/           #   shared tools / presence / extension plumbing / bus loop (request + onEvent + approvals)
 │   │   ├── wsbackend/            #   the filesystem and bash backend (was embedws; renamed to its package name)
 │   │   └── provider/             #   LLM provider implementations (anthropic / openai / openairesponses)
 │   ├── runtime/                  # mechanisms: they do no work themselves, but let workers exist, connect and recover
@@ -42,7 +41,7 @@ niq/
 │   │   ├── workspace/            #   files / commands / images
 │   │   ├── program/              #   script programs (quickjsexec/, pgbackend/)
 │   │   ├── directory/            #   the roster observer (listens to the bus only)
-│   │   ├── history/ host/ mcp/ niq/ timer/
+│   │   ├── history/ host/ user/ mcp/ niq/ timer/
 │   │   └── …
 │   └── archtest/                 # tests only: the layering rules of core (no production code)
 │
@@ -55,7 +54,7 @@ niq/
 │   │   ├── launcher/             #   instances: List/Start/Stop/Restart + the private child-process entry
 │   │   ├── project/              #   project definition + single-project runtime
 │   │   │   ├── run.go            #     startup orchestration (owns the signal ctx)
-│   │   │   ├── api/              #     project HTTP API (JSON/SSE, approvals, uploads, programs) + its iface.Backend half
+│   │   │   ├── api/              #     project HTTP API (JSON/SSE, approvals, uploads, programs) + its bus half (BusHandle)
 │   │   │   ├── project.go        #     create/list/link (reads and writes via store)
 │   │   │   ├── export.go         #     project → template export
 │   │   │   └── types.go          #     package doc + the project's vocabulary aliases
@@ -92,7 +91,7 @@ niq/
 │       ├── desktop/              #   the desktop channel: release.sh (stamp, sidecar, sign, dist/) + its README
 │       └── releases/             #   per-version archive + LATEST.md (the current draft)
 │
-├── sdk/ts/                       # out-of-process TypeScript SDK (HTTP client + InterfaceWorker)
+├── sdk/ts/                       # out-of-process TypeScript SDK (HTTP client + BaseWorker with serve/request/onEvent)
 ├── e2e/                          # black-box suites: harness + suites/{cli,bus,worker}, behind the `e2e` tag
 ├── doc/                          # in-repo docs: install/CLI, build & test, this layout — each in English and Chinese
 └── Makefile / go.mod / README.md
@@ -218,7 +217,7 @@ go test ./core/archtest/                                                    # th
 | Add instance lifecycle capability | `core/runtime/workerctl` |
 | Add a deployment form | `app/<form>/`, implementing `worker.Backend` with its own storage and placement |
 | Add form-local storage | that form's `store/` subpackage (e.g. `store/identity`) |
-| Add a new outward-facing interface | implement `iface.Backend` and have the form assemble an interface worker (no manifest needed) |
+| Add a new outward-facing interface | write a `BaseWorker` worker (a `core/workers/*` package) and have the form assemble it (no manifest needed) |
 | Add a CLI command / release config | `app/publish` |
 | Browser interface and frontend | `app/client/webui` (including `assets/`); cluster brings its own UI, and shared components come out of those assets once it exists |
 

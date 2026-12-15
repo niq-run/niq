@@ -11,6 +11,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
@@ -809,6 +810,136 @@ func TestEnsureToolCallIDsUniqueAcrossRounds(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestHandleToolCallsFailsInvalidArguments verifies a model tool call with
+// malformed JSON is not dispatched with silently empty arguments: it gets an
+// error tool_result so the model can correct itself, and no capability event
+// leaves the worker.
+func TestHandleToolCallsFailsInvalidArguments(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}},
+	}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
+
+	calls := []llm.ContentBlock{
+		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: `{"cmd":`},
+	}
+	// finishReasoning inserts placeholders before dispatch; mirror that order.
+	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: calls})
+	w.mu.Lock()
+	w.handleToolCalls(context.Background(), calls, "trace1")
+
+	if n := len(ch.eventsOf("bash")); n != 0 {
+		t.Fatalf("invalid call was dispatched: %d bash event(s)", n)
+	}
+	var result llm.Message
+	for _, m := range w.transcript.Render() {
+		if m.Role == llm.RoleToolResult && m.ToolCallID == "c1" {
+			result = m
+		}
+	}
+	if !result.IsError {
+		t.Fatalf("invalid call did not produce an error tool_result: %+v", result)
+	}
+	if !strings.Contains(result.Content[0].Text, "Invalid arguments for tool 'bash'") {
+		t.Fatalf("error tool_result does not explain the bad arguments: %q", result.Content[0].Text)
+	}
+
+	// Let the follow-up round (queued by failToolCall) finish before the test
+	// ends; it is driven by a static provider and does not affect the result.
+	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+}
+
+// TestFinishReasoningRepairsArgumentsAndFailsCall exercises the full round
+// ingress: the malformed call in the model's message is stored with "{}" (so
+// the persisted transcript stays sendable), while dispatch still sees the raw
+// block, fails it, and queues a follow-up for the model to correct itself.
+func TestFinishReasoningRepairsArgumentsAndFailsCall(t *testing.T) {
+	ch := newTestChannel()
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
+
+	msg := llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "tool_calls",
+		Content: []llm.ContentBlock{{
+			Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: `{"cmd":`,
+		}},
+	}
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", msg, roundTiming{})
+
+	if n := len(ch.eventsOf("bash")); n != 0 {
+		t.Fatalf("invalid call was dispatched: %d bash event(s)", n)
+	}
+	msgs := w.transcript.Render()
+	if len(msgs) != 2 {
+		t.Fatalf("transcript = %d messages, want assistant + tool_result: %+v", len(msgs), msgs)
+	}
+	if got := msgs[0].Content[0].ToolArguments; got != "{}" {
+		t.Fatalf("stored tool arguments = %q, want {}", got)
+	}
+	if !msgs[1].IsError || !strings.Contains(msgs[1].Content[0].Text, "Invalid arguments for tool 'bash'") {
+		t.Fatalf("invalid call did not produce an explanatory error tool_result: %+v", msgs[1])
+	}
+
+	waitCond(t, 2*time.Second, func() bool {
+		select {
+		case <-prov.started:
+			return true
+		default:
+			return false
+		}
+	}, "follow-up round")
+	close(prov.release)
+	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round end")
+}
+
+// TestFinishReasoningRepairsMissingNameAndFailsCall covers the other unusable
+// field: a call the model emitted without a name is stored under the wire-safe
+// placeholder (so replay does not 400) while dispatch still sees the empty name,
+// fails it with an explanation, and lets the model retry.
+func TestFinishReasoningRepairsMissingNameAndFailsCall(t *testing.T) {
+	ch := newTestChannel()
+	prov := &staticProvider{msg: llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "stop",
+		Content:    []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}},
+	}}
+	w := newTestWorker(prov, ch)
+	w.Register(baseworker.Extension{Event: "bash", Internal: true, Description: "Run a command"}, func(event.Event) {})
+
+	msg := llm.Message{
+		Role:       llm.RoleAssistant,
+		StopReason: "tool_calls",
+		Content: []llm.ContentBlock{{
+			Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "", ToolArguments: `{"cmd":"ls"}`,
+		}},
+	}
+	w.mu.Lock()
+	w.finishReasoning(context.Background(), "trace1", msg, roundTiming{})
+
+	if n := len(ch.eventsOf("bash")); n != 0 {
+		t.Fatalf("nameless call was dispatched: %d bash event(s)", n)
+	}
+	msgs := w.transcript.Render()
+	if len(msgs) != 2 {
+		t.Fatalf("transcript = %d messages, want assistant + tool_result: %+v", len(msgs), msgs)
+	}
+	if got := msgs[0].Content[0].ToolName; got != helper.InvalidToolName {
+		t.Fatalf("stored tool name = %q, want %q", got, helper.InvalidToolName)
+	}
+	if !msgs[1].IsError || !strings.Contains(msgs[1].Content[0].Text, "has no name") {
+		t.Fatalf("nameless call did not produce an explanatory error tool_result: %+v", msgs[1])
+	}
+
+	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
 }
 
 // m with a single content block.

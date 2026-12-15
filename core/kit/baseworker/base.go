@@ -1,7 +1,9 @@
 // Package baseworker provides the shared base implementation every built-in
 // Go worker embeds: identity, subscriptions, the worker-side bus channel,
 // tool-request reply plumbing, the extension registry — the uniform way for a
-// worker to declare what it responds to and how — and durable-change
+// worker to declare what it responds to and how — the bus loop with outbound
+// requests and inbound subscriptions (a worker is a service AND a
+// participant), the optional human-approval inbox, and durable-change
 // signalling, the way a worker tells its owner to persist it.
 //
 // It is deliberately an implementation package. The contracts it partially
@@ -106,6 +108,15 @@ type BaseWorker struct {
 	// Injected by the assembly at construction; immutable afterwards, so copies
 	// made after injection share the same handle.
 	credentials Credentials
+
+	// busRuntime is this worker's participation in the bus: the pending-request
+	// table and inbound subscriptions behind the loop (see serve.go). Behind a
+	// pointer for the same reason as extensions: copies share one loop.
+	busRuntime *busState
+
+	// inbox is the approval surface (see approval.go), nil unless the worker
+	// called EnableApprovals. Behind a pointer so copies share one inbox.
+	inbox *approvals
 }
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side
@@ -119,6 +130,13 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
 		durability: &durability{ch: make(chan struct{}, 1)},
 		activity:   &activityState{},
+		busRuntime: &busState{
+			pending: make(map[string]chan event.Event),
+			subs:    make(map[*subscription]struct{}),
+			timeout: DefaultRequestTimeout,
+			closed:  false,
+			stopCh:  make(chan struct{}),
+		},
 	}
 }
 

@@ -69,6 +69,10 @@ func (s *Screen) Start() {
 	// from enter; terminals that do not know it ignore the sequence. Bracketed
 	// paste (2004) delivers a paste as one unit, so a large block can become a
 	// chip instead of thousands of keystrokes.
+	// Reset the pen BEFORE entering the alternate screen: the erase that follows
+	// fills cells with the current background colour (BCE), and whatever a
+	// previous program left set would tint the whole fresh screen.
+	fmt.Fprint(s.out, "\x1b[0m")
 	fmt.Fprint(s.out, "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u")
 	// Ask the terminal for its background colour and colour scheme, and subscribe
 	// to scheme changes (mode 2031), so the palette matches a light or dark
@@ -84,7 +88,9 @@ func (s *Screen) Stop() {
 	if !s.active {
 		return
 	}
-	fmt.Fprint(s.out, "\x1b[?2031l\x1b[<u\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+	// Reset the pen before leaving: the shell's next paint starts from the
+	// colours we left behind.
+	fmt.Fprint(s.out, "\x1b[0m\x1b[?2031l\x1b[<u\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l")
 	s.active = false
 }
 

@@ -88,8 +88,15 @@ func TestRequestApprovalParksCall(t *testing.T) {
 		t.Fatalf("RequestId must be the event's own id, got %q", req.RequestId)
 	}
 	if req.Payload["path"] != h.outsideFile || req.Payload["action"] != "mount.add" ||
-		req.Payload["origin"] != "caller-1" || req.Payload["requested_by"] != "ws-approval" {
+		req.Payload["origin"] != "caller-1" {
 		t.Fatalf("payload = %+v", req.Payload)
+	}
+	// The inbox carries the decision, not the tool call's internals: only the
+	// trigger, the action and the target path (plus the reply contract).
+	for _, noise := range []string{"requested_by", "tool", "args", "mounts", "exists"} {
+		if _, ok := req.Payload[noise]; ok {
+			t.Fatalf("payload carries %q: %+v", noise, req.Payload)
+		}
 	}
 	// The payload must be JSON-marshalable: the bus persists events via
 	// json.Marshal, and a marshal failure silently stores an empty payload.
@@ -240,7 +247,7 @@ func TestMountAddFromOtherWorkerWaitsForApproval(t *testing.T) {
 	if len(h.ch.targets[0]) != 1 || h.ch.targets[0][0] != "approver-w" {
 		t.Fatalf("targets = %v, want [approver-w]", h.ch.targets[0])
 	}
-	if payload := h.ch.sent[0].Payload; payload["action"] != "mount.add" || payload["path"] != extra || payload["origin"] != "reason-1" || payload["requested_by"] != "ws-approval" {
+	if payload := h.ch.sent[0].Payload; payload["action"] != "mount.add" || payload["path"] != extra || payload["origin"] != "reason-1" {
 		t.Fatalf("payload = %+v", payload)
 	}
 	if len(h.w.parkedApprovals()) != 1 {

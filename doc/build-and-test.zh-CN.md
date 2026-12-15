@@ -96,7 +96,7 @@ go test -race ./app/standalone/...                    # 并发敏感的包
 | 入口与实例 | `app/standalone/cli`、`launcher`、`project`、`project/api`、`gateway` |
 | worker 控制面 | `app/standalone/worker`、`worker/builtin`（含 `worker/builtin/workers`）、`worker/process` |
 | 存储与配置 | `app/standalone/store`、`store/migrate`、`template` |
-| 机制与零件 | `core/runtime/eventbus`（含 `transport/httptrans`）、`workerctl`、`busctl`、`transport/*`；`core/kit/{baseworker,iface,wsbackend}` |
+| 机制与零件 | `core/runtime/eventbus`（含 `transport/httptrans`）、`workerctl`、`busctl`、`transport/*`；`core/kit/{baseworker,wsbackend}` |
 | 分层 | `core/archtest`（校验 `go list` 的依赖边，无生产代码） |
 | worker | `core/workers/reason`、`core/workers/*` |
 | provider | `core/kit/provider/{openai,openairesponses,anthropic}` |

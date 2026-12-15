@@ -1,5 +1,6 @@
-import { useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import Sidebar from './views/Sidebar'
+import ChevronButton from './components/ChevronButton'
 import EventRow from './views/EventRow'
 import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
@@ -15,7 +16,7 @@ import McpView from './views/McpView'
 import ViewHeader from './components/ViewHeader'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import Onboarding from './components/Onboarding'
-import { leadingMentions, mentionsIn, mergeTargets, getRoundMeta } from './components/talk-utils'
+import { leadingMentions, mentionsIn, mergeTargets } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -30,9 +31,10 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isVisibleRow } from './views/talk/timeline'
-import { sendInput, abortWorker, fetchWorkers, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, WEBUI_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isDesktopShell } from './services/desktop'
+import { useTimelineStream } from './views/talk/useTimelineStream'
+import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { isTalkPartnerType, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -154,19 +156,7 @@ function MobileDetailPanel({ children }: { children: ReactNode }) {
 // Merge incoming events into an existing list: dedupe by id and sort by
 // timestamp (with an id tiebreak). Used for both live appends and history
 // prepends so the timeline is independent of delivery order. The live-append
-// window is bounded separately by trimLive (App.tsx), never here.
-function mergeEvents(existing: EventPayload[], incoming: EventPayload[]): EventPayload[] {
-  const seen = new Set(existing.map((e) => e.id))
-  const out = existing.slice()
-  for (const e of incoming) {
-    if (!seen.has(e.id)) {
-      seen.add(e.id)
-      out.push(e)
-    }
-  }
-  out.sort((a, b) => a.timestamp - b.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return out
-}
+// window is bounded separately by the live-window trim in useTimelineStream.
 
 // The reason worker arms a defensive round watchdog every round (a `timeout`
 // timer) and cancels it once the tools resolve. Its request_id carries this
@@ -175,10 +165,6 @@ function mergeEvents(existing: EventPayload[], incoming: EventPayload[]): EventP
 // live but never persisted; dropping them here keeps the talk/events views from
 // being flooded with bookkeeping the human never needs to see. Keep this in sync
 // with the Go constant.
-const WATCHDOG_REQUEST_PREFIX = 'niq_wd_'
-function isWatchdogNoise(evt: EventPayload): boolean {
-  return !!evt.request_id && evt.request_id.startsWith(WATCHDOG_REQUEST_PREFIX)
-}
 
 // ── Talk worker filter in the URL ──
 // The talk view's selected worker(s) live in `?talk=id1,id2`. Reading them on
@@ -201,6 +187,32 @@ function writeTalkWorkersToUrl(ids: Set<string>) {
     const qs = q.toString()
     window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''))
   } catch { /* replaceState can throw in odd contexts */ }
+}
+// ── Split view, remembered ──
+// Whether the talk view is split, which pane was active and what each pane was
+// watching. The URL keeps mirroring the active pane (?talk=), so a link still
+// re-establishes a conversation; this remembers the whole arrangement across
+// reloads.
+const SPLIT_KEY = 'niq-talk-split'
+// The width the single talk view had before the split took the full row.
+const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
+interface SavedSplit { split: boolean; activePane: 0 | 1; left: string[]; right: string[] }
+function loadSplitState(): SavedSplit {
+  const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [] }
+  try {
+    const raw = localStorage.getItem(SPLIT_KEY)
+    if (!raw) return empty
+    const v = JSON.parse(raw) as Partial<SavedSplit>
+    return {
+      split: v.split === true,
+      activePane: v.activePane === 1 ? 1 : 0,
+      left: Array.isArray(v.left) ? v.left.filter((x): x is string => typeof x === 'string') : [],
+      right: Array.isArray(v.right) ? v.right.filter((x): x is string => typeof x === 'string') : [],
+    }
+  } catch { return empty }
+}
+function saveSplitState(v: SavedSplit) {
+  try { localStorage.setItem(SPLIT_KEY, JSON.stringify(v)) } catch { /* ignore */ }
 }
 // Local date-time stamp for the per-send timestamp reminder, e.g.
 // "2026-09-17 15:30:05". Kept locale-independent so the reason worker can
@@ -298,6 +310,19 @@ function FreezeWhenHidden({ active, children }: { active: boolean; children: Rea
   return <>{last.current}</>
 }
 
+// One pane's composer: its draft, who the draft goes to, what is staged with
+// it and whether a send is in flight. Split view keeps one per pane, so the
+// two sides never share a draft, a recipient set or a pending send.
+interface ComposerState {
+  text: string
+  targets: string[]
+  attachments: StagedAttachment[]
+  mentionTarget: string
+  sending: boolean
+}
+
+const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
+
 export default function App() {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
@@ -320,8 +345,17 @@ export default function App() {
   }, [dark])
 
   // ── State ──
-  const [events, setEvents] = useState<EventPayload[]>([])
   const [workers, setWorkers] = useState<WorkerInfo[]>([])
+  // The human's bus identity, read from the roster instead of the constant: an
+  // older project that has not been restarted since the rename still calls it
+  // "webui". The UI must recognise the human either way (right-aligned input,
+  // housekeeping queries), so the roster is the source of truth when it can be.
+  const humanId = useMemo(() => {
+    const byType = workers.find(w => w.type === 'user')
+    if (byType) return byType.id
+    const legacy = workers.find(w => w.id === 'webui') ?? workers.find(w => w.type === 'interface')
+    return legacy?.id ?? USER_WORKER_ID
+  }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
   const [panel, setPanel] = useState<Panel | null>(() => {
@@ -360,18 +394,16 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [refreshContext])
   const [archived, setArchived] = useState<Set<string>>(new Set())
-  const [input, setInput] = useState('')
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
   const [inputModes, setInputModes] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem(INPUT_MODES_KEY) || '{}') } catch { return {} }
   })
-  const [attachments, setAttachments] = useState<StagedAttachment[]>([])
-  const [sending, setSending] = useState(false)
   // Set while the live event stream is down / auto-reconnecting, so we can
   // surface a visible "grab the logs" banner instead of silently missing new
   // messages.
-  const [streamDropped, setStreamDropped] = useState(false)
+  // A dropped live stream, per pane (each pane has its own subscription).
+  const [streamDroppedPanes, setStreamDroppedPanes] = useState<[boolean, boolean]>([false, false])
   // Bumped on each send; TalkView watches it to re-pin and scroll to the bottom
   // even if the user had scrolled up before sending.
   const [sendPulse, setSendPulse] = useState(0)
@@ -382,7 +414,6 @@ export default function App() {
   // been up when it errored, cumulative reconnect count, and last received
   // event time — enough to tell an intentional server close (readyState CLOSED)
   // apart from a network / proxy drop (CONNECTING) and see the drop cadence.
-  const sseOpenAtRef = useRef(0)
   const sseReconnectsRef = useRef(0)
   const sseLastEvtAtRef = useRef(0)
   const [mentionKey, setMentionKey] = useState(0)
@@ -401,10 +432,86 @@ export default function App() {
   // benefits from the room; dragging snaps it to a pixel width.
   const [workerDetailWidth, setWorkerDetailWidth] = useState<number | string>('80%')
   const detailDraggedRef = useRef(false)
-  const [deliveries, setDeliveries] = useState<Record<string, string[]>>({})
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
-  const [talkWorkers, setTalkWorkers] = useState<Set<string>>(() => readTalkWorkersFromUrl())
+  //
+  // Split view keeps one selection per pane: the sidebar and the composer act
+  // on the ACTIVE pane (see talkWorkers below), and the stream subscribes to
+  // the union so neither pane loses its events.
+  const [leftWorkers, setLeftWorkers] = useState<Set<string>>(() => {
+    const saved = loadSplitState()
+    // A remembered split restores both panes exactly. The URL only mirrors the
+    // ACTIVE pane (?talk=), so using it here would overwrite the left pane with
+    // the right pane's filter after a reload.
+    if (saved.split) return new Set(saved.left)
+    const fromUrl = readTalkWorkersFromUrl()
+    return fromUrl.size > 0 ? fromUrl : new Set(saved.left)
+  })
+  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(loadSplitState().right))
+  const [split, setSplit] = useState(() => loadSplitState().split)
+  const [activePane, setActivePane] = useState<0 | 1>(() => loadSplitState().activePane)
+  // The split as it is on screen: the two-pane layout is a desktop affordance,
+  // and every routing decision below follows the same condition.
+  const splitShown = split && !isMobile
+  // Write the arrangement back on every change (split on/off, active pane, and
+  // each pane's filter), so reopening the app restores both conversations.
+  useEffect(() => {
+    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers] })
+  }, [split, activePane, leftWorkers, rightWorkers])
+  // Share of the row the left pane takes. The divider drag writes it, clamped
+  // so neither side can be dragged away.
+  const [splitRatio, setSplitRatio] = useState(0.5)
+  // One composer per pane (see ComposerState). The sidebar and @-mentions act on
+  // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
+  // wired to its own entry explicitly.
+  const [composers, setComposers] = useState<[ComposerState, ComposerState]>(() => [emptyComposer(), emptyComposer()])
+  // The pane everything reads from: the active one while split, the only one
+  // otherwise (leaving split with the right pane active falls back to the left).
+  const pane: 0 | 1 = splitShown ? activePane : 0
+  const composer = composers[pane]
+  const input = composer.text
+  const targets = composer.targets
+  const attachments = composer.attachments
+  const mentionTarget = composer.mentionTarget
+  const sending = composer.sending
+  // The pane the controls act on. Everything below keeps reading `talkWorkers`
+  // and calling `setTalkWorkers`, so switching panes redirects the sidebar, the
+  // composer, its targets and drafts without touching each call site.
+  const talkWorkers = splitShown && activePane === 1 ? rightWorkers : leftWorkers
+  const paneRef = useRef({ split, activePane })
+  paneRef.current = { split, activePane }
+  // Stable on purpose: callbacks capture it once (useCallback deps hold their
+  // own lists) and it still writes to whichever pane is active when called.
+  const setTalkWorkers = useCallback((next: Set<string>) => {
+    if (paneRef.current.split && paneRef.current.activePane === 1) setRightWorkers(next)
+    else setLeftWorkers(next)
+  }, [])
+  const patchComposer = useCallback((pane: 0 | 1, patch: Partial<ComposerState>) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], ...patch }
+      return next
+    })
+  }, [])
+  const setPaneInput = useCallback((pane: 0 | 1, v: string | ((prev: string) => string)) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], text: typeof v === 'function' ? v(prev[pane].text) : v }
+      return next
+    })
+  }, [])
+  const setPaneAttachments = useCallback((pane: 0 | 1, v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => {
+    setComposers((prev) => {
+      const next: [ComposerState, ComposerState] = [{ ...prev[0] }, { ...prev[1] }]
+      next[pane] = { ...next[pane], attachments: typeof v === 'function' ? v(prev[pane].attachments) : v }
+      return next
+    })
+  }, [])
+  const setInput = useCallback((v: string | ((prev: string) => string)) => setPaneInput(paneRef.current.activePane, v), [setPaneInput])
+  const setTargets = useCallback((v: string[]) => patchComposer(paneRef.current.activePane, { targets: v }), [patchComposer])
+  const setAttachments = useCallback((v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(paneRef.current.activePane, v), [setPaneAttachments])
+  const setMentionTarget = useCallback((v: string) => patchComposer(paneRef.current.activePane, { mentionTarget: v }), [patchComposer])
+  const setSending = useCallback((v: boolean) => patchComposer(paneRef.current.activePane, { sending: v }), [patchComposer])
   // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
   // left button restores it). Persisted like the other UI prefs.
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
@@ -453,7 +560,22 @@ export default function App() {
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
   }, [])
-  const [mentionTarget, setMentionTarget] = useState('')
+  // ⌘B (ctrl+B off macOS) folds the sidebar away and back -- the same toggle
+  // the header button and the edge chevron drive. Only in the desktop shell:
+  // in a browser tab ⌘B belongs to the browser (bookmarks bar) and is not
+  // reliably cancellable. A dialog owns the keyboard while it is open.
+  useEffect(() => {
+    if (!isDesktopShell()) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (e.key.toLowerCase() !== 'b') return
+      if (document.querySelector('[role="dialog"]')) return
+      e.preventDefault()
+      setSidebarHidden(!sidebarHidden)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sidebarHidden, sidebarClosing])
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions.
   const [viewSettings, setViewSettings] = useState<ViewSettings>(loadViewSettings)
@@ -469,6 +591,9 @@ export default function App() {
   const talkDraftsRef = useRef<Record<string, string>>({})
   const draftOwnerRef = useRef('')
   useLayoutEffect(() => {
+    // Split view has a composer per pane: each keeps its own text, so there is
+    // nothing to swap between panes.
+    if (splitShown) return
     if (workerSelectMode !== 'single') {
       if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = input
       draftOwnerRef.current = ''
@@ -480,7 +605,7 @@ export default function App() {
     if (prev) talkDraftsRef.current[prev] = input
     draftOwnerRef.current = next
     setInput(next ? talkDraftsRef.current[next] ?? '' : '')
-  }, [workerSelectMode, singleTalkWorker, input])
+  }, [workerSelectMode, singleTalkWorker, input, split])
   // Single mode shows one conversation at a time, but switching back should
   // land where you left. Up to MAX_OPEN_TALK_VIEWS worker views stay mounted
   // (hidden) with their own scroll position, open runs and full-screen reader,
@@ -616,11 +741,9 @@ export default function App() {
   // matches the unfiltered-by-role behavior.
   const [filterRoles, setFilterRoles] = useState<Set<string>>(new Set(['sent', 'received']))
 
-  const eventsRef = useRef<EventPayload[]>([])
-  const seenRef = useRef<Set<string>>(new Set())
-  const deliveriesRef = useRef<Record<string, string[]>>({})
-  const watermarkRef = useRef('')
   const listRef = useRef<HTMLDivElement>(null)
+  // Anchors the events list across a prepend (the talk panes anchor themselves).
+  const pendingAnchorRef = useRef<ScrollAnchor | null>(null)
   const autoScrollRef = useRef(true)
   const sentinelRef = useRef<HTMLDivElement>(null)
   // Last scrollTop of the events list, to detect a manual up-scroll (the one
@@ -637,41 +760,6 @@ export default function App() {
     window.clearTimeout(eventsManualTimerRef.current)
     eventsManualTimerRef.current = window.setTimeout(() => { eventsManualRef.current = false }, 400)
   }, [])
-  // Which scroller is currently following the live tail (true = pinned to the
-  // bottom). Both the talk and events scrollers report through setActiveFollowing.
-  // It exists only to guard the live-window trim below: a trim must never run
-  // while the reader is scrolled up, or it would shift their viewport.
-  const activeFollowingRef = useRef(true)
-  // "No older history" latch for the current paging scope. The ref answers the
-  // synchronous checks inside loadMore; the state mirrors it so the talk view
-  // can hide its "load earlier" control and stop the wheel from asking again.
-  const noMoreRef = useRef(false)
-  const [noMore, setNoMore] = useState(false)
-  const markNoMore = useCallback((v: boolean) => {
-    noMoreRef.current = v
-    setNoMore((prev) => (prev === v ? prev : v))
-  }, [])
-
-  // Bound the live list's memory/DOM as new events stream in. Applied inline in
-  // the append commit (so growth and trim are one render, never a flash of an
-  // oversized list). Runs only while following (new content is at the bottom, so
-  // trimming the top is invisible) and only past TRIM_HIGH; keeps the newest
-  // TRIM_LOW events aligned to a block boundary so a folded run is never cut in
-  // half. The dropped events are older history still in the store, so the "no
-  // older history" latch is cleared to let the reader page them back if they
-  // scroll up.
-  const trimLive = useCallback((list: EventPayload[]): EventPayload[] => {
-    if (!activeFollowingRef.current || list.length <= TRIM_HIGH) return list
-    let start = list.length - TRIM_LOW
-    while (start > 0 && !isVisibleRow(list[start])) start--
-    if (start <= 0) return list
-    markNoMore(false)
-    return list.slice(start)
-  }, [markNoMore])
-  const setActiveFollowing = useCallback((v: boolean) => { activeFollowingRef.current = v }, [])
-  // Switching the visible view mounts a fresh scroller, which starts pinned to
-  // the bottom until it reports its first scroll.
-  useEffect(() => { activeFollowingRef.current = true }, [view])
   // Mirrors autoScrollRef for rendering: the scroll-to-bottom button shows
   // while the list isn't pinned to the bottom.
   const [eventsAtBottom, setEventsAtBottom] = useState(true)
@@ -851,45 +939,6 @@ export default function App() {
   // limit once a project had enough workers and broke the stream. No selection
   // now means no worker filter at all — TalkView's relevantEvents still drops
   // out-of-conversation rows locally.
-  const streamTalkWorkers = useMemo(() => {
-    if (!KEEP_TALK_VIEWS || workerSelectMode !== 'single' || !singleTalkWorker) return talkWorkers
-    const ids = new Set(talkWorkers)
-    for (const id of openTalkViews) ids.add(id)
-    return ids
-  }, [workerSelectMode, singleTalkWorker, talkWorkers, openTalkViews])
-  const talkScope = useMemo(() => [...streamTalkWorkers].sort(), [streamTalkWorkers])
-
-  // The history query for the talk timeline. Shared by the load-more pager and
-  // the turn-usage backfill so both walk the same slice of the store.
-  const talkLoadOpts = useMemo(() => ({
-    workers: talkScope,
-    types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-    exclude: TALK_EXCLUDE,
-  }), [talkScope, responseOnly])
-
-  // The talk stream scopes server-side over talkScope when a worker is picked;
-  // with none picked it leaves the worker filter off entirely (see talkScope)
-  // and the client-side scope in TalkView does the narrowing.
-  // streamingMode is part of the key because it decides whether delta partials
-  // are needed on the live stream — toggling it re-scopes the stream's blacklist.
-  // collapseEvents does not filter the stream, but it changes the visible block
-  // structure wholesale: re-keying rebuilds the timeline from the latest page
-  // and pins the bottom, instead of trying to preserve a position through a
-  // fold/unfold that can change the row count by orders of magnitude.
-  const talkScopeKey = talkScope.join(',')
-  const streamKey = view === 'events'
-    ? 'events-' + [...filterWorkers].sort().join(',') + '-' + [...filterRoles].sort().join(',') + '-' + traceFilter
-    : view === 'talk'
-      ? 'talk-' + talkScopeKey + (responseOnly ? '-ro' : '') + (streamingMode ? '-live' : '') + (collapseEvents ? '-fold' : '')
-      : 'all'
-  // Mirrors streamKey for async callbacks (the history fetch) to detect that
-  // their stream was torn down while the request was in flight.
-  const streamKeyRef = useRef(streamKey)
-  streamKeyRef.current = streamKey
-  // The scope the timeline currently holds, so a stream change that only ADDS
-  // a conversation (another cached single-mode view) can keep its events: the
-  // new stream is a superset, so nothing on screen can be stale.
-  const streamScopeRef = useRef<{ ids: string[]; suffix: string }>({ ids: [], suffix: '' })
 
   // The stream handler runs below the notifications hook's declaration order,
   // so it reaches it through a ref: a terminal response (a reply that asked
@@ -903,300 +952,102 @@ export default function App() {
   // needs them to render in-flight thinking/text while history never does.
 	const talkExclude: string[] = streamingMode ? [] : TALK_EXCLUDE
 
-  useEffect(() => {
-    // No project → no event stream. This also has to wait for the project name:
-    // context starts out optimistically as "project" before /api/context
-    // answers, so guarding on the mode alone opened a stream on the control
-    // page, whose 404 then lit the "stream dropped" banner there for good.
-    if (mode !== 'project' || !projectName) return
-    // A stopped project has no bus to subscribe to: the stopped banner owns
-    // that state, and connecting to a dead port would only race the reconnect
-    // loop behind it.
-    if (projRunning === false) return
-    // A management panel shows control-plane data; the project's event stream is
-    // not on screen, so it is not opened (and cannot drop behind one).
-    if (panel) return
-    // The SSE is a project-level subscription; its filter follows the active
-    // view. The events view scopes by its worker/trace filter; the talk view
-    // scopes to the selected conversation worker(s) (worker_id OR target OR
-    // recipient — the same envelope semantics as TalkView's relevantEvents and
-    // the backend's workerMatchesAny), so the stream only ever ships that
-    // conversation. An empty talk selection means the unfiltered stream.
-    const params = new URLSearchParams()
-  	  if (view === 'events') {
-      for (const id of filterWorkers) params.append('worker', id)
-      for (const role of filterRoles) params.append('role', role)
-      if (traceFilter) params.set('trace', traceFilter)
-    } else if (view === 'talk') {
-      // Scope to the picked conversation workers only. An empty selection sends
-      // no worker param at all (an unfiltered stream, narrowed client-side by
-      // TalkView) rather than every talk partner — see talkScope.
-      for (const id of talkScope) params.append('worker', id)
-      if (responseOnly) for (const t of RESPONSE_ONLY_TYPES) params.append('type', t)
-      for (const t of talkExclude) params.append('exclude', t)
-    }
-    const url = projectBase + `/api/stream?${params}`
+  // ── One timeline per pane ──
+  // Split view runs the talk pipeline twice: each pane has its own SSE
+  // subscription, event list, paging cursor and live-window cap (see
+  // useTimelineStream), so neither can page, trim or scroll the other. The
+  // events view runs on the first instance; the single talk view is the first
+  // instance alone.
+  const talkSuffix = (responseOnly ? '-ro' : '') + (streamingMode ? '-live' : '') + (collapseEvents ? '-fold' : '')
+  // The events list's stream identity: also its React key, since its rows are
+  // not re-scoped in place.
+  const eventsStreamKey = 'events-' + [...filterWorkers].sort().join(',') + '-' + [...filterRoles].sort().join(',') + '-' + traceFilter
+  // Single mode keeps its cached conversations in the subscription, so switching
+  // between them does not reconnect (see openTalkViews).
+  const leftScopeSet = useMemo(() => {
+    if (!KEEP_TALK_VIEWS || workerSelectMode !== 'single' || !singleTalkWorker) return leftWorkers
+    const ids = new Set(leftWorkers)
+    for (const id of openTalkViews) ids.add(id)
+    return ids
+  }, [workerSelectMode, singleTalkWorker, leftWorkers, openTalkViews])
+  const leftScope = useMemo(() => [...leftScopeSet].sort(), [leftScopeSet])
+  const rightScope = useMemo(() => [...rightWorkers].sort(), [rightWorkers])
+  const talkHistoryOpts = useCallback((scope: string[]) => ({
+    workers: scope,
+    types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
+    exclude: TALK_EXCLUDE,
+  }), [responseOnly])
+  // Every instance subscribes to the same project; what differs is the scope.
+  const streamEnabled = mode === 'project' && !!projectName && projRunning !== false && !panel
+  const terminalAnnouncedRef = useRef<Set<string>>(new Set())
+  // Both panes can receive the same reply; announce a turn once.
+  const onTerminalReply = useCallback((evt: EventPayload) => {
+    if (terminalAnnouncedRef.current.has(evt.id)) return
+    terminalAnnouncedRef.current.add(evt.id)
+    announceResponseRef.current(evt, () => {
+      selectOnlyWorker(evt.worker_id)
+      selectView('talk')
+    })
+  }, [])
+  const setPaneDropped = useCallback((pi: 0 | 1, v: boolean) => {
+    setStreamDroppedPanes((prev) => {
+      if (prev[pi] === v) return prev
+      const next: [boolean, boolean] = pi === 0 ? [v, prev[1]] : [prev[0], v]
+      return next
+    })
+  }, [])
+  const onTimelineRebuilt = useCallback(() => {
+    setSelectedEventId(null)
+    setDetailEvt(null)
+    setDetailStack([])
+  }, [])
+  const streamDefaults = {
+    base: projectBase,
+    humanId,
+    trimHigh: TRIM_HIGH,
+    trimLow: TRIM_LOW,
+    onTerminalReply,
+    onRebuild: onTimelineRebuilt,
+    recentSend: () => lastSendRef.current,
+  }
+  const leftStream = useTimelineStream({
+    ...streamDefaults,
+    enabled: streamEnabled,
+    workers: view === 'events' ? [...filterWorkers] : leftScope,
+    roles: view === 'events' ? [...filterRoles] : undefined,
+    trace: view === 'events' ? traceFilter : undefined,
+    types: view === 'talk' && responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
+    exclude: view === 'talk' ? talkExclude : undefined,
+    history: view === 'events'
+      ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
+      : talkHistoryOpts(leftScope),
+    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + talkSuffix,
+    onDropped: (v) => setPaneDropped(0, v),
+    keepSuffix: talkSuffix,
+    keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
+  })
+  const rightStream = useTimelineStream({
+    ...streamDefaults,
+    // Only the right pane of a split talks; otherwise this instance is idle
+    // (its list is kept for the next split, filtered by that pane's view).
+    enabled: streamEnabled && splitShown && view === 'talk',
+    workers: rightScope,
+    types: responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
+    exclude: talkExclude,
+    history: talkHistoryOpts(rightScope),
+    key: 'talk-' + rightScope.join(',') + talkSuffix,
+    onDropped: (v) => setPaneDropped(1, v),
+    keepSuffix: talkSuffix,
+    keepAcrossScope: splitShown,
+  })
+  // What the non-pane-specific code reads: the pane the reader is in.
+  const activeStream = view === 'talk' && splitShown && activePane === 1 ? rightStream : leftStream
+  const events = activeStream.events
+  const deliveries = activeStream.deliveries
+  // The conversation the controls are scoped to (the pager, the usage backfill).
+  const talkScope = view === 'talk' ? (split && activePane === 1 ? rightScope : leftScope) : []
+  const talkLoadOpts = useMemo(() => talkHistoryOpts(talkScope), [talkHistoryOpts, talkScope])
 
-    // A streamKey change normally clears the timeline immediately: the
-    // incoming stream has a different scope, so no stale rows may flash before
-    // history arrives. The exception is a change of the talk worker set alone
-    // (a cached conversation joins or leaves the subscription): every view
-    // filters rows by its own worker set, so rows the stream no longer covers
-    // are simply not rendered, while keeping them lets the open views keep
-    // their scroll position instead of being emptied and refilled.
-    const suffix = view === 'talk' ? streamKey.slice('talk-'.length + talkScopeKey.length) : ''
-    const prevScope = streamScopeRef.current
-    const kept = KEEP_TALK_VIEWS && view === 'talk' && prevScope.ids.length > 0 && prevScope.suffix === suffix
-    streamScopeRef.current = { ids: view === 'talk' ? talkScope : [], suffix }
-    if (!kept) {
-      setEvents([])
-      eventsRef.current = []
-      seenRef.current.clear()
-      // A rebuilt timeline remounts its scroller pinned to the bottom.
-      activeFollowingRef.current = true
-      setDeliveries({})
-      deliveriesRef.current = {}
-      setSelectedEventId(null)
-      setDetailEvt(null)
-      setDetailStack([])
-    }
-
-    // Page backwards from the watermark to fill history. Issued once the stream
-    // advertises its watermark. History is merged into the current timeline
-    // (dedup by id, sorted) rather than replacing it: the live stream may have
-    // already delivered events — including the watermark event itself — and a
-    // wipe would drop them. The merged result is the same clean, correctly-
-    // ordered timeline a rebuild would produce.
-    const myKey = streamKey
-    const loadInitialHistory = async (watermark: string) => {
-    	  if (!watermark) return
-      markNoMore(false)
-      const limit = HISTORY_PAGE
-      const isTalk = view === 'talk'
-      const workers = view === 'events' ? [...filterWorkers] : isTalk ? talkScope : []
-      const roles = view === 'events' ? [...filterRoles] : []
-      const trace = view === 'events' ? traceFilter : ''
-      const opts = isTalk
-        // History never streams, so delta partials are hidden here even when
-        // the live stream keeps them for in-flight rendering.
-        ? { workers: talkScope, types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
-            exclude: TALK_EXCLUDE }
-        : { workers, roles, trace }
-      try {
-        // Merge history into whatever the live stream has already delivered
-        // (the watermark event itself arrives this way) instead of wiping:
-        // events consumed between connect and this response are newer than
-        // the history page and would be lost to a wipe. mergeEvents dedupes
-        // by id and sorts, so the result is the clean timeline a rebuild
-        // would produce. The streamKey guard drops responses from a torn-
-        // down stream, so a slow fetch can't pollute the successor timeline.
-      	  const older = (await loadEventsBefore(watermark, limit, opts)) as EventPayload[]
-        if (streamKeyRef.current !== myKey) return
-        // Watchdog bookkeeping persisted before it became transient (and
-        // anything else carrying the marker) must not surface from history
-        // either — the live-stream filter alone leaves old pages polluted.
-        const filtered = older.filter((e) => e.type !== 'event.delivered' && !isWatchdogNoise(e))
-        const merged = mergeEvents(eventsRef.current, filtered)
-        eventsRef.current = merged
-        setEvents(merged)
-        // Diagnostic: after a history re-pull (initial load or a reconnect
-        // re-fetch), report whether the most recent send is present again. This
-        // tells us, when the live stream dropped right after a send, whether
-        // the re-pull recovered it or it's still missing (and thus being
-        // dropped/taken by seenRef rather than a backfill gap).
-        const ls = lastSendRef.current
-        if (ls && Date.now() - ls.t < 60_000) {
-          const found = merged.some(e => e.type === 'worker.input' &&
-            typeof e.payload?.text === 'string' && (e.payload.text as string).includes(ls.text))
-          console.warn(`[stream-diag] re-pull: recent-send=${found ? 'found' : 'MISSING'} sent='${ls.text}' evts=${merged.length}`)
-        }
-      } catch {}
-    }
-
-    // The browser's EventSource reconnects on its own ONLY while every attempt
-    // gets 200 + text/event-stream. A non-200 — notably the 502 the control-plane
-    // proxy returns while the project restarts or is briefly unreachable (see
-    // app/control/proxy.go) — makes it fail the connection for good (readyState
-    // CLOSED) with no further retries, so the live stream would stay dead until a
-    // manual reload. We therefore drive reconnection ourselves: whenever the
-    // EventSource lands in CLOSED we close it and reconnect on a capped backoff;
-    // onopen resets the backoff and clears the dropped banner. The `src !== es`
-    // guard drops a stale source's late events after we've replaced it.
-    let es: EventSource | null = null
-    let disposed = false
-    let retry = 0
-    let retryTimer = 0
-
-    // Housekeeping queries the UI sends while a detail panel is open (the
-    // worker contract, a readme) and their replies. TalkView already hides their
-    // rows, but leaving them in the list made opening a detail append events in
-    // an unfiltered conversation; crossing the trim threshold then re-paged the
-    // timeline under the reader (a visible jump). Keep them out of the talk
-    // list entirely; the events view still receives them for debugging.
-    const talkStream = streamKey.startsWith('talk-')
-    const uiQueryIds = new Set<string>()
-    const isUiHousekeeping = (evt: EventPayload): boolean => {
-      if (evt.worker_id === WEBUI_WORKER_ID &&
-        (evt.transient === true || evt.type === 'worker.discover' || evt.type === 'worker.readme')) {
-        if (evt.request_id) {
-          uiQueryIds.add(evt.request_id)
-          // Replies land within a second; keep the set from growing over a long
-          // session.
-          if (uiQueryIds.size > 200) {
-            const oldest = uiQueryIds.values().next().value
-            if (oldest) uiQueryIds.delete(oldest)
-          }
-        }
-        return true
-      }
-      return !!evt.request_id && uiQueryIds.has(evt.request_id)
-    }
-
-    const connect = () => {
-      if (disposed) return
-      const src = new EventSource(url)
-      es = src
-      src.onopen = () => {
-        if (disposed || src !== es) return
-        setStreamDropped(false)
-        retry = 0
-        sseOpenAtRef.current = Date.now()
-        sseReconnectsRef.current += 1
-        // Treat every (re)open as a clean new stream: reset the per-connection
-        // bookkeeping so a reconnected timeline can't be polluted by the old
-        // connection's already-seen ids / deliveries. The watermark re-pull that
-        // follows (loadInitialHistory) rebuilds both from the recent history, so
-        // nothing is lost — and a message the old connection had consumed but
-        // never rendered is no longer swallowed by the stale seenRef.
-        seenRef.current = new Set()
-        deliveriesRef.current = {}
-        const ls = lastSendRef.current
-        console.debug(
-          `[stream-diag] SSE opened ${url} reconnect#${sseReconnectsRef.current}` +
-            (ls ? ` (${Math.round((Date.now() - ls.t) / 1000)}s since last send)` : ''),
-        )
-      }
-      // A dropped / erroring stream (server closed the connection, a reconnect
-      // failed, or a network blip) surfaces a banner telling the user to grab the
-      // project logs — otherwise a silently missing live stream looks like "the
-      // app ignored me". onopen clears it again; the streamKey guard drops a
-      // stale stream's error so a torn-down subscription can't raise a phantom
-      // banner after its view switched.
-      src.onerror = () => {
-        if (disposed || src !== es) return
-        if (streamKeyRef.current === myKey) {
-          setStreamDropped(true)
-          const now = Date.now()
-          const ls = lastSendRef.current
-          // readyState discriminates the failure mode: CLOSED (2) after a server-
-          // initiated close or a give-up, CONNECTING (0) on a network / proxy drop
-          // where the browser is about to retry. Up-time + time since the last
-          // live event / send + reconnect count expose the drop cadence.
-          const rsName =
-            src.readyState === 1 ? 'OPEN' : src.readyState === 2 ? 'CLOSED' : 'CONNECTING'
-          const up = sseOpenAtRef.current
-            ? `${Math.round((now - sseOpenAtRef.current) / 1000)}s up`
-            : '0s up'
-          const sinceEvt = sseLastEvtAtRef.current
-            ? `${Math.round((now - sseLastEvtAtRef.current) / 1000)}s since last event`
-            : 'no event yet'
-          const sinceSend = ls
-            ? `${Math.round((now - ls.t) / 1000)}s since last send ("${ls.text}")`
-            : 'no recent send'
-          console.warn(
-            `[stream-diag] SSE ERROR at ${new Date().toISOString()} readyState=${rsName}(${src.readyState}) ${up}, ${sinceEvt}, ${sinceSend}, reconnect#${sseReconnectsRef.current}`,
-          )
-        }
-        // If the browser has given up (CLOSED), take over with our own retry.
-        if (src.readyState === EventSource.CLOSED) {
-          src.close()
-          if (es === src) es = null
-          const delay = Math.min(30_000, 1000 * 2 ** Math.min(retry, 5))
-          retry += 1
-          retryTimer = window.setTimeout(connect, delay)
-        }
-      }
-      // Keep a per-connection "last live event" timestamp so the error handler
-      // can report whether a drop happened mid-activity (events flowing right up
-      // to the disconnect) or after a quiet span.
-      const recordLiveEvent = () => { sseLastEvtAtRef.current = Date.now() }
-      // The server advertises the subscription watermark as a control event
-      // before any data; we use it to kick off backwards pagination for history.
-      const onWatermark = (e: MessageEvent) => { watermarkRef.current = e.data as string; loadInitialHistory(e.data as string) }
-      src.addEventListener('watermark', onWatermark)
-      src.onmessage = (msg) => {
-        if (src !== es) return
-        recordLiveEvent()
-        const evt = JSON.parse(msg.data) as EventPayload
-        if (evt.type === 'event.delivered') {
-          const eventId = evt.payload?.event_id as string | undefined
-          const recipients = evt.payload?.recipients as string[] | undefined
-          if (eventId && recipients) {
-            deliveriesRef.current = { ...deliveriesRef.current, [eventId]: recipients }
-            setDeliveries(deliveriesRef.current)
-          }
-          return
-        }
-        if (seenRef.current.has(evt.id)) return
-        if (talkStream && isUiHousekeeping(evt)) return
-        // Round-watchdog bookkeeping (see isWatchdogNoise): delivered live but
-        // never persisted, and never worth showing. Drop it before it reaches
-        // the timeline so both views stay free of mechanism noise.
-        if (isWatchdogNoise(evt)) return
-        // Steady live-stream events arrive in order, so the common case is a cheap
-        // sorted append: build one new array (for React to see a new reference)
-        // but skip the full-array sort and the dedupe-set rebuild. Only a rare
-        // genuinely out-of-order delivery falls back to mergeEvents, which sorts
-        // to keep the timeline ordered. This is the difference between a per-event
-        // O(n·log n) sort and a linear copy — with thousands of rows that was the
-        // dominant dom/script cost, which is why trims had to kick in so early.
-        const prev = eventsRef.current
-        const lastEvt = prev[prev.length - 1]
-        const inOrder = !!lastEvt && (
-          evt.timestamp > lastEvt.timestamp ||
-          (evt.timestamp === lastEvt.timestamp && evt.id > lastEvt.id)
-        )
-        let next: EventPayload[]
-        if (inOrder) {
-          next = prev.concat([evt])
-          seenRef.current.add(evt.id)
-        } else {
-          next = mergeEvents(prev, [evt])
-          seenRef.current = new Set(next.map((e) => e.id))
-        }
-        // Trim in the same commit as the append when the window is exceeded.
-        const trimmed = trimLive(next)
-        if (trimmed !== next) {
-          next = trimmed
-          seenRef.current = new Set(next.map((e) => e.id))
-        }
-        eventsRef.current = next
-        setEvents(next)
-        // A response with no tool calls is the model saying "this turn is
-        // done" (the message that carries the turn summary). Announce it;
-        // clicking the notification reopens that worker's conversation.
-        if (evt.type === 'reason.response' && (getRoundMeta(evt)?.toolCalls ?? 0) === 0) {
-          announceResponseRef.current(evt, () => {
-            selectOnlyWorker(evt.worker_id)
-            selectView('talk')
-          })
-        }
-      }
-    }
-
-    connect()
-
-    return () => {
-      disposed = true
-      window.clearTimeout(retryTimer)
-      if (es) es.close()
-    }
-    // Re-run whenever the filter changes (events view), or the selected talk
-    // conversation changes — both are captured in streamKey — and when the
-    // project name arrives (it is undefined until /api/context answers, and the
-    // stream must not open before then). `view` itself is intentionally not a
-    // dep; it is already encoded by streamKey.
-  }, [streamKey, mode, projectName, panel, projectBase, projRunning])
 
   // ── Polling (only meaningful when a project is attached). The URL carries the
   // project base so a project page reached through /p/<id>/ hits that project's
@@ -1273,21 +1124,19 @@ export default function App() {
     return !!w && isTalkPartnerType(w.type)
   }, [workers])
 
-  // The message's target set — who the next send goes to. It is its own state:
-  // the worker selector seeds it (one-way) whenever that selection changes, and
-  // the input's recipient picker edits it. Picking a recipient here must NOT
-  // reach back into the selector — they are different things (the selector is
-  // the conversation you are watching, the target is who this message is for).
-  const [targets, setTargets] = useState<string[]>([])
-
   // Default recipients: the workers checked in the sidebar selector.
   const defaultTargets = useMemo(() => [...talkWorkers].filter(isPartnerId), [talkWorkers, isPartnerId])
   // Seed/reset the target set once per selection change. Keyed by the joined ids
   // so a background workers poll (which recreates the array) is not a change.
+  // The key is remembered per pane: activating the other pane must not reset the
+  // target set it already had.
   const selectionKey = defaultTargets.join(',')
+  const lastSelectionRef = useRef<[string, string]>(['', ''])
   useEffect(() => {
-    setTargets(defaultTargets)
-  }, [selectionKey])
+    if (lastSelectionRef.current[activePane] === selectionKey) return
+    lastSelectionRef.current[activePane] = selectionKey
+    patchComposer(activePane, { targets: defaultTargets })
+  }, [selectionKey, activePane, defaultTargets, patchComposer])
 
   // A fleet with exactly one addressable worker has no choice to make, so that
   // worker is selected by default: the talk scope and the input's @-prefix both
@@ -1320,7 +1169,9 @@ export default function App() {
     lastProjectBaseRef.current = projectBase
     if (!prev || prev === projectBase) return
     const empty = new Set<string>()
-    setTalkWorkers(empty)
+    setLeftWorkers(empty)
+    setRightWorkers(empty)
+    setActivePane(0)
     writeTalkWorkersToUrl(empty)
     setMentionTarget('')
     setOpenTalkViews([])
@@ -1496,6 +1347,14 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // Opens one event in the detail drawer from the conversation (a tool card's
+  // detail link). The events view has its own selection state; this is the same
+  // panel, reached from the talk timeline.
+  const openEventDetail = useCallback((evt: EventPayload) => {
+    setDetailEvt(evt)
+    setDetailStack([])
+  }, [])
+
   const handleTraceClick = useCallback((traceId: string) => {
     setTraceFilter(traceId)
     setView('events')
@@ -1627,64 +1486,6 @@ export default function App() {
   // in-flight lock (the observer fires again while a fetch is pending) and an
   // exhausted flag (the store returned fewer than a full page — nothing older
   // matches the current filter, so stop asking).
-  const loadingMoreRef = useRef(false)
-  // Viewport anchor for the prepend: the first visible row, captured before the
-  // fetch and reconciled by the layout effect below so the visible frame doesn't
-  // jump and the sentinel moves out of view instead of staying pinned at the
-  // top. A row anchor (scrollAnchor.ts) survives the live appends that land
-  // while the page is in flight, which a height snapshot does not.
-  const pendingAnchorRef = useRef<ScrollAnchor | null>(null)
-
-  // Returns true only when a page of older events was actually merged, so callers
-  // (the header prev/next jump) can keep paging until an older row exists or the
-  // store is exhausted.
-  const loadMore = useCallback(async (): Promise<boolean> => {
-    if (loadingMoreRef.current || noMoreRef.current) return false
-    const oldest = eventsRef.current[0]?.id
-    if (!oldest) return false
-    loadingMoreRef.current = true
-    try {
-      const myKey = streamKeyRef.current
-      const anchor = captureScrollAnchor(listRef.current, '[data-evt-id]')
-      const isTalk = view === 'talk'
-      const opts = isTalk
-        ? talkLoadOpts
-        : { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter }
-      const older = (await loadEventsBefore(oldest, HISTORY_PAGE, opts)) as EventPayload[]
-      if (streamKeyRef.current !== myKey) return false
-      // Fewer than a full page means the store has nothing older that matches.
-      if (older.length < HISTORY_PAGE) markNoMore(true)
-      const filtered = older.filter((e) => e.type !== 'event.delivered')
-      if (filtered.length === 0) {
-        // Nothing visible merged, so `oldest` will not advance and the next
-        // call would fetch this same page forever. For this scope that is
-        // effectively the end of the history.
-        markNoMore(true)
-        return false
-      }
-      // Hold the visible row across every chunk, not just the first commit.
-      pendingAnchorRef.current = anchor
-      for (let i = 0; i < filtered.length; i += HISTORY_CHUNK) {
-        if (streamKeyRef.current !== myKey) return false
-        const chunk = filtered.slice(i, i + HISTORY_CHUNK)
-        const merged = mergeEvents(eventsRef.current, chunk)
-        eventsRef.current = merged
-        setEvents(merged)
-        if (i + HISTORY_CHUNK < filtered.length) {
-          // Let the browser paint this chunk (and settle the anchor) before the
-          // next commit; otherwise React recreates the same 100ms task.
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-        }
-      }
-      return true
-    } catch {
-      return false
-    } finally {
-      loadingMoreRef.current = false
-    }
-    // events is read through eventsRef, not the (re-created-every-event) prop, so
-    // this callback (and the paging refs that hold it) stays stable.
-  }, [view, filterWorkers, filterRoles, traceFilter, talkLoadOpts, markNoMore])
 
   // Side-channel paging for the talk view's turn-usage backfill. The page is
   // returned to the caller and never merged into `events`, so the rendered
@@ -1692,10 +1493,10 @@ export default function App() {
   const fetchTalkOlder = useCallback(async (beforeId: string) => {
     // Same scope as the rendered timeline's paging: once it is exhausted there
     // is no older trigger to find, so the turn-usage walk must not keep asking.
-    if (noMoreRef.current) return []
+    if (!leftStream.hasOlder) return []
     const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
     return page.filter((e) => e.type !== 'event.delivered')
-  }, [talkLoadOpts])
+  }, [talkLoadOpts, leftStream.hasOlder])
 
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
@@ -1718,13 +1519,16 @@ export default function App() {
     if (!settleScrollAnchor(listRef.current, a)) pendingAnchorRef.current = null
   }, [events])
 
-  // A new filter scope may have older events again — clear the exhausted flag
-  // set by a previous history walk. talkWorkers is included because the talk
-  // view pages by its selection scope, so switching the selected worker must
-  // re-open its own history.
-  useEffect(() => {
-    markNoMore(false)
-  }, [view, filterWorkers, filterRoles, traceFilter, talkScope, markNoMore])
+  // The events list holds its own row across a prepend (the talk panes anchor
+  // themselves inside their scrollers).
+  const loadMoreEvents = useCallback(() => {
+    if (listRef.current) pendingAnchorRef.current = captureScrollAnchor(listRef.current, '[data-evt-id]')
+    return leftStream.loadMore()
+  }, [leftStream.loadMore])
+  // Keep a current copy for the stable handleScroll callback so that it can
+  // trigger an early prefetch without going stale.
+  const loadMoreRef = useRef(loadMoreEvents)
+  loadMoreRef.current = loadMoreEvents
 
   // Auto-load more events when scrolling to top.
   useEffect(() => {
@@ -1738,16 +1542,13 @@ export default function App() {
       // keep the top sentinel in view and page forever.
       const list = listRef.current
       if (list && list.scrollHeight <= list.clientHeight + 1) return
-      loadMore()
+      void loadMoreEvents()
     }, { rootMargin: '600px 0px' })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [view, events.length, loadMore])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, events.length, loadMoreEvents])
 
-  // Keep a current copy of loadMore for the stable handleScroll callback so
-  // that it can trigger an early prefetch without going stale.
-  const loadMoreRef = useRef(loadMore)
-  loadMoreRef.current = loadMore
 
   const handleScroll = useCallback(() => {
     const el = listRef.current
@@ -1770,7 +1571,7 @@ export default function App() {
     prevEventsScrollRef.current = el.scrollTop
     // Drives the scroll-to-bottom button; React bails out when unchanged.
     setEventsAtBottom(autoScrollRef.current)
-    setActiveFollowing(autoScrollRef.current)
+    leftStream.setFollowing(autoScrollRef.current)
     // Early prefetch: approach the top -> start loading older events while
     // there is still scroll room, so the prepend lands before reaching the
     // oldest row. scrollTop is the remaining distance upward; the prepend's
@@ -1779,7 +1580,7 @@ export default function App() {
     if (el.scrollTop < nearTopPx(el) && el.scrollHeight > el.clientHeight + 1) {
       loadMoreRef.current?.()
     }
-  }, [setActiveFollowing])
+  }, [leftStream.setFollowing])
 
   const workerTypes = useMemo(() => {
     const map: Record<string, string> = {}
@@ -1904,6 +1705,158 @@ export default function App() {
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined
 
+  // ── Split view ──
+  const workersOfPane = (pi: 0 | 1) => (pi === 0 ? leftWorkers : rightWorkers)
+  // The reason worker a pane's composer is aimed at: the first talk partner in
+  // its selection (typed @-mentions refine it as usual).
+  const paneReasonId = (pi: 0 | 1) => {
+    for (const id of workersOfPane(pi)) {
+      const w = workers.find((x) => x.id === id)
+      if (w && isTalkPartnerType(w.type)) return id
+    }
+    return ''
+  }
+  const setModeFor = (workerId: string, m: string) => {
+    setInputModes((prev) => {
+      const next = { ...prev, [workerId]: m }
+      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // Entering split goes full width: two conversations in one row do not fit the
+  // single-column cap.
+  // The single view's width while the split borrows the space: two columns need
+  // the full width, but leaving the split must give the one column its own
+  // setting back instead of keeping the split's. Kept in storage, not a ref, so
+  // it survives a reload that lands back in the split.
+  const toggleSplit = () => {
+    if (!split) {
+      const single = normalizeTalkWidth(viewSettings.talkWidth)
+      try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
+      setTalkWidth(TALK_WIDTH_FULL)
+    } else {
+      let single: number | null = null
+      try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
+      if (single !== null) setTalkWidth(single)
+    }
+    setSplit(!split)
+  }
+  // Drag the mid divider: it sets the share of the row the left pane takes,
+  // clamped so neither side can be dragged away.
+  const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const row = e.currentTarget.parentElement
+    if (!row) return
+    const rect = row.getBoundingClientRect()
+    const move = (ev: MouseEvent) => {
+      // Share of the space the panes actually divide (the row minus the 1px
+      // divider), snapped to a whole pixel: a fractional pane width leaves a
+      // hairline at the edge of its bands.
+      const avail = rect.width - 1
+      if (avail <= 0) return
+      const left = Math.min(avail * 0.8, Math.max(avail * 0.2, ev.clientX - rect.left))
+      setSplitRatio(Math.round(left) / avail)
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+  // One pane's composer, wired to that pane's own state. Focusing it activates
+  // the pane, so send/abort (which read the active aliases) act on the side the
+  // reader is typing in.
+  const composerFor = (pi: 0 | 1) => (
+    <TalkInput
+      talkPartner={''}
+      input={composers[pi].text}
+      inputMode={inputModes[paneReasonId(pi)] || DEFAULT_INPUT_MODE}
+      onInputChange={(v) => setPaneInput(pi, v)}
+      onSend={sendMessage}
+      onAbort={handleAbort}
+      onModeChange={(m) => setModeFor(paneReasonId(pi), m)}
+      workers={workers}
+      archived={archived}
+      mentionKey={mentionKey}
+      targets={composers[pi].targets}
+      onTargetsChange={(next) => patchComposer(pi, { targets: next })}
+      isMobile={isMobile}
+      singleSelect={workerSelectMode === 'single' && workersOfPane(pi).size > 0}
+      fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
+      attachments={composers[pi].attachments}
+      onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
+      onFocus={() => setActivePane(pi)}
+      contentWidth={talkColumnMax(viewSettings)}
+      defaultPanelHeight={composerDefaultHeight}
+      onOpenDetail={openWorkerDetail}
+    />
+  )
+
+  // One conversation pane. In split view each pane keeps its own worker scope
+  // and both stay visible; `active` (the pane the controls act on) decides who
+  // takes the jump-to-bottom pulse and reports follow state to the trim gate.
+  const talkPane = (key: string, paneWorkers: Set<string>, visible: boolean, active: boolean, pi: 0 | 1) => {
+  const stream = pi === 1 ? rightStream : leftStream
+  return (
+    <div
+      key={key}
+      style={{
+        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        // visibility, not display: a hidden view keeps its layout and
+        // therefore its scroll position.
+        visibility: visible ? 'visible' : 'hidden',
+        pointerEvents: visible ? 'auto' : 'none',
+      }}
+    >
+      <FreezeWhenHidden active={visible}>
+      <TalkView
+        events={stream.events}
+        talkWorkers={paneWorkers}
+        onTraceClick={handleTraceClick}
+        onShowEvent={openEventDetail}
+        onLoadMore={stream.loadMore}
+        hasOlder={stream.hasOlder}
+        onMention={handleMention}
+        onOpenDetail={openWorkerDetail}
+        onAddFilter={addFilterWorker}
+        onFocusWorker={filterOnlyWorker}
+        deliveries={stream.deliveries}
+        humanId={humanId}
+        workerTypes={workerTypes}
+        workerLabels={workerLabels}
+        thinkingExpanded={viewSettings.thinkingExpanded}
+        collapseEvents={viewSettings.collapseEvents}
+        streamingMode={viewSettings.streamingMode}
+        responseOnly={viewSettings.responseOnly}
+        viewSettings={viewSettings}
+        onToggleViewSetting={toggleViewSetting}
+        onFontScale={setFontScale}
+        onTalkWidth={setTalkWidth}
+        onFullscreenFontScale={setFullscreenFontScale}
+        onFullscreenWidth={setFullscreenWidth}
+        isMobile={isMobile}
+        sidebarHidden={sidebarHidden}
+        onShowSidebar={() => setSidebarHidden(false)}
+        onDecide={handleDecide}
+        pendingApprovals={approvals.filter(a => !a.decision)}
+        onOpenApprovals={() => selectView('approvals')}
+        split={split && !isMobile}
+        onToggleSplit={toggleSplit}
+        // A pane that is not the active one must not steer the other: only the
+        // active conversation reports follow state or takes the pulse.
+        scrollToBottomSignal={active ? sendPulse : undefined}
+        // Each pane's follow state guards its own live-window trim; a hidden
+        // cached view must not speak for the visible one.
+        onFollowChange={visible ? stream.setFollowing : undefined}
+        fetchOlder={fetchTalkOlder}
+        active={active}
+      />
+      </FreezeWhenHidden>
+    </div>
+  )
+  }
+
   // ── Render ──
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
@@ -1947,6 +1900,16 @@ export default function App() {
       ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+        {/* Desktop, sidebar hidden, outside the talk view: the talk header's
+            own "show sidebar" control is not on screen here, so the approvals
+            view (and every other page reached from a notification) would have
+            no way back. One edge strip on every non-talk view keeps the
+            sidebar recoverable from wherever the user lands. */}
+        {!isMobile && sidebarHidden && !sidebarClosing && !(mode === 'project' && !panel && view === 'talk') && (
+          <div style={{ position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)', zIndex: 30 }}>
+            <ChevronButton direction="right" onClick={() => setSidebarHidden(false)} title={t('sidebar.show')} width={16} height={26} />
+          </div>
+        )}
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
             current view. Absent on desktop where the sidebar is always visible.
             Fixed border-box height keeps the detail overlay's top aligned to
@@ -2004,7 +1967,7 @@ export default function App() {
             </span>
           </div>
         )}
-        {mode === 'project' && !panel && streamDropped && projRunning !== false && (
+        {mode === 'project' && !panel && streamDroppedPanes[view === 'talk' && splitShown && activePane === 1 ? 1 : 0] && projRunning !== false && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
             <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>●</span>
             <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
@@ -2066,93 +2029,63 @@ export default function App() {
         // Multi mode keeps the one combined view, re-keyed on the stream scope
         // as before.
         ) : view === 'talk' ? (
-          <div key={workerSelectMode === 'single' ? 'talk-single' : streamKey} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-              {[...talkViewIds].sort().map((id) => {
-                const scoped = id ? new Set([id]) : talkWorkers
-                const shown = id === talkViewIds[0]
-                return (
-                  <div
-                    key={id || 'all'}
-                    style={{
-                      position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-                      // visibility, not display: a hidden view keeps its layout and
-                      // therefore its scroll position.
-                      visibility: shown ? 'visible' : 'hidden',
-                      pointerEvents: shown ? 'auto' : 'none',
-                    }}
-                  >
-                    <FreezeWhenHidden active={shown}>
-                    <TalkView
-                      events={events}
-                      talkWorkers={scoped}
-                      onTraceClick={handleTraceClick}
-                      onLoadMore={loadMore}
-                      hasOlder={!noMore}
-                      onMention={handleMention}
-                      onOpenDetail={openWorkerDetail}
-                      onAddFilter={addFilterWorker}
-                      onFocusWorker={filterOnlyWorker}
-                      deliveries={deliveries}
-                      humanId={WEBUI_WORKER_ID}
-                      workerTypes={workerTypes}
-                      workerLabels={workerLabels}
-                      thinkingExpanded={viewSettings.thinkingExpanded}
-                      collapseEvents={viewSettings.collapseEvents}
-                      streamingMode={viewSettings.streamingMode}
-                      responseOnly={viewSettings.responseOnly}
-                      viewSettings={viewSettings}
-                      onToggleViewSetting={toggleViewSetting}
-                      onFontScale={setFontScale}
-                      onTalkWidth={setTalkWidth}
-                      onFullscreenFontScale={setFullscreenFontScale}
-                      onFullscreenWidth={setFullscreenWidth}
-                      isMobile={isMobile}
-                      sidebarHidden={sidebarHidden}
-                      onShowSidebar={() => setSidebarHidden(false)}
-                      onDecide={handleDecide}
-                      pendingApprovals={pendingApprovalCount}
-                      onOpenApprovals={() => selectView('approvals')}
-                      // A hidden view must not steer the visible one: only the
-                      // shown conversation reports follow state or takes the
-                      // jump-to-bottom pulse.
-                      scrollToBottomSignal={shown ? sendPulse : undefined}
-                      onFollowChange={shown ? setActiveFollowing : undefined}
-                      fetchOlder={fetchTalkOlder}
-                      active={shown}
-                    />
-                    </FreezeWhenHidden>
-                  </div>
-                )
-              })}
-            </div>
-
-            <TalkInput
-
-              talkPartner={''}
-              input={input}
-              inputMode={currentInputMode}
-              onInputChange={setInput}
-              onSend={sendMessage}
-              onAbort={handleAbort}
-              onModeChange={handleInputModeChange}
-              workers={workers}
-              archived={archived}
-              mentionKey={mentionKey}
-              targets={targets}
-              onTargetsChange={setTargets}
-              isMobile={isMobile}
-              // Single-target editing only applies once a worker is actually
-              // fixed. With nothing selected the composer stays the multi
-              // recipient chip, so mentions can accumulate as usual.
-              singleSelect={workerSelectMode === 'single' && talkWorkers.size > 0}
-              fixedWorker={singleTalkWorker || undefined}
-              attachments={attachments}
-              onAttachmentsChange={setAttachments}
-              contentWidth={talkColumnMax(viewSettings)}
-              defaultPanelHeight={composerDefaultHeight}
-              onOpenDetail={openWorkerDetail}
-            />
+          <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'}  style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            {splitShown ? (
+              // Two independent conversations, one composer each. The divider
+              // between them drags the width share.
+              <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'row' }}>
+                {([0, 1] as const).map((pi) => (
+                  <Fragment key={pi}>
+                    {pi === 1 && (
+                      // One hairline between the panes: the panes themselves meet
+                      // it edge to edge, so no band is cut short by a gap. The
+                      // hit area is a wider, layout-free overlay (a 1px line is
+                      // nearly impossible to grab).
+                      <div
+                        onMouseDown={startSplitDrag}
+                        title={t('talk.split.resize')}
+                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
+                      >
+                        <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
+                      </div>
+                    )}
+                    <div
+                      // Any press inside a pane makes it the one the sidebar and
+                      // its composer drive; capture so it wins over the pane's own
+                      // handlers (a link, a selection, a menu).
+                      onMouseDownCapture={() => setActivePane(pi)}
+                      style={{
+                        flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
+                        minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+                        {talkPane('pane-' + pi, pi === 0 ? leftWorkers : rightWorkers, true, activePane === pi, pi)}
+                      </div>
+                      {composerFor(pi)}
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+            ) : (
+              <>
+                {/* Re-key the talk wrapper on the stream scope so switching the
+                    selected conversation remounts with a fresh list instead of
+                    keeping a stale one. In single mode each open conversation
+                    keeps its own mounted view (hidden when not shown), so
+                    switching back restores its scroll position, open runs and
+                    full-screen reader instead of remounting. Multi mode keeps
+                    the one combined view. */}
+                <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
+                  {[...talkViewIds].sort().map((id) => {
+                    const scoped = id ? new Set([id]) : talkWorkers
+                    const shown = id === talkViewIds[0]
+                    return talkPane(id || 'all', scoped, shown, shown, 0)
+                  })}
+                </div>
+                {composerFor(pane)}
+              </>
+            )}
           </div>
         ) : view === 'approvals' ? (
           <div key="approvals" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -2258,7 +2191,7 @@ export default function App() {
             )}
 
             <div key="events" className="fade-in" style={{ flex: 1, position: 'relative', display: 'flex', overflow: 'hidden' }}>
-              <div key={streamKey} ref={listRef} onScroll={handleScroll} onWheel={markEventsManual} onPointerDown={markEventsManual} onTouchStart={markEventsManual} className="fade-in" style={{ flex: 1, minWidth: 0, overflow: 'auto', fontSize: fontSizes.md, padding: '0 24px 16px 24px', overflowAnchor: 'none' }}>
+              <div key={eventsStreamKey} ref={listRef} onScroll={handleScroll} onWheel={markEventsManual} onPointerDown={markEventsManual} onTouchStart={markEventsManual} className="fade-in" style={{ flex: 1, minWidth: 0, overflow: 'auto', fontSize: fontSizes.md, padding: '0 24px 16px 24px', overflowAnchor: 'none' }}>
                 {events.length > 0 && <div ref={sentinelRef} style={{ height: 1 }} />}
                 {/* min-width lets the wide fixed columns scroll horizontally on
                     narrow (phone) viewports instead of collapsing. */}
@@ -2286,7 +2219,7 @@ export default function App() {
                   onClick={() => {
                     autoScrollRef.current = true
                     setEventsAtBottom(true)
-                    setActiveFollowing(true)
+                    leftStream.setFollowing(true)
                     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
                   }}
                   title={t('app.scrollToBottom')}
@@ -2295,20 +2228,22 @@ export default function App() {
                 />
               )}
             </div>
-            {/* Detail panel anchored to the page-level column, so it spans the
-                full height including the Events title — same as the workers view. */}
-            {detailEvt && view === 'events' && (
-              isMobile ? (
-                <MobileDetailPanel>
-                  <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-                </MobileDetailPanel>
-              ) : (
-                <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
-                  <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
-                </ResizablePanel>
-              )
-            )}
           </>
+        )}
+
+        {/* Detail panel anchored to the page-level column, so it spans the full
+            height including the view title — the same drawer the events list
+            uses, reachable from the talk timeline's tool cards. */}
+        {detailEvt && (view === 'events' || view === 'talk') && (
+          isMobile ? (
+            <MobileDetailPanel>
+              <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+            </MobileDetailPanel>
+          ) : (
+            <ResizablePanel width={detailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={handlePanelResize}>
+              <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />
+            </ResizablePanel>
+          )
         )}
       </div>
 

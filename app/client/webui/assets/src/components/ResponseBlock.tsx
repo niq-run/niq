@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -322,7 +322,28 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   viewShown?: boolean
 }) {
   const [copied, setCopied] = useState(false)
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  // What the right-click menu will copy: the link under the pointer, the
+  // current selection, or (neither) the whole reply. Captured when the menu
+  // opens -- a click inside the menu can clear the selection. The anchor is
+  // kept so the menu can mark it as hit (see below).
+  const [menu, setMenu] = useState<{ x: number; y: number; link?: string; selection?: string; anchor?: HTMLElement } | null>(null)
+  // While the menu is open on a link, that link is tinted: the pointer sits
+  // over the menu, so without a mark there is nothing on the page saying which
+  // link the "copy link" row belongs to. The style is restored when the menu
+  // closes (or the card unmounts).
+  useLayoutEffect(() => {
+    const el = menu?.anchor
+    if (!el) return
+    const prev = { background: el.style.background, borderRadius: el.style.borderRadius, boxShadow: el.style.boxShadow }
+    el.style.background = colors.accentBg
+    el.style.borderRadius = '3px'
+    el.style.boxShadow = '0 0 0 2px ' + colors.accentBg
+    return () => {
+      el.style.background = prev.background
+      el.style.borderRadius = prev.borderRadius
+      el.style.boxShadow = prev.boxShadow
+    }
+  }, [menu?.anchor, colors.accentBg])
   // Fullscreen is card state, not view state: the reader belongs to this one
   // reply, and closing it returns to the same scroll position behind it.
   const [full, setFull] = useState(false)
@@ -335,8 +356,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
-  const copy = async () => {
-    await copyText(text)
+  const copy = async (what: string) => {
+    await copyText(what)
     setCopied(true)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 1500)
@@ -351,7 +372,14 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 
   return (
     <div
-      onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        // What was actually pointed at wins over the whole reply: the link
+        // under the cursor, else the text the reader selected.
+        const anchor = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+        const selection = window.getSelection()?.toString().trim() || undefined
+        setMenu({ x: e.clientX, y: e.clientY, link: anchor?.href || undefined, selection, anchor: anchor ?? undefined })
+      }}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
       onClick={(e) => { if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) } }}
@@ -378,7 +406,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           <TextButton
             size="xs"
             tone="dim"
-            onClick={copy}
+            onClick={() => copy(text)}
             title={t('response.copy.tooltip')}
             style={copied ? { color: colors.toolCompleted } : undefined}
           >
@@ -420,7 +448,13 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       {menu && (
         <CopyMenu
           x={menu.x} y={menu.y} copied={copied}
-          onCopy={copy} onFullscreen={() => setFull(true)}
+          copyLabel={menu.link
+            ? t('response.copyLink')
+            : menu.selection
+              ? t('response.copySelection')
+              : t('response.copy')}
+          onCopy={() => copy(menu.link ?? menu.selection ?? text)}
+          onFullscreen={() => setFull(true)}
           onClose={() => setMenu(null)} t={t} colors={colors}
         />
       )}
@@ -437,10 +471,12 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 // CopyMenu is the right-click menu on a response card: read full screen, or
 // copy. Rendered through a portal so it escapes the message's stacking context;
 // closes on outside click / Escape, mirroring WorkerBadgeMenu.
-function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
+function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onClose, t, colors }: {
   x: number
   y: number
   copied: boolean
+  // What the copy row says: the whole reply, the selection, or the link.
+  copyLabel: string
   onCopy: () => void
   onFullscreen: () => void
   onClose: () => void
@@ -490,7 +526,7 @@ function CopyMenu({ x, y, copied, onCopy, onFullscreen, onClose, t, colors }: {
         onClick={() => { onCopy(); onClose() }}
         style={rowStyle}
       >
-        {copied ? t('response.copied') : t('response.copy')}
+        {copied ? t('response.copied') : copyLabel}
       </div>
     </div>,
     document.body,

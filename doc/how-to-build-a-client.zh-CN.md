@@ -32,8 +32,8 @@ loopback 数据口提供、经网关代理（下列路径都在 `/p/<id>/api` �
 
 对**数据面**，外部客户端有两种接入形态，按你的界面是什么来选：
 
-1. **复用项目已在内置运行的 interface worker（走 HTTP）。** 每个运行中的项目都托管一个
-   *interface worker*，并把数据口暴露在 `/p/<id>/api/*`（JSON + SSE）。你不写 worker，只对那个端口
+1. **复用项目已在内置运行的 user worker（走 HTTP）。** 每个运行中的项目都托管一个
+   *user worker*，并把数据口暴露在 `/p/<id>/api/*`（JSON + SSE）。你不写 worker，只对那个端口
    说话。这正是 **WebUI** 与 **TUI** 的做法。
 2. **自带一个 worker。** 当你的界面必须成为*总线上的参与者* —— 它自己的身份、工具、presence，或
    通往另一个世界的桥 —— 你就写一个 worker，把它接到项目总线上。**多数情况它是远程 worker**：跑在
@@ -49,7 +49,7 @@ niq 是**一个二进制、多个进程身份、若干分发形态**。两条不
 - **客户端只经网关与项目交互。** 它不 import 领域包，不在自己进程里跑项目，也不重复实现鉴权、
   端口发现或代理 —— 这三件事在网关里各只有一份。
 - **运行时只由长驻进程自己搭建，客户端不搭建任何东西。** 网关守护进程搭建网关；每个 **project 进程**
-  搭建自己的总线、事件存储、worker 控制面，以及项目的 interface worker。
+  搭建自己的总线、事件存储、worker 控制面，以及项目的 user worker。
 
 ```mermaid
 flowchart TB
@@ -67,7 +67,7 @@ flowchart TB
 
     subgraph proj["project 进程（每项目一个独立进程）"]
         API["project/api 数据口 · 仅 loopback · 无鉴权 · 不含 SPA"]
-        IFW["interface worker（type = interface）"]
+        IFW["user worker（type = user）"]
         BUS["事件总线"]
         subgraph builtin["内置 worker · 进程内"]
             R["reason · workspace · program"]
@@ -97,7 +97,7 @@ flowchart TB
 | **客户端** | 人使用的界面，永远是网关的客户端 | `app/client/{webui,tui,mac}`，或你自己的 |
 | **网关** | 入口：所有东西到达的唯一 HTTP 端点 —— auth、`/api/*`、`/p/{id}` 代理、UI 挂载。它列项目、管共享资源、启停项目实例，但从不亲自运行项目 | `app/standalone/gateway` |
 | **launcher** | 用一个私有 verb `exec` 自己来启动/停止/重启项目 | `app/standalone/launcher` |
-| **project 进程** | 单个项目的运行时（一个独立进程）：总线、事件存储、worker 控制面，以及它的 interface worker + 数据口 | `app/standalone/project`（+ `project/api`） |
+| **project 进程** | 单个项目的运行时（一个独立进程）：总线、事件存储、worker 控制面，以及它的 user worker + 数据口 | `app/standalone/project`（+ `project/api`） |
 | **core** | 契约（`core/itfs/*`）与不依赖部署形态的实现，分三层：`core/kit/*`（零件）、`core/runtime/*`（机制）、`core/workers/*`（成品） | `core/` |
 
 依赖只允许 **`app → core`** 单向；形态（`standalone`、`cluster`）之间是同级。客户端只 import
@@ -109,7 +109,7 @@ flowchart TB
 |---|---|---|
 | CLI 前端（`niq`、`niq i`、`niq c`） | 短命 | 几乎不搭建：读路径、决定拉起谁，然后自己变成一个客户端 |
 | gateway 守护 | 长驻 | 网关（auth、路由表、UI 挂载、项目列表） |
-| project 进程 × N | 每项目一个（独立） | 总线、事件存储、worker 控制面、**interface worker**，以及 `project/api` 数据口 |
+| project 进程 × N | 每项目一个（独立） | 总线、事件存储、worker 控制面、**user worker**，以及 `project/api` 数据口 |
 
 CLI 的 `niq i`（选择器）与 `niq c <project>`（对话）都是**客户端**：它们先解析网关地址，再交给
 TUI 包，由后者像任何客户端一样对网关说 HTTP。
@@ -146,35 +146,34 @@ bundle，要么是 CLI 自己的一个模式：
 | **Worker** | 总线上的 actor：一个 id、自己的状态，只在处理消息时改变状态。唯一的扩展点。 |
 | **Event** | worker 之间唯一的语言，经总线投递。 |
 | **Bus** | 按类型路由事件；拥有身份（谁能发/订）、通道（一条活连接）、订阅（持久的类型匹配）。与传输无关 —— 同一套协议既跑进程内，也跑 HTTP+SSE。 |
-| **interface worker** | 一个以「接缝」为职责的 worker：一半面向总线（身份、ACL、presence、工具），另一半经由一个或多个 **Backend** 面向外部世界。 |
-| **Backend** | interface worker 朝外的另一半 —— 一个 HTTP server、一个终端 UI、一个聊天桥。它在 worker 启动前通过 `SetHandler` 一次性拿到总线句柄。 |
-| **Handler** | backend 能以该 worker 身份在总线上做的事：`Send`、`Broadcast`、`Request`、`OnEvent`。就是总线自己的动词，仅此而已。 |
+| **总线参与** | 每个 worker 从 `BaseWorker` 拿到的：身份、工具、presence，以及总线循环 —— `send`/`broadcast`、`request`（向对端提问并等待关联回复）、`onEvent`（旁观本 worker 转发的事件）。 |
+| **Backend** | worker 朝外的另一半 —— 一个 HTTP server、一个终端 UI、一个聊天桥、一个 agent SDK。它是 worker 持有的普通对象，拿到的是 worker 本身作为总线句柄。不存在另一种 worker 基类。 |
 | **Gateway** | 客户端到达的唯一 origin；把 `/p/{id}/api/*` 反向代理到项目仅 loopback 的数据口。 |
-| **project/api** | 单个项目的**数据口**：仅 loopback 的 JSON + SSE，无鉴权、不含 SPA。这是 HTTP 的那一半。同一个 `*Server` 又是 interface worker 的 **Backend** —— 另一半。 |
+| **project/api** | 单个项目的**数据口**：仅 loopback 的 JSON + SSE，无鉴权、不含 SPA。同一个 `*Server` 还持有项目的用户 worker（`core/workers/user`）作为它的总线句柄。 |
 | **contract** | 线上形状（`View`、`Instance`、`Event`、`Block`……）加上一个只依赖标准库的小 HTTP 客户端。客户端的依赖就是它。 |
 | **Placement** | worker 在哪跑：`in-process`（宿主构建）、`managed-process`（宿主拉起并监督的 OS 子进程）、`unmanaged-process`（自己拨入的 worker）。 |
 
-### interface worker 的两半
+### worker 的两半
 
 ```
         总线 ──┬── 入站：发往本 worker 的事件
-               │        ├── request.* 回复   → 解析挂起的 Request
-               │        ├── 它自己的工具     → 扩展注册表（作答）
-               │        └── 其它一切         → 扇出给各 Backend
-               └── 出站：Handler{Send, Broadcast, Request, OnEvent}
+               │        ├── request.* 回复   → 解析挂起的 request
+               │        ├── 被订阅的事件     → onEvent 旁观者（不会当作工具作答）
+               │        └── 其它一切         → 扩展注册表（作答）
+               └── 出站：BaseWorker{send, broadcast, request, onEvent}
 ```
 
-worker 拥有总线；朝外的一切属于 backend：怎么渲染、怎么连远端、保留哪些持久状态。注入只有一次
-—— `SetHandler` —— 且在 `Start` 之前，于是 backend 可以在搭起朝外的那一侧时，就已经知道怎么向内
-够到总线。
+worker 拥有总线；朝外的一切属于它的 backend：怎么渲染、怎么连远端、保留哪些持久状态。backend 拿到
+的就是 worker 本身 —— 一个对象，没有注入生命周期 —— 于是它在搭起朝外那一侧时就已经知道怎么向内够到
+总线。
 
-WebUI 正是这个形状：`project/api` 的 `*Server` 是 backend；interface worker（`core/kit/iface`）
-由进程启动时接入（`project/run.go` 的 `joinWebUIWorker`），`SetHandler` 在 app 绑定 HTTP 之前把总线
-句柄交给它。
+WebUI 正是这个形状：`project/api` 的 `*Server` 持有项目的用户 worker（`core/workers/user`，一个
+带审批能力的 `BaseWorker`），由进程启动时构建并接入（`project/run.go` 的 `joinWebUIWorker`）；
+`SetWorker` 在 app 绑定 HTTP 之前把它交给 app。
 
 ## 3. 两种接入方式
 
-### 方式 A —— 复用项目自带的 interface worker（走 HTTP）
+### 方式 A —— 复用项目自带的用户 worker（走 HTTP）
 
 **WebUI** 与 **TUI** 都是这么做的。你不用写 worker，只需对项目的数据口说话。
 
@@ -185,9 +184,9 @@ WebUI 正是这个形状：`project/api` 的 `*Server` 是 backend；interface w
 - **唯一 origin。** 指向网关（默认 `http://127.0.0.1:9527`）。永远不直接访问项目数据口；网关只
   代理项目下的 `/api/*`，并且每次请求都重新解析端口，所以换端口重启也能立刻跟上。
 - **项目的界面挂在 `/p/<id>/` 下。** Go 里用 `contract.ProjectURL` 拼它，别手抄路径。
-- **读，由数据口自己提供**（它自己的 `EventLog` 与 worker 注册表）。**人写的操作走 interface
-  worker**：输入、任意事件、审批决定都经注入的 `iface.Handler` 发布，于是「人的动作」与「agent
-  的动作」落在同一条事件流上。生命周期写（start/stop/restart、spawn、archive）是对 `host` worker
+- **读，由数据口自己提供**（它自己的 `EventLog` 与 worker 注册表）。**人写的操作走人类
+  worker**：输入、任意事件、审批决定都经 app 拿到的 `BaseWorker` 句柄发布，于是「人的动作」与
+  「agent 的动作」落在同一条事件流上。生命周期写（start/stop/restart、spawn、archive）是对 `host` worker
   的请求；ACL 编辑直接进总线身份控制面。
 
 最小 Go 客户端：
@@ -259,23 +258,22 @@ worker 用任何语言通过 HTTP+SSE 都能跑；TypeScript SDK（`@niq.run/wor
 ```mermaid
 flowchart TB
     BUS["niq 总线 —— 路由 · 身份 · ACL · 持久化"]
-    SEAM["interface 接缝（SDK）—— 身份 · 订阅 · 分派 · 回复 · 请求/回复关联 · 超时"]
+    SEAM["总线接缝（SDK）—— 身份 · 订阅 · 分派 · 回复 · 请求/回复关联 · 超时"]
     FORM["你的朝外形态（你的产品）—— 一个桌面 UI · 一个聊天桥 · 一个探针……"]
     BUS <-->|"事件 / 发布"| SEAM
     SEAM <-->|"分派 / 调用"| FORM
 ```
 
-**两个基类（TypeScript SDK）。** 按「presence 归谁」来选：
+**两种形态（TypeScript SDK）。** 按「presence 归谁」来选：
 
 - `InterfaceSession` —— 拨号、做事、关闭。没有 `worker.ready`、不注册工具、不声明可被调用。
   是总线的**客户端**。用于 CLI、脚本、一次性工具。
-- `InterfaceWorker` —— 连接、宣告 presence、服务工具、跑 backend。是总线上的**服务**。用于桥、
-  常驻守护、UI backend。
+- `BaseWorker` —— 连接、宣告 presence、服务工具、跑总线循环（`request` / `onEvent`）。是总线上的
+  **服务**。任何 worker 都用它：有自己领域的 worker，或持有一个朝外 backend 的桥。
 
-`BaseWorker` 是这两者之下的原始契约（身份、扩展注册表、回复、presence）—— 给你那个有自己领域的
-worker 用。它另带两个可选能力：可被装配方注入的 config patch 钩子（worker 提出、owner 落盘，
-下次启动生效），以及 durable state（写到注入的 `NIQ_STATE_DIR` 目录，或由你提供 store）。
-两者在不注入时都保持关闭。
+`BaseWorker` 就是完整契约：身份、扩展注册表、回复、presence，以及总线循环。它另带两个可选能力：
+可被装配方注入的 config patch 钩子（worker 提出、owner 落盘，下次启动生效），以及 durable state
+（写到注入的 `NIQ_STATE_DIR` 目录，或由你提供 store）。两者在不注入时都保持关闭。
 
 **在项目里登记它。** worker 由 manifest（`workers.json`）声明：`id`、`type`、`params`，加一个
 `placement`。客户端自带的 worker，**多数情况是远程 worker —— `unmanaged-process`**：
@@ -307,7 +305,7 @@ worker 用。它另带两个可选能力：可被装配方注入的 config patch
 flowchart TB
     subgraph yours["你这一侧"]
         C["你的客户端"]
-        W["你的 worker —— 嵌在客户端里，或由客户端拉起一个进程 · SDK：BaseWorker / InterfaceWorker"]
+        W["你的 worker —— 嵌在客户端里，或由客户端拉起一个进程 · SDK：BaseWorker / InterfaceSession"]
         C -.->|"拉起 / 承载"| W
     end
 
@@ -410,7 +408,7 @@ stdio MCP（`mcp --persistent`）。装上它、导入连接配置，一个 agen
 | **作为你自己的总线身份**：发/广播/请求、服务工具、presence | **方式 B** —— 把一个 worker 连到总线 |
 
 切分要点：**管理**一个 worker（它的存在、声明、ACL）是控制面；**与**一个 worker **对话**（消息、事件、
-运行时指令、审批）是数据面。客户端不会经 interface worker 触达原始、未过滤的全局事件流或 ACL 存储 ——
+运行时指令、审批）是数据面。客户端不会经 user worker 触达原始、未过滤的全局事件流或 ACL 存储 ——
 前者是 app 自己的总线句柄，后者是总线身份控制面。
 
 ## 5. 怎么选
@@ -426,8 +424,8 @@ flowchart TD
 ```
 
 - **新的 UI / 看板 / 移动端** → 方式 A。复用网关，免费拿到鉴权、代理与全部领域。
-- **通往另一个产品的桥（聊天、协议、原生桌面总线客户端）** → 方式 B，用 `InterfaceWorker` + 一个
-  负责朝外那一侧的 backend。
+- **通往另一个产品的桥（聊天、协议、原生桌面总线客户端）** → 方式 B，用 `BaseWorker` + 一个
+  负责朝外那一侧的 backend 类。
 - **CLI、脚本、CI、agent** → 方式 B，用 `InterfaceSession`，或直接拿
   `@niq.run/interface-worker` 来用。
 - **有自己领域的 worker**（定时、搜索、队列） → 方式 B，用 `BaseWorker`，照 `hello` 写。
@@ -446,7 +444,7 @@ flowchart TD
 - **每个客户端只有一个 origin。** 别直接访问项目数据口，走 `/p/{id}/api/*`。
 - **一个身份 = 一条活连接。** 总线每个 worker id 只保留一条 SSE 连接；第二条会顶掉第一条。两个
   进程就需要两个 id。
-- **人写的操作走 interface worker。** 若 handler 缺失，写操作是一个响亮的错误，绝不静默吞掉。
+- **人写的操作走用户 worker。** 若句柄缺失，写操作是一个响亮的错误，绝不静默吞掉。
 
 ## 7. 值得读的文件
 
@@ -454,9 +452,10 @@ flowchart TD
 |---|---|
 | 照抄一个仓外客户端 | `app/client/tui`（尤其 `chat.go`、`picker/`、`live/`） |
 | 看内嵌 SPA 的数据契约 | `app/standalone/contract/talk.go`、`app/client/webui` |
-| 理解 interface worker | `core/kit/iface/README.md`、`iface.go` |
-| 看数据口与它的总线半边 | `app/standalone/project/api/README.md`、`iface.go`、`server.go` |
+| 理解总线循环（`request` / `onEvent` / serve） | `core/kit/baseworker/serve.go`、`request.go`、`subscribe.go` |
+| 理解用户 worker（审批收件箱） | `core/workers/user/worker.go`、`core/kit/baseworker/approval.go` |
+| 看数据口与它的总线半边 | `app/standalone/project/api/README.md`、`bus.go`、`server.go` |
 | 看 WebUI worker 怎么接进来 | `app/standalone/project/run.go`（`joinWebUIWorker`、`runAssembly`） |
 | 声明一个三方进程 | `app/standalone/worker/README.md`、`backend.go`、`process/` |
-| 写一个 worker（任意语言） | `sdk/ts/README.md`；参考：https://github.com/niq-run/workers（`hello`、`interface`、`lark`、`msp`） |
+| 写一个 worker（任意语言） | `sdk/ts/README.md`；参考：https://github.com/niq-run/workers（`hello`、`lark`、`msp`、`codex`、`pi`、`interface`） |
 | 总线协议本身 | `core/itfs/bus/README.md` |

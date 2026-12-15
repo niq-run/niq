@@ -5,7 +5,6 @@ package reason
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
@@ -126,6 +126,11 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		// transcript itself is untouched — this is a send-time copy).
 		msgs = sanitizeImages(msgs)
 	}
+	// The snapshot may carry tool calls persisted by a build that predates the
+	// ingress guard; repair them on the send-time copy so a restored transcript
+	// cannot wedge the first round after an upgrade. New output is already
+	// repaired before it enters the transcript.
+	msgs = helper.NormalizeToolCallsCopy(msgs)
 	c := &llm.Context{
 		SystemPrompt:    w.buildInstruction(),
 		Messages:        msgs,
@@ -628,7 +633,6 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	// provider switch. It is the CONFIGURED selection, not whatever model name
 	// the provider echoes back.
 	finalMsg.Model = w.activeModel()
-	appliedMsg := finalMsg
 	// Guarantee every tool call carries a stable id before it enters the
 	// transcript. Some models omit the tool_call id; an empty id makes the
 	// OpenAI-format pair (assistant tool_call + its tool_result) invalid, and
@@ -637,6 +641,34 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	// the guarantee provider-agnostic and ensures the matching tool_result
 	// reuses the same id via the tracker.
 	w.ensureToolCallIDs(finalMsg)
+
+	// Collect tool calls and thinking blocks from the response before repairing
+	// the assistant message, so dispatch still sees exactly what the model
+	// emitted. A malformed call must fail and explain itself in its tool_result,
+	// not be executed with silently empty arguments. Collecting here (rather
+	// than after the transcript write) also lets the tool placeholders be
+	// inserted BEFORE the budget check below: this keeps the inline soft-budget
+	// reminder (handleContextBudget's last transcript write of the round) from
+	// ever landing between an assistant tool_call and its tool_result.
+	var toolCalls []llm.ContentBlock
+	var thinkingBlocks []llm.ContentBlock
+	for _, block := range finalMsg.Content {
+		switch block.Type {
+		case llm.ContentToolCall:
+			toolCalls = append(toolCalls, block)
+		case llm.ContentThinking:
+			thinkingBlocks = append(thinkingBlocks, block)
+		}
+	}
+
+	// The assistant entry stores only a name and argument JSON that are safe to
+	// replay. A missing name or malformed/non-object arguments would otherwise
+	// make the persisted transcript unsendable: strict providers reject the
+	// assistant tool_call with a 400, and every later round built from that
+	// state 400s too.
+	helper.NormalizeToolCalls(finalMsg)
+
+	appliedMsg := finalMsg
 	// Anchor the output to the request's snapshot: events that arrived while
 	// the round was in flight were appended after that cursor, and the output
 	// must come before them. nil means append (no anchor, or the transcript was
@@ -650,22 +682,6 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 		w.transcript.Apply(transcript.AssistantOutputPatch{Message: appliedMsg, Before: insertAt})
 	}
 
-	// Collect tool calls and thinking blocks from the response first, so the
-	// tool placeholders can be inserted BEFORE the budget check below. This is
-	// what keeps the inline soft-budget reminder (handleContextBudget's last
-	// transcript write of the round) from ever landing between an assistant
-	// tool_call and its tool_result: placeholders are in place first, and the
-	// reminder appends after them.
-	var toolCalls []llm.ContentBlock
-	var thinkingBlocks []llm.ContentBlock
-	for _, block := range finalMsg.Content {
-		switch block.Type {
-		case llm.ContentToolCall:
-			toolCalls = append(toolCalls, block)
-		case llm.ContentThinking:
-			thinkingBlocks = append(thinkingBlocks, block)
-		}
-	}
 	if len(toolCalls) > 0 {
 		// The placeholders pair with the assistant message: insert them right
 		// after it, still before anything that arrived mid-round.
@@ -841,6 +857,17 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// other workers that subscribe to those events.
 	dispatched := 0
 	for _, tc := range busCalls {
+		// A missing name is not a capability miss: there is nothing to resolve.
+		// Fail it explicitly so the tool_result explains the actual problem
+		// (and so the name used for that result is the same placeholder the
+		// transcript stores).
+		if strings.TrimSpace(tc.ToolName) == "" {
+			log.Printf("[reason %s] tool call %s has no name - not dispatched", w.ID(), tc.ToolCallID)
+			bad := tc
+			bad.ToolName = helper.InvalidToolName
+			w.failToolCall(bad, "Tool call has no name: tool not available - not dispatched.")
+			continue
+		}
 		cap, ok := w.capabilityByToolName(tc.ToolName)
 		if !ok {
 			log.Printf("[reason %s] unavailable tool %s - not dispatched", w.ID(), tc.ToolName)
@@ -854,12 +881,10 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		// model's request placeholder through the normal tracker — no extra tool
 		// is ever added to the list (stable LLMToolDefs → cache-friendly).
 		if isRequestCap(cap) {
-			reqArgs := map[string]any{}
-			if tc.ToolArguments != "" {
-				if err := json.Unmarshal([]byte(tc.ToolArguments), &reqArgs); err != nil {
-					w.failToolCall(tc, "request: bad arguments: "+err.Error())
-					continue
-				}
+			reqArgs, err := helper.ParseToolArguments(tc.ToolArguments)
+			if err != nil {
+				w.failToolCall(tc, "request: bad arguments: "+err.Error())
+				continue
 			}
 			target, _ := reqArgs["target"].(string)
 			eventType, _ := reqArgs["event"].(string)
@@ -934,12 +959,10 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "run: no program worker is configured.")
 				continue
 			}
-			args := map[string]any{}
-			if tc.ToolArguments != "" {
-				if err := json.Unmarshal([]byte(tc.ToolArguments), &args); err != nil {
-					w.failToolCall(tc, "run: bad arguments: "+err.Error())
-					continue
-				}
+			args, err := helper.ParseToolArguments(tc.ToolArguments)
+			if err != nil {
+				w.failToolCall(tc, "run: bad arguments: "+err.Error())
+				continue
 			}
 			w.requestTracker.Add(provider, []llm.ContentBlock{{
 				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
@@ -948,9 +971,11 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			dispatched++
 			continue
 		}
-		argsMap := map[string]any{}
-		if tc.ToolArguments != "" {
-			_ = json.Unmarshal([]byte(tc.ToolArguments), &argsMap)
+		argsMap, err := helper.ParseToolArguments(tc.ToolArguments)
+		if err != nil {
+			log.Printf("[reason %s] tool %s has invalid arguments - not dispatched: %v", w.ID(), tc.ToolName, err)
+			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error())
+			continue
 		}
 		w.requestTracker.Add(w.ID(), []llm.ContentBlock{tc})
 		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)

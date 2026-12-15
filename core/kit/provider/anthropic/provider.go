@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Config holds the configuration for the Anthropic-compatible provider.
@@ -418,7 +419,7 @@ func anthropicAssistantContent(m llm.Message) []map[string]any {
 			parts = append(parts, map[string]any{
 				"type":  "tool_use",
 				"id":    b.ToolCallID,
-				"name":  b.ToolName,
+				"name":  helper.NormalizeToolName(b.ToolName),
 				"input": toolInput(b.ToolArguments),
 			})
 		}
@@ -446,10 +447,7 @@ func anthropicToolResultContent(m llm.Message) []map[string]any {
 }
 
 func toolInput(args string) json.RawMessage {
-	if args == "" || !json.Valid([]byte(args)) {
-		return json.RawMessage("{}")
-	}
-	return json.RawMessage(args)
+	return json.RawMessage(helper.NormalizeToolArguments(args))
 }
 
 func convertToolChoice(tc llm.ToolChoice) any {

@@ -2,11 +2,12 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
   getUsageParts, computeTurnUsage, formatElapsed, inputContent, getRoundMeta,
+  isAgentNarrativeType,
   type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
@@ -15,6 +16,7 @@ import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
+import { normalizeAgentEvents } from './agentEvents'
 import {
   InputRow, AbortRow, TimeoutRow,
   CancelRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
@@ -205,10 +207,22 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // workers and the human; hidden workers (workspace, timer, ...) don't reset
   // the streak, so a single speaker's avatar stays until the speaker switches.
   const rowFacts: { evt: EventPayload; alignRight: boolean; showBadge: boolean; roundUsage?: UsageParts }[] = []
+  // Agent-bridge events (pi / codex) are reshaped into the vocabulary the rows
+  // already render; reason events pass through untouched. See agentEvents.ts.
+  const displayEvents = useMemo(() => normalizeAgentEvents(relevantEvents), [relevantEvents])
+  // The synthetic tool results of that reshaping pair with their invocations
+  // through the same request-id lookup the bus replies use.
+  const resultsForRows = useMemo(() => {
+    const merged: Record<string, EventPayload> = { ...resultByRequestId }
+    for (const evt of displayEvents) {
+      if (isToolResult(evt.type) && evt.request_id) merged[evt.request_id] = evt
+    }
+    return merged
+  }, [displayEvents, resultByRequestId])
   // Per-trigger totals, keyed by the response that displays them (see
   // computeTurnUsage). Computed once per render over the scoped list; a turn
   // whose trigger is above the window comes from the backfill instead.
-  const turnUsage = { ...computeTurnUsage(relevantEvents), ...turnUsageExtra }
+  const turnUsage = { ...computeTurnUsage(displayEvents), ...turnUsageExtra }
   // The quoted trigger for each response, resolved in one forward pass: at the
   // moment a response is reached, the map holds the last input of its trace.
   // Rows are memoized by this quote's identity, so a trigger that only arrives
@@ -247,7 +261,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
   const roundUsage = new Map<string, UsageParts>()
-  for (const evt of relevantEvents) {
+  for (const evt of displayEvents) {
     if (evt.type === 'reason.end') {
       const key = evt.trace_id || ''
       const u = getUsageParts(evt, ctx.t)
@@ -306,9 +320,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   let lastAvatarId = ''
   for (const i of visibleIdx) {
     const f = rowFacts[i]
-    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
-    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId &&
-      f.evt.type !== 'reason.interrupted' && f.evt.type !== 'request.cancel'
+    const shouldShowAvatar = ctx.isReason(f.evt.worker_id) || ctx.isVisible(f.evt.worker_id) || f.evt.worker_id === ctx.humanId || f.alignRight
+    // No type is exempt from the avatar any more: a request.cancel or an
+    // interrupted run is published by the worker that owns the turn, and
+    // without its badge the row looked like it belonged to the message above it
+    // (the human's abort). The streak check is what keeps one speaker's avatar
+    // from repeating.
+    f.showBadge = shouldShowAvatar && f.evt.worker_id !== lastAvatarId
     if (f.showBadge) lastAvatarId = f.evt.worker_id
   }
 
@@ -343,14 +361,33 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // cancel or an interrupt below it, no reply is coming, so its elapsed badge
   // must stop rather than count seconds forever in an old transcript.
   let stoppedAt = -1
+  // The same stop signals, with the workers they involve: a folded run is over
+  // once one of them lands inside its own range, so its chip stops counting.
+  // The event's own worker and its target both count — an abort is published by
+  // whoever pressed stop, naming the worker it stops.
+  const stopSignals: Array<{ at: number; workers: Set<string> }> = []
   for (let i = 0; i < rowFacts.length; i++) {
-    const ty = rowFacts[i].evt.type
-    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') stoppedAt = i
+    const evt = rowFacts[i].evt
+    const ty = evt.type
+    if (ty === 'request.cancel' || ty === 'reason.interrupted' || ty === 'worker.abort') {
+      stoppedAt = i
+      const workers = new Set<string>()
+      if (evt.worker_id) workers.add(evt.worker_id)
+      if (evt.target_worker_id) workers.add(evt.target_worker_id)
+      stopSignals.push({ at: i, workers })
+    }
   }
 
   const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
+    // Agent-bridge narrative, reshaped by agentEvents.ts: reuse the thinking
+    // and answer blocks without teaching the generic dispatch new types.
+    if (isAgentNarrativeType(evt.type)) {
+      return evt.type.endsWith('.thinking')
+        ? <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
+        : <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
+    }
     switch (evt.type) {
       case 'worker.input':
         return <InputRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
@@ -378,7 +415,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       }
       default: {
         const callId = toolCallId(evt)
-        const resultEvt = resultByRequestId[callId]
+        const resultEvt = resultsForRows[callId]
         const partial = toolPartials[callId] || ''
         // See stoppedAt: a dropped call has no reply coming.
         const interrupted = !resultEvt && stoppedAt > i
@@ -463,9 +500,18 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const { run } = block
     const head = run.rows[0]
     const open = runOpen(run)
-    // Elapsed on the chip: the span of the folded events. The tail run is still
-    // growing, so measure to "now" instead of its last event.
-    const ongoing = block.key === tailRunKey
+    // Elapsed on the chip: the span of the folded events. The tail run normally
+    // keeps growing, so measure to "now" instead of its last event — unless the
+    // turn was cut after that run started (an abort, a cancelled request or an
+    // interrupt involving this worker at or after its first event): then no more
+    // events are coming, the span is final, and the chip must stop counting.
+    //
+    // Any newer visible block (a reply, an approval card, the next user
+    // message) ends the tail, so the chip freezes there: the run is no longer
+    // the edge of the conversation, and its wait is somebody else's time.
+    const runStart = run.rows.length > 0 ? run.rows[0] : -1
+    const runStopped = runStart >= 0 && stopSignals.some((s) => s.at >= runStart && s.workers.has(run.workerId))
+    const ongoing = block.key === tailRunKey && !runStopped
     const endAt = ongoing ? nowTick : run.lastAt
     const elapsedMs = run.firstAt > 0 && endAt > 0 ? Math.max(0, endAt - run.firstAt) : 0
     const elapsed = elapsedMs > 0 ? formatElapsed(elapsedMs / 1000) : ''

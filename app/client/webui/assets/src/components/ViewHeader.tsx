@@ -15,13 +15,17 @@ import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
 // conversation column's edges instead of the screen edges. The header keeps the
 // same side gutters as the conversation scroller: a percentage cap must be
 // measured against the same inner width, or the two columns drift apart.
-export default function ViewHeader({ title, count, after, right, leading, contentWidth }: {
+// `accent` paints the header's own bottom border in the theme accent instead
+// of the neutral divider -- the same 1px line, just coloured: in a split view
+// it marks which pane the sidebar and the composer are acting on.
+export default function ViewHeader({ title, count, after, right, leading, contentWidth, accent }: {
   title: string
   count?: number
   after?: ReactNode
   right?: ReactNode
   leading?: ReactNode
   contentWidth?: string
+  accent?: boolean
 }) {
   const { colors } = useTheme()
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
@@ -29,7 +33,7 @@ export default function ViewHeader({ title, count, after, right, leading, conten
     <div style={{
       position: 'relative',
       height: VIEW_HEADER_HEIGHT, flexShrink: 0, boxSizing: 'border-box',
-      borderBottom: '1px solid ' + colors.border,
+      borderBottom: '1px solid ' + (accent ? colors.accent : colors.border),
       fontSize: fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
       // leading button so the title never sits under it.

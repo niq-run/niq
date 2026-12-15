@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"os"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -87,7 +86,7 @@ func (w *WorkspaceWorker) handleMountAdd(evt event.Event) {
 	// worker's request waits for it.
 	approver := w.approverID()
 	if approver != "" && evt.WorkerId != approver {
-		w.requestMountApproval(evt, path, approver, mm.Mounts())
+		w.requestMountApproval(evt, path, approver)
 		return
 	}
 
@@ -97,8 +96,16 @@ func (w *WorkspaceWorker) handleMountAdd(evt event.Event) {
 		w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
 		return
 	}
+	// Persist before reporting success: a failed declaration write rolls the
+	// in-memory mount back, so the boundary and its config never disagree.
+	if err := w.persistMounts(mm); err != nil {
+		if _, rerr := mm.RemoveMount(added); rerr != nil {
+			log.Printf("[workspace %s] mount.add rollback %s: %v", w.ID(), added, rerr)
+		}
+		w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist mounts: "+err.Error(), evt.TraceID)
+		return
+	}
 	log.Printf("[workspace %s] mounted %s", w.ID(), added)
-	w.NotifyDurableChange()
 	w.ReplyCompleted(evt.WorkerId, evt.RequestId, mountSnapshot(added, mm), evt.TraceID)
 }
 
@@ -106,18 +113,13 @@ func (w *WorkspaceWorker) handleMountAdd(evt event.Event) {
 // decision. The request is NOT answered here — handleApprovalDecision applies
 // the mount and replies to the requester when the verdict arrives. As with
 // tool escapes, the approved object is the path itself (existence is not a
-// precondition — the directory may be created later). mounts is the boundary
-// being expanded, carried in the payload for the approver's context.
-func (w *WorkspaceWorker) requestMountApproval(evt event.Event, path, approver string, mounts []string) {
-	_, existsErr := os.Stat(path)
-	appr := event.New(event.TypeApprovalRequest, w.ID(), jsonSafe(map[string]any{
-		"origin":       evt.WorkerId, // who set this in motion (reason worker / human UI)
-		"requested_by": w.ID(),       // the worker sending this approval request
-		"action":       "mount.add",
-		"path":         path,
-		"exists":       existsErr == nil,
-		"mounts":       mounts, // the boundary being expanded, at request time
-	}))
+// precondition — the directory may be created later).
+func (w *WorkspaceWorker) requestMountApproval(evt event.Event, path, approver string) {
+	appr := event.New(event.TypeApprovalRequest, w.ID(), map[string]any{
+		"origin": evt.WorkerId, // who set this in motion (reason worker / human UI)
+		"action": "mount.add",
+		"path":   path,
+	})
 	appr.RequestId = appr.ID
 	appr.TraceID = evt.TraceID
 	// Self-describing reply contract (see approvalReplyHint): the approver may
@@ -159,8 +161,16 @@ func (w *WorkspaceWorker) handleMountRemove(evt event.Event) {
 		removed, err = mm.RemoveMount(path)
 		if err == nil {
 			if removed {
+				if perr := w.persistMounts(mm); perr != nil {
+					// Put the boundary back rather than leave it narrower than
+					// the declaration says it is.
+					if _, aerr := mm.AddMount(path); aerr != nil {
+						log.Printf("[workspace %s] mount.remove rollback %s: %v", w.ID(), path, aerr)
+					}
+					w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist mounts: "+perr.Error(), evt.TraceID)
+					return
+				}
 				log.Printf("[workspace %s] unmounted %s", w.ID(), path)
-				w.NotifyDurableChange()
 			}
 			w.ReplyCompleted(evt.WorkerId, evt.RequestId, mountSnapshot("", mm), evt.TraceID)
 			return
@@ -190,6 +200,23 @@ func (w *WorkspaceWorker) mountManager() (MountManager, error) {
 		return nil, errors.New("backend does not support mounts")
 	}
 	return mm, nil
+}
+
+// persistMounts writes the live mount set into the worker's declaration
+// (params.mounts). The declaration is the mount set's single durable home:
+// keeping a second copy in the state snapshot is what made a params edit
+// silently lose to an old snapshot on the next restore.
+//
+// A host that wired no declaration writer cannot persist the change; that is
+// not an error for the running worker (the reason worker treats it the same
+// way), so it is logged and the in-memory boundary stands.
+func (w *WorkspaceWorker) persistMounts(mm MountManager) error {
+	err := w.PatchConfig(map[string]any{"mounts": mm.Mounts()})
+	if errors.Is(err, baseworker.ErrConfigUnavailable) {
+		log.Printf("[workspace %s] mounts not persisted: %v", w.ID(), err)
+		return nil
+	}
+	return err
 }
 
 // mountSnapshotJSON renders the mount list (plus the just-added path when

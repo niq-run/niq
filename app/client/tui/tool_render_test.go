@@ -184,7 +184,7 @@ func TestHeadersCarryTimestamp(t *testing.T) {
 		t.Fatalf("request header missing time: %q", stripANSI(rq.body[0]))
 	}
 
-	in, _ := describe(contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq", Timestamp: ts,
+	in, _ := describe(contract.Event{Type: "worker.input", WorkerID: "user", TargetWorkerID: "niq", Timestamp: ts,
 		Payload: map[string]any{"content": []any{"hi"}}}, 60)
 	if !strings.Contains(stripANSI(blockBody(in, 60)[0]), want) {
 		t.Fatalf("input header missing time: %q", stripANSI(blockBody(in, 60)[0]))
@@ -442,7 +442,7 @@ func TestWorkerInputFromWorker(t *testing.T) {
 	}
 
 	// The human (interface worker) still reads as "you".
-	hv := contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq",
+	hv := contract.Event{Type: "worker.input", WorkerID: "user", TargetWorkerID: "niq",
 		Payload: map[string]any{"content": []any{"hi there"}}}
 	hr, ok := describe(hv, 40)
 	if !ok || !strings.HasPrefix(stripANSI(blockBody(hr, 40)[0]), "you") {
@@ -454,7 +454,7 @@ func TestWorkerInputFromWorker(t *testing.T) {
 // renderer like a worker's answer (a fenced block becomes a railed code line),
 // while keeping the speaker prefix on the first line.
 func TestInputRendersMarkdown(t *testing.T) {
-	ev := contract.Event{Type: "worker.input", WorkerID: "webui", TargetWorkerID: "niq",
+	ev := contract.Event{Type: "worker.input", WorkerID: "user", TargetWorkerID: "niq",
 		Payload: map[string]any{"content": []any{"```\nhello world\n```"}}}
 	r, ok := describe(ev, 40)
 	if !ok {

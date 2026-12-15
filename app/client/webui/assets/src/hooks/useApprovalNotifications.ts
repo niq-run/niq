@@ -1,9 +1,10 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { getContentText, oneLine } from '../components/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
 
 // Where the opt-in is remembered across reloads.
+// Kept under its original key so an existing opt-in survives the rename.
 const NOTIFY_KEY = 'niq-approval-notify'
 
 // The browser's answer to "may this page show notifications?".
@@ -21,7 +22,8 @@ function readOptIn(): boolean {
   try { return localStorage.getItem(NOTIFY_KEY) === '1' } catch { return false }
 }
 
-// Browser notifications for approval requests.
+// Browser notifications: approval requests and finished turns. The sidebar's
+// switch is one opt-in for all of them.
 //
 // The Notification API only exists in a secure context and needs an explicit
 // permission grant, which browsers accept only from inside a user gesture —
@@ -81,6 +83,15 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     }).catch(() => { /* the prompt was dismissed */ })
   }, [])
 
+  // The permission can change outside the page (the site's own setting in the
+  // browser, or a policy update). Re-reading it when the tab comes back means
+  // the switch stops saying "blocked" the moment it is no longer true.
+  useEffect(() => {
+    const onFocus = () => setPermission(readPermission())
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
   // Called with every freshly polled list. Announces the requests that are
   // new since the last call.
   const announce = useCallback((list: ApprovalEntry[]) => {
@@ -131,13 +142,11 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   return { permission, on, toggle, announce, announceResponse }
 }
 
-// The notification body: who asked, for what, and (for a mount request) the
-// path that triggered it — the actionable part of the request.
+// The notification body: who triggered the request and the directory it wants
+// mounted — the actionable part, without the envelope's bookkeeping.
 function approvalBody(a: ApprovalEntry): string {
-  const parts = [a.worker_id]
-  if (a.action) parts.push(a.action)
-  if (a.path) parts.push(a.path)
-  return parts.join(' · ')
+  const origin = typeof a.payload?.origin === 'string' && a.payload.origin !== '' ? a.payload.origin : a.worker_id
+  return a.path ? origin + ' · ' + a.path : origin
 }
 
 // Show one notification. Returns false when the browser refused — the API

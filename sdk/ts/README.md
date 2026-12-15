@@ -365,39 +365,51 @@ Early, moving fast. Pre-1.0; the wire protocol is stabilizing alongside
 `core/bus` and the Go `httptrans` transport.
 
 `node >= 18` (uses global `fetch` and `ReadableStream`).
-## Interface worker
+## Bus participation: serve, request, listen
 
-`InterfaceWorker` is the TS mirror of Go's `core/kit/iface`: a worker whose job
-is a seam between the bus and an external world (a chat-platform bridge, an admin
-UI, a notifier). It faces the bus like any worker, and holds `Backend`s behind it.
+`BaseWorker` is both a service and a participant. It answers what is addressed
+to it (its registered extensions), and it can ask a peer a question and wait for
+the answer — the reply is an ordinary `request.completed` event addressed back
+to this worker, and only the side holding the event stream can pair it with the
+request. Because of that, request correlation lives next to the serve loop:
 
 ```ts
-import { InterfaceWorker, type Backend, type Handler } from "@niq.run/worker-sdk";
+import { BaseWorker, createEvent } from "@niq.run/worker-sdk";
 
-class FeishuBridge implements Backend {
-  private h?: Handler;
-  setHandler(h: Handler) { this.h = h; }        // injected once, before start
-  async onMessage(text: string, to: string) {
-    await this.h!.send(createEvent("worker.input", { content: [{ type: "text", text }] }), to);
-  }
-}
+const worker = new BaseWorker({ id: "feishu", channel }); // channel: any WorkerSideChannel
+worker.setPresence({ type: "bridge", description: "Feishu bridge" });
 
-const worker = new InterfaceWorker({
-  id: "feishu",
-  channel,                       // any WorkerSideChannel (HTTPWorkerClient)
-  type: "interface",
-  backends: [new FeishuBridge()],
-});
-await worker.start();
+worker.register(
+  { event: "feishu.send", description: "Send a Feishu message" },
+  async (evt) => {
+    await worker.replyCompleted(evt.worker_id, evt.request_id ?? "", "sent", evt.trace_id);
+  },
+);
+
+// Observe the conversation this worker forwards (it is not a tool of ours, so
+// the subscription owns the message and it is not answered as unknown).
+worker.onEvent((evt) => forward(evt), ["worker.input"]);
+
+await worker.start();   // connect, announce presence, run the loop
+await worker.done();    // resolves when the bus closes the stream
+await worker.stop();    // unblock in-flight requests, detach subscriptions
 ```
 
-- `Handler.request(target, evt, opts?)` — send and await the correlated reply;
+- `worker.request(target, evt, opts?)` — send and await the correlated reply;
   a `request.failed`/`request.rejected` rejects with `ReplyError` (its `.reply`
-  carries the event). Timed out → rejects; `stop()` fails whatever is in flight.
-- `Handler.onEvent(fn, filter?)` — inbound interest; each registration is isolated,
-  so a throwing backend cannot break the loop or another backend.
+  carries the event). Timeout rejects; `stop()` fails whatever is in flight.
+- `worker.onEvent(fn, filter?)` — inbound interest; each registration is
+  isolated, so a throwing subscriber cannot break the loop or another one. A
+  matching subscriber OWNS the event: it is not also dispatched as a tool.
+- `worker.step(evt)` — the same routing for a worker that owns a loop of its
+  own; `connectBus()` / `startServing()` split `start()` when the worker must
+  restore state or connect an outward service in between.
 - What it does NOT do: edit ACLs or render the global event stream. Those are the
   app's own bus handles, the same split as in Go.
+
+There is no separate "interface worker" class: a bridge is a `BaseWorker` that
+holds the outward connection (a chat client, an agent SDK, a remote link) and
+serves its tools. The outward half receives the worker itself as its bus handle.
 
 ### Stateless: `InterfaceSession`
 
@@ -428,11 +440,11 @@ for await (const evt of session.events()) {
 await session.close();
 ```
 
-| | `InterfaceWorker` (stateful) | `InterfaceSession` (stateless) |
+| | `BaseWorker` (stateful) | `InterfaceSession` (stateless) |
 |---|---|---|
 | Lifetime | process | one command/scope |
 | Presence | `worker.ready` + health + discover | none |
-| Backends/tools | yes | no |
+| Tools | yes | no |
 | Request correlation | yes | yes |
 | Reconnect | caller-owned (currently) | no; fail fast |
 | Typical use | bridge, daemon, UI backend | CLI, script, one-shot tool |

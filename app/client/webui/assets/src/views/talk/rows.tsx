@@ -143,6 +143,19 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
             <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{t('talk.broadcast')}</span>
           )}
           {modeKey && <span title={t(`mode.${modeKey}.hint`)} style={{ fontSize: fontSizes.xs, color: colors.textDimmed, userSelect: 'none' }}>{t(`mode.${modeKey}`)}</span>}
+          {/* On the human's own (right-side) messages the call chain rides the
+              first line, just left of the time, instead of a line at the bottom:
+              it is metadata of the message, and the bottom line broke the
+              bubble's reading flow. Left-side rows keep their footer. */}
+          {alignRight && evt.trace_id && (
+            <span
+              onClick={() => ctx.onTraceClick(evt.trace_id!)}
+              style={{ cursor: 'pointer', fontSize: fontSizes.xs, color: colors.textDimmed, textDecoration: 'underline', textDecorationStyle: 'dotted' }}
+              title={t('talk.trace.tooltip')}
+            >
+              {t('talk.trace')}
+            </span>
+          )}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
         </div>
         <div className="md-content">
@@ -184,8 +197,8 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
             )}
           </div>
         )}
-        {evt.trace_id && (
-          <div style={{ marginTop: 6, textAlign: alignRight ? 'right' : 'left' }}>
+        {evt.trace_id && !alignRight && (
+          <div style={{ marginTop: 6 }}>
             <span onClick={() => ctx.onTraceClick(evt.trace_id!)} style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.textDimmed, textDecoration: 'underline', textDecorationStyle: 'dotted' }} title={t('talk.trace.tooltip')}>{t('talk.trace')}</span>
           </div>
         )}
@@ -194,12 +207,30 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   )
 }
 
+// EventDetailLink opens a row's event in the detail drawer. Small and quiet so
+// it reads as metadata next to the timestamp; rows that already own a click (a
+// tool card toggles) stop propagation so the link does not fold the card.
+function EventDetailLink({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
+  const { colors, t } = ctx
+  if (!ctx.onShowEvent) return null
+  return (
+    <span
+      onClick={(e) => { e.stopPropagation(); ctx.onShowEvent!(evt) }}
+      className="btn-hover"
+      title={t('talk.eventDetail.hint')}
+      style={{ cursor: 'pointer', color: colors.textDimmed, fontSize: fontSizes.xs, padding: '1px 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap' }}
+    >
+      {t('talk.eventDetail')}
+    </span>
+  )
+}
+
 function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   // An abort is a human-originated message to one worker ("stop what you are
   // doing"), so it reads like a message: the same sender @ addressee header, in
   // the same bubble, with a lifecycle line saying what it did below it.
-  const target = evt.target_worker_id
+  const target = ctx.addressee(evt)
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -222,6 +253,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
           {target && <MentionTarget id={target} ctx={ctx} />}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title={t('talk.abort.hint')}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.textDim, flexShrink: 0, opacity: 0.5 }} />
@@ -249,6 +281,7 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
           </span>
           {dir && <span style={{ ...ctx.itemSep, color: colors.textDimmed, whiteSpace: 'nowrap' }}>{dir}</span>}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
       </div>
     </div>
@@ -274,6 +307,7 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
             </>
           )}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
         {preserved > 0 && <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, marginTop: 4 }}>{t('talk.charsPreserved', { n: preserved })}</div>}
       </div>
@@ -347,6 +381,7 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
           <span style={{ color: colors.text }}>{t('talk.timeout')}</span>
           {target && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(target)}</span>}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
         </div>
       </div>
     </div>
@@ -365,6 +400,11 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   const defaultExpanded = !decision
   const isExpanded = ctx.expandedContent.has(evt.id) ? !defaultExpanded : defaultExpanded
   const statusColor = decision ? (approved ? colors.toolCompleted : colors.toolFailed) : colors.toolRequested
+  // The trigger, not the workspace that forwarded the request: that is who the
+  // human is being asked to vouch for. The target path is the other half of
+  // the decision.
+  const origin = typeof evt.payload?.origin === 'string' && evt.payload.origin !== '' ? evt.payload.origin : evt.worker_id
+  const targetPath = typeof evt.payload?.path === 'string' ? evt.payload.path : ''
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -372,13 +412,16 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
         <div onClick={() => ctx.toggleExpanded(evt.id)} style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.text, fontWeight: 600 }}>{t('talk.approval.title')}</span>
-          <span style={{ fontFamily: 'monospace', color: colors.text, fontSize: fontSizes.sm }}>{evt.worker_id}</span>
+          <span style={{ fontFamily: 'monospace', color: colors.text, fontSize: fontSizes.sm }}>{origin}</span>
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
         </div>
-        {/* The reason line is one sentence and says what is being approved, so
-            it survives the fold; only the payload JSON is expandable. */}
-        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.text }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
+        {/* The path and the reason survive the fold: they are what the
+            decision is about. Only the payload JSON is expandable. */}
+        {targetPath && (
+          <div style={{ marginTop: 6, fontFamily: 'monospace', fontSize: fontSizes.sm, color: colors.text, wordBreak: 'break-all' }}>{targetPath}</div>
+        )}
+        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
           <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />
@@ -571,6 +614,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
               {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
               {elapsedBadge(segSep)}
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+              <EventDetailLink evt={evt} ctx={ctx} />
             </div>
           )}
         </div>
@@ -580,6 +624,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
             <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
               {usage && <UsageLabel usage={usage} isMobile compact />}
               <span>{formatTime(evt.timestamp)}</span>
+              <EventDetailLink evt={evt} ctx={ctx} />
             </span>
           </div>
         )}

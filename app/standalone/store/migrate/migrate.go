@@ -126,6 +126,11 @@ func ensureProjectLocked(dir string) error {
 			if err := migratePrograms(dir); err != nil {
 				return err
 			}
+			// A workspace's mount set used to ride its state snapshot; the
+			// declaration is its home now.
+			if err := migrateWorkspaceMounts(dir); err != nil {
+				return err
+			}
 			// MCP lost its fixed/exposure modes: drop the retired keys so an
 			// edited declaration passes the (now smaller) spawn contract.
 			if err := stripMCPModes(dir); err != nil {
@@ -219,6 +224,9 @@ func ensureProjectLocked(dir string) error {
 		return err
 	}
 	if err := migratePrograms(dir); err != nil {
+		return err
+	}
+	if err := migrateWorkspaceMounts(dir); err != nil {
 		return err
 	}
 	if err := stripMCPModes(dir); err != nil {
@@ -791,14 +799,16 @@ func stringSlice(v any) []string {
 //	                   is a niq declaration with unmanaged-process placement
 var renamedTypes = map[string]string{
 	"niw":        "niq",
-	"hiw":        "interface",
+	"hiw":        "user", // the human's worker: now the app-hosted user worker
+	"interface":  "user", // its type label before the rename
 	"remote-niw": "niq",
 }
 
 // renamedWorkerIDs maps a retired worker id to its replacement. The WebUI's
 // worker is `webui` now, and its old id baked in the retired `hiw` type.
 var renamedWorkerIDs = map[string]string{
-	"webui-hiw": "webui",
+	"webui-hiw": "user",
+	"webui":     "user",
 }
 
 // normalizeNames rewrites the retired vocabulary in a project's declaration files.
@@ -876,11 +886,12 @@ func rewriteWorkerSet(set map[string]any) bool {
 				}
 			}
 		}
-		// The WebUI's own declaration is a leftover: its worker is app-hosted now
-		// (the assembly joins it and declares its grants in code), so keeping the
-		// declaration would only make the roster show a phantom "stopped" worker
-		// whose start can never succeed — the type has no builder.
-		if id, _ := d["id"].(string); id == "webui" {
+		// The user worker's own declaration is a leftover: it is app-hosted (the
+		// assembly joins it and declares its grants in code; its retired ids are
+		// "webui" and "webui-hiw"), so keeping the declaration would only make the
+		// roster show a phantom "stopped" worker whose start can never succeed —
+		// the type has no builder.
+		if id, _ := d["id"].(string); id == "user" || id == "webui" {
 			changed = true
 			continue
 		}
@@ -1165,6 +1176,113 @@ func migratePrograms(dir string) error {
 		}
 	}
 	return nil
+}
+
+// migrateWorkspaceMounts moves a workspace worker's runtime mount set from its
+// state snapshot into the declaration (params.mounts). The snapshot was the
+// runtime authority: its set replaces the config seed, and the field is removed
+// from the snapshot afterwards. Idempotent: a migrated state file has nothing
+// left to move.
+func migrateWorkspaceMounts(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok || w["type"] != "workspace" {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			mounts, ok, err := readStateMounts(statePath)
+			if err != nil {
+				// Derivative state, possibly being written by the project right
+				// now: skip it, do not fail the project load.
+				log.Printf("[migrate] %s: skip mounts for %s: %v", dir, id, err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+			if err := stripStateMounts(statePath); err != nil {
+				log.Printf("[migrate] %s: skip mounts for %s: %v", dir, id, err)
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			if len(mounts) > 0 {
+				params["mounts"] = mounts
+			}
+			w["params"] = params
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: workspace mounts moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+// readStateMounts returns the mount list a legacy workspace snapshot carries.
+// ok is false when the snapshot has no mounts field.
+func readStateMounts(path string) ([]any, bool, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file struct {
+		Snapshot map[string]any `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, false, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	list, ok := file.Snapshot["mounts"].([]any)
+	if !ok {
+		return nil, false, nil
+	}
+	out := make([]any, 0, len(list))
+	for _, m := range list {
+		if s, ok := m.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out, true, nil
+}
+
+// stripStateMounts removes the moved mount set from a state file, preserving
+// the rest of the snapshot.
+func stripStateMounts(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return nil
+	}
+	delete(snapshot, "mounts")
+	file["snapshot"] = snapshot
+	return writeJSON(path, file)
 }
 
 // readStatePrograms returns the effective program set a legacy reason snapshot

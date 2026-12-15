@@ -10,6 +10,8 @@ import { EventType } from "./types/index.js";
 import { createEvent } from "./createEvent.js";
 import { FileDurableStore, type DurableStore } from "./durable.js";
 import { readStateDir } from "./env.js";
+import { newId } from "./id.js";
+import { ReplyError } from "./reply.js";
 import { readmeText } from "./readme.js";
 import { s, toJsonSchema } from "./schema.js";
 
@@ -56,13 +58,39 @@ export type CapabilityNoteFunc = (
   params: Record<string, unknown>,
 ) => string;
 
+/** The default timeout for one request's reply, matching Go's baseworker. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/** Options for {@link BaseWorker.request}. */
+export interface RequestOptions {
+  /** Override the worker's default request timeout. */
+  timeoutMs?: number;
+}
+
+/** A filter for inbound interest: event types, or omitted for everything. */
+export type EventFilter = readonly string[];
+
+interface PendingRequest {
+  resolve: (evt: Event) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface InboundSubscription {
+  fn: (evt: Event) => void;
+  filter?: EventFilter;
+  active: boolean;
+}
+
 /**
  * BaseWorker — the shared base implementation every worker builds on,
- * mirroring Go `pkg/baseworker.BaseWorker`. It holds identity, subscription
+ * mirroring Go `core/kit/baseworker.BaseWorker`. It holds identity, subscription
  * declarations and the worker-side bus channel; the extension registry (the
  * uniform way to declare what the worker responds to and how); tool-request
- * reply plumbing; the `worker.ready` presence announcement; and the two
- * optional capabilities below — self-config updates and durable state.
+ * reply plumbing; the `worker.ready` presence announcement; the bus loop with
+ * outbound `request` and inbound `onEvent` (a worker is a service AND a
+ * participant); and the two optional capabilities below — self-config updates
+ * and durable state.
  *
  * Registering an extension is safe at any time — before connecting or at
  * runtime from within a handler. Registering the same (event, keyField, key)
@@ -553,6 +581,215 @@ export class BaseWorker {
     return this.discoverPayload(true, [], this.capabilityEntries());
   }
 
+  // ── Bus participation ──
+  //
+  // A worker is both a service and a participant: it answers what is addressed
+  // to it and can ask a peer a question and wait for the answer. Both directions
+  // need one read loop, because only the side holding the stream can pair a
+  // reply with its request. `start()` runs that loop; `step()` is the same
+  // routing for a worker that owns a loop of its own.
+
+  private readonly pending = new Map<string, PendingRequest>();
+  private readonly subs = new Set<InboundSubscription>();
+  private requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
+  private loop?: Promise<void>;
+  private stopped = false;
+
+  /** Change how long {@link request} waits for a reply. */
+  setRequestTimeout(ms: number): void {
+    if (ms > 0) this.requestTimeoutMs = ms;
+  }
+
+  /** Send a directed event. At least one target is required. */
+  async send(evt: Event, ...targets: string[]): Promise<void> {
+    if (targets.length === 0) {
+      throw new Error(
+        "niq: send needs at least one target (use broadcast for everyone)",
+      );
+    }
+    await this.channel.send(evt, ...targets);
+  }
+
+  /** Publish to every identity subscribing to the event type. */
+  async broadcast(evt: Event): Promise<void> {
+    await this.channel.broadcast(evt);
+  }
+
+  /**
+   * Send an event and await the correlated reply. A `request.failed` /
+   * `request.rejected` reply rejects with a {@link ReplyError} carrying the
+   * event; a timeout or a stopped worker rejects with a plain Error.
+   *
+   * `request_id` and `trace_id` are filled in when absent, so the caller can
+   * read them back from the event it passed in.
+   */
+  request(
+    target: string,
+    evt: Event,
+    opts: RequestOptions = {},
+  ): Promise<Event> {
+    if (!target) {
+      return Promise.reject(new Error("niq: request needs a target"));
+    }
+    if (this.stopped) {
+      return Promise.reject(new Error(`niq: worker ${this.id} is stopped`));
+    }
+    if (evt.trace_id === undefined) evt.trace_id = newId();
+    const requestID = evt.request_id ?? newId();
+    evt.request_id = requestID;
+    const timeout = opts.timeoutMs ?? this.requestTimeoutMs;
+
+    return new Promise<Event>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestID);
+        reject(
+          new Error(
+            `niq: timed out after ${timeout}ms waiting for a reply from ${target} to ${evt.type}`,
+          ),
+        );
+      }, timeout);
+      this.pending.set(requestID, { resolve, reject, timer });
+      this.channel.send(evt, target).catch((err: unknown) => {
+        clearTimeout(timer);
+        this.pending.delete(requestID);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+  }
+
+  /**
+   * Register interest in inbound events. Returns an unsubscribe function.
+   * Delivery is per registration, in arrival order; a throwing subscriber
+   * cannot break the worker's loop or another subscriber.
+   *
+   * A subscription OWNS the events it matches: an event with a matching
+   * subscriber is not also dispatched as a tool (and not answered with
+   * request.failed for having no handler).
+   */
+  onEvent(fn: (evt: Event) => void, filter?: EventFilter): () => void {
+    const sub: InboundSubscription = { fn, filter, active: true };
+    this.subs.add(sub);
+    return () => {
+      sub.active = false;
+      this.subs.delete(sub);
+    };
+  }
+
+  /** Connect the channel without announcing or serving. */
+  async connectBus(): Promise<void> {
+    await this.channel.connect();
+  }
+
+  /** Announce presence and start the read loop in the background. */
+  async startServing(): Promise<void> {
+    this.stopped = false;
+    await this.announceReady();
+    this.loop = this.serveLoop();
+  }
+
+  /**
+   * Join the bus: connect, announce presence, then serve.
+   *
+   * A worker that must finish its own setup first (restoring state, connecting
+   * an outward service) calls `connectBus` / `startServing` separately and
+   * keeps the order it needs.
+   */
+  async start(): Promise<void> {
+    await this.connectBus();
+    await this.startServing();
+  }
+
+  /** Resolves when the read loop ends (the bus closed the stream). */
+  async done(): Promise<void> {
+    await this.loop;
+  }
+
+  private async serveLoop(): Promise<void> {
+    for await (const evt of this.channel.events()) {
+      if (this.stopped) return;
+      this.step(evt);
+    }
+  }
+
+  /**
+   * Route one inbound event through the three consumers, in this order:
+   *
+   *  1. a reply to something this worker asked resolves it (and is then offered
+   *     to subscribers, which may want to render the conversation);
+   *  2. an event the worker has no tool for but a subscriber wants belongs to
+   *     the subscriber — a forwarded message is not an unknown tool;
+   *  3. everything else goes to the extension registry, which answers protocol
+   *     events, runs the registered handler, or answers request.failed.
+   */
+  step(evt: Event): void {
+    if (this.resolveReply(evt)) {
+      this.publish(evt);
+      return;
+    }
+    if (!this.serves(evt.type) && this.publish(evt)) return;
+    this.dispatchExtension(evt);
+  }
+
+  /**
+   * Leave the bus: unblock in-flight requests and detach subscriptions, then
+   * close the channel.
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new Error(`niq: worker ${this.id} stopped while waiting for a reply`));
+    }
+    this.pending.clear();
+    for (const sub of this.subs) sub.active = false;
+    this.subs.clear();
+    await this.channel.close();
+  }
+
+  /** Deliver a reply to the request it answers, if any. */
+  private resolveReply(evt: Event): boolean {
+    if (
+      evt.type !== EventType.RequestCompleted &&
+      evt.type !== EventType.RequestFailed &&
+      evt.type !== EventType.RequestRejected
+    ) {
+      return false;
+    }
+    const id = evt.request_id;
+    if (!id) return false;
+    const p = this.pending.get(id);
+    if (!p) return false;
+    this.pending.delete(id);
+    clearTimeout(p.timer);
+    if (evt.type === EventType.RequestCompleted) p.resolve(evt);
+    else p.reject(new ReplyError(evt));
+    return true;
+  }
+
+  /** Fan out to interested subscriptions, reporting whether any took it. */
+  private publish(evt: Event): boolean {
+    let taken = false;
+    for (const sub of this.subs) {
+      if (!sub.active) continue;
+      if (sub.filter && sub.filter.length > 0 && !sub.filter.includes(evt.type)) {
+        continue;
+      }
+      taken = true;
+      try {
+        sub.fn(evt);
+      } catch (err) {
+        // One broken subscriber must not stop the loop or the others.
+        console.error(`[baseworker ${this.id}] subscriber failed on ${evt.type}:`, err);
+      }
+    }
+    return taken;
+  }
+
+  /** Whether the extension registry handles this event type. */
+  private serves(type: string): boolean {
+    return this.extensions().some((ext) => ext.event === type);
+  }
+
   // ── Tool-serving helpers ──
   //
   // The repetitive parts every tool-serving worker repeats: replying to a
@@ -757,10 +994,21 @@ function errorMessage(err: unknown): string {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}  /**
-   * `worker.discover` and `worker.health` are protocol traffic rather than
-   * extensions. Discover is a directed capability REQUEST: it must carry a
-   * request_id and is answered with request.completed + contract. Health is a
-   * presence probe: it is answered with a directed worker.ready. Both run
-   * before the registry, so an extension cannot shadow them.
-   */
+}
+
+/**
+ * The bus operations a worker's outward half uses (a backend: the object that
+ * owns a chat connection, an agent SDK, a remote link). It is a STRUCTURAL
+ * slice of {@link BaseWorker} — not a second kind of worker: the worker itself
+ * satisfies it, and a test can supply a double with just these methods.
+ */
+export type BusHandle = Pick<
+  BaseWorker,
+  "id" | "send" | "broadcast" | "request" | "onEvent"
+>;
+
+/** The tool-serving slice of {@link BaseWorker}; see {@link BusHandle}. */
+export type ToolHost = Pick<
+  BaseWorker,
+  "register" | "registerReadme" | "replyCompleted" | "replyFailed" | "replyRejected"
+>;

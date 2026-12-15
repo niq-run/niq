@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
 import { pushEscape } from './escapeStack'
 
@@ -20,7 +21,8 @@ export interface ModalProps {
   width?: number | string
   maxHeight?: string
   height?: number | string
-  // Backdrop z-index; the card sits one above it.
+  // Backdrop z-index; the card sits one above it. Omit it and the dialog layers
+  // itself above whatever dialog it was opened from (see ModalLayer).
   zIndex?: number
   // A hairline under the header, for dialogs whose body is a plain list rather
   // than a form that already starts with its own section label.
@@ -41,6 +43,12 @@ export interface ModalProps {
   children: ReactNode
 }
 
+// ModalLayer is the z-index of the dialog a Modal is rendered inside, if any.
+// A nested dialog (the params viewer opened from a worker's detail panel) has
+// to stack above its host; without this it kept the default layer and came out
+// behind the host's own backdrop.
+const ModalLayer = createContext(0)
+
 // Modal is the single dialog shell: backdrop, card, header with a close button,
 // a scrolling body, and an optional pinned footer. Every dialog in the WebUI
 // goes through it so radius, border, shadow, and header metric stay identical.
@@ -51,7 +59,7 @@ export default function Modal({
   width = 460,
   maxHeight = '80vh',
   height,
-  zIndex = 90,
+  zIndex,
   headerBorder = false,
   subHeader,
   footer,
@@ -63,16 +71,23 @@ export default function Modal({
 }: ModalProps) {
   const { colors } = useTheme()
   const hasHeader = title !== undefined
+  const parentLayer = useContext(ModalLayer)
+  const layer = zIndex ?? (parentLayer === 0 ? 90 : parentLayer + 10)
 
   // Escape closes the topmost dialog only; pushEscape stacks handlers, so a
   // permissions dialog open over a create form closes one layer at a time.
   useEffect(() => pushEscape(onClose), [onClose])
 
-  return (
-    <>
+  // A portal: the card is position: fixed, but a dialog opened from inside
+  // another dialog would otherwise be laid out against that host (its card is
+  // transformed, which makes it the containing block) and clipped by its
+  // overflow. Rendering at the document root keeps every dialog in the viewport
+  // and above its host, whatever the host's own layout is.
+  return createPortal(
+    <ModalLayer.Provider value={layer}>
       <div
         onClick={onClose}
-        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.42)', zIndex }}
+        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.42)', zIndex: layer }}
       />
       <div
         role="dialog"
@@ -93,7 +108,7 @@ export default function Modal({
           border: '1px solid ' + colors.border,
           borderRadius: MODAL_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
-          zIndex: zIndex + 1,
+          zIndex: layer + 1,
           ...cardStyle,
         }}
       >
@@ -161,6 +176,7 @@ export default function Modal({
           </div>
         )}
       </div>
-    </>
+    </ModalLayer.Provider>,
+    document.body,
   )
 }

@@ -4,13 +4,18 @@ package builtin
 // the builders default to them, and the assembly references them by these
 // constants instead of repeating literals.
 const (
-	// DefaultWebUIID is the app-hosted interface worker the WebUI drives. It has
+	// DefaultUserWorkerID is the app-hosted user worker every surface drives
+	// (the WebUI, the TUI over HTTP): the end user's identity on the bus. It has
 	// no declaration and no builder: the assembly joins it directly.
-	DefaultWebUIID = "webui"
-	// TypeInterface is the type label of an interface worker: a worker whose
-	// backend is an external interface, injected by the assembly. It is not
-	// spawnable — no backend means nothing to bridge to — so it has no builder.
-	TypeInterface = "interface"
+	//
+	// Retired ids: "webui" (until the worker stopped being WebUI-only) and
+	// "webui-hiw" before that.
+	DefaultUserWorkerID = "user"
+	// TypeUser is the type label of the user worker: a worker that speaks as the
+	// end user — input, arbitrary events, approval decisions — and serves the
+	// human-in-the-loop inbox. It is not spawnable — no builder — the assembly
+	// joins it directly.
+	TypeUser = "user"
 	// DefaultHostWorkerID is the lifecycle control plane.
 	DefaultHostWorkerID = "host"
 )

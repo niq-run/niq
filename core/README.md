@@ -28,7 +28,7 @@ Upward imports are forbidden. A worker → worker import is not: it is **declare
 
 The distinction that matters most is `kit` vs `workers`: if the thing has no
 identity of its own and its holder decides what it is, it is a part
-(`baseworker`, the `iface` template, `wsbackend`, the `provider` adapters). If it
+(`baseworker`, `wsbackend`, the `provider` adapters). If it
 announces a fixed type on the bus and peers call it by name, it is a product.
 
 ## Where does my code go?
@@ -56,16 +56,16 @@ If a worker seems to need another worker's Go package, prefer one of:
 | Package | What it is |
 |---|---|
 | `itfs/{worker,bus,event,program,llm}` | the five contracts |
-| `kit/baseworker` | tools, presence, extension registry (embedded by workers) |
-| `kit/iface` | the interface-worker template: a bus seam, backends injected |
+| `kit/baseworker` | the shared worker base: identity, extensions, presence, the bus loop (request / onEvent), approvals |
 | `kit/wsbackend` | filesystem / bash backend (was `embedws`) |
 | `kit/provider/{anthropic,openai,openairesponses}` | LLM provider adapters |
+| `kit/helper` | small shared helpers (tool-call name/argument replay repair) |
 | `runtime/eventbus` (+ `api`, `registryapi`) | the routing engine and its HTTP faces |
 | `runtime/transport/{httptrans,inprocess}` | remote SSE and same-process channels |
 | `runtime/workerctl` | live instances: build/spawn/snapshot/suspend/resume/restart/destroy |
 | `runtime/busctl` | bus identity control plane (Store injected by the form) |
 | `workers/reason` (+ `transcript`, `requesttracker`) | the reasoning engine + the generic reason worker |
-| `workers/*` | `coding`, `workspace`, `program` (+ `quickjsexec`, `pgbackend`), `directory`, `history`, `host`, `mcp`, `niq`, `timer` |
+| `workers/*` | `coding`, `workspace`, `program` (+ `quickjsexec`, `pgbackend`), `directory`, `history`, `host`, `user`, `mcp`, `niq`, `timer` |
 
 Each package carries its own README for the detail; `doc/directory-layout.md`
 (and its Chinese counterpart) has the full tree and the `app/` side.

@@ -134,11 +134,11 @@ func noisyEvent(ev contract.Event) bool {
 	return false
 }
 
-// interfaceWorkerID is the human's voice on the bus: the app-hosted interface
-// worker (WebUI / CLI). A worker.input from it is the human; a worker.input from
-// any other sender is a worker messaging another worker (the message tool
-// delivers as worker.input too).
-const interfaceWorkerID = "webui"
+// userWorkerID is the human's voice on the bus: the app-hosted user worker every
+// surface drives. A worker.input from it is the human; a worker.input from any
+// other sender is a worker messaging another worker (the message tool delivers
+// as worker.input too).
+const userWorkerID = "user"
 
 // describe turns one event into a block. Its second result is false for the
 // events noisyEvent drops, so the caller can skip them entirely.
@@ -155,7 +155,7 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		if inner < 8 {
 			inner = 8
 		}
-		human := ev.WorkerID == "" || ev.WorkerID == interfaceWorkerID
+		human := ev.WorkerID == "" || ev.WorkerID == userWorkerID
 		speaker := greenBold("you")
 		if !human {
 			speaker = brandBold(workerLabel(ev.WorkerID))

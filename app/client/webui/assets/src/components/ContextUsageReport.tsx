@@ -147,6 +147,17 @@ export default function ContextUsageReport({
   const { colors } = useTheme()
   const { t } = useI18n()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Which legend group the pointer is on — from either side: the bar segment or
+  // its legend row. It drives one highlight in both places, so a colour in the
+  // bar can always be named without counting segments.
+  const [hover, setHover] = useState<string | null>(null)
+  // A group the reader clicked to keep highlighted after the pointer leaves.
+  // Clicking it again releases it; hovering another row previews that one
+  // without disturbing the pin.
+  const [pinned, setPinned] = useState<string | null>(null)
+  const active = hover ?? pinned
+  const dimmed = (key: string) => active !== null && active !== key
+  const togglePin = (key: string) => setPinned(prev => (prev === key ? null : key))
 
   const groups = useMemo(() => buildGroups(breakdown, lastRound), [breakdown, lastRound])
   const rows = useMemo(() => groups.map(g => {
@@ -178,7 +189,7 @@ export default function ContextUsageReport({
   ].filter(Boolean)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10, cursor: 'default', userSelect: 'none' }}>
       {/* Occupancy: the big percent plus used/window tokens */}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: compact ? 22 : 26, fontWeight: 600, color: colors.text, lineHeight: 1.1 }}>
@@ -201,10 +212,20 @@ export default function ContextUsageReport({
           {rows.map(r => (
             <div
               key={r.key}
+              onMouseEnter={() => setHover(r.key)}
+              onMouseLeave={() => setHover(null)}
+              onClick={() => togglePin(r.key)}
               style={{
                 width: `${(r.tokens / barDenominator) * 100}%`,
                 background: colors.usage[r.color as keyof typeof colors.usage],
                 minWidth: 2,
+                // The active slice stays at full strength and the rest steps
+                // back, so the share under the pointer is the one you see.
+                opacity: dimmed(r.key) ? 0.3 : 1,
+                transition: 'opacity 0.12s',
+                // An arrow, not a hand: the row reads as a figure to inspect,
+                // and clicking to pin is a bonus, not the point.
+                cursor: 'default',
               }}
             />
           ))}
@@ -222,15 +243,25 @@ export default function ContextUsageReport({
             <div key={r.key} style={{ display: 'flex', flexDirection: 'column' }}>
               <div
                 role={collapsibleGroups && expandable ? 'button' : undefined}
-                onClick={collapsibleGroups && expandable ? () => toggleGroup(r.key) : undefined}
+                onClick={() => {
+                  // A collapsible group already has a click (expand): keep that,
+                  // and pin only the rows that have no other job.
+                  if (collapsibleGroups && expandable) { toggleGroup(r.key); return }
+                  togglePin(r.key)
+                }}
                 title={collapsibleGroups && expandable ? t(open ? 'talk.processGroup.collapse' : 'talk.processGroup.expand') : undefined}
+                onMouseEnter={() => setHover(r.key)}
+                onMouseLeave={() => setHover(null)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 8, padding: compact ? '2px 0' : '3px 0',
-                  cursor: collapsibleGroups && expandable ? 'pointer' : undefined,
+                  cursor: 'default',
+                  // Reading the row and reading the bar are the same selection.
+                  opacity: dimmed(r.key) ? 0.4 : 1,
+                  transition: 'opacity 0.12s',
                 }}
               >
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
-                <span style={{ fontSize: fontSizes.sm, color: colors.textMuted, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0, boxShadow: pinned === r.key ? '0 0 0 2px ' + colors.bg + ', 0 0 0 3px ' + color : undefined }} />
+                <span style={{ fontSize: fontSizes.sm, color: active === r.key ? colors.text : colors.textMuted, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: 'color 0.12s' }}>
                   {t(r.label)}
                 </span>
                 <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -254,7 +285,13 @@ export default function ContextUsageReport({
               {showChildren && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
                   {r.children.map(c => (
-                    <div key={c.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div
+                      key={c.label}
+                      onMouseEnter={() => setHover(r.key)}
+                      onMouseLeave={() => setHover(null)}
+                      onClick={() => togglePin(r.key)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'default' }}
+                    >
                       {/* Same 8px slot as the group's dot, so the labels share
                           one left edge; the smaller, dimmer dot carries the
                           hierarchy instead of an indent. */}

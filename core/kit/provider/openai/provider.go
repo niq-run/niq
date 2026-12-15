@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // ---------------------------------------------------------------------------
@@ -408,8 +409,8 @@ func contentToToolCalls(blocks []llm.ContentBlock) []chatToolCall {
 			ID:   b.ToolCallID,
 			Type: "function",
 			Function: chatFnCall{
-				Name:      b.ToolName,
-				Arguments: b.ToolArguments,
+				Name:      helper.NormalizeToolName(b.ToolName),
+				Arguments: helper.NormalizeToolArguments(b.ToolArguments),
 			},
 		})
 	}

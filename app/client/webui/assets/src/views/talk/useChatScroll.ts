@@ -57,8 +57,18 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // the list straight back over the same threshold, so the automatic backfill
   // stays off until the reader deliberately scrolls up.
   const trimSuppressRef = useRef(false)
-  const prevRelevantLenRef = useRef(relevantEvents.length)
-  const prevRelevantLastRef = useRef(relevantEvents[relevantEvents.length - 1]?.id)
+  // The reader has moved away from the bottom on purpose since the last time
+  // they were there. Until they come back, history arriving above must not
+  // pin them (the same prepend that should keep a fresh view at its tail must
+  // not drag someone who is reading).
+  const userMovedRef = useRef(false)
+  // Measured on the SHARED list, not this view's filtered rows: a trim drops
+  // the oldest events, which may leave one pane's rows untouched while another
+  // pane's window was what kept the list long. Every pane must see it, or the
+  // pane that was unaffected keeps backfilling what the trim just dropped and
+  // the two ping-pong.
+  const prevEventsLenRef = useRef(events.length)
+  const prevEventsLastRef = useRef(events[events.length - 1]?.id)
   const lastScrollTopRef = useRef(0)
   // While the container scrolls itself (smooth jump to bottom / to an event),
   // the scroll events it produces must not be read as the reader moving.
@@ -108,7 +118,12 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // Only a real signal jumps: a caller that hands the pulse to the shown
     // view alone passes undefined to the hidden ones, and that must not read
     // as "a new signal" (it would pin a hidden conversation to its tail).
-    if (scrollToBottomSignal === undefined || scrollToBottomSignal === lastScrollSignal.current) return
+    if (scrollToBottomSignal === undefined) return
+    // The signal appears for the first time (this view was hidden when it was
+    // sent): adopt it quietly. Jumping here is what made activating a pane
+    // scroll it to the bottom on its own.
+    if (lastScrollSignal.current === undefined) { lastScrollSignal.current = scrollToBottomSignal; return }
+    if (scrollToBottomSignal === lastScrollSignal.current) return
     lastScrollSignal.current = scrollToBottomSignal
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])
@@ -119,13 +134,25 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Pre-paint pin: a commit that changes the timeline is pinned before the
+  // Pre-paint pin: a commit that APPENDS to the timeline is pinned before the
   // browser paints, so the tail never shows a one-frame "kick then settle".
-  // pinIfFollowing also re-reads the distance, which keeps the jump-to-bottom
-  // button honest when a block grew after the scroll settled.
+  //
+  // A prepend (a history page, or the short-timeline backfill another pane is
+  // driving) must not pin: the reader is not being shown new content, the list
+  // just grew above them, and pinning would drag anyone within the at-bottom
+  // window back down on every page -- the list that "scrolls itself" while you
+  // try to read. The anchor keeps a prepend in place; the tail id tells the two
+  // apart.
+  const pinnedTailRef = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    pinIfFollowing()
-  }, [relevantEvents, events])
+    const tail = relevantEvents[relevantEvents.length - 1]?.id
+    const appended = tail !== pinnedTailRef.current
+    pinnedTailRef.current = tail
+    if (appended || !userMovedRef.current) pinIfFollowing()
+    // Still re-read the distance either way, which keeps the jump-to-bottom
+    // button honest when a block grew after the scroll settled.
+    else if (scrollRef.current) setFollow(isAtEnd(scrollRef.current))
+  }, [relevantEvents, events, pinIfFollowing, setFollow])
 
   // Follow-to-bottom for layout changes that happen outside a React commit:
   // an image finishing decode, a font swapping in, the input box growing under
@@ -137,6 +164,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     const sc0 = scrollRef.current
     let lastHeight = sc0?.scrollHeight ?? 0
     let lastClient = sc0?.clientHeight ?? 0
+    let lastTail = pinnedTailRef.current
     const tick = () => {
       raf = requestAnimationFrame(tick)
       const sc = scrollRef.current
@@ -146,9 +174,15 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       // former shows up in scrollHeight. Missing the second is what let a click
       // into the input nudge the conversation.
       if (sc.scrollHeight === lastHeight && sc.clientHeight === lastClient) return
+      // Growth above the tail (a history page, the backfill another pane is
+      // driving) is not new content at the end: pinning would drag a reader who
+      // is only a few pixels up back to the bottom on every page. The anchor
+      // holds their row instead.
+      const prepended = sc.scrollHeight > lastHeight && pinnedTailRef.current === lastTail
       lastHeight = sc.scrollHeight
       lastClient = sc.clientHeight
-      pinIfFollowing()
+      lastTail = pinnedTailRef.current
+      if (!prepended || !userMovedRef.current) pinIfFollowing()
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
@@ -222,7 +256,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     const blocks = sc.querySelectorAll('[data-block-key]').length
     const short = blocks < MIN_VISIBLE_BLOCKS
     if (!short) {
-      fillCountRef.current = 0
+      // The cap is NOT reset here: the block count fluctuates around the target
+      // (a run folds or unfolds), and resetting on every momentary fit let the
+      // backfill pull ten more pages, forever. Only a deliberate scroll up (in
+      // handleScroll) opens a new budget.
       setManualLoad(false)
     }
     if (sc.scrollTop > nearTopPx(sc)) return
@@ -262,7 +299,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // A genuine upward movement is the reader asking for history, so the
     // backfill may resume; the cap's own clamp/pin lands at the bottom and is
     // not such a gesture.
-    if (el.scrollTop < lastScrollTopRef.current - 1 && !isAtEnd(el)) trimSuppressRef.current = false
+    // A real gesture upward (the wheel/pointer marks) counts as moving away;
+    // a clamp or a programmatic jump does not. Back at the bottom, the reader
+    // is following again and history may pin them.
+    if (el.scrollTop < lastScrollTopRef.current - 1 && manualRef.current) userMovedRef.current = true
+    if (isAtEnd(el)) userMovedRef.current = false
+    if (el.scrollTop < lastScrollTopRef.current - 1 && !isAtEnd(el)) {
+      // A genuine upward gesture is also the reader asking for history: it
+      // re-opens the bounded backfill.
+      trimSuppressRef.current = false
+      fillCountRef.current = 0
+    }
     lastScrollTopRef.current = el.scrollTop
     // Absorb the reader's own movement into the anchor as it happens, so a
     // page that lands mid-gesture (touch momentum especially) is still measured
@@ -314,12 +361,12 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // array shrinks but still ends on the same newest event. Note that so the
   // backfill below does not immediately refill what the cap just dropped.
   useLayoutEffect(() => {
-    const len = relevantEvents.length
-    const last = relevantEvents[len - 1]?.id
+    const len = events.length
+    const last = events[len - 1]?.id
     if (len === 0) trimSuppressRef.current = false
-    else if (len < prevRelevantLenRef.current && last === prevRelevantLastRef.current) trimSuppressRef.current = true
-    prevRelevantLenRef.current = len
-    prevRelevantLastRef.current = last
+    else if (len < prevEventsLenRef.current && last === prevEventsLastRef.current) trimSuppressRef.current = true
+    prevEventsLenRef.current = len
+    prevEventsLastRef.current = last
   })
 
   // Then re-evaluate the top of the timeline: a live append, a landed page or a

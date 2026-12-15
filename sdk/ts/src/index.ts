@@ -5,21 +5,24 @@ export {
   BaseWorker,
   ConfigUnavailableError,
   StateUnavailableError,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   parseToolCall,
   argString,
   argInt,
 } from "./baseworker.js";
-export type { CapabilityNoteFunc, ConfigPatch } from "./baseworker.js";
+export type {
+  BusHandle,
+  CapabilityNoteFunc,
+  ConfigPatch,
+  EventFilter,
+  RequestOptions,
+  ToolHost,
+} from "./baseworker.js";
 
 export { FileDurableStore, MemoryDurableStore } from "./durable.js";
 export type { DurableStore } from "./durable.js";
 
-export {
-  InterfaceWorker,
-  ReplyError,
-  DEFAULT_REQUEST_TIMEOUT_MS,
-  replyEvent,
-} from "./iface.js";
+export { ReplyError } from "./reply.js";
 
 export {
   InterfaceSession,
@@ -31,16 +34,6 @@ export type {
   InterfaceSessionOptions,
   SessionRequestOptions,
 } from "./session.js";
-export type {
-  Backend as IfaceBackend,
-  Handler as IfaceHandler,
-  Runnable as IfaceRunnable,
-  ToolHost as IfaceToolHost,
-  EventFilter,
-  InterfaceWorkerOptions,
-  RequestOptions,
-} from "./iface.js";
-
 export { replyValue, replyText } from "./reply.js";
 
 export { s, isOptionalSchema, type JsonSchema } from "./schema.js";

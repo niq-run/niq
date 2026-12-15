@@ -55,7 +55,7 @@ func TestProjectsRootHonorsNIQHome(t *testing.T) {
 
 func fakeTemplate() *TemplateConfig {
 	return &TemplateConfig{SchemaVersion: SchemaVersion, Workers: []WorkerConfig{
-		{Definition: projworker.Definition{Type: "interface", ID: "default-ui"}},
+		{Definition: projworker.Definition{Type: "user", ID: "default-ui"}},
 		{Definition: projworker.Definition{Type: "reason", ID: "niq", Params: map[string]any{
 			"provider": "volcan-ark", "model": "deepseek-flash",
 		}}, Placement: projworker.PlacementInProcess},
@@ -244,7 +244,7 @@ func TestLinkProjectExisting(t *testing.T) {
 	if err := store.SaveProject(ext, &store.Project{ID: "alpha", CreatedAt: "2026-01-01T00:00:00Z"}); err != nil {
 		t.Fatalf("seed project.json: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(ext, "workers.json"), []byte(`{"schema_version":2,"workers":[{"id":"default-ui","type":"interface"}]}`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(ext, "workers.json"), []byte(`{"schema_version":2,"workers":[{"id":"default-ui","type":"user"}]}`), 0644); err != nil {
 		t.Fatalf("seed workers: %v", err)
 	}
 	p, err := LinkProject(ext)

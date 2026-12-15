@@ -6,26 +6,27 @@ JSON and SSE for workers, events, approvals, uploads and programs, bound to a
 loopback address by the assembly. It serves no SPA and performs no auth — the
 gateway authenticates the operator and serves the bundle, then proxies here.
 
-The other half is `iface.Backend`, implemented in `iface.go`. The app is the
-backend of the project's interface worker, so one `*Server` serves HTTP to the
-human and events to the bus: the worker faces the bus, the app faces the human.
+The other half is the bus handle in `bus.go`. The app holds the project's human
+worker (`core/workers/user`, a `BaseWorker`), so one `*Server` serves HTTP to
+the human and events to the bus: the worker faces the bus, the app faces the
+human.
 
 ## Where it sits
 
 ```
 browser ──► gateway (auth, SPA) ──proxy──► api.Server  (127.0.0.1)
                                                  │
-                                                 │ SetHandler
+                                                 │ SetWorker
                                                  ▼
-                                    iface.Worker (type interface)
+                          user.Worker (a BaseWorker, type user)
                                                  │
                                                  ▼
                                             project event bus
 ```
 
-The assembly constructs `api.New(...)` first, while it holds no bus handle; the
-app then becomes the `iface.Backend` of the interface worker the assembly joins,
-and `SetHandler` delivers the handle before the app binds and serves.
+The assembly constructs `api.New(...)` first; it then builds the user worker
+(`webui.New`), hands it to the app with `SetWorker`, and starts it — the handle
+is installed before the app binds and serves.
 
 ## Endpoint groups
 
@@ -54,13 +55,13 @@ program worker is absent; provider and mount calls report the worker offline.
 
 ## The bus half
 
-`SetHandler` injects the worker's `iface.Handler`; `busHandler` returns an
-actionable error while it is missing, so reads keep working and writes do not
-silently no-op. Everything the human says goes through that one handle:
-`sendInput` publishes `worker.input`, `sendEvent` publishes a declared event and
-returns its request id, and `sendApprovalDecision` forwards a verdict through the
-worker's `iface.Inbox`. Approvals are owned — and persisted — by the interface
-worker; the server is a thin view.
+`SetWorker` installs the worker's `BusHandle` (the `BaseWorker` itself);
+`busHandler` returns an actionable error while it is missing, so reads keep
+working and writes do not silently no-op. Everything the human says goes through
+that one handle: `sendInput` publishes `worker.input`, `sendEvent` publishes a
+declared event and returns its request id, and `sendApprovalDecision` forwards a
+verdict through the worker's `baseworker.Inbox`. Approvals are owned — and
+persisted — by the user worker; the server is a thin view.
 
 Not every write is a bus event, and the split is deliberate:
 
@@ -68,7 +69,7 @@ Not every write is a bus event, and the split is deliberate:
 |---|---|
 | lifecycle and declaration (start/stop/restart, suspend/resume, destroy, archive, spawn, meta, params) | a request to the host worker, correlated by trace id |
 | ACL (`PUT .../allow`) | a direct call to the bus identity control plane |
-| human input, arbitrary events, approval decisions | the injected `iface.Handler` |
+| human input, arbitrary events, approval decisions | the installed `BusHandle` (the user worker) |
 | reads (stream, history, worker table) | the app's own `EventLog`, registry and catalog |
 
 ## Files
@@ -76,9 +77,8 @@ Not every write is a bus event, and the split is deliberate:
 | File | Responsibility |
 |---|---|
 | `server.go` | `Server`, `New` and the full route table, bind/serve, upload-directory resolution, SSE, every handler group, the `ContextInfo`/`WorkerView`/`ProgramSummary` shapes, and `cors`. |
-| `iface.go` | The `iface.Backend` half: `SetHandler`, the human's writes (`sendInput`, `sendEvent`), and approval-inbox access (`inbox`, `approvals`, `sendApprovalDecision`). |
+| `bus.go` | The bus half: `BusHandle`, `SetWorker`, the human's writes (`sendInput`, `sendEvent`), and approval-inbox access (`inbox`, `approvals`, `sendApprovalDecision`). |
 | `server_test.go` | Routing and IO: ephemeral bind, ACL through bus control, context mode, program list/parse, upload persistence, input target rules, worker-table merge, lifecycle via host, create/duplicate conflicts, params and meta. |
-| `iface_test.go` | The bus half's failure modes: writes before a handler is injected, and a worker that does not serve approvals. |
 
 ## Invariants
 
@@ -86,11 +86,11 @@ Not every write is a bus event, and the split is deliberate:
   owns authentication and the bundle.
 - **Core only.** Nothing here imports another `app/standalone` package or knows
   `store`, `worker` or `launcher` types.
-- **One write path for the human.** Every human write goes through the injected
-  `iface.Handler`; a missing handler is an error, never a silent drop.
+- **One write path for the human.** Every human write goes through the installed
+  `BusHandle`; a missing handle is an error, never a silent drop.
 - **Lifecycle is the host's.** No handler here acts on a worker directly; it asks
   the host worker, which owns the declaration, the state and the lock.
 - **ACL is not lifecycle.** Grants are written to the bus identity control plane,
   the one durable owner of who may say what.
-- **Nothing is persisted here.** Approvals belong to the interface worker and
+- **Nothing is persisted here.** Approvals belong to the user worker and
   programs to the program worker; the server holds no state of its own.

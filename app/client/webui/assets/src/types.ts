@@ -88,13 +88,13 @@ export interface WorkerInfo {
   last_active_at?: string
 }
 
-// WEBUI_WORKER_ID is the id of the human's own worker: the interface worker the
-// assembly joins so the SPA has a voice on the bus (builtin.DefaultWebUIID on
-// the Go side). The talk view uses it to align the user's own messages on the
+// USER_WORKER_ID is the id of the human's own worker: the user worker the
+// assembly joins so the SPA has a voice on the bus (builtin.DefaultUserWorkerID
+// on the Go side). The talk view uses it to align the user's own messages on the
 // right and to tell "me" apart from other transports of the same human. Keep it
-// in one place: the id was once `webui-hiw`, and a stale copy silently pushed
-// the user's messages to the left.
-export const WEBUI_WORKER_ID = 'webui'
+// in one place: the id was once `webui-hiw`, then `webui`, and a stale copy
+// silently pushed the user's messages to the left.
+export const USER_WORKER_ID = 'user'
 
 // The set of worker types that can be a talk conversation partner: ones that
 // consume worker.input. Beyond the reason worker (which reasons), the coding
@@ -105,6 +105,12 @@ export const WEBUI_WORKER_ID = 'webui'
 // likewise a valid talk partner. This is the single gate the mention component
 // and the talk worker selector use.
 export const TALK_PARTNER_TYPES = ['reason', 'coding', 'niq'] as const
+
+// TALK_OBSERVER_TYPES are workers whose traffic is worth reading in talk even
+// though they are not conversation partners: coding-agent bridges (pi / codex)
+// do not consume worker.input, so they are selectable for viewing but stay out
+// of the @-mention target list.
+export const TALK_OBSERVER_TYPES = ['pi', 'codex'] as const
 
 // The reason FAMILY: workers built on the shared reasoning mechanism. They all
 // emit the reason.* event stream and produce left-side conversation bubbles, so
@@ -119,6 +125,18 @@ export function isReasonFamilyType(type: string): boolean {
 // isTalkPartnerType reports whether a worker type can be a talk partner.
 export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
+}
+
+// isTalkVisibleType reports whether a worker can be selected in the talk view's
+// worker picker: partners plus read-only observers (agent bridges).
+export function isTalkVisibleType(type: string): boolean {
+  return isTalkPartnerType(type) || isAgentBridgeType(type)
+}
+
+// isAgentBridgeType reports whether a worker is a coding-agent bridge (pi /
+// codex): its events are adapted for the talk rows (see views/talk/agentEvents).
+export function isAgentBridgeType(type: string): boolean {
+  return (TALK_OBSERVER_TYPES as readonly string[]).includes(type)
 }
 
 // RESPONSE_ONLY_TYPES is the whitelist the talk view's response-only mode keeps:
@@ -417,5 +435,6 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting, 'model' its
 // model/provider configuration and 'programs' the programs mounted on it; all
-// three are only offered for reason-family workers.
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'context' | 'model' | 'programs' | 'events' | 'perms'
+// three are only offered for reason-family workers. 'io' is the input/output
+// history of an agent-bridge worker (pi / codex).
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'events' | 'perms'

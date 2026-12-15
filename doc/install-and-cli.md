@@ -384,7 +384,7 @@ Without a terminal the picker prints the same table instead.
 
 `niq c` (or the picker's **Chat** action) opens a conversation with one project
 in the terminal — the same bus the WebUI talks to, from another client. It sends
-a message as the human's interface worker and prints the live event stream as it
+a message as the human's user worker and prints the live event stream as it
 arrives.
 
 The view is full-screen (the terminal's alternate buffer): the transcript fills

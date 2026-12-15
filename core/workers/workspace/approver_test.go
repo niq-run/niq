@@ -149,7 +149,7 @@ func TestApproverSnapshotRoundtrip(t *testing.T) {
 	}
 	b2 := backend.NewEmbeddedBackend([]string{h.b.Mounts()[0]})
 	ch2 := &stubChannel{}
-	w2 := New(Config{ID: "ws-approval", Bus: ch2, Backend: b2, Approver: "webui"})
+	w2 := New(Config{ID: "ws-approval", Bus: ch2, Backend: b2, Approver: "user"})
 	if err := w2.Restore(state); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestApproverSnapshotRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	w3 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "webui"})
+	w3 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
 	if err := w3.Restore(cleared); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -172,11 +172,11 @@ func TestApproverSnapshotRoundtrip(t *testing.T) {
 	}
 
 	// A snapshot without the field leaves the config's approver standing.
-	w4 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "webui"})
+	w4 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
 	if err := w4.Restore([]byte(`{}`)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if got := w4.approverID(); got != "webui" {
+	if got := w4.approverID(); got != "user" {
 		t.Fatalf("approver after empty restore = %q, want webui", got)
 	}
 }

@@ -1,10 +1,11 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
+import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, WEBUI_WORKER_ID, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
@@ -24,6 +25,8 @@ interface TalkViewProps {
   events: EventPayload[]
   talkWorkers: Set<string>
   onTraceClick: (traceId: string) => void
+  // Opens one event in the detail drawer.
+  onShowEvent?: (evt: EventPayload) => void
   onLoadMore?: () => void | Promise<boolean>
   // False once the store has nothing older for the current paging scope. The
   // "load earlier" control hides and the top-of-list wheel stops asking, so an
@@ -61,6 +64,10 @@ interface TalkViewProps {
   // The reader's column-width setter, offered beside its text size in the
   // full-screen corner control.
   onFullscreenWidth?: (n: number) => void
+  // Split view: two independent conversations side by side. The header offers
+  // the toggle; App lays the panes out and routes the controls to the active one.
+  split?: boolean
+  onToggleSplit?: () => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -71,10 +78,10 @@ interface TalkViewProps {
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
-  // Pending approval requests, shown as a floating banner under the header so
-  // the human notices them while reading the conversation. onOpenApprovals
-  // switches to the approvals view.
-  pendingApprovals?: number
+  // Pending approval requests, shown as a pill in the header. Clicking it
+  // opens a compact approve/reject list; onOpenApprovals switches to the full
+  // approvals view.
+  pendingApprovals?: ApprovalEntry[]
   onOpenApprovals?: () => void
   // Bumped by App each time the user sends a message. Sending is a strong
   // "return to the live bottom" signal: even if the user had scrolled up to
@@ -93,7 +100,7 @@ interface TalkViewProps {
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = WEBUI_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = 0, onOpenApprovals, fetchOlder, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -111,6 +118,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // A talk-partner check (reason / niq) gates single-click avatar
   // mention: any partner's badge can be clicked to @mention it into the input.
   const isPartner = useCallback((wid: string) => isTalkPartnerType(workerTypes[wid]), [workerTypes])
+  // Everyone whose traffic this view can show: partners plus agent bridges.
+  const isVisible = useCallback((wid: string) => isTalkVisibleType(workerTypes[wid]), [workerTypes])
   // Convert the human worker's id into a friendlier "you" for display. The
   // [webui] channel marker stays untranslated (it is a transport name): the
   // same human also speaks through other transports (lark bridge, ...), each
@@ -124,20 +133,33 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
     },
     [humanId, t, workerLabels],
   )
+  // Who an event went to. A REQUEST carries no target_worker_id — the bus
+  // delivers it to whichever worker serves it — so its single recipient is the
+  // address: a tool call, or the request.cancel that stops one. An ANSWER
+  // (request.completed/failed/rejected) lists delivery doors instead of an
+  // addressee, so it names nobody. A fan-out has no single address either.
+  const addressee = useCallback((evt: EventPayload): string => {
+    if (evt.target_worker_id) return evt.target_worker_id
+    if (!evt.request_id || isToolResult(evt.type)) return ''
+    const recipients = (evt.recipients || []).filter((r) => r !== evt.worker_id && r !== humanId)
+    return recipients.length === 1 ? recipients[0] : ''
+  }, [humanId])
+
   // Direction of the worker identity in a block title. Left-aligned blocks
   // read from the reason worker's side ("to X" = it sends, "from: X" =
   // someone sent it in). Right-aligned blocks sit visually as outgoing
   // toward the reason worker, so they always read "to <reason worker>" —
   // regardless of who the sender was.
   const directionOf = useCallback((evt: EventPayload, alignRight?: boolean): string => {
-    if (alignRight && evt.target_worker_id) {
-      return `to ${displayName(evt.target_worker_id)}`
+    const to = addressee(evt)
+    if (alignRight && to) {
+      return `to ${displayName(to)}`
     }
     if (isReason(evt.worker_id)) {
-      return evt.target_worker_id ? `to ${displayName(evt.target_worker_id)}` : ''
+      return to ? `to ${displayName(to)}` : ''
     }
     return evt.worker_id ? `from: ${displayName(evt.worker_id)}` : ''
-  }, [displayName, isReason])
+  }, [displayName, isReason, addressee])
 
   const [expandedContent, setExpandedContent] = useState<Set<string>>(new Set())
   // Tool/request cards are an accordion: at most one open, so only one code
@@ -195,7 +217,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       if (evt.type === 'worker.discover' && evt.worker_id === humanId) return false
       // The detail panel's own readme fetch (UI → worker) is UI housekeeping,
       // not a conversation row; an agent reading a peer's readme is kept. Keyed
-      // on the human's id, not its type: the type label ("interface") is shared
+      // on the human's id, not its type: the type label ("user") is shared
       // by any other interface worker, and keying on a type string is what let
       // this filter go stale when the worker was renamed.
       if (evt.type === 'worker.readme' && evt.worker_id === humanId) return false
@@ -298,35 +320,21 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, directionOf,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, active,
   ])
 
-  // Approval status pill, rendered in the header right after the title (no
-  // shadow — the header row is flat like the rest of the chrome). Clicking it
-  // opens the approvals view.
-  const approvalPill = pendingApprovals > 0 && onOpenApprovals ? (
-    <span
-      onClick={onOpenApprovals}
-      className="btn-hover fade-in"
-      role="button"
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
-        background: colors.accentBg, border: '1px solid ' + colors.accentBorder,
-        fontSize: fontSizes.sm, fontWeight: 400,
-      }}
-    >
-      <span style={{ width: 6, height: 6, background: colors.accent, flexShrink: 0 }} />
-      <span style={{ color: colors.text }}>{t('talk.approvalBanner', { n: pendingApprovals })}</span>
-    </span>
+  // Approval pill, rendered in the header right after the title (no shadow —
+  // the header row is flat like the rest of the chrome). It opens a compact
+  // approve/reject list in place; the full view is one more click away.
+  const approvalPill = pendingApprovals.length > 0 && onOpenApprovals && onDecide ? (
+    <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
   ) : null
 
   // Jump the conversation to the nearest previous/next RIGHT-SIDE input
@@ -428,6 +436,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
       title={t('nav.talk')}
       after={approvalPill}
       leading={headerLeading}
+      // Only a split has an active pane to point at: on its own the view is
+      // the whole surface, and a tinted header edge would just be noise.
+      accent={split && active}
       contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -437,6 +448,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onLoadMore
           <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
             {arrow(false)}
           </span>
+          {onToggleSplit && (
+            // Two panes to open the split; once it is open the same button is
+            // the way out, so it turns into a close mark.
+            <span className="btn-hover" onClick={onToggleSplit} title={split ? t('talk.unsplit') : t('talk.split')} style={arrowBtn}>
+              {split ? (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              ) : (
+                <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
+                  <rect x="0.6" y="0.6" width="12.8" height="10.8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="7" y1="0.6" x2="7" y2="11.4" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </span>
+          )}
           <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
         </div>
       }

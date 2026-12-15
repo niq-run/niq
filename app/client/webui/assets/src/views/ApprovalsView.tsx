@@ -117,26 +117,28 @@ export default function ApprovalsView({ approvals, onDecide, isMobile }: Approva
   )
 }
 
-// ApprovalHead is the shared row header: requester, action, the reason for
-// the approval, and a generic rendering of the request's payload — every
-// field is shown as-is so any future approval kind displays fully.
+// ApprovalHead is the shared row header. The actionable part comes first:
+// who triggered the request and which directory it wants mounted. The raw
+// payload stays available below (folded) for anything a future kind adds.
 function ApprovalHead({ a, colors, t }: { a: ApprovalEntry; colors: ReturnType<typeof useTheme>['colors']; t: ReturnType<typeof useI18n>['t'] }) {
+  const origin = typeof a.payload?.origin === 'string' && a.payload.origin !== '' ? a.payload.origin : a.worker_id
   return (
     <div>
       <div style={{ color: colors.text, fontSize: fontSizes.md, wordBreak: 'break-all' }}>
-        <strong>{a.worker_id}</strong>
+        <strong>{origin}</strong>
         {a.action ? ` · ${a.action}` : ''}
       </div>
-      <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.text }}>
+      {a.path && (
+        <div style={{ marginTop: 6, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: fontSizes.sm, color: colors.text, wordBreak: 'break-all' }}>
+          {a.path}
+        </div>
+      )}
+      <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>
         {t(a.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}
       </div>
       {Object.keys(a.payload ?? {}).length > 0 && (
       <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 4, padding: '6px 8px', marginTop: 8 }}>
-        {Object.keys(a.payload ?? {}).length > 0 ? (
-          <CollapsibleCode code={JSON.stringify(a.payload, null, 2)} language="json" />
-        ) : (
-          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed }}>{t('approvals.noPayload')}</div>
-        )}
+        <CollapsibleCode code={JSON.stringify(a.payload, null, 2)} language="json" foldHeight={120} />
       </div>
       )}
       <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4 }}>

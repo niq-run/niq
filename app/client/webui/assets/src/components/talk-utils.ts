@@ -157,10 +157,22 @@ export function inputContent(evt: EventPayload): { text: string; attachments: Pa
   return { text, attachments }
 }
 
+// isAgentNarrativeType reports whether a type is a talk-adapted agent-bridge
+// narrative (see views/talk/agentEvents.ts): a coding agent's thinking or answer.
+export function isAgentNarrativeType(type: string): boolean {
+  return isAgentResponseType(type) || type === 'pi.thinking' || type === 'codex.thinking'
+}
+
+// isAgentResponseType is a coding agent's final answer: it is conversation
+// content, so it renders as its own row instead of folding into the process run.
+export function isAgentResponseType(type: string): boolean {
+  return type === 'pi.response' || type === 'codex.response'
+}
+
 // getContentText returns the text content of an event, for events that carry a
 // content array that is not the input envelope (e.g. reason responses).
 export function getContentText(evt: EventPayload): string {
-  if (evt.type === 'reason.thinking' || evt.type === 'reason.response') {
+  if (evt.type === 'reason.thinking' || evt.type === 'reason.response' || isAgentNarrativeType(evt.type)) {
     const content = evt.payload?.content
     return Array.isArray(content) ? content.filter(Boolean).join('\n') : ''
   }
@@ -209,6 +221,8 @@ export function isReasonBoundary(type: string): boolean {
 // own dedicated renderer (user input, reasoning output, timers, approvals,
 // cancels) is NOT an invocation.
 export function isToolInvocation(type: string): boolean {
+  // Agent-bridge narrative renders as thinking/answer blocks, not tool cards.
+  if (isAgentNarrativeType(type)) return false
   switch (type) {
     case 'worker.input':
     case 'worker.abort':
@@ -415,7 +429,7 @@ const BUILTIN_TYPES = new Set([
   'history',
   'program',
   'niq',
-  'interface',
+  'user',
 ])
 
 export function getWorkerTypeColor(type: string, colors: import('../theme').Palette): string {

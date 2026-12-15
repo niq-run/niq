@@ -3,7 +3,7 @@ package niq
 import "fmt"
 
 // readmeText is the guide plus the live link state and recipient bindings.
-func (b *Backend) readmeText() string {
+func (b *Worker) readmeText() string {
 	local, remote := b.bindings()
 	tgt := b.currentTarget()
 	connected := b.remoteNow() != nil
