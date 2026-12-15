@@ -2296,9 +2296,14 @@ export default function App() {
                             // one opened.
                             setRatioMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.top - 8, above: true })
                           }}
-                          // The open menu keeps the pill lit, like any other
-                          // control whose panel is up.
-                          style={ratioMenu ? { background: colors.bgLighter, borderColor: colors.textDim, color: colors.textMuted } : undefined}
+                          // A fresh pill per menu state: closing the menu
+                          // remounts it, dropping any hover the pointer left
+                          // behind, so it cannot stay lit once the menu is
+                          // gone. No transition either -- the frame and the
+                          // two dots switch on the same frame, never one
+                          // fading while the other is already there.
+                          key={ratioMenu ? 'split-handle-open' : 'split-handle-closed'}
+                          style={{ transition: 'none' }}
                           glyph={(
                             <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                               {[0, 1].map((i) => (
