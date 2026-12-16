@@ -462,7 +462,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const arrow = (up: boolean) => (
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
       <path
-        d={up ? 'M2.5 8.5 7 4l4.5 4.5' : 'M2.5 5.5 7 10l4.5-4.5'}
+        d={up ? 'M2.5 9.25 7 4.75l4.5 4.5' : 'M2.5 4.75 7 9.25l4.5-4.5'}
         stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
       />
     </svg>
@@ -513,8 +513,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
             >
               {split ? (
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M2 2l10 10M12 2l-10 10" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M1.75 1.75l8.5 8.5M10.25 1.75l-8.5 8.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
