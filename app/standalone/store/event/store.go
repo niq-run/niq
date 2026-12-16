@@ -81,8 +81,8 @@ func (s *Store) migrate() error {
 	-- LIKE on the JSON string both full-scanned AND false-matched substring
 	-- ids (niq matching niq-workspace). timestamp/event_id are denormalized from
 	-- the event so the recipient branch can seek in time order like the other
-	-- worker-history branches; older rows keep them NULL and are not matched by
-	-- the recipient-history query.
+	-- worker-history branches; rows written before those columns existed are
+	-- backfilled from their event on open.
 	CREATE TABLE IF NOT EXISTS event_recipients (
 		event_rowid INTEGER NOT NULL,
 		worker_id   TEXT NOT NULL,
@@ -182,6 +182,19 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(`ALTER TABLE event_recipients ADD COLUMN ` + col.ddl); err != nil {
 			return err
 		}
+	}
+	// Older rows were written before the ordering keys existed. Backfill them
+	// from their event: without this, a human worker.input delivered to a
+	// worker only through Recipients falls out of that worker's scoped history
+	// (the talk view then cannot find the input that triggered each reply).
+	// Existing rows are updated once; later opens find no NULL rows to touch.
+	if _, err := s.db.Exec(`
+		UPDATE event_recipients
+		SET timestamp = (SELECT e.timestamp FROM events e WHERE e.rowid = event_recipients.event_rowid),
+		    event_id  = (SELECT e.id        FROM events e WHERE e.rowid = event_recipients.event_rowid)
+		WHERE timestamp IS NULL OR event_id IS NULL
+	`); err != nil {
+		return fmt.Errorf("backfill event_recipients: %w", err)
 	}
 
 	// Worker-scoped history now resolves each branch through an index ordered

@@ -512,8 +512,16 @@ func TestMigrateAddsRecipientOrderingColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(got) != 1 || got[0].ID != newEvt.ID {
-		t.Fatalf("recipient history after migration = %+v, want only new broadcast", got)
+	if len(got) != 2 || got[0].ID != "old" || got[1].ID != newEvt.ID {
+		t.Fatalf("recipient history after migration = %+v, want old and new broadcasts", got)
+	}
+	var ts int64
+	var eid string
+	if err := s.db.QueryRow(`SELECT timestamp, event_id FROM event_recipients WHERE worker_id = 'r' ORDER BY event_rowid LIMIT 1`).Scan(&ts, &eid); err != nil {
+		t.Fatalf("read backfilled recipient: %v", err)
+	}
+	if ts != 100 || eid != "old" {
+		t.Fatalf("backfilled recipient = (%d, %q), want (100, old)", ts, eid)
 	}
 }
 
