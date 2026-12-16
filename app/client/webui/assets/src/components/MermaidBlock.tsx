@@ -38,7 +38,7 @@ const ZONE_CLASS = 'niq-mermaid-zone'
 // element ids.
 let mermaidSeq = 0
 
-async function renderMermaid(code: string, dark: boolean): Promise<string> {
+async function renderMermaid(code: string, dark: boolean, colors: any): Promise<string> {
   const mermaid = (await import('mermaid')).default
   mermaid.initialize({
     startOnLoad: false,
@@ -51,6 +51,15 @@ async function renderMermaid(code: string, dark: boolean): Promise<string> {
     // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
     // "default" theme whose purple nodes clash with the app's light palette.
     theme: dark ? 'dark' : 'neutral',
+    // The diagram sits on the conversation's surface, so its brightest fill is
+    // that surface: the neutral theme's pure-white clusters, edge-label boxes
+    // and canvas would otherwise glare out of the page (and the dark theme's
+    // own near-black clusters would not match it either).
+    themeVariables: {
+      background: colors.bg,
+      clusterBkg: colors.bg,
+      edgeLabelBackground: colors.bg,
+    },
     fontFamily: 'inherit',
   })
   const { svg } = await mermaid.render(`niq-mermaid-${++mermaidSeq}`, code)
@@ -152,7 +161,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     let alive = true
     setSvg('')
     setError('')
-    renderMermaid(code, dark)
+    renderMermaid(code, dark, colors)
       .then(out => { if (alive) setSvg(out) })
       .catch(err => { if (alive) setError(String(err?.message ?? err)) })
     return () => { alive = false }
