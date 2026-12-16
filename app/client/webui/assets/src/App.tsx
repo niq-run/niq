@@ -677,14 +677,21 @@ export default function App() {
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
   }, [])
-  // ⌘B (ctrl+B off macOS) folds the sidebar away and back -- the same toggle
-  // the header button and the edge chevron drive. Only in the desktop shell:
-  // in a browser tab ⌘B belongs to the browser (bookmarks bar) and is not
-  // reliably cancellable. A dialog owns the keyboard while it is open.
+  // ⌘B on macOS (Ctrl+B elsewhere) folds the sidebar away and back -- the same
+  // toggle the header button and the edge chevron drive. Only in the desktop
+  // shell: in a browser tab ⌘B belongs to the browser (bookmarks bar) and is
+  // not reliably cancellable. A dialog owns the keyboard while it is open.
+  //
+  // Ctrl+B is NOT a sidebar shortcut on macOS: it is the shell's (Emacs-style)
+  // "move the caret back" edit key, which the composer relies on. One modifier
+  // per platform, matching the other cmd/Ctrl gestures in the UI.
   useEffect(() => {
     if (!isDesktopShell()) return
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return
+      // On macOS a Ctrl chord must fall through even if Cmd is also held.
+      if (mac && e.ctrlKey) return
       if (e.key.toLowerCase() !== 'b') return
       if (document.querySelector('[role="dialog"]')) return
       e.preventDefault()
