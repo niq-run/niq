@@ -336,7 +336,10 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         style={{
           margin: '10px 0', padding: 8,
           border: '1px solid ' + colors.border, borderRadius: 4,
-          background: colors.bgLight,
+          // The page's own surface, not a darker plate: a darker frame made
+          // the diagram's fills (which are the page colour) read as brighter
+          // than they are. The border still marks the block.
+          background: colors.bg,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
