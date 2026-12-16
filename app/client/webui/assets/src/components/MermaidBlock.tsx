@@ -339,7 +339,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           className={ZONE_CLASS}
           onPointerDown={startPan}
           style={{
-            overflow: 'auto', height: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4,
+            // As tall as the diagram needs, up to 70vh: a short diagram must
+            // not sit in a tall empty frame (past the cap the region scrolls).
+            overflow: 'auto', maxHeight: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4,
             cursor: dragging ? 'grabbing' : 'grab',
             userSelect: dragging ? 'none' : undefined,
           }}
