@@ -476,10 +476,18 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           {onToggleSplit && (
             // Two panes to open the split; once it is open the same button is
             // the way out, so it turns into a close mark.
-            <span className="btn-hover" onClick={onToggleSplit} title={split ? t('talk.unsplit') : t('talk.split')} style={arrowBtn}>
+            <span
+              className="btn-hover"
+              onClick={onToggleSplit}
+              title={split ? t('talk.unsplit') : t('talk.split')}
+              // The close mark sits beside the jump arrows, so it takes a
+              // smaller glyph and a tighter frame: an X reads heavier than a
+              // chevron at the same size.
+              style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
+            >
               {split ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
