@@ -48,6 +48,9 @@ BLANK_DRAG_IMAGE.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAA
 // Panel type.
 type Panel = 'projects' | 'onboarding' | 'templates' | 'providers' | 'vault'
 
+// What the Cmd/Ctrl-held hint over a worker row offers.
+type RowHint = 'detail' | 'split' | 'sides' | null
+
 interface SidebarProps {
   view: ViewMode
   setView: (v: ViewMode) => void
@@ -114,6 +117,12 @@ interface SidebarProps {
   // Open a worker's detail panel, optionally landing on a tab (the row menu's
   // Readme entry deep links that way).
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
+  // Cmd/Ctrl+click → open this worker in a split: the right pane from the
+  // single view; already split, the hint offers the left and right panes.
+  onOpenInSplit?: (id: string) => void
+  onOpenInPane?: (id: string, pane: 0 | 1) => void
+  // Already split: the hint offers both panes instead of one split action.
+  splitShown?: boolean
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
   onRefreshWorkers?: () => void
@@ -219,7 +228,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -599,6 +608,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return (
       <WorkerRowHead
         name={label || w.id}
+        rowHovered={hoverId === 'worker:' + w.id}
         hideMeta={detailOnly}
         id={showId ? w.id : undefined}
         status={workerActivityLabel(w)}
@@ -1636,11 +1646,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   )
 
   // The modifier hint that replaces a row's trailing controls while cmd/Ctrl
-  // is held: the row then opens its detail dialog on click.
+  // is held: the row then opens its detail dialog (or, for a worker row in the
+  // single view, the split) on click.
   // height matches the slot it replaces, so swapping controls for the hint
   // never changes the row's height: 24 for the group header's buttons, 18 for
   // a worker row's trailing dots wrapper.
-  const detailHint = (height = DOTS_BTN) => (
+  const detailHint = (height = DOTS_BTN, label = t('badge.menu.detail')) => (
     <span
       style={{
         flexShrink: 0, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center',
@@ -1648,7 +1659,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
       }}
     >
-      {t('badge.menu.detail')}
+      {label}
     </span>
   )
 
@@ -1683,13 +1694,24 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const isActive = view === 'talk'
       ? talkWorkers.has(w.id)
       : filterWorkers.has(w.id)
-    // Alt held over a hovered row: the trailing controls give way to the
-    // 查看详情 hint and the click goes straight to the detail dialog.
-    const showDetailHint = modDown && !!onOpenDetail && rowLive('worker:' + w.id)
+    // Modifier held over a hovered row: the trailing controls give way to a
+    // hint and the click goes straight to that action. Already split, the hint
+    // is two buttons (open left / right); from the single view it is the one
+    // split action; otherwise the detail dialog.
+    const modHint = modDown && rowLive('worker:' + w.id)
+    const sidesHint = modHint && splitShown && !!onOpenInPane
+    const splitHint = modHint && !splitShown && !!onOpenInSplit
+    const showDetailHint = modHint && !sidesHint && !splitHint && !!onOpenDetail
+    const hintKind: RowHint = sidesHint ? 'sides' : splitHint ? 'split' : showDetailHint ? 'detail' : null
     return (
       <ContextMenuSurface
         key={w.id}
-        onClick={() => { if (showDetailHint) { onClearWorkerUnread?.(w.id); onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
+        onClick={() => {
+          if (sidesHint) return // the hint's own buttons take the click
+          if (splitHint) { onClearWorkerUnread?.(w.id); onOpenInSplit?.(w.id); return }
+          if (showDetailHint) { onClearWorkerUnread?.(w.id); onOpenDetail?.(w.id); return }
+          handleWorkerClick(w.id)
+        }}
         onMouseEnter={() => setHoverId('worker:' + w.id)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
@@ -1702,14 +1724,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         )}
         {view === 'talk' ? (
           <>
-            {nameNode(w, isActive, showDetailHint)}
-            {renaming?.id !== w.id && rowEnd(w, showDetailHint)}
+            {nameNode(w, isActive, hintKind !== null)}
+            {renaming?.id !== w.id && rowEnd(w, hintKind)}
           </>
         ) : (
           <>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
               <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
-                {nameNode(w, isActive, showDetailHint)}
+                {nameNode(w, isActive, hintKind !== null)}
               </span>
               {renaming?.id !== w.id && w.type ? (
                 <span
@@ -1724,7 +1746,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 </span>
               ) : null}
             </span>
-            {renaming?.id !== w.id && rowEnd(w, showDetailHint)}
+            {renaming?.id !== w.id && rowEnd(w, hintKind)}
           </>
         )}
       </ContextMenuSurface>
@@ -1764,7 +1786,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             width: live ? DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
             marginLeft: live ? (unread ? 6 : 0) : (hasMeta && !unread ? -6 : 0),
             opacity: live ? 1 : 0,
-            transition: 'width 0.16s ease, margin-left 0.16s ease, opacity 0.16s ease',
+            // Only the fade: the width change itself is what the meta block's
+            // own width transition follows. Animating both made the block
+            // chase a moving target and visibly spring back.
+            transition: 'opacity 0.16s ease',
             pointerEvents: live ? 'auto' : 'none',
           }}
         >
@@ -1775,10 +1800,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
 
   // The row's right end in both modes: the hover dots (rowTrailing) and the
-  // Cmd/Ctrl-held "查看详情" hint layered in the same slot. Switching between
-  // them crossfades and slides instead of snapping: the dots fade/slide out to
-  // the right while the hint fades/slides in from the left.
-  const rowEnd = (w: WorkerInfo, detail: boolean) => (
+  // Cmd/Ctrl-held hint layered in the same slot. Switching between them
+  // crossfades instead of snapping: the dots fade out while the hint fades in,
+  // with no sideways movement.
+  const rowEnd = (w: WorkerInfo, hint: RowHint) => (
     <span
       style={{
         position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
@@ -1788,27 +1813,50 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       <span
         style={{
           display: 'inline-flex', alignItems: 'center',
-          opacity: detail ? 0 : 1,
-          transform: detail ? 'translateX(4px)' : 'none',
-          transition: 'opacity 0.16s ease, transform 0.18s ease',
-          pointerEvents: detail ? 'none' : 'auto',
+          opacity: hint ? 0 : 1,
+          transition: 'opacity 0.16s ease',
+          pointerEvents: hint ? 'none' : 'auto',
         }}
       >
         {rowTrailing(w)}
       </span>
       <span
-        aria-hidden={!detail}
+        aria-hidden={!hint}
         style={{
           position: 'absolute', right: 0, top: 0, height: 18,
-          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+          display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
           color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
-          opacity: detail ? 1 : 0,
-          transform: detail ? 'translateX(0)' : 'translateX(-4px)',
-          transition: 'opacity 0.16s ease, transform 0.18s ease',
-          pointerEvents: 'none',
+          opacity: hint ? 1 : 0,
+          transition: 'opacity 0.16s ease',
+          // The hint is the row's own action (detail / split) or its own two
+          // actions (sides): let it take the pointer while shown so it can
+          // accent on hover; hidden, it must not sit over the dots.
+          pointerEvents: hint ? 'auto' : 'none',
         }}
       >
-        {t('badge.menu.detail')}
+        {hint === 'sides' ? (
+          // Two short text actions rather than the full sentences: the hint
+          // floats over the row's right end, and "在左侧打开 / 在右侧打开"
+          // would cover the whole name. The titles carry the full wording.
+          // Plain text (no frame), accenting on hover so they read as separate
+          // clickable things rather than as part of the row's own click.
+          ([0, 1] as const).map((pi) => (
+            <span
+              key={pi}
+              role="button"
+              className="hint-action"
+              title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+              onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+            </span>
+          ))
+        ) : hint === 'split' ? (
+          <span className="hint-action">{t('sidebar.openSplitHint')}</span>
+        ) : hint === 'detail' ? (
+          <span className="hint-action">{t('badge.menu.detail')}</span>
+        ) : null}
       </span>
     </span>
   )
@@ -2765,6 +2813,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           mentionable={rowMenuMentionable}
           onMention={() => onMention?.(rowMenu.id)}
           onDetail={onOpenDetail ? () => onOpenDetail(rowMenu.id) : undefined}
+          onOpenSplit={!splitShown && onOpenInSplit ? () => onOpenInSplit(rowMenu.id) : undefined}
+          onOpenLeft={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 0) : undefined}
+          onOpenRight={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 1) : undefined}
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
           onRename={() => startRename(rowMenu.id)}
@@ -2893,8 +2944,11 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, color
 // on the right. The hovered block takes priority and keeps its whole natural
 // width; the other takes the remaining room and fades at its clipped edge with
 // a gradient mask. With no hover the name block wins by default.
-function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
+function WorkerRowHead({ name, rowHovered = true, hideMeta = false, id, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
   name: string
+  // The row under the pointer. Leaving it returns the blocks to the default
+  // (name) priority; moving between them does not.
+  rowHovered?: boolean
   // Cmd/Ctrl-held detail mode shows only the leftmost remark/ID (the caller
   // adds the 查看详情 hint on the right): the meta block fades out in place.
   hideMeta?: boolean
@@ -2909,7 +2963,31 @@ function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title,
   idFontSize: number
 }) {
   const [preferMeta, setPreferMeta] = useState(false)
+  useEffect(() => { if (!rowHovered) setPreferMeta(false) }, [rowHovered])
+  // Priority follows the POINTER, measured against the blocks' natural widths
+  // and the row's box -- not against their current (animated) widths. Deciding
+  // from the rendered layout fed back into itself: changing a width moved the
+  // gap under the pointer, which switched the preference again, and the id
+  // visibly jittered when the pointer entered the middle from above/below.
+  // In the gap between the two blocks the current side is kept (hysteresis).
+  const decideFromPointer = (clientX: number) => {
+    const row = rowRef.current
+    const ni = nameInnerRef.current
+    const mi = metaInnerRef.current
+    if (!row || !ni || !mi) return
+    const rect = row.getBoundingClientRect()
+    const x = clientX - rect.left
+    const nameEnd = ni.offsetWidth
+    const metaStart = rect.width - mi.offsetWidth
+    if (x >= metaStart) setPreferMeta(true)
+    else if (x <= nameEnd) setPreferMeta(false)
+  }
   const [cut, setCut] = useState({ name: false, meta: false })
+  // Natural widths and the room the row has, measured from the DOM. The two
+  // blocks' widths are then set explicitly, so switching priority is a width
+  // transition instead of an instant flex jump.
+  const [dims, setDims] = useState({ row: 0, name: 0, meta: 0 })
+  const rowRef = useRef<HTMLSpanElement>(null)
   const nameBlockRef = useRef<HTMLSpanElement>(null)
   const nameInnerRef = useRef<HTMLSpanElement>(null)
   const metaBlockRef = useRef<HTMLSpanElement>(null)
@@ -2926,16 +3004,31 @@ function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title,
     const nameCut = !!nb && !!ni && ni.offsetWidth > nb.clientWidth + 1
     const metaCut = !!mb && !!mi && mi.offsetWidth > mb.clientWidth + 1
     setCut((prev) => (prev.name === nameCut && prev.meta === metaCut ? prev : { name: nameCut, meta: metaCut }))
+    const row = rowRef.current?.clientWidth ?? 0
+    const nameW = ni?.offsetWidth ?? 0
+    const metaW = mi?.offsetWidth ?? 0
+    setDims((prev) => (prev.row === row && prev.name === nameW && prev.meta === metaW ? prev : { row, name: nameW, meta: metaW }))
   }
   useLayoutEffect(() => {
     measure()
-    const els = [nameBlockRef.current, nameInnerRef.current, metaBlockRef.current, metaInnerRef.current].filter(Boolean) as HTMLElement[]
+    const els = [rowRef.current, nameBlockRef.current, nameInnerRef.current, metaBlockRef.current, metaInnerRef.current].filter(Boolean) as HTMLElement[]
     if (typeof ResizeObserver === 'undefined' || els.length === 0) return
     const ro = new ResizeObserver(measure)
     els.forEach((el) => ro.observe(el))
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name, id, status, preferMeta])
+
+  // Explicit widths: the preferred block keeps its natural width (capped at
+  // the row), the other takes the remainder. Both animate, so moving the
+  // pointer between the two blocks glides instead of jumping.
+  const GAP = 6
+  const avail = Math.max(0, dims.row - (hasMeta ? GAP : 0))
+  const prefW = dims.row > 0 ? Math.min(metaWins ? dims.meta : dims.name, avail) : undefined
+  const otherW = prefW !== undefined ? Math.max(0, avail - prefW) : undefined
+  const nameW = metaWins ? otherW : prefW
+  const metaW = metaWins ? prefW : otherW
+  const widthTransition = 'width 0.18s ease'
 
   // The preferred block may take the full row minus the 6px gap to the other
   // block; the other block shrinks to whatever is left.
@@ -2953,9 +3046,12 @@ function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title,
   }
   return (
     <span
+      ref={rowRef}
       title={title}
+      onMouseEnter={(e) => decideFromPointer(e.clientX)}
+      onMouseMove={(e) => decideFromPointer(e.clientX)}
       style={{
-        display: 'flex', alignItems: 'center', gap: 6,
+        display: 'flex', alignItems: 'center', gap: GAP,
         color: active ? colors.accent : colors.textMuted, fontSize, lineHeight,
         flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
       }}
@@ -2964,10 +3060,11 @@ function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title,
       <span
         ref={nameBlockRef}
         data-worker-block="name"
-        onMouseEnter={() => setPreferMeta(false)}
         style={{
           ...maxBlock,
-          flex: metaWins ? '1 1 0%' : '0 0 auto',
+          ...(nameW !== undefined ? { width: nameW } : null),
+          flex: nameW !== undefined ? '0 0 auto' : (metaWins ? '1 1 0%' : '0 0 auto'),
+          transition: widthTransition,
           ...(cut.name ? fadeRight : null),
         }}
       >
@@ -2978,15 +3075,14 @@ function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title,
           ref={metaBlockRef}
           data-worker-block="meta"
           aria-hidden={hideMeta || undefined}
-          onMouseEnter={() => { if (!hideMeta) setPreferMeta(true) }}
-          onMouseLeave={() => setPreferMeta(false)}
           style={{
             ...maxBlock,
-            flex: metaWins ? '0 0 auto' : '1 1 0%',
+            ...(metaW !== undefined ? { width: metaW } : null),
+            flex: metaW !== undefined ? '0 0 auto' : (metaWins ? '0 0 auto' : '1 1 0%'),
             justifyContent: 'flex-end',
             opacity: hideMeta ? 0 : 1,
             transform: hideMeta ? 'translateX(6px)' : 'none',
-            transition: 'opacity 0.16s ease, transform 0.18s ease',
+            transition: 'opacity 0.16s ease, transform 0.18s ease, ' + widthTransition,
             pointerEvents: hideMeta ? 'none' : 'auto',
             ...(cut.meta ? fadeLeft : null),
           }}

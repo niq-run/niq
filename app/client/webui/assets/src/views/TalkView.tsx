@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useState, type CSSProperties } from 'react'
+import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
 import TalkTitle from '../components/TalkTitle'
@@ -104,9 +104,12 @@ interface TalkViewProps {
   // The first history page for this pane has not arrived yet: show the
   // centred loading dots instead of the "no messages yet" line.
   loading?: boolean
+  // Bumped when this pane's timeline is rebuilt for a new subscription: the
+  // conversation fades in on each bump.
+  scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -292,6 +295,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
   })
+
+  // A rebuilt timeline (switching the selected worker, changing the filter)
+  // fades in rather than snapping. The scroller is not remounted, so its scroll
+  // position and the rows' own state survive; the animation is just opacity.
+  // The first value is adopted quietly: the initial load has its own dots.
+  const lastScopeSeqRef = useRef(scopeSeq)
+  useEffect(() => {
+    if (scopeSeq === lastScopeSeqRef.current) return
+    lastScopeSeqRef.current = scopeSeq
+    const el = scrollRef.current
+    if (!el || typeof el.animate !== 'function') return
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+  }, [scopeSeq, scrollRef])
 
   // Shared box metrics for tool-style blocks (also read by the row components).
   const tPad = '6px 12px'

@@ -97,6 +97,10 @@ export interface TimelineStream {
   // answered (or the stream failed): the talk view shows its loading dots
   // instead of "no messages yet" while this is set.
   initialLoading: boolean
+  // Bumped every time the timeline is rebuilt for a new subscription (a
+  // conversation switch, a filter change). The view fades its content in on
+  // each bump; the events never remount it, so scroll state survives.
+  scopeSeq: number
   // The reader is pinned to the bottom of this timeline.
   setFollowing: (v: boolean) => void
   deliveries: Record<string, string[]>
@@ -111,6 +115,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // already "loading": the view's dots appear immediately instead of flashing
   // the "no messages yet" line until an effect has had a chance to run.
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const [scopeSeq, setScopeSeq] = useState(0)
   const [deliveries, setDeliveries] = useState<Record<string, string[]>>({})
   const eventsRef = useRef<EventPayload[]>([])
   const seenRef = useRef<Set<string>>(new Set())
@@ -122,6 +127,10 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // What the current subscription covers, so a change that only adds a
   // conversation can keep the loaded events.
   const scopeRef = useRef({ suffix: '', key: '' })
+  // The worker set of the current subscription, to tell a conversation switch
+  // from a mere re-render (see scopeSeq).
+  const workersRef = useRef('')
+  const workersPrimedRef = useRef(false)
   const keyRef = useRef(cfg.key)
   keyRef.current = cfg.key
   const sseOpenAtRef = useRef(0)
@@ -172,6 +181,17 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     // filters rows by its own worker set, so rows the stream no longer covers
     // are simply not rendered, while keeping them lets the reader keep their
     // scroll position instead of being emptied and refilled.
+    // A change of the watched worker set is a conversation switch even when
+    // the loaded events are kept across it: the view fades its content in.
+    const workersKey = conf.workers.join(',')
+    if (!workersPrimedRef.current) {
+      // The first subscription is the initial load, not a switch.
+      workersPrimedRef.current = true
+      workersRef.current = workersKey
+    } else if (workersRef.current !== workersKey) {
+      workersRef.current = workersKey
+      setScopeSeq((n) => n + 1)
+    }
     const suffix = conf.keepSuffix ?? ''
     const prev = scopeRef.current
     const kept = !!conf.keepAcrossScope && prev.key.startsWith('talk-') && myKey.startsWith('talk-') && prev.suffix === suffix
@@ -399,5 +419,5 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   }, [markNoMore])
 
   const initialLoading = cfg.enabled && loadedKey !== cfg.key
-  return { events, loadMore, hasOlder: !noMore, initialLoading, setFollowing, deliveries }
+  return { events, loadMore, hasOlder: !noMore, initialLoading, scopeSeq, setFollowing, deliveries }
 }

@@ -1942,20 +1942,52 @@ export default function App() {
   // the full width, but leaving the split must give the one column its own
   // setting back instead of keeping the split's. Kept in storage, not a ref, so
   // it survives a reload that lands back in the split.
-  const toggleSplit = () => {
-    // Both panes have their own settings; the single view is the left copy, so
-    // its width is the one saved before the split and restored after it.
+  // Entering and leaving the split, kept separate so the sidebar's "open in
+  // split" can enter it too. Both panes have their own settings; the single
+  // view is the left copy, so its width is the one saved before the split and
+  // restored after it.
+  const enterSplit = useCallback(() => {
+    const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
+    try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
+    setTalkWidthFor(0, TALK_WIDTH_FULL)
+    setSplit(true)
+  }, [paneViewSettings])
+  const leaveSplit = useCallback(() => {
+    let single: number | null = null
+    try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
+    if (single !== null) setTalkWidthFor(0, single)
+    setSplit(false)
+  }, [])
+  const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  // The sidebar's "open in split" (cmd+click, and the row menu in the single
+  // view). From the single view it puts the worker in the right pane and makes
+  // that pane active; already split, it opens the worker in the pane that is
+  // NOT active (the active one keeps what it was showing).
+  const openWorkerInSplit = useCallback((id: string) => {
     if (!split) {
-      const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
-      try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
-      setTalkWidthFor(0, TALK_WIDTH_FULL)
+      enterSplit()
+      setRightWorkers(new Set([id]))
+      setActivePane(1)
+    } else if (activePane === 0) {
+      setRightWorkers(new Set([id]))
     } else {
-      let single: number | null = null
-      try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
-      if (single !== null) setTalkWidthFor(0, single)
+      setLeftWorkers(new Set([id]))
     }
-    setSplit(!split)
-  }
+    setView('talk')
+    setPanel(null)
+    pushLocation(null, 'talk')
+  }, [split, activePane, enterSplit])
+  // The split's per-side hint/menu entries: open the worker in the named pane
+  // (from the single view there is only the split action, so it falls back to
+  // the same thing).
+  const openWorkerInPane = useCallback((id: string, pi: 0 | 1) => {
+    if (!split) { openWorkerInSplit(id); return }
+    if (pi === 0) setLeftWorkers(new Set([id]))
+    else setRightWorkers(new Set([id]))
+    setView('talk')
+    setPanel(null)
+    pushLocation(null, 'talk')
+  }, [split, openWorkerInSplit])
   // Drag the mid divider: it sets the share of the row the left pane takes,
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -2201,6 +2233,7 @@ export default function App() {
         hideSidebarReveal={pi === 1}
         active={active}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
+        scopeSeq={stream.scopeSeq}
       />
       </FreezeWhenHidden>
     </div>
@@ -2210,7 +2243,7 @@ export default function App() {
   // ── Render ──
   return (
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
-    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
+    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg, ['--niq-accent' as string]: colors.accent } as React.CSSProperties}>
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
@@ -2244,6 +2277,9 @@ export default function App() {
         open={sidebarOpen}
         onMention={handleMention}
         onOpenDetail={openWorkerDetail}
+        onOpenInSplit={isMobile ? undefined : openWorkerInSplit}
+        onOpenInPane={isMobile ? undefined : openWorkerInPane}
+        splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}

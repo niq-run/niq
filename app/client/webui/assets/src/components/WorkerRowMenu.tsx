@@ -19,6 +19,12 @@ interface WorkerRowMenuProps {
   // Open the worker's detail panel (right-click → view details), optionally
   // landing on a tab.
   onDetail?: () => void
+  // Open this worker in the right pane of a split. Passed only in the single
+  // view: once the split is open there is nothing to open into.
+  onOpenSplit?: () => void
+  // Open this worker in a specific pane of an open split.
+  onOpenLeft?: () => void
+  onOpenRight?: () => void
   // Deep-links the detail panel's Readme tab (same entry the talk badge menu has).
   onReadme?: () => void
   // Deep-links the detail panel's Context tab (usage + model/provider). Passed
@@ -46,7 +52,7 @@ interface WorkerRowMenuProps {
 // (sleep) for a worker row. The view entries read exactly like the talk badge
 // menu's, so right-clicking the same worker means the same thing in both places.
 // Closes on outside click / Escape.
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
@@ -112,6 +118,21 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
       {onDetail && (
         <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>
           {t('badge.menu.detail')}
+        </div>
+      )}
+      {onOpenSplit && (
+        <div className="btn-hover" style={item} onClick={() => { onOpenSplit(); onClose() }}>
+          {t('badge.menu.openSplit')}
+        </div>
+      )}
+      {onOpenLeft && (
+        <div className="btn-hover" style={item} onClick={() => { onOpenLeft(); onClose() }}>
+          {t('badge.menu.openLeft')}
+        </div>
+      )}
+      {onOpenRight && (
+        <div className="btn-hover" style={item} onClick={() => { onOpenRight(); onClose() }}>
+          {t('badge.menu.openRight')}
         </div>
       )}
       {onReadme && (
