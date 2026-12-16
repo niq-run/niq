@@ -780,6 +780,27 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   return out
 }
 
+// The latest completed LLM round's usage per worker, read from the reason.end
+// events the timeline already holds. One reason.end per LLM call — tool-call
+// rounds included, which publish no reason.response — so the composer's
+// context readout can follow each round as it lands without asking the worker
+// again. `at` is the event's timestamp (unix milliseconds).
+export interface RoundUsagePoint {
+  usage: UsageMeta
+  at: number
+}
+
+export function latestRoundUsages(events: EventPayload[]): Record<string, RoundUsagePoint> {
+  const out: Record<string, RoundUsagePoint> = {}
+  for (const evt of events) {
+    if (evt.type !== 'reason.end' || !evt.worker_id) continue
+    const usage = getUsageMeta(evt)
+    if (!usage) continue
+    out[evt.worker_id] = { usage, at: evt.timestamp }
+  }
+  return out
+}
+
 // ── Find referenced input event by trace_id ──
 
 /**
@@ -840,7 +861,9 @@ export function formatElapsed(seconds: number): string {
   const s = whole % 60
   if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
   const h = Math.floor(m / 60)
-  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+  // Seconds stay at hour scale: a running counter must keep ticking, and the
+  // last unit is what makes "still going" visible at a glance.
+  return `${h}h ${m % 60}m ${s}s`
 }
 
 // linkImageTokens rewrites the draft's inline image references ("[图片 #1]" /

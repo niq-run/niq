@@ -136,48 +136,48 @@ func TestApproverSetEmptyDisablesFlow(t *testing.T) {
 	}
 }
 
-// TestApproverSnapshotRoundtrip: a handover is durable — it comes back on
-// Restore, overriding the spawn-time config; an explicit empty approver
-// persists too (unlike a snapshot written before the field existed).
-func TestApproverSnapshotRoundtrip(t *testing.T) {
+// TestApproverIsConfigurationNotState: a handover is written to the worker's
+// declaration (params.approver), which is the role's only durable home — the
+// snapshot carries no approver, and Restore therefore cannot resurrect a stale
+// one (that is what let a renamed worker's old id outlive the rename).
+func TestApproverIsConfigurationNotState(t *testing.T) {
 	h := newApprovalHarness(t, "approver-w")
 	h.setApprover("approver-w", "reason-auto")
+	if got, _ := h.patched()["approver"].(string); got != "reason-auto" {
+		t.Fatalf("declaration patch = %v, want approver reason-auto", h.patched())
+	}
 
 	state, err := h.w.Snapshot()
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
+	var s workspaceState
+	if err := json.Unmarshal(state, &s); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(state), `"approver"`) {
+		t.Fatalf("snapshot carries the approver: %s", state)
+	}
+
+	// A snapshot from an older build still names an approver; Restore ignores
+	// it — the declaration (config) decides.
 	b2 := backend.NewEmbeddedBackend([]string{h.b.Mounts()[0]})
-	ch2 := &stubChannel{}
-	w2 := New(Config{ID: "ws-approval", Bus: ch2, Backend: b2, Approver: "user"})
-	if err := w2.Restore(state); err != nil {
+	w2 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
+	if err := w2.Restore([]byte(`{"approver":"retired-worker"}`)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if got := w2.approverID(); got != "reason-auto" {
-		t.Fatalf("restored approver = %q, want reason-auto", got)
+	if got := w2.approverID(); got != "user" {
+		t.Fatalf("restored approver = %q, want the configured user", got)
 	}
 
-	// Clearing the approver is also persisted.
+	// Clearing the role persists an explicit empty value (a decision, not a
+	// request for the default).
 	h.setApprover("reason-auto", "")
-	cleared, err := h.w.Snapshot()
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+	if got, ok := h.patched()["approver"].(string); !ok || got != "" {
+		t.Fatalf("declare patch = %v, want an explicit empty approver", h.patched())
 	}
-	w3 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
-	if err := w3.Restore(cleared); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if got := w3.approverID(); got != "" {
-		t.Fatalf("restored approver = %q, want empty", got)
-	}
-
-	// A snapshot without the field leaves the config's approver standing.
-	w4 := New(Config{ID: "ws-approval", Bus: &stubChannel{}, Backend: b2, Approver: "user"})
-	if err := w4.Restore([]byte(`{}`)); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if got := w4.approverID(); got != "user" {
-		t.Fatalf("approver after empty restore = %q, want webui", got)
+	if got := h.w.approverID(); got != "" {
+		t.Fatalf("approver = %q, want empty", got)
 	}
 }
 
@@ -252,15 +252,16 @@ func TestPreviousApproverStillDecidesAfterHandover(t *testing.T) {
 			t.Fatalf("mounts = %v, want %s mounted", h.b.Mounts(), dir)
 		}
 	}
+	// The handover is configuration, not state: the declaration carries it and
+	// the snapshot does not.
+	if got, _ := h.patched()["approver"].(string); got != "reason-auto" {
+		t.Fatalf("declaration patch = %v, want approver reason-auto", h.patched())
+	}
 	state, err := h.w.Snapshot()
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	var s workspaceState
-	if err := json.Unmarshal(state, &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Approver == nil || *s.Approver != "reason-auto" {
-		t.Fatalf("snapshot approver = %v, want reason-auto", s.Approver)
+	if strings.Contains(string(state), `"approver"`) {
+		t.Fatalf("snapshot carries the approver: %s", state)
 	}
 }

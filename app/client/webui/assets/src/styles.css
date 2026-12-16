@@ -201,9 +201,9 @@ html, body {
   border: 1px solid var(--swap-border);
   transition: background 0.15s, border-color 0.15s;
 }
-.swap-divider:hover .swap-grip { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
-.swap-grip svg path { fill: var(--swap-glyph); transition: fill 0.15s; }
-.swap-divider:hover .swap-grip svg path { fill: var(--swap-glyph-hover); }
+.swap-grip:hover { background: var(--swap-bg-hover); border-color: var(--swap-border-hover); }
+.swap-grip svg path { fill: none; stroke: var(--swap-glyph); transition: stroke 0.15s; }
+.swap-grip:hover svg path { stroke: var(--swap-glyph-hover); }
 
 /* Project list rows open on a plain click; the background makes the whole card
    read as one target. Only rows that can navigate get it. */
@@ -234,6 +234,19 @@ button { border-radius: 4px !important; }
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }
 
+/* ── Rolling counters (process run tallies) ──
+   A changed digit leaves upward while its replacement rises from below; the
+   cell clips both, so the line never grows. */
+@keyframes niq-digit-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes niq-digit-out { from { transform: translateY(0); visibility: visible; } to { transform: translateY(-100%); visibility: hidden; } }
+.digit-in { animation: niq-digit-in 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
+.digit-out { animation: niq-digit-out 0.32s cubic-bezier(0.2, 0, 0, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .digit-in, .digit-out { animation: none; }
+  /* Without the slide the two glyphs would overlap: keep only the new one. */
+  .digit-out { display: none; }
+}
+
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
 .niq-spinner {
@@ -243,6 +256,33 @@ button.btn-round { border-radius: 50% !important; }
   border-radius: 50%;
   animation: niq-spin 0.7s linear infinite;
 }
+/* Worker activity: a short static state label at the right edge of the row
+   (rate limit / compacting / working). It never shrinks or clips — the name on
+   the left truncates first when a row is tight. */
+/* Unread completion marker at the row's far right: a small static dot,
+   vertically centred on the row by its flex parent (align-items: center). */
+.worker-unread-dot {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  align-self: center;
+  background-color: rgb(60, 120, 180);
+}
+
+.worker-activity-label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 18px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: rgb(60, 120, 180);
+}
+
 /* ── Event table row hover / selected ──
    Mirror the palette: dark bgLighter #404040, light bgLighter #d1d1d1;
    accentBg dark rgba(60,120,180,0.15), light rgba(60,120,180,0.1). */

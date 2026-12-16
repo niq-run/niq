@@ -48,6 +48,19 @@ export interface PublishPattern {
   target?: string
 }
 
+// WorkerActivity is the reason worker's self-reported activity facts
+// (worker.activity.status / worker.activity.changed), merged onto its entry in
+// GET /api/workers. Raw facts only: the UI derives "working" itself.
+export interface WorkerActivity {
+  reasoning: boolean
+  unhandled: number
+  urgent: number
+  pending_tools: number
+  compacting: boolean
+  rate_limit_pending: boolean
+  rate_limit_remaining: number
+}
+
 export interface WorkerInfo {
   id: string
   type: string
@@ -86,6 +99,9 @@ export interface WorkerInfo {
   // so the UI keeps this order rather than sorting again. Absent for a worker
   // that has never been addressed.
   last_active_at?: string
+  // Activity facts for reason workers; absent for workers that do not report
+  // them or are offline.
+  activity?: WorkerActivity
 }
 
 // USER_WORKER_ID is the id of the human's own worker: the user worker the

@@ -142,10 +142,11 @@ ws := workspace.New(workspace.Config{
     ID:      "ws-proj",
     Bus:     bus,
     Backend: be,
-    // The mount set is configuration: a runtime mount.add / mount.remove writes
-    // it back to the worker's declaration (params.mounts).
+    // The mount set and the approval role are configuration: a runtime
+    // mount.add / mount.remove / approver.set writes them back to the worker's
+    // declaration (params.mounts / params.approver).
     PatchConfig: onPatchConfig,
-    // The mode, the approver and parked approvals still ride the snapshot.
+    // The mode and parked approvals ride the snapshot.
     OnDurableChange: onCheckpoint,
 })
 ```
@@ -170,7 +171,7 @@ the store migration moves it into the declaration and `Restore` ignores it.
 ## Boundary approval and read-only mode
 
 `mount.add` is the runtime mount-update extension: requests from the
-configured approver (default `webui`) apply directly; a request from any
+configured approver (default `user`, the app's user worker) apply directly; a request from any
 other worker parks behind an approval — the worker sends `approval.request`
 and only expands the boundary once `approval.decision` grants it, then
 replies to the requester. Without a configured approver every request applies
@@ -216,8 +217,8 @@ call's own reply goes to the original caller.
 
 ### Handing the approver over (`approver.set`)
 
-The approver is seeded from config (`Config.Approver`, which the app fills
-from the spawn `approver` param) and can be reassigned at runtime with
+The approver is configuration (`Config.Approver`, which the app fills from the
+spawn `approver` param) and can be reassigned at runtime with
 `approver.set` `{"approver": "reason-auto", "reason"?: "…"}` — e.g. to a
 reason worker that decides out-of-mount requests itself, so a human no longer
 approves each one. The protocol does not change: the approver is just the
@@ -231,8 +232,10 @@ address `approval.request` is sent to.
 - An empty `approver` clears the role (back to the no-approver semantics).
 - Already-parked requests keep the approver they were sent to and stay
   decidable by it, so a handover does not strand a human-held request.
-- The approver, like the mount set and the mode, is durable: it travels in the
-  worker's Snapshot and comes back on Restore, overriding the spawn config.
+- The approver is **configuration**, like the mount set: `approver.set` writes
+  `params.approver`, and the declaration is the only durable copy. The state
+  snapshot carries no approver, so a params edit and a restart cannot disagree —
+  and no stale id can outlive a worker rename.
 
 `mode.set` switches between `readwrite` (default) and `readonly` at runtime.
 Tools stay registered and listening in both modes — a write/edit/bash call

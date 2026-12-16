@@ -1,6 +1,7 @@
 import { useMemo, useCallback, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
+import TalkTitle from '../components/TalkTitle'
 import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
@@ -71,10 +72,6 @@ interface TalkViewProps {
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
-  // Desktop only: the sidebar is hidden, so the header shows a "show sidebar"
-  // button at its far left.
-  sidebarHidden?: boolean
-  onShowSidebar?: () => void
   // Inline quick-approve for approval.request cards: forwards the human's
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
@@ -98,9 +95,14 @@ interface TalkViewProps {
   // Used only to find the trigger of a turn that starts above the window (see
   // useTurnBackfill).
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
+  // Sends a message from the full-screen reader's quick input (see RowCtx).
+  onQuickSend?: (text: string) => Promise<boolean>
+  // Set on the right pane of a split: the "show sidebar" button lives in the
+  // left pane's header only (it is a global control, not a per-pane one).
+  hideSidebarReveal?: boolean
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, sidebarHidden, onShowSidebar, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -322,12 +324,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, viewShown: active,
+    scrollToEvent, deactivateFollow, onQuickSend, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, active,
+    scrollToEvent, deactivateFollow, onQuickSend, active,
   ])
 
   // Approval pill, rendered in the header right after the title (no shadow —
@@ -337,17 +339,21 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
   ) : null
 
-  // Jump the conversation to the nearest previous/next RIGHT-SIDE input
-  // message (the human's own messages align right). Right-aligned inputs are
-  // marked in the DOM (data-align="right"), so this walks the rendered rows by
-  // their content offset rather than re-deriving alignment from events.
-  const jumpToInput = useCallback(async (dir: -1 | 1) => {
+  // The gap left above a row the arrows land on. Back-to-top uses 0 instead
+  // (scrollToEvent's gap argument): it must not reveal the block above.
+  const GAP = 12
+  // Jump the conversation to the nearest previous/next marked row: the
+  // human's own messages (right-aligned inputs, for the plain arrows) or the
+  // replies (data-response-row, for cmd+click). Rows are measured by their
+  // content offset rather than re-derived from events, so a folded run or a
+  // quote above the reply does not shift the target.
+  const jumpToMarked = useCallback(async (selector: string, dir: -1 | 1) => {
     const sc = scrollRef.current
     if (!sc) return
     // Rebuilt on demand: paging (below) lands older rows asynchronously, so the
     // nearest previous/next is recomputed after each page.
     const targetFor = (): number | null => {
-      const rows = Array.from(sc.querySelectorAll('[data-align="right"][data-evt-id]')) as HTMLElement[]
+      const rows = Array.from(sc.querySelectorAll(selector)) as HTMLElement[]
       if (rows.length === 0) return null
       const scRect = sc.getBoundingClientRect()
       const items = rows
@@ -355,32 +361,38 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         .sort((a, b) => a.top - b.top)
       const cur = sc.scrollTop
       const EPS = 4
-      const AT_TOP = 12
+      // A row this close to the viewport top counts as "here": the jump lands
+      // one gap above its top (see GAP), so an exact match never happens and a
+      // strict test would keep re-targeting the row we just left.
+      const AT_TOP = 16
       if (dir < 0) {
         // Messages whose top is at/above the viewport top (a prefix of the
         // sorted list). The nearest one above is the last of these.
         const above = items.filter(it => it.top <= cur + EPS)
         if (above.length === 0) {
-          // Viewport sits above every input: go to the first.
+          // Viewport sits above every message: go to the first.
           return items[0].top
         }
         const li = above.length - 1
         // If we are sitting ON that message (top ~= viewport top), step to the
         // one before it; if it is merely the nearest one ABOVE (we are scrolled
-        // below it, possibly past the last input), jump straight to it.
+        // below it, possibly past the last message), jump straight to it.
         const onIt = cur - items[li].top <= AT_TOP
         const idx = onIt ? Math.max(0, li - 1) : li
         return items[idx].top
       }
-      // The next input strictly below the viewport top.
+      // The next message strictly below the viewport top; if we are sitting on
+      // it (within the gap), step past it so "next" keeps moving.
       const ni = items.findIndex(it => it.top > cur + EPS)
-      return ni === -1 ? null : items[ni].top
+      if (ni === -1) return null
+      const onIt = items[ni].top - cur <= AT_TOP
+      return items[onIt && ni+1 < items.length ? ni+1 : ni].top
     }
     let target = targetFor()
     if (dir < 0) {
       // The header arrows only see rows already rendered, so paging back used to
-      // dead-end at the oldest loaded input. Pull earlier history in until prev
-      // has an older input to land on (or the store is exhausted), then jump.
+      // dead-end at the oldest loaded message. Pull earlier history in until
+      // prev has an older one to land on (or the store is exhausted), then jump.
       for (let guard = 0; guard < 15; guard++) {
         if (target != null && target < sc.scrollTop - 4) break
         const loaded = await loadEarlier()
@@ -391,8 +403,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       }
     }
     if (target == null) return
-    sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+    // Land a little above the row, the same breathing room scrollToEvent leaves
+    // when it jumps to a quote: the message never starts flush with the header.
+    sc.scrollTo({ top: Math.max(0, target - GAP), behavior: 'smooth' })
   }, [scrollRef, loadEarlier])
+
+  const jumpToInput = useCallback((dir: -1 | 1) => {
+    void jumpToMarked('[data-align="right"][data-evt-id]', dir)
+  }, [jumpToMarked])
+
+  // Cmd+click on the same arrows: walk the replies instead of the inputs.
+  const jumpToResponse = useCallback((dir: -1 | 1) => {
+    void jumpToMarked('[data-response-row]', dir)
+  }, [jumpToMarked])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
@@ -422,39 +445,49 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       />
     </svg>
   )
-  // Desktop with the sidebar hidden: a "show sidebar" control at the far left of
-  // the header (drawn icon: a panel with a left rail).
-  const headerLeading = (!isMobile && sidebarHidden && onShowSidebar) ? (
-    <span className="btn-hover" onClick={onShowSidebar} title={t('sidebar.show')} style={navBtn}>
-      <span style={{ position: 'relative', width: 16, height: 12, borderRadius: 2, background: colors.textDimmed }}>
-        <span style={{ position: 'absolute', left: 3, top: 0, bottom: 0, width: 2, background: colors.bg }} />
-      </span>
-    </span>
-  ) : null
   const header = !isMobile ? (
     <ViewHeader
-      title={t('nav.talk')}
+      // Which workers this conversation is about, not a generic "Talk": in a
+      // split, the two headers are then telling the panes apart.
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
       after={approvalPill}
-      leading={headerLeading}
-      // Only a split has an active pane to point at: on its own the view is
-      // the whole surface, and a tinted header edge would just be noise.
-      accent={split && active}
+      hideSidebarReveal={hideSidebarReveal}
       contentWidth={columnMax}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span className="btn-hover" onClick={() => { void jumpToInput(-1) }} title={t('talk.nav.prev')} style={arrowBtn}>
+          {/* Plain click walks the human's messages; cmd+click walks the
+              replies (the tooltips say so). */}
+          <span
+            className="btn-hover"
+            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(-1); else jumpToInput(-1) }}
+            title={t('talk.nav.prev') + ' · ' + t('talk.nav.cmdHint')}
+            style={arrowBtn}
+          >
             {arrow(true)}
           </span>
-          <span className="btn-hover" onClick={() => { void jumpToInput(1) }} title={t('talk.nav.next')} style={arrowBtn}>
+          <span
+            className="btn-hover"
+            onClick={(e) => { if (e.metaKey || e.ctrlKey) jumpToResponse(1); else jumpToInput(1) }}
+            title={t('talk.nav.next') + ' · ' + t('talk.nav.cmdHint')}
+            style={arrowBtn}
+          >
             {arrow(false)}
           </span>
           {onToggleSplit && (
             // Two panes to open the split; once it is open the same button is
             // the way out, so it turns into a close mark.
-            <span className="btn-hover" onClick={onToggleSplit} title={split ? t('talk.unsplit') : t('talk.split')} style={arrowBtn}>
+            <span
+              className="btn-hover"
+              onClick={onToggleSplit}
+              title={split ? t('talk.unsplit') : t('talk.split')}
+              // The close mark sits beside the jump arrows, so it takes a
+              // smaller glyph and a tighter frame: an X reads heavier than a
+              // chevron at the same size.
+              style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
+            >
               {split ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">

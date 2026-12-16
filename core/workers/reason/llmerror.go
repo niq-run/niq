@@ -117,9 +117,23 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 	// Ask the reminder capability (elapse) to wake the round after the backoff;
 	// the 429 itself is already in the transcript.
 	callID := fmt.Sprintf("niq_rl_%d_%d", time.Now().UnixNano(), attempt)
-	w.invokeElapseReminder(rateLimitBackoffDuration.Milliseconds(),
+	if !w.invokeElapseReminder(rateLimitBackoffDuration.Milliseconds(),
 		fmt.Sprintf("API rate limit (HTTP 429) hit; retrying after %s, attempt %d/%d",
-			rateLimitBackoffDuration, attempt, maxRateLimitRetries), callID, traceID)
+			rateLimitBackoffDuration, attempt, maxRateLimitRetries), callID, traceID) {
+		// No reminder could be scheduled: surface the error instead of pausing
+		// forever with nothing to wake the worker.
+		log.Printf("[reason %s] rate limit retry could not be scheduled; failing the round", w.ID())
+		w.resetRateLimitBackoff()
+		return callErr
+	}
+	remaining := maxRateLimitRetries - attempt
+	if remaining < 0 {
+		remaining = 0
+	}
+	w.mu.Lock()
+	w.rateLimitWaiting = true
+	w.rateLimitRemaining = remaining
+	w.mu.Unlock()
 	return errRateLimitBackoff
 }
 
@@ -128,5 +142,7 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 func (w *BaseReasonWorker) resetRateLimitBackoff() {
 	w.mu.Lock()
 	w.rateLimitAttempts = 0
+	w.rateLimitWaiting = false
+	w.rateLimitRemaining = 0
 	w.mu.Unlock()
 }

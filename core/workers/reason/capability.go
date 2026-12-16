@@ -206,7 +206,7 @@ const watchdogCallIDPrefix = "niq_wd_"
 // is sent — the LLM's dispatched tool calls (handleToolCalls), invokeContextCompress
 // and invokeElapseReminder all funnel through it.
 func (w *BaseReasonWorker) invokeCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string) {
-	w.sendCapability(ctx, eventType, target, args, requestID, traceID, false)
+	_ = w.sendCapability(ctx, eventType, target, args, requestID, traceID, false)
 }
 
 // sendCapability is invokeCapability with control over the transient flag. A
@@ -214,12 +214,15 @@ func (w *BaseReasonWorker) invokeCapability(ctx context.Context, eventType event
 // treats a reply echoing its request_id as transient, so a bookkeeping
 // round-trip (request + reply) leaves no durable trace. Used for mechanism
 // noise a human never needs in the audit log — see armRoundWatchdog.
-func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, transient bool) {
+func (w *BaseReasonWorker) sendCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string, transient bool) error {
 	evt := event.New(eventType, w.ID(), args)
 	evt.RequestId = requestID
 	evt.TraceID = traceID
 	evt.Transient = transient
-	_ = w.Channel.Send(ctx, evt, target)
+	if w.Channel == nil {
+		return fmt.Errorf("no bus channel")
+	}
+	return w.Channel.Send(ctx, evt, target)
 }
 
 // invokeContextCompress is the self convention: ask THIS worker (through the bus,
@@ -239,16 +242,20 @@ func (w *BaseReasonWorker) invokeContextCompress(ctx context.Context, reason com
 // "elapse" capability to fire a reminder after durationMS, carrying purpose.
 // Fire-and-forget (nothing is tracked); absent a provider, nothing is scheduled
 // — logged, not fatal.
-func (w *BaseReasonWorker) invokeElapseReminder(durationMS int64, purpose, requestID, traceID string) {
+func (w *BaseReasonWorker) invokeElapseReminder(durationMS int64, purpose, requestID, traceID string) bool {
 	provider := w.timerWorkerID
 	if provider == "" {
 		log.Printf("[reason %s] no timer worker configured for %q; reminder not scheduled", w.ID(), elapseTool)
-		return
+		return false
 	}
-	w.invokeCapability(context.Background(), elapseTool, provider, map[string]any{
+	if err := w.sendCapability(context.Background(), elapseTool, provider, map[string]any{
 		"duration_ms": durationMS,
 		"purpose":     purpose,
-	}, requestID, traceID)
+	}, requestID, traceID, false); err != nil {
+		log.Printf("[reason %s] elapse reminder %q could not be sent: %v", w.ID(), elapseTool, err)
+		return false
+	}
+	return true
 }
 
 // armRoundWatchdog arms the round's tool-call timeout from the mechanism side.

@@ -6,7 +6,7 @@ import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
 import ContextMenuSurface from '../components/ContextMenuSurface'
-import ChevronButton from '../components/ChevronButton'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ChevronButton'
 import ChoicePills from '../components/ChoicePills'
 import PopupMenu from '../components/PopupMenu'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
@@ -65,6 +65,10 @@ interface SidebarProps {
   // simple: the sidebar chooses which one to call.
   onSelectOnlyWorker: (id: string) => void
   onSelectOnlyFilterWorker: (id: string) => void
+  // Workers that finished since the reader last opened them: a small unread
+  // dot at the row's far right until clicked.
+  unreadWorkers?: Set<string>
+  onClearWorkerUnread?: (id: string) => void
   // Clear the whole selection (→ "all"). Backs the expanded picker's header
   // "clear selection" control; single-click-again does the same inline.
   onClearTalkWorkers?: () => void
@@ -162,17 +166,16 @@ function loadWorkersFirst(): boolean {
 // The divider between the project nav and the worker selector, carrying the
 // swap grip in its middle.
 //
-// Hover is CSS-only. Swapping puts the divider at the other end of the two
-// blocks, which remounts it; a JS flag can outlive that (no mouseleave fires
-// for a node that moved away) and leave the grip lit under a pointer elsewhere.
+// Only the grip is the control: the line is just a line, so a click that was
+// aimed at the empty stretch around it does nothing. Hover is CSS-only.
+// Swapping puts the divider at the other end of the two blocks, which remounts
+// it; a JS flag can outlive that (no mouseleave fires for a node that moved
+// away) and leave the grip lit under a pointer elsewhere.
 function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
   return (
     <div
-      role="button"
       data-swap-divider
       className="swap-divider"
-      onClick={onSwap}
-      title={label}
       style={{
         '--swap-bg': colors.bgLight,
         '--swap-bg-hover': colors.bgLighter,
@@ -181,37 +184,42 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
         '--swap-glyph': colors.textDim,
         '--swap-glyph-hover': colors.textMuted,
         position: 'relative', height: 17, margin: '8px ' + x + 'px', flexShrink: 0,
-        display: 'flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
+        display: 'flex', alignItems: 'center', userSelect: 'none',
       } as CSSProperties}
     >
       <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
-      {/* Always visible: the divider is a control, not a reveal. Hover only
-          brightens it, the way the width grip on the right edge does. */}
+      {/* Always visible: the grip is a control, not a reveal. Hover only
+          brightens it, the way the width grip on the right edge does -- and
+          only over the grip itself, which is also the only thing that takes
+          the click. */}
       <span
-        aria-hidden
+        role="button"
+        aria-label={label}
+        title={label}
+        onClick={onSwap}
         className="swap-grip"
         style={{
           position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          width: 26, height: 16, borderRadius: 4,
-          pointerEvents: 'none',
+          width: GRIP_LENGTH, height: GRIP_THICKNESS, borderRadius: 4,
+          cursor: 'pointer',
         }}
       >
-        <svg width="14" height="9" viewBox="0 0 14 9" aria-hidden>
-          {/* Two arrows side by side with a small gap: up on the left, down on
-              the right. Heads stay narrow relative to their height — a wide,
-              flat triangle stops reading as an arrow at this size. */}
-          <path d="M3.7 0.5 L6.2 3.7 H1.2 Z" />
-          <path d="M3.1 3.7 H4.3 V8.5 H3.1 Z" />
-          <path d="M10.3 8.5 L12.8 5.3 H7.8 Z" />
-          <path d="M9.7 0.5 H10.9 V5.3 H9.7 Z" />
+        {/* The split menu's half arrows, turned upright: up on the left, down
+            on the right, each with a single barb. Shorter than the grip's full
+            height so they read as marks, not as a fence. */}
+        <svg width="14" height="9" viewBox="0 0 14 9" fill="none" aria-hidden>
+          <path
+            d="M4.5 7.5V1.5M2.7 3.3L4.5 1.5M9.5 1.5V7.5M11.3 5.7L9.5 7.5"
+            stroke="var(--swap-glyph)" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"
+          />
         </svg>
       </span>
     </div>
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -243,10 +251,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       window.removeEventListener('blur', onBlur)
     }
   }, [])
-  // Which half of a row's identity is under the pointer. With the id shown,
-  // the id keeps its full width by default; hovering the remark name lends it
-  // the room instead, and leaving resets to the id.
-  const [nameHover, setNameHover] = useState<{ id: string; part: 'label' | 'id' } | null>(null)
   // Per-worker preferences (slept) persisted to localStorage via
   // ../pinnedWorkers. The tick forces a re-render when the sets change.
   const [prefTick, setPrefTick] = useState(0)
@@ -522,9 +526,43 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
   // The name a row shows: the label when the declaration has one, else the id.
   const displayName = (w: WorkerInfo) => (w.label && w.label.trim()) || w.id
+  // Activity helpers: raw facts come from GET /api/workers; the "working"
+  // verdict is derived here (any fact says there is work in flight or queued).
+  // The state wording shown at the right edge, ordered rate-limit retry,
+  // compacting, working. Compacting is an independent side flight, so it can
+  // appear together with the working state (joined by a small dot); plain
+  // reasoning / awaiting tools / queued work is what "working" means here.
+  const workerActivityLabel = (w: WorkerInfo) => {
+    const a = w.activity
+    if (!a || w.online === false) return ''
+    const working = a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0
+    const parts: string[] = []
+    if (a.rate_limit_pending) parts.push(t('worker.activity.label.rateLimit'))
+    if (a.compacting) parts.push(t('worker.activity.label.compacting'))
+    if (working) parts.push(t('worker.activity.label.working'))
+    return parts.join(' · ')
+  }
+  // While compacting / rate-limited the label says the whole state (and these
+  // transient states can make the row crowded), so the right-aligned id steps
+  // aside as before.
+  const workerActivityHidesId = (w: WorkerInfo) => {
+    const a = w.activity
+    return !!a && w.online !== false && (a.compacting || a.rate_limit_pending)
+  }
+  const workerActivityTooltip = (w: WorkerInfo) => {
+    const a = w.activity
+    if (!a) return ''
+    const parts: string[] = []
+    if (a.reasoning) parts.push(t('worker.activity.reasoning'))
+    if (a.pending_tools > 0) parts.push(t('worker.activity.tools', { n: a.pending_tools }))
+    if (a.unhandled > 0) parts.push(t('worker.activity.unhandled', { n: a.unhandled }))
+    if (a.compacting) parts.push(t('worker.activity.compacting'))
+    if (a.rate_limit_pending) parts.push(t('worker.activity.rateLimit', { n: a.rate_limit_remaining }))
+    return parts.join(' · ')
+  }
   // One row's name slot: the display name, or the inline rename input while
   // this worker is being renamed (Enter saves, Escape/blur cancels).
-  const nameNode = (w: WorkerInfo, isActive: boolean) => {
+  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false) => {
     if (renaming?.id === w.id) {
       return (
         <input
@@ -557,45 +595,21 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       )
     }
     const label = (w.label || '').trim()
-    // With the id shown, the remark name keeps its width by default; hovering
-    // the id lends the room to the id instead (and hovering the name keeps the
-    // default). The name is capped to the row so it can never push the id out.
-    const showId = !!workerFilter.showId && !!label
-    const idWins = nameHover?.id === w.id && nameHover.part === 'id'
+    const showId = !!workerFilter.showId && !!label && !workerActivityHidesId(w)
     return (
-      <span
+      <WorkerRowHead
+        name={label || w.id}
+        hideMeta={detailOnly}
+        id={showId ? w.id : undefined}
+        status={workerActivityLabel(w)}
+        statusTitle={workerActivityTooltip(w)}
         title={label ? `${label} · ${w.id}` : w.id}
-        style={{
-          display: 'inline-flex', alignItems: 'center', gap: 6,
-          color: isActive ? colors.accent : colors.textMuted, fontSize: optSize, lineHeight: optLine,
-          flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
-        }}
-      >
-        <NameText
-          text={label || w.id}
-          onMouseEnter={() => setNameHover({ id: w.id, part: 'label' })}
-          onMouseLeave={() => setNameHover(null)}
-          style={{
-            minWidth: 0, maxWidth: '100%', flexShrink: idWins ? 1 : 0,
-            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-          }}
-        />
-        {showId && (
-          <NameText
-            text={w.id}
-            kind="id"
-            onMouseEnter={() => setNameHover({ id: w.id, part: 'id' })}
-            onMouseLeave={() => setNameHover(null)}
-            style={{
-              marginLeft: 'auto', minWidth: 0, flexShrink: idWins ? 0 : 1,
-              color: colors.textDimmed, fontSize: fontSizes.xs,
-              // No ellipsis: the id clips from the left (see .worker-id) and
-              // the edge fade is the only hint that it continues.
-              whiteSpace: 'nowrap', overflow: 'hidden',
-            }}
-          />
-        )}
-      </span>
+        active={isActive}
+        colors={colors}
+        fontSize={optSize}
+        lineHeight={optLine}
+        idFontSize={fontSizes.xs}
+      />
     )
   }
   // The top-left wordmark is the flip: "niq" mirrors to "pin" (the letters are
@@ -1143,6 +1157,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
 
   const pickWorker = (id: string, navigate: boolean) => {
+    onClearWorkerUnread?.(id)
     const single = workerSelectMode === 'single'
     const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
     if (view === 'talk') {
@@ -1674,7 +1689,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return (
       <ContextMenuSurface
         key={w.id}
-        onClick={() => { if (showDetailHint) { onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
+        onClick={() => { if (showDetailHint) { onClearWorkerUnread?.(w.id); onOpenDetail?.(w.id); return } handleWorkerClick(w.id) }}
         onMouseEnter={() => setHoverId('worker:' + w.id)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id)}
@@ -1687,34 +1702,114 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         )}
         {view === 'talk' ? (
           <>
-            {nameNode(w, isActive)}
-            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
+            {nameNode(w, isActive, showDetailHint)}
+            {renaming?.id !== w.id && rowEnd(w, showDetailHint)}
           </>
         ) : (
           <>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
               <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
-                {nameNode(w, isActive)}
+                {nameNode(w, isActive, showDetailHint)}
               </span>
-              {renaming?.id !== w.id && w.type ? <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>[{w.type}]</span> : null}
+              {renaming?.id !== w.id && w.type ? (
+                <span
+                  style={{
+                    color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
+                    opacity: showDetailHint ? 0 : 1,
+                    transform: showDetailHint ? 'translateX(4px)' : 'none',
+                    transition: 'opacity 0.16s ease, transform 0.18s ease',
+                  }}
+                >
+                  [{w.type}]
+                </span>
+              ) : null}
             </span>
-            {renaming?.id !== w.id && (showDetailHint ? detailHint(18) : rowTrailing(w.id))}
+            {renaming?.id !== w.id && rowEnd(w, showDetailHint)}
           </>
         )}
       </ContextMenuSurface>
     )
   }
 
-  // The row's trailing slot. It is reserved on every row so the name never
-  // re-flows, and it holds the dots while the row is live.
-  const rowTrailing = (id: string) => (
+  // The row's trailing dots slot. When the row carries the meta block (id /
+  // activity wording), the hidden slot collapses to zero and cancels the row
+  // gap with a negative margin; on hover it expands to DOTS_BTN, pushing the
+  // meta block left by 30px with a horizontal transition instead of jumping.
+  // Full DOTS_BTN height keeps the 24px button's rounded hover background
+  // unclipped while the slot animates.
+  const rowTrailing = (w: WorkerInfo) => {
+    const id = w.id
+    const live = rowLive('worker:' + id)
+    const hasMeta = !!(workerActivityLabel(w) || (!!workerFilter.showId && !workerActivityHidesId(w) && !!(w.label || '').trim()))
+    const unread = !!unreadWorkers?.has(id)
+    return (
+      <span
+        style={{
+          flexShrink: 0, height: 18,
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
+        }}
+      >
+        {unread && (
+          <span
+            className="worker-unread-dot"
+            data-worker-unread=""
+            title={t('sidebar.unread')}
+          />
+        )}
+        <span
+          aria-hidden={!live}
+          style={{
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            height: DOTS_BTN, flexShrink: 0, overflow: 'hidden',
+            width: live ? DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
+            marginLeft: live ? (unread ? 6 : 0) : (hasMeta && !unread ? -6 : 0),
+            opacity: live ? 1 : 0,
+            transition: 'width 0.16s ease, margin-left 0.16s ease, opacity 0.16s ease',
+            pointerEvents: live ? 'auto' : 'none',
+          }}
+        >
+          {rowDots(id)}
+        </span>
+      </span>
+    )
+  }
+
+  // The row's right end in both modes: the hover dots (rowTrailing) and the
+  // Cmd/Ctrl-held "查看详情" hint layered in the same slot. Switching between
+  // them crossfades and slides instead of snapping: the dots fade/slide out to
+  // the right while the hint fades/slides in from the left.
+  const rowEnd = (w: WorkerInfo, detail: boolean) => (
     <span
       style={{
-        flexShrink: 0, marginLeft: 'auto', width: 18, height: 18,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
       }}
     >
-      {rowLive('worker:' + id) ? rowDots(id) : null}
+      <span
+        style={{
+          display: 'inline-flex', alignItems: 'center',
+          opacity: detail ? 0 : 1,
+          transform: detail ? 'translateX(4px)' : 'none',
+          transition: 'opacity 0.16s ease, transform 0.18s ease',
+          pointerEvents: detail ? 'none' : 'auto',
+        }}
+      >
+        {rowTrailing(w)}
+      </span>
+      <span
+        aria-hidden={!detail}
+        style={{
+          position: 'absolute', right: 0, top: 0, height: 18,
+          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+          color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+          opacity: detail ? 1 : 0,
+          transform: detail ? 'translateX(0)' : 'translateX(-4px)',
+          transition: 'opacity 0.16s ease, transform 0.18s ease',
+          pointerEvents: 'none',
+        }}
+      >
+        {t('badge.menu.detail')}
+      </span>
     </span>
   )
 
@@ -2020,9 +2115,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // rather than a box parked at the end of the sidebar.
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: -8, transform: 'translateY(-50%)', zIndex: 7 }}
+              style={{ position: 'absolute', top: '50%', right: -(GRIP_THICKNESS / 2), transform: 'translateY(-50%)', zIndex: 7 }}
             >
-              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={16} height={26} />
+              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={GRIP_THICKNESS} height={GRIP_LENGTH} />
             </div>
           )}
         </>
@@ -2793,37 +2888,125 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, color
   )
 }
 
-// One half of a worker row's identity. It watches its own box so the edge fade
-// (see .worker-name in styles.css) appears only when the text is actually cut,
-// and follows the row as it narrows or the hover priority changes.
-function NameText({ text, style, kind = 'name', onMouseEnter, onMouseLeave }: {
-  text: string
-  style: CSSProperties
-  kind?: 'name' | 'id'
-  onMouseEnter?: () => void
-  onMouseLeave?: () => void
+// WorkerRowHead renders a row's identity as two independent blocks: the name
+// block (label or id) on the left and the meta block (id + activity wording)
+// on the right. The hovered block takes priority and keeps its whole natural
+// width; the other takes the remaining room and fades at its clipped edge with
+// a gradient mask. With no hover the name block wins by default.
+function WorkerRowHead({ name, hideMeta = false, id, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
+  name: string
+  // Cmd/Ctrl-held detail mode shows only the leftmost remark/ID (the caller
+  // adds the 查看详情 hint on the right): the meta block fades out in place.
+  hideMeta?: boolean
+  id?: string
+  status: string
+  statusTitle: string
+  title: string
+  active: boolean
+  colors: Palette
+  fontSize: number
+  lineHeight: number | string
+  idFontSize: number
 }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [cut, setCut] = useState(false)
+  const [preferMeta, setPreferMeta] = useState(false)
+  const [cut, setCut] = useState({ name: false, meta: false })
+  const nameBlockRef = useRef<HTMLSpanElement>(null)
+  const nameInnerRef = useRef<HTMLSpanElement>(null)
+  const metaBlockRef = useRef<HTMLSpanElement>(null)
+  const metaInnerRef = useRef<HTMLSpanElement>(null)
+  const hasMetaContent = !!id || !!status
+  const hasMeta = !hideMeta && hasMetaContent
+  const metaWins = preferMeta && !hideMeta
+
+  const measure = () => {
+    const nb = nameBlockRef.current
+    const ni = nameInnerRef.current
+    const mb = metaBlockRef.current
+    const mi = metaInnerRef.current
+    const nameCut = !!nb && !!ni && ni.offsetWidth > nb.clientWidth + 1
+    const metaCut = !!mb && !!mi && mi.offsetWidth > mb.clientWidth + 1
+    setCut((prev) => (prev.name === nameCut && prev.meta === metaCut ? prev : { name: nameCut, meta: metaCut }))
+  }
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const check = () => setCut(el.scrollWidth > el.clientWidth + 1)
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(el)
+    measure()
+    const els = [nameBlockRef.current, nameInnerRef.current, metaBlockRef.current, metaInnerRef.current].filter(Boolean) as HTMLElement[]
+    if (typeof ResizeObserver === 'undefined' || els.length === 0) return
+    const ro = new ResizeObserver(measure)
+    els.forEach((el) => ro.observe(el))
     return () => ro.disconnect()
-  }, [text])
-  const base = kind === 'id' ? 'worker-id' : 'worker-name'
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, id, status, preferMeta])
+
+  // The preferred block may take the full row minus the 6px gap to the other
+  // block; the other block shrinks to whatever is left.
+  const maxBlock: CSSProperties = {
+    maxWidth: hasMeta ? 'calc(100% - 6px)' : '100%', minWidth: 0, overflow: 'hidden',
+    whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center',
+  }
+  const fadeRight: CSSProperties = {
+    WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 16px), transparent)',
+    maskImage: 'linear-gradient(to right, #000 calc(100% - 16px), transparent)',
+  }
+  const fadeLeft: CSSProperties = {
+    WebkitMaskImage: 'linear-gradient(to left, #000 calc(100% - 16px), transparent)',
+    maskImage: 'linear-gradient(to left, #000 calc(100% - 16px), transparent)',
+  }
   return (
     <span
-      ref={ref}
-      className={cut ? base + ' ' + base + '-cut' : base}
-      style={style}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      title={title}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 6,
+        color: active ? colors.accent : colors.textMuted, fontSize, lineHeight,
+        flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
+      }}
     >
-      {text}
+      {/* Name block: default priority. Hovering it keeps the name in charge. */}
+      <span
+        ref={nameBlockRef}
+        data-worker-block="name"
+        onMouseEnter={() => setPreferMeta(false)}
+        style={{
+          ...maxBlock,
+          flex: metaWins ? '1 1 0%' : '0 0 auto',
+          ...(cut.name ? fadeRight : null),
+        }}
+      >
+        <span ref={nameInnerRef} style={{ display: 'inline-block', whiteSpace: 'nowrap', flexShrink: 0 }}>{name}</span>
+      </span>
+      {hasMetaContent && (
+        <span
+          ref={metaBlockRef}
+          data-worker-block="meta"
+          aria-hidden={hideMeta || undefined}
+          onMouseEnter={() => { if (!hideMeta) setPreferMeta(true) }}
+          onMouseLeave={() => setPreferMeta(false)}
+          style={{
+            ...maxBlock,
+            flex: metaWins ? '0 0 auto' : '1 1 0%',
+            justifyContent: 'flex-end',
+            opacity: hideMeta ? 0 : 1,
+            transform: hideMeta ? 'translateX(6px)' : 'none',
+            transition: 'opacity 0.16s ease, transform 0.18s ease',
+            pointerEvents: hideMeta ? 'none' : 'auto',
+            ...(cut.meta ? fadeLeft : null),
+          }}
+        >
+          <span ref={metaInnerRef} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap' }}>
+            {id && (
+              <span style={{ color: colors.textDimmed, fontSize: idFontSize, whiteSpace: 'nowrap', flexShrink: 0 }}>{id}</span>
+            )}
+            {status && (
+              <span
+                className="worker-activity-label"
+                data-worker-activity-label=""
+                title={statusTitle}
+              >
+                {status}
+              </span>
+            )}
+          </span>
+        </span>
+      )}
     </span>
   )
 }

@@ -110,8 +110,9 @@ Boundary and mode:
   assume an installed skill will be found without looking.
 - A non-zero exit code from bash is a result, not a tool failure — read the exit
   code and stderr to decide what happened.
-- mount.add / mount.remove / mode.set / approver.set are durable: they survive a
-  restart.`
+- mount.add / mount.remove / approver.set are configuration: they change this
+  worker's declaration, so they survive a restart and a params edit sees them.
+  mode.set rides the worker's state instead. All of them survive a restart.`
 
 // ReadmeText is the static part of the workspace guide: tool names, the path
 // boundary and the controls, without live mounts/mode. A coding worker bound to

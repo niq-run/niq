@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
+import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 
 // Height aligned with the sidebar logo area (16px sidebar padding + 36px
 // logo + 4px margin): every view's bottom border sits on the same line as
@@ -18,17 +19,29 @@ import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
 // `accent` paints the header's own bottom border in the theme accent instead
 // of the neutral divider -- the same 1px line, just coloured: in a split view
 // it marks which pane the sidebar and the composer are acting on.
-export default function ViewHeader({ title, count, after, right, leading, contentWidth, accent }: {
-  title: string
+export default function ViewHeader({ title, count, after, right, leading, contentWidth, accent, hideSidebarReveal }: {
+  title: ReactNode
   count?: number
   after?: ReactNode
   right?: ReactNode
   leading?: ReactNode
   contentWidth?: string
   accent?: boolean
+  // Drop the automatic "show sidebar" button. In a split, the two panes sit
+  // side by side and one reveal is enough: the right pane passes this.
+  hideSidebarReveal?: boolean
 }) {
   const { colors } = useTheme()
+  // Every page header gets the "show sidebar" button from the shared context
+  // whenever the desktop sidebar is hidden; a caller can still override the
+  // leading slot explicitly.
+  const reveal = useSidebarReveal()
+  const lead = leading ?? (reveal.hidden && !hideSidebarReveal ? <SidebarRevealButton onClick={reveal.show} /> : null)
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
+  // The leading button comes and goes with the sidebar, so the title's left
+  // inset and the button itself move on the sidebar's own slide instead of
+  // jumping: the title glides over as the panel folds away (and back).
+  const SLIDE = '220ms cubic-bezier(0.4, 0, 0.2, 1)'
   return (
     <div style={{
       position: 'relative',
@@ -37,13 +50,19 @@ export default function ViewHeader({ title, count, after, right, leading, conten
       fontSize: fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
       // leading button so the title never sits under it.
-      padding: leading ? '0 24px 0 48px' : '0 24px',
+      padding: `0 24px 0 ${lead ? 48 : 24}px`,
+      transition: `padding-left ${SLIDE}`,
     }}>
-      {leading && (
-        <div style={{ position: 'absolute', left: 10, top: 0, height: '100%', display: 'flex', alignItems: 'center', zIndex: 1 }}>
-          {leading}
-        </div>
-      )}
+      <div style={{
+        position: 'absolute', left: 10, top: 0, height: '100%',
+        display: 'flex', alignItems: 'center', zIndex: 1,
+        opacity: lead ? 1 : 0,
+        transform: lead ? 'none' : 'translateX(-6px)',
+        transition: `opacity ${SLIDE}, transform ${SLIDE}`,
+        pointerEvents: lead ? undefined : 'none',
+      }}>
+        {lead}
+      </div>
       <div style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}>
         <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
         {count !== undefined && <span style={{ color: colors.textMuted, fontSize: fontSizes.md }}>({count})</span>}

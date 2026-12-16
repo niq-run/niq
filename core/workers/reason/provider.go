@@ -80,6 +80,10 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 	// Context accounting (context.status): how full the window is and what it is
 	// made of. Read-only, and part of the persisted state (see contextstatus.go).
 	w.registerContextStatus()
+
+	// Activity facts (worker.activity.status): what the worker is doing right
+	// now, for observers (see activity.go). Read-only.
+	w.registerWorkerActivity()
 }
 
 // setActiveProvider switches this worker's active LLM provider. It must be

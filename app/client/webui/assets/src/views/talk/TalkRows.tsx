@@ -11,6 +11,8 @@ import {
   type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
 import type { EventPayload } from '../../types'
+import type { StringKey } from '../../i18n'
+import RollingNumber from '../../components/RollingNumber'
 import WorkerBadge from './WorkerBadge'
 import UsageLabel from '../../components/UsageLabel'
 import type { RowCtx } from './RowCtx'
@@ -115,12 +117,18 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   ctx: RowCtx
 }) {
   const { colors, t, centered, columnMax } = ctx
-  const detail = [
-    run.tools > 0 ? t('talk.processGroup.tools', { n: run.tools }) : '',
-    run.replies > 0 ? t('talk.processGroup.replies', { n: run.replies }) : '',
-    run.thinking > 0 ? t('talk.processGroup.thinking', { n: run.thinking }) : '',
-    run.other > 0 ? t('talk.processGroup.other', { n: run.other }) : '',
-  ].filter(Boolean).join(' · ')
+  // A label whose {n} is a rolling number: the words around it stay still.
+  // The template is queried with a sentinel to find where the number sits in
+  // each translation.
+  const withCount = (key: StringKey, n: number) => {
+    const [pre, post] = t(key, { n: '\u0001' }).split('\u0001')
+    return <>{pre}<RollingNumber value={n} />{post}</>
+  }
+  const detailCounts: { key: StringKey; n: number }[] = []
+  if (run.tools > 0) detailCounts.push({ key: 'talk.processGroup.tools', n: run.tools })
+  if (run.replies > 0) detailCounts.push({ key: 'talk.processGroup.replies', n: run.replies })
+  if (run.thinking > 0) detailCounts.push({ key: 'talk.processGroup.thinking', n: run.thinking })
+  if (run.other > 0) detailCounts.push({ key: 'talk.processGroup.other', n: run.other })
   return (
     // Full-width wrapper, NOT capped at columnMax: the rows inside carry their
     // own maxWidth (a percentage), so capping the parent would shrink them to a
@@ -172,11 +180,20 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
             transition: 'transform 0.12s',
           }}
         />
-        <span style={{ flexShrink: 0 }}>{t('talk.processGroup', { n: run.rows.length })}</span>
+        <span style={{ flexShrink: 0 }}>{withCount('talk.processGroup', run.rows.length)}</span>
         {elapsed && (
           <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'\u00b7'} {t('response.duration', { duration: elapsed })}</span>
         )}
-        {detail && <span style={{ color: colors.textDimmed, marginLeft: 'auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{detail}</span>}
+        {detailCounts.length > 0 && (
+          <span style={{ color: colors.textDimmed, marginLeft: 'auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {detailCounts.map((d, i) => (
+              <Fragment key={d.key}>
+                {i > 0 && ' · '}
+                {withCount(d.key, d.n)}
+              </Fragment>
+            ))}
+          </span>
+        )}
       </div>
       {open && <div style={{ marginTop: 6 }}>{children}</div>}
     </div>

@@ -317,6 +317,21 @@ func (m *RequestTracker) Restore(state []byte) error {
 	return nil
 }
 
+// PendingCount returns how many tracked requests are still being awaited
+// (Pending; Parked requests are no longer awaited). It is the count behind
+// Resolved.
+func (m *RequestTracker) PendingCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, call := range m.pending {
+		if call.Status == RequestPending {
+			n++
+		}
+	}
+	return n
+}
+
 // Resolved reports whether every tracked request has reached a terminal or
 // parked state (i.e. no request is still being awaited).
 func (m *RequestTracker) Resolved() bool {

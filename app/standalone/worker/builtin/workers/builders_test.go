@@ -375,3 +375,18 @@ func testProviderManager(entries ...providerpkg.Entry) *providerpkg.Manager {
 	cfg := &providerpkg.Config{Providers: entries}
 	return providerpkg.NewManager(func() (*providerpkg.Config, error) { return cfg, nil }, nil)
 }
+
+// TestApproverParam: the approval role is configuration. Absent means the
+// human's user worker; present-and-empty is the explicit "flow off" decision
+// approver.set writes, and a restart must preserve it.
+func TestApproverParam(t *testing.T) {
+	if got := approverParam(map[string]any{}); got != builtin.DefaultUserWorkerID {
+		t.Fatalf("absent approver = %q, want the user worker", got)
+	}
+	if got := approverParam(map[string]any{"approver": ""}); got != "" {
+		t.Fatalf("explicit empty approver = %q, want the flow disabled", got)
+	}
+	if got := approverParam(map[string]any{"approver": "reason-auto"}); got != "reason-auto" {
+		t.Fatalf("approver = %q, want reason-auto", got)
+	}
+}

@@ -1,9 +1,9 @@
-import { useState, useRef, useEffect, useMemo, useCallback, type CSSProperties } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import WorkerPickerModal from './WorkerPickerModal'
-import ChevronButton from './ChevronButton'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './ChevronButton'
 import SelectDropdown from './SelectDropdown'
 import TextButton from './TextButton'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
@@ -11,7 +11,7 @@ import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownCompose
 import { uploadFile, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext } from '../services/api'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
 import { isTalkPartnerType, REASONING_EFFORTS, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo } from '../types'
-import type { UsageMeta } from './talk-utils'
+import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
@@ -166,12 +166,17 @@ interface TalkInputProps {
   // divider, reported by the sidebar. Used as the default box height (and the
   // height a double-click resets to); undefined when there is no such divider.
   defaultPanelHeight?: number
+  // Latest completed round's usage per worker, taken from the pane's timeline
+  // (reason.end events). The composer's own context readout prefers this over
+  // the one-shot context.status snapshot so every round — including tool-call
+  // rounds — moves it as soon as the round finishes.
+  roundUsages?: Record<string, RoundUsagePoint>
   // Opens a worker's detail overlay: the fixed target's name links there, and
   // the context popover's "View details" jumps into its context tab.
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -193,6 +198,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [pickerQuery, setPickerQuery] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
   const [modeOpen, setModeOpen] = useState(false)
+  // Narrow composer, in steps: the action row never wraps, it gives things up
+  // in the order that costs the reader least. Tier 0 is the full row; tier 1
+  // moves Attach and the mode selector into a "More" menu (the model and the
+  // usage readout stay); only when even that is too wide for the pane does
+  // tier 2 fold the model and the readout away behind the worker's name.
+  // Measured against the row's real width and the controls' real widths, not
+  // guessed from a breakpoint: the same composer sits at many widths (a wide
+  // single view, a half, a third).
+  const [rowTier, setRowTier] = useState<0 | 1 | 2>(0)
+  const compactRow = rowTier >= 1
+  const hideModel = rowTier >= 2
+  const rowRef = useRef<HTMLDivElement>(null)
+  // Natural widths of the row's pieces, measured from the DOM while they are
+  // on screen (a folded piece keeps its last measured width).
+  const rowWidthsRef = useRef<Record<string, number>>({})
+  const [moreOpen, setMoreOpen] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
   // The expanded recipient picker: the chip's dropdown is compact, so a long
   // fleet gets the same centered dialog shape as the sidebar's selector. Both
   // edit the same recipient set.
@@ -515,24 +537,38 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
   }, [modelOpen])
-  const ctxPercent = ctxStatus && ctxStatus.context_window > 0
-    ? Math.max(0, Math.min(100, ((ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0) / ctxStatus.context_window) * 100))
-    : null
+  // The live reason.end usage wins while it is at least as new as the fetched
+  // snapshot: the fetch happens once when the target is picked, whereas the
+  // timeline receives one reason.end per completed LLM call (tool-call rounds
+  // included). A newer snapshot (e.g. after a restart whose round event is not
+  // in the loaded history window) still wins.
+  const liveRound = loneTarget && roundUsages ? roundUsages[loneTarget] : undefined
+  const snapshotAt = ctxStatus?.last_round_at ?? 0
+  const liveUsage = liveRound && liveRound.at >= snapshotAt ? liveRound.usage : null
+  const rawPercent = liveUsage
+    ? liveUsage.contextPercent
+    : ctxStatus && ctxStatus.context_window > 0
+      ? ((ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0) / ctxStatus.context_window) * 100
+      : null
+  const hasWindow = liveUsage ? liveUsage.contextWindow > 0 : (ctxStatus?.context_window ?? 0) > 0
+  const ctxPercent = rawPercent !== null && hasWindow ? Math.max(0, Math.min(100, rawPercent)) : null
   // The panel speaks the response usage shape; the context snapshot carries
   // the same fields.
-  const ctxMeta: UsageMeta | null = ctxStatus ? {
-    input: ctxStatus.input_tokens ?? 0,
-    output: ctxStatus.output_tokens ?? 0,
-    total: ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0,
-    cacheRead: ctxStatus.cache_read_tokens ?? 0,
-    cacheCreation: ctxStatus.cache_creation_tokens ?? 0,
-    cacheReported: ctxStatus.cache_read_tokens !== undefined,
-    cacheHitPercent: ctxStatus.cache_hit_percent ?? 0,
-    model: modelInfo?.current?.model || '',
-    contextWindow: ctxStatus.context_window,
-    contextPercent: ctxPercent ?? 0,
-    breakdown: ctxStatus.breakdown ?? [],
-  } : null
+  const ctxMeta: UsageMeta | null = liveUsage
+    ? { ...liveUsage, contextPercent: ctxPercent ?? 0 }
+    : ctxStatus ? {
+      input: ctxStatus.input_tokens ?? 0,
+      output: ctxStatus.output_tokens ?? 0,
+      total: ctxStatus.total_tokens ?? ctxStatus.used_tokens ?? ctxStatus.transcript_tokens ?? 0,
+      cacheRead: ctxStatus.cache_read_tokens ?? 0,
+      cacheCreation: ctxStatus.cache_creation_tokens ?? 0,
+      cacheReported: ctxStatus.cache_read_tokens !== undefined,
+      cacheHitPercent: ctxStatus.cache_hit_percent ?? 0,
+      model: modelInfo?.current?.model || '',
+      contextWindow: ctxStatus.context_window,
+      contextPercent: ctxPercent ?? 0,
+      breakdown: ctxStatus.breakdown ?? [],
+    } : null
   const modelProviders = modelInfo?.providers || []
   const currentSel = modelInfo?.current || { provider: '', model: '' }
   const activeProvider = modelProviders.find((x) => x.name === selProvider)
@@ -725,10 +761,67 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // Close the picker on a click outside.
   useEffect(() => {
-    const handler = () => { setPickerOpen(false); setModeOpen(false) }
+    const handler = () => { setPickerOpen(false); setModeOpen(false); setMoreOpen(false) }
     window.addEventListener('click', handler)
     return () => window.removeEventListener('click', handler)
   }, [])
+
+  // Pick the richest tier whose row fits. The full row's pieces are measured
+  // once (the first render is always tier 0) and cached; a folded piece keeps
+  // its cached width, so the decision does not depend on what is on screen.
+  const decideRowTier = useCallback(() => {
+    const row = rowRef.current
+    if (!row || isMobile) return
+    const w = rowWidthsRef.current
+    row.querySelectorAll<HTMLElement>('[data-w]').forEach((el) => {
+      // The recipient group clips (that is how a long @-list fits); its own
+      // scrollWidth is the natural width the collapsed chip would take.
+      const tokens = el.dataset.w === 'chip' ? el.querySelector<HTMLElement>('[data-w="chip-tokens"]') : null
+      const width = tokens ? tokens.scrollWidth + 22 : el.offsetWidth
+      if (width > 0) w[el.dataset.w as string] = width
+    })
+    const rowW = row.clientWidth
+    if (rowW <= 0) return
+    const GAP_FULL = 12
+    const GAP_COMPACT = 6
+    const stop = w.stop ?? 0
+    const send = w.send ?? 0
+    const more = w.more ?? 30
+    const attach = w.attach ?? 0
+    const mode = w.mode ?? 0
+    let need0: number
+    let need1: number
+    let need2: number
+    if (loneTarget) {
+      // The model chip is a text line: name + model + percentage, 8px apart.
+      const name = w.name ?? 0
+      const model = w.model ?? 0
+      const pct = w.pct ?? 0
+      const chipFull = name + model + pct + (model + pct > 0 ? 16 : 0)
+      need0 = chipFull + attach + stop + mode + send + 4 * GAP_FULL
+      need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
+      need2 = name + more + stop + send + 3 * GAP_COMPACT
+    } else {
+      // The recipient chip is one framed control; it never hides more.
+      const chip = w.chip ?? 0
+      need0 = chip + attach + stop + mode + send + 4 * GAP_FULL
+      need1 = chip + more + stop + send + 3 * GAP_COMPACT
+      need2 = need1
+    }
+    const next: 0 | 1 | 2 = need0 <= rowW ? 0 : need1 <= rowW ? 1 : 2
+    setRowTier((prev) => (prev === next ? prev : next))
+  }, [isMobile, loneTarget])
+
+  // Re-decide after every render (a label or model name changed) and whenever
+  // the pane's width changes (a divider drag, the view's column cap).
+  useLayoutEffect(() => { decideRowTier() })
+  useEffect(() => {
+    const el = contentRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => decideRowTier())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [decideRowTier])
 
   // Focus the composer when a mention is triggered from outside, and park the
   // caret after the inserted token: the draft is appended at the end, but the
@@ -962,10 +1055,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   const modelFieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: colors.textDimmed }
   const modelChip = loneTarget ? (
-    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, marginRight: 'auto' }}>
+    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, marginRight: 'auto' }}>
       {/* No frame in single mode: the fixed target reads as a line of text.
           The worker name opens its detail overlay; the model name is the
           provider/model/effort control. */}
+      <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0 }}>
       <TextButton
         band
         onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}
@@ -974,7 +1068,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       >
         @{nameOf(loneTarget)}
       </TextButton>
-      <span ref={modelRef} style={{ position: 'relative', display: 'inline-flex', minWidth: 0 }}>
+      </span>
+      {/* The narrowest pane keeps only the worker's name: the model and the
+          usage readout are what it can look up elsewhere. */}
+      {!hideModel && (
+      <span ref={modelRef} data-w="model" style={{ position: 'relative', display: 'inline-flex', minWidth: 0, flexShrink: 0 }}>
         <TextButton
           band
           onClick={(e) => {
@@ -1091,7 +1189,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           </div>
         )}
       </span>
-      {ctxPercent !== null && (
+      )}
+      {!hideModel && ctxPercent !== null && (
+        <span data-w="pct" style={{ display: 'inline-flex', flexShrink: 0 }}>
         <TextButton
           band
           onClick={(e) => {
@@ -1105,6 +1205,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {Math.round(ctxPercent)}%
         </TextButton>
+        </span>
       )}
       {ctxAnchor && ctxMeta && (
         <ContextUsagePanel
@@ -1122,6 +1223,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const targetChip = loneTarget ? modelChip : (
     <div style={{ position: 'relative', display: 'flex', minWidth: 0, ...(isMobile ? { flexShrink: 1 } : { marginRight: 'auto' }) }}>
         <span
+          data-w="chip"
           onClick={(e) => {
             e.stopPropagation()
             // The chip shows the whole recipient set, so the picker edits that
@@ -1139,12 +1241,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             color: recipients.length > 0 ? colors.accent : colors.textDimmed,
             border: '1px solid ' + (recipients.length > 0 ? colors.accentBorder : colors.border),
             borderRadius: 4, padding: '4px 10px', cursor: 'pointer', userSelect: 'none',
+            // A narrow pane squeezes the chip, never the controls beside it.
+            minWidth: 0,
           }}
         >
           {/* Recipients as tokens rather than a comma-separated string. The
               group clips (never wraps) so the mobile button row keeps its
               height; the tooltip lists every recipient. */}
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
+          <span data-w="chip-tokens" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' }}>
             {recipients.length === 0 ? (
               <span style={{ whiteSpace: 'nowrap' }}>{t('talk.input.noTarget')}</span>
             ) : (
@@ -1260,7 +1364,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
       {/* The composer's contents share the messages' column edges, whatever
           width the talk view is set to. */}
-      <div style={contentWidth ? { width: '100%', maxWidth: contentWidth, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
+      <div ref={contentRef} style={contentWidth ? { width: '100%', maxWidth: contentWidth, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
       <div style={{ position: 'relative', height: 0 }}>
         {/* Input-size toggle: at the panel's top-right, as before. The editor
             reserves a matching right inset so the first line never runs under
@@ -1270,8 +1374,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             direction={boxState.expanded ? 'down' : 'up'}
             onClick={toggleExpand}
             title={boxState.expanded ? t('talk.input.collapse.tooltip') : t('talk.input.expand.tooltip')}
-            width={isMobile ? 30 : 26}
-            height={isMobile ? 22 : 16}
+            width={isMobile ? 30 : GRIP_LENGTH}
+            height={isMobile ? 18 : GRIP_THICKNESS}
             halo={colors.inputBg}
             style={{ position: 'absolute', top: 6, right: 0, zIndex: 3 }}
           />
@@ -1366,7 +1470,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         rightInset={isMobile ? 48 : 44}
         colors={colors}
       />
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 4 : 12, rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+      {/* In a narrow pane the row never wraps: the chip (whose recipient group
+          already clips) gives way instead, and the controls keep their one
+          line. Everywhere else the row is allowed to wrap. */}
+      <div ref={rowRef} style={{ display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (hideModel ? 4 : compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
         {targetChip}
         {/* File picker: non-image files upload to the project's upload dir
             and enter the input as path references. */}
@@ -1378,8 +1485,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = '' }}
         />
         {/* Attach: text button at the left edge of the right-aligned
-            action cluster (stop / mode / send). */}
+            action cluster (stop / mode / send). In a narrow pane it lives in
+            the More menu instead (see compactRow). */}
+        {!compactRow && (
         <span
+          data-w="attach"
           onClick={() => fileInputRef.current?.click()}
           title={t('talk.attach')}
           style={{
@@ -1391,25 +1501,89 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.attach.add')}
         </span>
+        )}
+        {/* Narrow pane: everything that is not Stop/Send here. Attach and the
+            mode choice are still one press away, in one small menu. */}
+        {compactRow && (
+          <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
+            <span
+              onClick={(e) => { e.stopPropagation(); setMoreOpen(v => !v) }}
+              title={t('talk.input.more')}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: actionFont, lineHeight: '20px',
+                color: moreOpen ? colors.text : colors.textDim,
+                border: '1px solid ' + (moreOpen ? colors.accent : colors.border), borderRadius: 4,
+                padding: '4px 8px',
+                cursor: 'pointer', userSelect: 'none', flexShrink: 0,
+              }}
+            >
+              {'\u22EF'}
+            </span>
+            {moreOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100,
+                  minWidth: 180, padding: '4px 0',
+                  background: colors.overlayBg, border: '1px solid ' + colors.border,
+                  borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+                }}
+              >
+                <div
+                  onClick={() => { setMoreOpen(false); fileInputRef.current?.click() }}
+                  className="btn-hover"
+                  style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
+                >
+                  {t('talk.attach.addFile')}
+                </div>
+                <div style={{ height: 1, background: colors.border, margin: '4px 0' }} />
+                <div style={{ padding: '2px 10px 4px', color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                  {t('talk.input.mode')}
+                </div>
+                {modeOptions.map((o) => (
+                  <div
+                    key={o.id}
+                    onClick={() => { onModeChange(o.id); setMoreOpen(false) }}
+                    title={o.hint}
+                    className="btn-hover"
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8,
+                      padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm,
+                      color: o.id === inputMode ? colors.accent : colors.text,
+                    }}
+                  >
+                    <span style={{ flex: 1 }}>{o.label}</span>
+                    {o.id === inputMode && <span>{'\u2713'}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {/* Stop sits left of the mode selector, so the mode label — and the
             dropdown anchored to it — stays next to Send on the right. */}
         <button
+          data-w="stop"
           onClick={onAbort}
           className="btn-stop"
           style={{
             background: 'none',
             color: colors.textDim,
             border: '1px solid ' + colors.border,
-            padding: '4px 10px',
+            padding: '4px 8px',
             borderRadius: 4,
             cursor: 'pointer',
             fontSize: actionFont,
             lineHeight: '20px',
+            flexShrink: 0,
           }}
         >
           {t('talk.input.stop')}
         </button>
-        <div style={{ position: 'relative', display: 'inline-block' }}>
+        {!compactRow && (
+        <div data-w="mode" style={{ position: 'relative', display: 'inline-block' }}>
           <span
             onClick={(e) => { e.stopPropagation(); setModeOpen(v => !v) }}
             title={modeOptions.find(m => m.id === inputMode)?.hint}
@@ -1442,10 +1616,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           )}
         </div>
+        )}
         {/* Send needs a recipient and some content. It stays clickable while
             unready — pressing it explains what is missing (a dead button would
             silently swallow the press), and the tooltip says so on hover. */}
         <button
+          data-w="send"
           onClick={() => {
             if (recipients.length === 0) { flashNoTarget(); return }
             if (!canSend) return
@@ -1458,11 +1634,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             background: 'none',
             color: canSend ? colors.text : colors.textDimmed,
             border: '1px solid ' + colors.border,
-            padding: '4px 10px',
+            padding: '4px 8px',
             borderRadius: 4,
             cursor: canSend ? 'pointer' : 'default',
             fontSize: actionFont,
             lineHeight: '20px',
+            flexShrink: 0,
           }}
         >
           {t('talk.input.send')}

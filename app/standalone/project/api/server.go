@@ -127,6 +127,12 @@ type Server struct {
 	// activity reads when each worker last received an event, so the list can
 	// put recently used workers first. Optional (see SetActivity).
 	activity WorkerActivity
+	// workerActivity caches each reason worker's latest activity facts from its
+	// transient worker.activity.changed broadcasts (see reason.ActivityFacts).
+	// A missing entry is queried lazily on GET /api/workers. Guarded by
+	// activityMu.
+	activityMu     sync.RWMutex
+	workerActivity map[string]reason.ActivityFacts
 
 	ctxMu   sync.RWMutex
 	context ContextInfo
@@ -146,7 +152,11 @@ type Server struct {
 // New creates a WebUI Server.
 // devMode enables Vite-proxy mode (frontend runs on :5173, APIs stay on addr).
 func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manifest, registry corebus.IdentityRegistry, addr string, devMode bool) *Server {
-	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode}
+	s := &Server{eventLog: el, engine: engine, catalog: catalog, registry: registry, devMode: devMode,
+		workerActivity: map[string]reason.ActivityFacts{}}
+	if engine != nil {
+		engine.OnEvent(s.observeEvent)
+	}
 	mux := http.NewServeMux()
 
 	// ── API routes ──
@@ -714,6 +724,14 @@ func (s *Server) serveSSE(w http.ResponseWriter, r *http.Request) {
 		ExcludeTypePrefixes: cleanTypeList(r.URL.Query()["exclude_prefix"]),
 		KeepTypes:           cleanTypeList(r.URL.Query()["keep"]),
 	}
+	// Activity-changed broadcasts are presence-like bookkeeping for
+	// GET /api/workers, not conversation history: keep them off SSE streams
+	// unless a caller asks for that type explicitly.
+	if filter.Type != reason.TypeWorkerActivityChanged &&
+		!slices.Contains(filter.Types, string(reason.TypeWorkerActivityChanged)) &&
+		!slices.Contains(filter.KeepTypes, string(reason.TypeWorkerActivityChanged)) {
+		filter.ExcludeTypePrefixes = append(filter.ExcludeTypePrefixes, "worker.activity.")
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -956,6 +974,103 @@ type WorkerView struct {
 	// record (a worker that has never been addressed, or a placement whose
 	// state this process does not own).
 	LastActiveAt string `json:"last_active_at,omitempty"`
+	// Activity is the reason worker's latest self-reported activity facts. The
+	// UI derives "working" from them; absent for workers that do not report
+	// activity (non-reason workers, offline workers, or before the first query).
+	Activity *reason.ActivityFacts `json:"activity,omitempty"`
+}
+
+// observeEvent feeds the activity cache from the engine's routed events. It
+// runs on the engine's event path, so it only takes the server's own lock and
+// never blocks on the bus.
+func (s *Server) observeEvent(evt event.Event) {
+	switch evt.Type {
+	case reason.TypeWorkerActivityChanged:
+		if evt.WorkerId == "" {
+			return
+		}
+		raw, err := json.Marshal(evt.Payload)
+		if err != nil {
+			return
+		}
+		var facts reason.ActivityFacts
+		if json.Unmarshal(raw, &facts) != nil {
+			return
+		}
+		s.storeWorkerActivity(evt.WorkerId, facts)
+	case event.TypeWorkerGone:
+		if evt.WorkerId != "" {
+			s.activityMu.Lock()
+			delete(s.workerActivity, evt.WorkerId)
+			s.activityMu.Unlock()
+		}
+	}
+}
+
+func (s *Server) storeWorkerActivity(id string, facts reason.ActivityFacts) {
+	s.activityMu.Lock()
+	if s.workerActivity == nil {
+		s.workerActivity = map[string]reason.ActivityFacts{}
+	}
+	s.workerActivity[id] = facts
+	s.activityMu.Unlock()
+}
+
+func (s *Server) cachedWorkerActivity(id string) (reason.ActivityFacts, bool) {
+	s.activityMu.RLock()
+	facts, ok := s.workerActivity[id]
+	s.activityMu.RUnlock()
+	return facts, ok
+}
+
+// fillWorkerActivity attaches each online reason worker's activity facts to
+// its list entry. Workers missing from the cache (a fresh API server, or a
+// worker that was already busy before its first broadcast) are asked once in
+// parallel with a short timeout; a failure just leaves the entry without
+// activity for this poll.
+func (s *Server) fillWorkerActivity(ctx context.Context, views []WorkerView, online map[string]bool) {
+	var missing []string
+	for _, v := range views {
+		if !online[v.ID] || !isReasonFamilyType(v.Type) {
+			continue
+		}
+		if _, ok := s.cachedWorkerActivity(v.ID); !ok {
+			missing = append(missing, v.ID)
+		}
+	}
+	if len(missing) > 0 {
+		qctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		defer cancel()
+		var wg sync.WaitGroup
+		for _, id := range missing {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				req := event.New(reason.TypeWorkerActivityStatus, "", nil)
+				req.Transient = true // read-only query, not durable history
+				reply, err := s.ask(qctx, id, req, event.TypeRequestCompleted, event.TypeRequestFailed)
+				if err != nil || reply.Type == event.TypeRequestFailed {
+					return
+				}
+				var facts reason.ActivityFacts
+				if json.Unmarshal([]byte(replyResultText(reply)), &facts) != nil {
+					return
+				}
+				s.storeWorkerActivity(id, facts)
+			}(id)
+		}
+		wg.Wait()
+	}
+	for i := range views {
+		v := &views[i]
+		if !online[v.ID] || !isReasonFamilyType(v.Type) {
+			continue
+		}
+		if facts, ok := s.cachedWorkerActivity(v.ID); ok {
+			f := facts
+			v.Activity = &f
+		}
+	}
 }
 
 // WorkerActivity is the read side of the activity stamp a worker records when it
@@ -1059,6 +1174,8 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 			views[i].LastActiveAt = at.UTC().Format(time.RFC3339)
 		}
 	}
+	s.fillWorkerActivity(r.Context(), views, online)
+
 	sort.Slice(views, func(i, j int) bool {
 		a, aOK := active[views[i].ID]
 		b, bOK := active[views[j].ID]

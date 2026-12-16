@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n, type StringKey } from '../i18n'
+import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 import { TextInput } from './Form'
 import SelectDropdown from './SelectDropdown'
 import SegmentedControl from './SegmentedControl'
@@ -49,6 +50,7 @@ export default function Onboarding({ onFinish, embedded = false }: {
 }) {
   const { colors, dark } = useTheme()
   const { t } = useI18n()
+  const sidebarReveal = useSidebarReveal()
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [mode, setMode] = useState<OnboardingViewMode>('resident')
 
@@ -202,6 +204,13 @@ export default function Onboarding({ onFinish, embedded = false }: {
         padding: embedded ? '24px 32px 18px' : '30px 40px 22px',
         borderBottom: '1px solid ' + colors.border,
       }}>
+        {/* Embedded in the shell, this band is the page header: when the
+            desktop sidebar is hidden it carries the shared reveal button. */}
+        {embedded && sidebarReveal.hidden && (
+          <div style={{ position: 'absolute', left: 10, top: 0, bottom: 0, display: 'flex', alignItems: 'center', zIndex: 1 }}>
+            <SidebarRevealButton onClick={sidebarReveal.show} />
+          </div>
+        )}
         <strong style={{ display: 'inline-flex', alignItems: 'baseline', gap: 10, whiteSpace: 'nowrap' }}>
           <span style={{ fontSize: 34, fontWeight: 600, letterSpacing: -0.4 }}>{t('onboarding.title')}</span>
           {/* The wordmark: "nip" with each letter mirrored, drawn pre-flipped —

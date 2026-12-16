@@ -45,10 +45,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 	if id == "" {
 		id = "ws-" + helper.SafeName(mounts[0])
 	}
-	approver, _ := p["approver"].(string)
-	if approver == "" {
-		approver = builtin.DefaultUserWorkerID // default approver: the human UI worker
-	}
+	approver := approverParam(p)
 	params := p
 	params["mounts"] = mounts
 	params["approver"] = approver
@@ -92,13 +89,13 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 			Bus:      ch,
 			Backend:  wsbackend.NewEmbeddedBackend(mounts),
 			Approver: approver,
-			// The mount set is configuration: a runtime mount.add / mount.remove
-			// patches params.mounts, so the declaration and the live boundary
-			// stay one set (the same arrangement as the reason worker's
+			// The mount set and the approval role are configuration: a runtime
+			// mount.add / mount.remove / approver.set patches params.mounts /
+			// params.approver, so the declaration and the live worker stay one
+			// source of truth (the same arrangement as the reason worker's
 			// provider switch and programs).
 			PatchConfig: ctx.ParamsPatch(id),
-			// The mode, the approver and the parked approvals still ride the
-			// state snapshot.
+			// The mode and the parked approvals still ride the state snapshot.
 			OnDurableChange: func() {
 				if err := ctx.Manager.Checkpoint(id); err != nil {
 					log.Printf("[project] checkpoint %s: %v", id, err)
@@ -112,6 +109,18 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 		Connect: connect,
 		Build:   build,
 	}, nil
+}
+
+// approverParam resolves a workspace's approval role from its params. The key
+// absent means "the default", the human's user worker; the key present and
+// empty is a decision the approver.set event persists verbatim — the flow is
+// off, and a restart must not quietly turn it back on.
+func approverParam(p map[string]any) string {
+	if v, present := p["approver"]; present {
+		s, _ := v.(string)
+		return s
+	}
+	return builtin.DefaultUserWorkerID
 }
 
 // ── spawn contract ──

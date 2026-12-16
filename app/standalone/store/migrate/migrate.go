@@ -131,6 +131,11 @@ func ensureProjectLocked(dir string) error {
 			if err := migrateWorkspaceMounts(dir); err != nil {
 				return err
 			}
+			// The approval role used to ride the state snapshot; the
+			// declaration is its home now.
+			if err := migrateApproverToParams(dir); err != nil {
+				return err
+			}
 			// MCP lost its fixed/exposure modes: drop the retired keys so an
 			// edited declaration passes the (now smaller) spawn contract.
 			if err := stripMCPModes(dir); err != nil {
@@ -227,6 +232,9 @@ func ensureProjectLocked(dir string) error {
 		return err
 	}
 	if err := migrateWorkspaceMounts(dir); err != nil {
+		return err
+	}
+	if err := migrateApproverToParams(dir); err != nil {
 		return err
 	}
 	if err := stripMCPModes(dir); err != nil {
@@ -1176,6 +1184,119 @@ func migratePrograms(dir string) error {
 		}
 	}
 	return nil
+}
+
+// migrateApproverToParams moves a worker's approval role from its STATE
+// snapshot into the declaration (params.approver). The role is configuration:
+// it is what the declaration says the worker asks, so a second copy in the state
+// only ever drifts — a stale id there outranks a params edit (Restore replays
+// the snapshot over the config) and addresses a worker that may no longer
+// exist, which makes every approval request undeliverable.
+//
+// The moved value is renamed through renamedWorkerIDs first: normalizeNames only
+// rewrote the declaration, so a snapshot still naming `webui` would otherwise
+// put the retired id straight back into params. The approver recorded on each
+// parked request is renamed too, so a pending request stays decidable by the
+// worker it now belongs to.
+//
+// Idempotent: a migrated state file has no approver left to move.
+func migrateApproverToParams(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := w["id"].(string)
+			if id == "" {
+				continue
+			}
+			statePath := filepath.Join(dir, "workers", helper.DirName(id), "state.json")
+			approver, found, err := takeStateApprover(statePath)
+			if err != nil {
+				// Derivative state, possibly being written by the project right
+				// now: skip it, do not fail the project load.
+				log.Printf("[migrate] %s: skip approver for %s: %v", dir, id, err)
+				continue
+			}
+			if !found {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				params = map[string]any{}
+			}
+			// An empty approver is a decision ("no approver"), so it is written
+			// as an explicit empty value rather than dropping the key.
+			params["approver"] = approver
+			w["params"] = params
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: approval roles moved into the declaration", dir)
+		}
+	}
+	return nil
+}
+
+// takeStateApprover removes a worker's approver from its state snapshot,
+// returning it (already renamed) and whether the snapshot carried one. Pending
+// requests keep their approver, renamed in place.
+func takeStateApprover(path string) (string, bool, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return "", false, fmt.Errorf("migrate: parse %s: %w", path, err)
+	}
+	snapshot, _ := file["snapshot"].(map[string]any)
+	if snapshot == nil {
+		return "", false, nil
+	}
+	changed := false
+	value, found := snapshot["approver"].(string)
+	if found {
+		delete(snapshot, "approver")
+		changed = true
+		if next, renamed := renamedWorkerIDs[value]; renamed {
+			value = next
+		}
+	}
+	if pendings, ok := snapshot["pending_approvals"].([]any); ok {
+		for _, raw := range pendings {
+			pending, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			role, _ := pending["approver"].(string)
+			if next, renamed := renamedWorkerIDs[role]; renamed {
+				pending["approver"] = next
+				changed = true
+			}
+		}
+	}
+	if changed {
+		file["snapshot"] = snapshot
+		if err := writeJSON(path, file); err != nil {
+			return "", false, err
+		}
+	}
+	return value, found, nil
 }
 
 // migrateWorkspaceMounts moves a workspace worker's runtime mount set from its
