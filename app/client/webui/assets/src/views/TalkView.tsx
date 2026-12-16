@@ -456,12 +456,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
   }
   // A drawn chevron, matching the sidebar's row marks, instead of a filled
-  // triangle.
+  // triangle. Sized against the split controls beside it: a slightly wider,
+  // heavier stroke keeps the two nav buttons from reading smaller than the
+  // outlined split glyph.
   const arrow = (up: boolean) => (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
       <path
-        d={up ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'}
-        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+        d={up ? 'M2.5 8.5 7 4l4.5 4.5' : 'M2.5 5.5 7 10l4.5-4.5'}
+        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
       />
     </svg>
   )
@@ -511,13 +513,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
             >
               {split ? (
-                <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M2 2l10 10M12 2l-10 10" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
-                  <rect x="0.6" y="0.6" width="12.8" height="10.8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
-                  <line x1="7" y1="0.6" x2="7" y2="11.4" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="0.65" y="0.65" width="12.7" height="10.7" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+                  <line x1="7" y1="0.65" x2="7" y2="11.35" stroke="currentColor" strokeWidth="1.3" />
                 </svg>
               )}
             </span>
