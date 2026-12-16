@@ -339,17 +339,18 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
       key={evt.id}
       data-evt-id={evt.id}
       data-response-row=""
-      // opt+click goes back to the top of this message (quote and reply are one
-      // unit). Claiming the mousedown keeps the gesture from also starting a
-      // text selection; shift is left alone -- on macOS it extends the previous
-      // click's selection. Links and the footer's controls keep their clicks.
+      // opt+click goes back to the top of the reply card itself, not the quoted
+      // trigger above it, leaving a small gap above the card. Claiming the
+      // mousedown keeps the gesture from also starting a text selection; shift
+      // is left alone -- on macOS it extends the previous click's selection.
+      // Links and the footer's controls keep their clicks.
       onMouseDown={(e) => {
         if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) e.preventDefault()
       }}
       onClick={(e) => {
         if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) return
         e.preventDefault()
-        ctx.scrollToEvent(evt.id, 0)
+        ctx.scrollToEvent(evt.id, 8, '[data-response-card]')
       }}
       style={{ ...rowBox(ctx, false, true) }}
     >
@@ -361,7 +362,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
         quotedEvtId={quoteIt ? ref?.evtId : undefined}
         quotePending={quoteIt && quotePending}
         onQuoteClick={ctx.scrollToEvent}
-        onScrollToTop={() => ctx.scrollToEvent(evt.id, 0)}
+        onScrollToTop={() => ctx.scrollToEvent(evt.id, 8, '[data-response-card]')}
         onQuickSend={ctx.onQuickSend && (async (text: string) => {
           // Sending from the full-screen reader must not move the conversation
           // behind it: drop follow before the new events arrive.

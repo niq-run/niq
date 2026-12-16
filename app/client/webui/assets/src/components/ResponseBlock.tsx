@@ -389,6 +389,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
 
   return (
     <div
+      data-response-card=""
       onContextMenu={(e) => {
         e.preventDefault()
         // What was actually pointed at wins over the whole reply: the link

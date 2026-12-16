@@ -335,13 +335,15 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // the follow loop repinning; they re-follow by scrolling back down.
   const deactivateFollow = useCallback(() => setFollow(false), [setFollow])
 
-  // gap is the breathing room left above the row. The default keeps a quote
-  // jump from starting flush with the header; "back to the top" passes 0, so
-  // the block above (its bottom border included) is exactly out of view.
-  const scrollToEvent = useCallback((evtId: string, gap = 12) => {
+  // gap is the breathing room left above the target. A quote jump lands on
+  // the event row; reply back-to-top passes a descendant selector (the
+  // response card itself) so the quoted trigger above it stays out of view,
+  // with a few pixels of breathing room above the card.
+  const scrollToEvent = useCallback((evtId: string, gap = 12, selector?: string) => {
     const el = scrollRef.current
     if (!el) return
-    const target = el.querySelector(`[data-evt-id="${CSS.escape(evtId)}"]`) as HTMLElement | null
+    const root = el.querySelector(`[data-evt-id="${CSS.escape(evtId)}"]`) as HTMLElement | null
+    const target = (selector && root?.querySelector(selector) as HTMLElement | null) || root
     if (!target) return
     const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - gap
     // Jumping to a row that is effectively the last one is still "at the end";

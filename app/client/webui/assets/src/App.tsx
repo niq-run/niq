@@ -1982,7 +1982,7 @@ export default function App() {
   // line where it would land, so the choice is a picture rather than a label.
   const splitRatioMenu = () => {
     if (!ratioMenu) return null
-    const MENU_W = 124
+    const MENU_W = 148
     const presets = [
       { ratio: 1 / 3, label: t('talk.split.menu.left') },
       { ratio: 0.5, label: t('talk.split.menu.even') },
@@ -1991,7 +1991,7 @@ export default function App() {
     // Centred on the divider, then kept on screen when the line is near an
     // edge. Opened from the pill, the menu hangs ABOVE it (its bottom edge at
     // the anchor), so it never covers the button or the panes below it.
-    const MENU_H = 34
+    const MENU_H = 36
     const x = Math.max(8, Math.min(ratioMenu.x - MENU_W / 2, (window.innerWidth || MENU_W) - MENU_W - 8))
     const y = ratioMenu.above
       ? Math.max(MENU_H + 8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 8))
@@ -2001,8 +2001,8 @@ export default function App() {
     // hover background marks the button under the pointer, inside the menu's
     // own frame.
     const itemStyle: React.CSSProperties = {
-      flex: 1, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center',
-      borderRadius: 4, cursor: 'pointer',
+      flex: 1, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      borderRadius: 5, cursor: 'pointer',
     }
     return (
       <div
@@ -2013,7 +2013,7 @@ export default function App() {
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
           borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
-          display: 'flex', gap: 2,
+          display: 'flex', gap: 6,
         }}
       >
         {presets.map((p) => (
@@ -2024,23 +2024,18 @@ export default function App() {
             title={p.label}
             onClick={() => { setSplitRatio(p.ratio); setRatioMenu(null) }}
             className="btn-hover"
-            style={{ ...itemStyle, color: colors.textDim }}
+            style={{ ...itemStyle, color: colors.textDimmed }}
           >
-            {/* Two panes, both solid, with the divider between them at the
-                share: the line is the gap, not an empty side. */}
-            <span style={{
-              position: 'relative', width: 22, height: 15, overflow: 'hidden',
-              border: '1px solid currentColor', borderRadius: 2, boxSizing: 'border-box',
-            }}>
-              <span style={{ position: 'absolute', inset: 0, display: 'flex' }}>
-                {/* Half the gap comes off each side, so the two panes stay equal
-                    around the divider instead of the right one losing it all. */}
-                <span style={{ width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor' }} />
-                {/* The divider: a clear gap of the menu's own surface, so
-                    the two panes read as equals rather than one filled side. */}
-                <span style={{ width: 2, flexShrink: 0, background: colors.overlayBg }} />
-                <span style={{ flex: 1, background: 'currentColor' }} />
-              </span>
+            {/* Two separate solid panes split by a see-through gap: the
+                divider cuts through top and bottom, with no frame closing it
+                off above or below. */}
+            <span style={{ display: 'flex', width: 22, height: 15, alignItems: 'stretch' }} aria-hidden="true">
+              <span style={{
+                width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor',
+                borderRadius: '2px 0 0 2px',
+              }} />
+              <span style={{ width: 2, flexShrink: 0 }} />
+              <span style={{ flex: 1, background: 'currentColor', borderRadius: '0 2px 2px 0' }} />
             </span>
           </span>
         ))}
