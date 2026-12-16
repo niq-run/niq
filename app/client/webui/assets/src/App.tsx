@@ -17,7 +17,7 @@ import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
-import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages } from './components/talk-utils'
+import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -35,11 +35,14 @@ import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } fro
 import { isDesktopShell } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isTalkPartnerType, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
 const HISTORY_PAGE = 100
+// The turn-usage backfill pages through only the accounting event types (see
+// TURN_USAGE_EVENT_TYPES); this is its page size, not a count of raw events.
+const TURN_BACKFILL_PAGE = 20
 // Older events are merged into the timeline in small frames rather than as one
 // 100-row commit. A single commit spends ~100ms mounting rows and parsing
 // markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
@@ -406,6 +409,9 @@ export default function App() {
   }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
+  // False until the first /api/context answer: the talk view is on screen
+  // before the project API base is known, and it is still loading then.
+  const [contextLoaded, setContextLoaded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(() => {
     // ?panel=<tab> keeps the open management tab in the address bar, so a reload
     // (or a link) lands on the tab you were looking at instead of back in the
@@ -417,13 +423,14 @@ export default function App() {
   // base is read from the CURRENT pathname, so this also resolves after an
   // in-SPA mode switch done with history.pushState.
   const refreshContext = useCallback(() => {
-    fetchContext().then(setContext).catch(() => {
+    fetchContext().then((ci) => { setContext(ci); setContextLoaded(true) }).catch(() => {
       // A stopped project's own API is unreachable, but the control plane still
       // serves the shell — fall back to the pathname (control has no match).
       const m = window.location.pathname.match(/^\/p\/([^/]+)/)
       setContext(m
         ? { mode: 'project', project: decodeURIComponent(m[1]) }
         : { mode: 'control' })
+      setContextLoaded(true)
     })
   }, [])
 
@@ -1102,8 +1109,9 @@ export default function App() {
   }, [workerSelectMode, singleTalkWorker, leftWorkers, openTalkViews])
   const leftScope = useMemo(() => [...leftScopeSet].sort(), [leftScopeSet])
   const rightScope = useMemo(() => [...rightWorkers].sort(), [rightWorkers])
-  const talkHistoryOpts = useCallback((scope: string[], responseOnly: boolean) => ({
+  const talkHistoryOpts = useCallback((scope: string[], responseOnly: boolean, scopeTypes: string[] = []) => ({
     workers: scope,
+    workerTypes: scopeTypes,
     types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
     exclude: TALK_EXCLUDE,
   }), [])
@@ -1140,18 +1148,43 @@ export default function App() {
     onRebuild: onTimelineRebuilt,
     recentSend: () => lastSendRef.current,
   }
+  // With no worker picked, talk shows every conversation partner -- scoped
+  // server-side by worker type rather than by sending an empty worker list
+  // (which means "every event", noise from bridge/host/pi workers included).
+  // The server resolves the type list to ids when the stream connects, so a
+  // later change in the partner roster bumps a version to reconnect; the first
+  // roster load is only the baseline and does not reconnect on open.
+  const partnerRoster = useMemo(
+    () => workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id).sort().join(','),
+    [workers],
+  )
+  const partnerRosterRef = useRef<string | null>(null)
+  const [partnerRosterVersion, setPartnerRosterVersion] = useState(0)
+  useEffect(() => {
+    if (!partnerRoster) return
+    if (partnerRosterRef.current === null) { partnerRosterRef.current = partnerRoster; return }
+    if (partnerRosterRef.current !== partnerRoster) {
+      partnerRosterRef.current = partnerRoster
+      setPartnerRosterVersion(v => v + 1)
+    }
+  }, [partnerRoster])
+  const leftTalkTypes = view === 'talk' && leftScope.length === 0 ? [...TALK_PARTNER_TYPES] as string[] : undefined
+  const rightTalkTypes = view === 'talk' && rightScope.length === 0 ? [...TALK_PARTNER_TYPES] as string[] : undefined
+  const leftRosterSuffix = leftTalkTypes ? '-r' + partnerRosterVersion : ''
+  const rightRosterSuffix = rightTalkTypes ? '-r' + partnerRosterVersion : ''
   const leftStream = useTimelineStream({
     ...streamDefaults,
     enabled: streamEnabled,
     workers: view === 'events' ? [...filterWorkers] : leftScope,
+    workerTypes: leftTalkTypes,
     roles: view === 'events' ? [...filterRoles] : undefined,
     trace: view === 'events' ? traceFilter : undefined,
     types: view === 'talk' && leftVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
     exclude: view === 'talk' ? leftTalkExclude : undefined,
     history: view === 'events'
       ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
-      : talkHistoryOpts(leftScope, leftVS.responseOnly),
-    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix,
+      : talkHistoryOpts(leftScope, leftVS.responseOnly, leftTalkTypes),
+    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix + leftRosterSuffix,
     onDropped: (v) => setPaneDropped(0, v),
     keepSuffix: leftTalkSuffix,
     keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
@@ -1162,10 +1195,11 @@ export default function App() {
     // (its list is kept for the next split, filtered by that pane's view).
     enabled: streamEnabled && splitShown && view === 'talk',
     workers: rightScope,
+    workerTypes: rightTalkTypes,
     types: rightVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
     exclude: rightTalkExclude,
-    history: talkHistoryOpts(rightScope, rightVS.responseOnly),
-    key: 'talk-' + rightScope.join(',') + rightTalkSuffix,
+    history: talkHistoryOpts(rightScope, rightVS.responseOnly, rightTalkTypes),
+    key: 'talk-' + rightScope.join(',') + rightTalkSuffix + rightRosterSuffix,
     onDropped: (v) => setPaneDropped(1, v),
     keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
@@ -1179,9 +1213,8 @@ export default function App() {
   const activeStream = view === 'talk' && splitShown && activePane === 1 ? rightStream : leftStream
   const events = activeStream.events
   const deliveries = activeStream.deliveries
-  // The conversation the controls are scoped to (the pager, the usage backfill).
+  // The conversation the controls are scoped to (the usage backfill).
   const talkScope = view === 'talk' ? (split && activePane === 1 ? rightScope : leftScope) : []
-  const talkLoadOpts = useMemo(() => talkHistoryOpts(talkScope, viewSettings.responseOnly), [talkHistoryOpts, talkScope, viewSettings.responseOnly])
 
 
   // ── Polling (only meaningful when a project is attached). The URL carries the
@@ -1660,9 +1693,16 @@ export default function App() {
     // Same scope as the rendered timeline's paging: once it is exhausted there
     // is no older trigger to find, so the turn-usage walk must not keep asking.
     if (!leftStream.hasOlder) return []
-    const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
+    // Only the accounting events (triggers, responses, ends) are needed to find
+    // the trigger and compute the turn totals; a filtered page keeps this side
+    // fetch small instead of re-reading a full page of conversation rows.
+    const page = (await loadEventsBefore(beforeId, TURN_BACKFILL_PAGE, {
+      workers: talkScope,
+      workerTypes: talkScope.length === 0 ? [...TALK_PARTNER_TYPES] : undefined,
+      types: TURN_USAGE_EVENT_TYPES,
+    })) as EventPayload[]
     return page.filter((e) => e.type !== 'event.delivered')
-  }, [talkLoadOpts, leftStream.hasOlder])
+  }, [talkScope, leftStream.hasOlder])
 
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
@@ -2153,6 +2193,7 @@ export default function App() {
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
       />
       </FreezeWhenHidden>
     </div>

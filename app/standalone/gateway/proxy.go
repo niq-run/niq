@@ -97,7 +97,7 @@ func (c *Gateway) serveSPA(w stdhttp.ResponseWriter, r *stdhttp.Request, prefix 
 		}
 		rel = "index.html"
 	}
-	stdhttp.ServeFileFS(w, r, assets, rel)
+	c.serveUIFile(w, r, assets, rel)
 	return true
 }
 

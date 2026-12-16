@@ -11,6 +11,7 @@ import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
+import LoadingDots from '../components/LoadingDots'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { talkColumnMax } from './talk/column'
@@ -100,9 +101,12 @@ interface TalkViewProps {
   // Set on the right pane of a split: the "show sidebar" button lives in the
   // left pane's header only (it is a global control, not a per-pane one).
   hideSidebarReveal?: boolean
+  // The first history page for this pane has not arrived yet: show the
+  // centred loading dots instead of the "no messages yet" line.
+  loading?: boolean
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -451,6 +455,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // split, the two headers are then telling the panes apart.
       title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
       after={approvalPill}
+      // Loading older history lives in the header's middle (overlaid, no
+      // height change): a folded run can load with no free space at the top of
+      // the list, so a top-of-list indicator would sit under the header or
+      // scroll out of view.
+      center={loadingEarlier ? <LoadingDots label={t('talk.loadEarlier.loading')} /> : undefined}
       hideSidebarReveal={hideSidebarReveal}
       contentWidth={columnMax}
       right={
@@ -560,12 +569,20 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               conversation aren't jammed against the header rule. A spacer
               element, NOT scroller padding: padding on the scroll container
               offsets the sticky run chip's top edge from the header rule (a
-              gap when it sticks), while a spacer just scrolls away above it. */}
-          <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
+              gap when it sticks), while a spacer just scrolls away above it.
+              On mobile there is no in-view header to carry the older-history
+              dots, so the fixed-height inset doubles as their slot. */}
+          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {isMobile && loadingEarlier && (
+              <LoadingDots label={t('talk.loadEarlier.loading')} />
+            )}
+          </div>
           {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.
+            // Its loading state keeps the label's box height (the animation
+            // plays in the header) so the list never changes height.
             <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 8px' }}>
               <span
                 onClick={loadingEarlier ? undefined : loadEarlier}
@@ -573,10 +590,15 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
                 style={{
                   cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
                   color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
-                  padding: '2px 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
+                  height: 24, boxSizing: 'border-box', minWidth: 72,
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  padding: '0 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
                 }}
               >
-                {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}
+                {/* The in-flight state is shown by the header's dots, so the
+                    pill keeps its label (and its height) instead of swapping
+                    in a loading text. */}
+                {t('talk.loadEarlier')}
               </span>
             </div>
           )}
@@ -607,7 +629,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             conversation switch. */}
         {showEmpty && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
-            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>
+            {loading
+              ? <LoadingDots label={t('app.loading')} style={{ transform: 'scale(1.25)' }} />
+              : <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>}
           </div>
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned

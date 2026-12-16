@@ -63,7 +63,7 @@ func (g *Gateway) serveFrom(w stdhttp.ResponseWriter, r *stdhttp.Request, m UIMo
 		}
 		rel = "index.html"
 	}
-	stdhttp.ServeFileFS(w, r, m.FS, rel)
+	g.serveUIFile(w, r, m.FS, rel)
 	return true
 }
 

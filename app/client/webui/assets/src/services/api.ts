@@ -652,6 +652,8 @@ export async function deleteProgram(name: string): Promise<void> {
 // rows.
 export interface EventsBeforeOpts {
   workers?: string[]
+  // Worker types to include (server expands them to every worker of that type).
+  workerTypes?: string[]
   roles?: string[]
   trace?: string
   request?: string
@@ -664,8 +666,9 @@ export interface EventsBeforeOpts {
 export async function loadEventsBefore(anchorId: string, limit = 50, opts: EventsBeforeOpts = {}): Promise<any[]> {
   const params = new URLSearchParams()
   params.set('limit', String(limit))
-  const { workers = [], roles = [], trace = '', request = '', types = [], exclude = [], excludePrefix = [], keep = [] } = opts
+  const { workers = [], workerTypes = [], roles = [], trace = '', request = '', types = [], exclude = [], excludePrefix = [], keep = [] } = opts
   for (const w of workers) params.append('worker', w)
+  for (const t of workerTypes) params.append('worker_type', t)
   for (const role of roles) params.append('role', role)
   if (trace) params.set('trace', trace)
   if (request) params.set('request', request)

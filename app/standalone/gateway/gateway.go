@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -113,6 +114,11 @@ type Gateway struct {
 
 	// ui is the mount table filled by the composition root (see Mount).
 	ui []UIMount
+	// uiCache holds each served bundle file (identity + gzipped bytes, ETag),
+	// keyed by its path relative to the mount. Embedded files carry no modtime
+	// for ServeContent to validate against, so the ETag and the pre-compressed
+	// body are kept here instead of recomputed on every request.
+	uiCache sync.Map
 
 	authUser string // basic-auth user for non-loopback access ("" = disabled)
 	authPass string

@@ -19,11 +19,15 @@ import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 // `accent` paints the header's own bottom border in the theme accent instead
 // of the neutral divider -- the same 1px line, just coloured: in a split view
 // it marks which pane the sidebar and the composer are acting on.
-export default function ViewHeader({ title, count, after, right, leading, contentWidth, accent, hideSidebarReveal }: {
+export default function ViewHeader({ title, count, after, right, center, leading, contentWidth, accent, hideSidebarReveal }: {
   title: ReactNode
   count?: number
   after?: ReactNode
   right?: ReactNode
+  // Overlaid in the header's middle without taking part in the row layout, so
+  // showing a transient indicator (e.g. loading older history) never shifts the
+  // title/actions or changes the header's height.
+  center?: ReactNode
   leading?: ReactNode
   contentWidth?: string
   accent?: boolean
@@ -69,6 +73,14 @@ export default function ViewHeader({ title, count, after, right, leading, conten
         {after}
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>{right}</span>
       </div>
+      {center != null && (
+        <div style={{
+          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          color: colors.textDimmed, pointerEvents: 'none',
+        }}>
+          {center}
+        </div>
+      )}
     </div>
   )
 }
