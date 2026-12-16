@@ -203,6 +203,10 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`
 		CREATE INDEX IF NOT EXISTS idx_events_worker_time_id ON events(worker_id, timestamp DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_events_target_time_id ON events(target_worker_id, timestamp DESC, id DESC);
+		-- Trace lookups (a reply's missing trigger, filtered by trace + type)
+		-- seek straight to the trace's events in time order instead of scanning
+		-- the whole timeline backwards when the trace has no matching event.
+		CREATE INDEX IF NOT EXISTS idx_events_trace_time_id ON events(trace_id, timestamp DESC, id DESC);
 		-- Delegation is rare (most events have no delegator): keep this index
 		-- partial so it only stores delegated rows and stays cheap to write.
 		CREATE INDEX IF NOT EXISTS idx_events_delegator_nonempty_time_id
