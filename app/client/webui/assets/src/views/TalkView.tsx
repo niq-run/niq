@@ -14,6 +14,7 @@ import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import LoadingDots from '../components/LoadingDots'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
+import { useQuoteBackfill } from './talk/useQuoteBackfill'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
 
@@ -96,6 +97,10 @@ interface TalkViewProps {
   // Used only to find the trigger of a turn that starts above the window (see
   // useTurnBackfill).
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
+  // Resolves the trigger of a terminal response whose input is outside the
+  // loaded window, by trace (see useQuoteBackfill). Optional so callers that
+  // do not wire it keep the scroll-driven loading placeholder.
+  fetchTrigger?: (responseId: string, traceId: string) => Promise<EventPayload[]>
   // Sends a message from the full-screen reader's quick input (see RowCtx).
   onQuickSend?: (text: string) => Promise<boolean>
   // Set on the right pane of a split: the "show sidebar" button lives in the
@@ -109,7 +114,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -264,6 +269,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
   // in on the side, without adding those events to the timeline.
   const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
+  // Trigger quotes for replies whose input sits above the loaded window: looked
+  // up by trace so the row shows its quote without the reader scrolling up.
+  const quoteExtra = useQuoteBackfill(relevantEvents, events, fetchTrigger)
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -632,6 +640,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               decisionByRequestId={decisionByRequestId}
               toolPartials={toolPartials}
               turnUsageExtra={turnUsageExtra}
+              quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
               ctx={ctx}
             />

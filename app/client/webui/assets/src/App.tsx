@@ -1711,6 +1711,17 @@ export default function App() {
     return page.filter((e) => e.type !== 'event.delivered')
   }, [talkScope, leftStream.hasOlder])
 
+  // Targeted lookup for a reply whose trigger input is outside the loaded
+  // window: query the trace directly for worker.input, anchored at the
+  // response. No worker filter — a human input is addressed to its worker via
+  // recipients, and a worker-scoped query would drop it for older rows.
+  const fetchTalkTrigger = useCallback(async (responseId: string, traceId: string) => {
+    return (await loadEventsBefore(responseId, 10, {
+      trace: traceId,
+      types: ['worker.input'],
+    })) as EventPayload[]
+  }, [])
+
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
   // bottom instead of painting the top first. When pinned to the bottom we
@@ -2229,6 +2240,7 @@ export default function App() {
         // cached view must not speak for the visible one.
         onFollowChange={visible ? stream.setFollowing : undefined}
         fetchOlder={fetchTalkOlder}
+        fetchTrigger={fetchTalkTrigger}
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}

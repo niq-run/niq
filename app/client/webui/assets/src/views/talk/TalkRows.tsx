@@ -6,7 +6,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type C
 import { fontSizes } from '../../theme'
 import {
   isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, computeTurnUsage, formatElapsed, inputContent, getRoundMeta,
+  getUsageParts, computeTurnUsage, formatElapsed,
   isAgentNarrativeType,
   type TurnUsage, type UsageParts,
 } from '../../components/talk-utils'
@@ -19,6 +19,7 @@ import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
 import { normalizeAgentEvents } from './agentEvents'
+import { resolveQuotes, type QuotedTrigger } from './quotes'
 import {
   InputRow, AbortRow, TimeoutRow,
   CancelRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
@@ -38,6 +39,10 @@ export interface TalkRowsProps {
   // Turn totals recovered by paging above the window (useTurnBackfill). These
   // override the local computation, which has no trigger for those turns.
   turnUsageExtra?: Record<string, TurnUsage>
+  // Trigger quotes recovered by trace lookup for replies whose input sits
+  // above the loaded window (useQuoteBackfill). Present-but-null means the
+  // lookup finished and the trace has no input to quote.
+  quoteExtra?: Record<string, QuotedTrigger | null>
   // Whether older history may still be fetched. A terminal response whose
   // quoted trigger has not loaded yet reserves the quote box (loading) only
   // while this is true; once the store is exhausted a missing trigger is final.
@@ -200,7 +205,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, mayHaveOlder = false, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, ctx }: TalkRowsProps) {
   // Each run's explicit open/closed choice, keyed by the stable visible-block id
   // (absent = the default). The summary chip is always shown; this only tracks
   // whether the reader flipped a run from its default. A run keeps its key as
@@ -250,30 +255,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // response means the model stopped, so a turn should produce exactly one;
   // when a trace does hold several (a new input resumed it, or old events with
   // no round meta), quoting each one repeats the same input above every reply.
-  const lastTerminalByTrace = new Map<string, string>()
-  for (const evt of allEvents) {
-    if (evt.type !== 'reason.response' || !evt.trace_id) continue
-    const round = getRoundMeta(evt)
-    if (!round || round.toolCalls === 0) lastTerminalByTrace.set(evt.trace_id, evt.id)
-  }
-  const quoteByResponse = new Map<string, { text: string; workerId: string; evtId: string }>()
-  {
-    const lastInput = new Map<string, { text: string; workerId: string; evtId: string }>()
-    const quoteFor = new Map<string, { trace: string; quote: { text: string; workerId: string; evtId: string } }>()
-    for (const evt of allEvents) {
-      if (!evt.trace_id) continue
-      if (evt.type === 'worker.input') {
-        const text = inputContent(evt).text
-        if (text) lastInput.set(evt.trace_id, { text, workerId: evt.worker_id, evtId: evt.id })
-      } else if (evt.type === 'reason.response') {
-        const q = lastInput.get(evt.trace_id)
-        if (q) quoteFor.set(evt.id, { trace: evt.trace_id, quote: q })
-      }
-    }
-    for (const [id, { trace, quote }] of quoteFor) {
-      if (lastTerminalByTrace.get(trace) === id) quoteByResponse.set(id, quote)
-    }
-  }
+  const { lastTerminalByTrace, quoteByResponse } = resolveQuotes(allEvents)
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
@@ -419,11 +401,15 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response': {
-        const quote = quoteByResponse.get(evt.id)
+        const lookedUp = quoteExtra && Object.prototype.hasOwnProperty.call(quoteExtra, evt.id)
+        const extra = lookedUp ? quoteExtra![evt.id] : undefined
+        const quote = quoteByResponse.get(evt.id) ?? extra ?? undefined
         // The turn's terminal response is known but its trigger is above the
-        // loaded window: reserve the quote box while an older page can still
-        // arrive, so filling it in does not shift the rows below.
-        const quotePending = !quote && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
+        // loaded window: reserve the quote box while an older page or the
+        // targeted trace lookup can still supply it, so filling it in does not
+        // shift the rows below. A completed lookup with no trigger drops the
+        // placeholder instead of leaving it pending forever.
+        const quotePending = !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
         return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending} turnUsage={turnUsage[evt.id]} />
       }
       case 'approval.request': {
