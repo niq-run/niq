@@ -2074,6 +2074,9 @@ func (s *Server) handleLoadBefore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if events == nil {
+		events = []event.Event{}
+	}
 	json.NewEncoder(w).Encode(events)
 }
 

@@ -291,6 +291,232 @@ func TestMigrateAddsRequestIDColumn(t *testing.T) {
 	}
 }
 
+// TestListRecipientHistoryBranch verifies the indexed recipient branch: new
+// broadcast recipients are queried in time order (respecting roles, limit and
+// direction), while pre-migration recipient rows without the denormalized
+// timestamp/event_id are intentionally left out.
+func TestListRecipientHistoryBranch(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	mkBroadcast := func(id string, ts int64, recipients ...string) event.Event {
+		e := event.New("worker.input", "sender", map[string]any{"id": id})
+		e.ID = id
+		e.Timestamp = ts
+		e.Recipients = recipients
+		return e
+	}
+	ev1 := mkBroadcast("b1", 1000, "a", "b")
+	ev2 := mkBroadcast("b2", 2000, "b")
+	if err := s.Append(ctx, ev1, ev2); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	got, err := s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"a"}, WorkerRoles: []string{event.RoleReceived}, Desc: true, Limit: 10})
+	if err != nil || len(got) != 1 || got[0].ID != "b1" {
+		t.Fatalf("received a = %+v, err=%v; want [b1]", got, err)
+	}
+	if got, err = s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"a"}, WorkerRoles: []string{event.RoleSent}}); err != nil || len(got) != 0 {
+		t.Fatalf("sent a = %+v, err=%v; want none", got, err)
+	}
+	got, err = s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"b"}, Desc: true, Limit: 1})
+	if err != nil || len(got) != 1 || got[0].ID != "b2" {
+		t.Fatalf("latest b = %+v, err=%v; want [b2]", got, err)
+	}
+	got, err = s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"b"}, Limit: 1})
+	if err != nil || len(got) != 1 || got[0].ID != "b1" {
+		t.Fatalf("oldest b = %+v, err=%v; want [b1]", got, err)
+	}
+
+	// A historical recipient row without timestamp/event_id stays unqueryable
+	// through the recipient branch, while the event itself stays global history.
+	legacy := event.New("worker.input", "sender", map[string]any{"legacy": true})
+	legacy.ID = "legacy-broadcast"
+	legacy.Timestamp = 1500
+	if _, err := s.db.Exec(`INSERT INTO events (id, type, worker_id, payload, timestamp, recipients) VALUES (?, ?, ?, ?, ?, ?)`,
+		legacy.ID, string(legacy.Type), legacy.WorkerId, `{}`, legacy.Timestamp, `["a"]`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO event_recipients (event_rowid, worker_id) SELECT rowid, 'a' FROM events WHERE id = ?`, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"a"}, Limit: 10})
+	if err != nil {
+		t.Fatalf("List after legacy row: %v", err)
+	}
+	for _, e := range got {
+		if e.ID == legacy.ID {
+			t.Fatal("legacy recipient row without ordering columns must not match the recipient branch")
+		}
+	}
+	all, err := s.List(ctx, "*", event.QueryOpts{Limit: 10})
+	if err != nil || len(all) != 3 {
+		t.Fatalf("global history = %d, err=%v; want 3 (legacy event still present)", len(all), err)
+	}
+}
+
+// TestListWorkerBranchesApplyFiltersBeforeLimit verifies filters are evaluated
+// inside each branch before LIMIT, so newer filtered-out rows cannot make a
+// page come back short, and anchor/limit semantics survive the branch merge.
+func TestListWorkerBranchesApplyFiltersBeforeLimit(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	var batch []event.Event
+	for i := 0; i < 10; i++ {
+		noise := event.New("noise", "w", map[string]any{})
+		noise.Timestamp = int64(1000 + i*10)
+		batch = append(batch, noise)
+		wanted := event.New("wanted", "w", map[string]any{})
+		wanted.Timestamp = int64(1001 + i*10)
+		batch = append(batch, wanted)
+	}
+	if err := s.Append(ctx, batch...); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	got, err := s.List(ctx, "*", event.QueryOpts{
+		WorkerIDs: []string{"w"}, Types: []string{"wanted"}, Desc: true, Limit: 3,
+	})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("filtered worker page = %d events, err=%v; want 3", len(got), err)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Timestamp > got[i-1].Timestamp {
+			t.Fatalf("filtered page not descending: %+v", got)
+		}
+	}
+	if got[0].Type != "wanted" || got[1].Type != "wanted" || got[2].Type != "wanted" {
+		t.Fatalf("filtered page has wrong types: %+v", got)
+	}
+	next, err := s.List(ctx, "*", event.QueryOpts{
+		WorkerIDs: []string{"w"}, Types: []string{"wanted"}, Desc: true, Limit: 3,
+		BeforeID: got[len(got)-1].ID,
+	})
+	if err != nil || len(next) != 3 {
+		t.Fatalf("next page = %d events, err=%v; want 3", len(next), err)
+	}
+	if next[0].ID == got[0].ID {
+		t.Fatalf("next page did not advance: %+v", next)
+	}
+}
+
+// TestListDelegatorBranchUsesPartialIndex verifies the delegated-sent branch:
+// events whose worker_id is program but whose delegator_id is the caller are
+// returned under the caller in time order with LIMIT, and the partial index is
+// chosen.
+func TestListDelegatorBranchUsesPartialIndex(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	baseTS := int64(1_700_000_000_000)
+	for i, ts := range []int64{baseTS + 1000, baseTS + 3000, baseTS + 2000} {
+		e := event.New("bash", "program", map[string]any{"i": i})
+		e.Timestamp = ts
+		e.DelegatorID = "niq"
+		if err := s.Append(ctx, e); err != nil {
+			t.Fatalf("Append delegated: %v", err)
+		}
+	}
+	plain := event.New("bash", "program", map[string]any{})
+	plain.Timestamp = baseTS + 9000
+	if err := s.Append(ctx, plain); err != nil {
+		t.Fatalf("Append plain: %v", err)
+	}
+
+	got, err := s.List(ctx, "*", event.QueryOpts{
+		WorkerIDs: []string{"niq"}, WorkerRoles: []string{event.RoleSent}, Desc: true, Limit: 2,
+	})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 2 || got[0].Timestamp != baseTS+3000 || got[1].Timestamp != baseTS+2000 {
+		t.Fatalf("latest delegated = %+v, want timestamps [3000 2000] relative to base", got)
+	}
+
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN
+		SELECT id FROM events e
+		WHERE e.delegator_id = ? AND e.delegator_id != ''
+		ORDER BY e.timestamp DESC, e.id DESC LIMIT ?`, "niq", 2)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var a, b, c int
+		var detail string
+		if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "idx_events_delegator_nonempty_time_id") {
+		t.Fatalf("delegator query did not use partial index:\n%s", joined)
+	}
+}
+
+// TestMigrateAddsRecipientOrderingColumns verifies an old event_recipients
+// table is upgraded in place with the denormalized columns and that new
+// broadcasts are queryable through the recipient branch.
+func TestMigrateAddsRecipientOrderingColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE events (
+			id TEXT PRIMARY KEY, type TEXT NOT NULL, worker_id TEXT NOT NULL,
+			payload TEXT NOT NULL DEFAULT '{}', timestamp INTEGER NOT NULL,
+			target_worker_id TEXT DEFAULT '', recipients TEXT DEFAULT '',
+			trace_id TEXT, specversion TEXT, dataschema TEXT
+		);
+		CREATE TABLE event_recipients (
+			event_rowid INTEGER NOT NULL, worker_id TEXT NOT NULL,
+			PRIMARY KEY (event_rowid, worker_id)
+		);
+		INSERT INTO events (id, type, worker_id, payload, timestamp, recipients)
+			VALUES ('old', 'worker.input', 'sender', '{}', 100, '["r"]');
+		INSERT INTO event_recipients (event_rowid, worker_id)
+			SELECT rowid, 'r' FROM events WHERE id = 'old';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("New migrate: %v", err)
+	}
+	defer s.Close()
+	newEvt := event.New("worker.input", "sender", map[string]any{})
+	newEvt.Timestamp = 1000
+	newEvt.Recipients = []string{"r"}
+	if err := s.Append(context.Background(), newEvt); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	got, err := s.List(context.Background(), "*", event.QueryOpts{WorkerIDs: []string{"r"}})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != newEvt.ID {
+		t.Fatalf("recipient history after migration = %+v, want only new broadcast", got)
+	}
+}
+
 // TestRequestIDLookupUsesIndex guards the by-request poll the WebUI runs after
 // every manually sent event: it must seek on request_id, not scan. Without the
 // index a 1.2M-row store answered each poll in ~2s, so a reply that had already
