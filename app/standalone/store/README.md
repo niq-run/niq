@@ -24,9 +24,8 @@ A field added to `project.json` therefore changes nothing on the wire until it
 is also added to `View`.
 
 `SaveProject` stamps `SchemaVersion` when it is zero, refuses an empty id, and
-writes through a temp file and rename. `LoadProject` runs the one-time
-conversion first, so a legacy `project.json` is never parsed as the current
-schema.
+writes through a temp file and rename. `LoadProject` reads the current schema
+only: the startup migration has already converted legacy files.
 
 ## Layout
 
@@ -80,8 +79,8 @@ worker unchanged.
   the manifest in both files (repaired by the next archive) rather than in
   neither; `Remove` deletes from both.
 - **Schema 2 only.** `SchemaVersion` is the format this package reads and
-  writes; an older file is `store/migrate`'s job and is converted before it
-  gets here.
+  writes; an older file is `store/migrate`'s job and is converted at startup,
+  before any read reaches here.
 - **`provider.json` is optional.** A missing file is an empty config, not an
   error, and `EnsureProviderExample` never replaces an existing one.
 - **`state.json` is the one file written in place.** The metadata files go

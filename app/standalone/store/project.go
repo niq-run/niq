@@ -23,11 +23,9 @@ type Project struct {
 // ProjectFile returns the project.json file in dir.
 func ProjectFile(dir string) string { return filepath.Join(dir, "project.json") }
 
-// LoadProject reads dir/project.json, running the one-time conversion first.
+// LoadProject reads dir/project.json. Legacy conversion runs at startup, so
+// the file read here is always the current schema.
 func LoadProject(dir string) (*Project, error) {
-	if err := ensureProject(dir); err != nil {
-		return nil, err
-	}
 	raw, err := os.ReadFile(ProjectFile(dir))
 	if os.IsNotExist(err) {
 		return nil, fmt.Errorf("store: project not found in %s", dir)

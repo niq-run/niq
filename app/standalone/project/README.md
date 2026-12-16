@@ -36,8 +36,10 @@ project but the one it runs.
 `CreateProject` refuses an existing id, creates the directory, writes
 `project.json`, and writes `workers.json` by instantiating each template
 declaration via `worker.Instantiate` (expands `{project}`); given a template name
-it also copies that template's `programs/` tree in. `LoadProject`/`SaveProject`
-wrap `store`; `ListProjects` skips unreadable entries and sorts by id.
+it also copies that template's `programs/` tree in. It ends with
+`migrate.EnsureProject`, which normalizes any legacy template keys and stamps
+the `.compatibility` marker. `LoadProject`/`SaveProject` wrap `store` and read
+the current layout only; `ListProjects` skips unreadable entries and sorts by id.
 
 `LinkProject` symlinks an external directory into the projects root; the id is the
 sanitized base unless the directory's `project.json` names one. `ensureProjectJSON`
@@ -93,7 +95,7 @@ control plane.
 - **Ports are persisted and authoritative.** A reused port is not re-allocated; a
   failed bind falls back to an ephemeral address and the result is saved.
 - **Schema 2 only at runtime.** `store/migrate` converts an older project once,
-  before anything reads it.
+  gated by its single `.compatibility` marker, before startup reads it.
 - **The WebUI worker is joined, not spawned.** Its backend is the process-local
   app, which no manifest can describe.
 - **Startup failures are always readable.** Every entry path calls

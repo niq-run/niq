@@ -4,12 +4,31 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/niq-run/niq/app/standalone/helper"
 )
+
+func requireCompatible(t *testing.T, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(compatibilityPath(dir))
+	if err != nil {
+		t.Fatalf("read compatibility marker: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(raw)), strconv.Itoa(CompatibilityVersion); got != want {
+		t.Fatalf("compatibility marker = %q, want %q", got, want)
+	}
+}
+
+func dropCompatibility(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(compatibilityPath(dir)); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("remove compatibility marker: %v", err)
+	}
+}
 
 func write(t *testing.T, path string, v any) {
 	t.Helper()
@@ -179,11 +198,14 @@ func TestEnsureProjectLegacy(t *testing.T) {
 	if len(orphans) != 1 || orphans[0] != "ghost" {
 		t.Fatalf("orphans = %+v", orphans)
 	}
+	requireCompatible(t, dir)
 
-	// Idempotent.
+	// Idempotent. Drop the marker so the migration steps actually run again.
+	dropCompatibility(t, dir)
 	if err := EnsureProject(dir); err != nil {
 		t.Fatalf("second EnsureProject: %v", err)
 	}
+	requireCompatible(t, dir)
 }
 
 func TestEnsureTemplates(t *testing.T) {
@@ -216,6 +238,17 @@ func TestEnsureTemplates(t *testing.T) {
 	if p["placement"] != "managed-process" || p["params"].(map[string]any)["K"] != "V" {
 		t.Fatalf("process worker = %+v", p)
 	}
+	requireCompatible(t, dir)
+
+	// Drop the marker so a second pass really walks the template again.
+	dropCompatibility(t, dir)
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("second EnsureTemplates: %v", err)
+	}
+	if got := readMap(t, filepath.Join(tmplDir, "template.json")); got["schema_version"] != float64(2) {
+		t.Fatalf("template after second pass = %+v", got)
+	}
+	requireCompatible(t, dir)
 }
 
 // TestNormalizeNamesRewritesRetiredVocabulary verifies the in-place name
@@ -300,8 +333,10 @@ func TestNormalizeNamesRewritesRetiredVocabulary(t *testing.T) {
 		}
 	}
 
-	// Idempotent: a second pass leaves the bytes untouched.
+	// Idempotent: a second pass leaves the bytes untouched. Drop the marker so
+	// the rename pass really runs again instead of taking the marker fast path.
 	first, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
+	dropCompatibility(t, dir)
 	if err := EnsureProject(dir); err != nil {
 		t.Fatalf("second EnsureProject: %v", err)
 	}
@@ -309,6 +344,7 @@ func TestNormalizeNamesRewritesRetiredVocabulary(t *testing.T) {
 	if string(first) != string(second) {
 		t.Fatal("normalization is not idempotent")
 	}
+	requireCompatible(t, dir)
 }
 
 // presenceFixture writes a schema-2 project whose identity file carries the
@@ -368,9 +404,11 @@ func grantKeys(t *testing.T, idt map[string]any, field, targetKey string) []stri
 func TestPresenceGrantRepair(t *testing.T) {
 	dir := presenceFixture(t)
 	for run := 0; run < 2; run++ { // idempotent
+		dropCompatibility(t, dir) // force the steps to run on both passes
 		if err := EnsureProject(dir); err != nil {
 			t.Fatalf("EnsureProject (run %d): %v", run, err)
 		}
+		requireCompatible(t, dir)
 	}
 
 	dirID := identityOf(t, dir, "directory")
@@ -797,6 +835,7 @@ func TestEnsureProjectSerializesConcurrentCallers(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, migrateLockName)); !os.IsNotExist(err) {
 		t.Fatalf("migration lock left behind (stat err = %v)", err)
 	}
+	requireCompatible(t, dir)
 }
 
 // TestEnsureProjectToleratesUnreadableState pins the robustness rule for
@@ -838,5 +877,117 @@ func TestEnsureProjectToleratesUnreadableState(t *testing.T) {
 	}
 	if _, err := os.Stat(statePath); err != nil {
 		t.Fatalf("state file was removed instead of left for a later run: %v", err)
+	}
+	// The marker must not advance while a step was skipped: the next startup
+	// has to retry the state move.
+	if _, err := os.Stat(compatibilityPath(dir)); !os.IsNotExist(err) {
+		t.Fatalf("compatibility marker written despite skipped state (stat err = %v)", err)
+	}
+
+	// Once the state file is readable, the next startup retries and advances.
+	if err := os.WriteFile(statePath, []byte(`{"state":"running","snapshot":{"provider":{"name":"deepseek","model":"m1"}}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject after state repaired: %v", err)
+	}
+	requireCompatible(t, dir)
+	active = readMap(t, filepath.Join(dir, "workers.json"))
+	params, _ = active["workers"].([]any)[0].(map[string]any)["params"].(map[string]any)
+	if params["provider"] != "deepseek" || params["model"] != "m1" {
+		t.Fatalf("params after retry = %+v, want deepseek/m1", params)
+	}
+}
+
+// TestEnsureProjectMarkerSkipsWork pins the hot-path contract: a directory
+// already at the current compatibility version is left completely alone — even
+// a broken project.json is not read — while an older marker triggers the
+// migration again.
+func TestEnsureProjectMarkerSkipsWork(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers":        []any{map[string]any{"id": "w1", "type": "niw"}},
+	})
+	write(t, compatibilityPath(dir), "0\n")
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject from older marker: %v", err)
+	}
+	requireCompatible(t, dir)
+	workers := readMap(t, filepath.Join(dir, "workers.json"))["workers"].([]any)
+	if got := workers[0].(map[string]any)["type"]; got != "niq" {
+		t.Fatalf("type = %v, want the migration to have run from an older marker", got)
+	}
+
+	// Current marker: no project file is opened at all.
+	if err := os.WriteFile(filepath.Join(dir, "project.json"), []byte("{not json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject on current marker touched project files: %v", err)
+	}
+}
+
+// TestEnsureProjectsMigratesEachDirectory pins the gateway startup scan: every
+// project directory under the root is ensured, non-directories are ignored,
+// and one broken project is reported without stopping the others.
+func TestEnsureProjectsMigratesEachDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{"a", "b"} {
+		dir := filepath.Join(root, id)
+		write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": id})
+		write(t, filepath.Join(dir, "workers.json"), map[string]any{
+			"schema_version": 2,
+			"workers":        []any{map[string]any{"id": "w1", "type": "niw"}},
+		})
+	}
+	bad := filepath.Join(root, "broken")
+	write(t, filepath.Join(bad, "project.json"), map[string]any{"id": "broken"})
+	if err := os.WriteFile(filepath.Join(bad, "project.json"), []byte("{not json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "stray-file"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureProjects(root); err == nil {
+		t.Fatal("EnsureProjects should report the broken project")
+	}
+	for _, id := range []string{"a", "b"} {
+		dir := filepath.Join(root, id)
+		requireCompatible(t, dir)
+		workers := readMap(t, filepath.Join(dir, "workers.json"))["workers"].([]any)
+		if got := workers[0].(map[string]any)["type"]; got != "niq" {
+			t.Fatalf("%s type = %v, want niq", id, got)
+		}
+	}
+}
+
+// TestEnsureTemplatesMarkerSkipsWork: a templates directory at the current
+// marker is not read at all; an older marker is migrated and updated.
+func TestEnsureTemplatesMarkerSkipsWork(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy", "template.json")
+	write(t, legacy, map[string]any{
+		"schema_version": 2,
+		"workers":        []any{map[string]any{"id": "w1", "type": "mcp", "params": map[string]any{"expose": true}}},
+	})
+	write(t, compatibilityPath(dir), "0\n")
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates from older marker: %v", err)
+	}
+	requireCompatible(t, dir)
+	params := readMap(t, legacy)["workers"].([]any)[0].(map[string]any)["params"].(map[string]any)
+	if _, ok := params["expose"]; ok {
+		t.Fatalf("expose survived migration: %v", params)
+	}
+
+	if err := os.WriteFile(legacy, []byte("{not json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates on current marker touched template files: %v", err)
 	}
 }

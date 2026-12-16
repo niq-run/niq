@@ -32,6 +32,7 @@ import (
 
 	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/store"
+	"github.com/niq-run/niq/app/standalone/store/migrate"
 	"github.com/niq-run/niq/app/standalone/template"
 )
 
@@ -58,6 +59,16 @@ func Run(opts Options) error {
 	// dropdown has something to offer on first run.
 	if err := template.Seed(template.TemplatesDir()); err != nil {
 		log.Printf("[gateway] seed templates: %v", err)
+	}
+	// Compatibility migration happens once, here at startup. Project and
+	// template reads below assume the current layout and never migrate again.
+	// A failure is logged and skipped so one bad directory does not keep the
+	// control plane from starting.
+	if err := migrate.EnsureTemplates(template.TemplatesDir()); err != nil {
+		log.Printf("[gateway] migrate templates: %v", err)
+	}
+	if err := migrate.EnsureProjects(store.ProjectsRoot()); err != nil {
+		log.Printf("[gateway] migrate projects: %v", err)
 	}
 	c := New(opts.Addr)
 	for _, m := range opts.UI {

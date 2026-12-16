@@ -1,8 +1,9 @@
 // Package store implements the standalone form's durable storage: worker
 // manifests (workers.json / workers.archived.json), runtime state
 // (workers/<id>/state.json) with its activity index (workers/<id>/activity.json),
-// project metadata (project.json), provider config, and the one-time conversion
-// of legacy files (migrate/). Two sub-packages own files of their own:
+// project metadata (project.json), provider config, and the shared atomic JSON
+// writers. Legacy conversion is startup work owned by migrate/; reads here
+// assume the current schema. Two sub-packages own files of their own:
 // identities.json (identity/) and the SQLite event store (event/).
 //
 // Layout knowledge is confined to root.go, the only file here that turns a
@@ -18,9 +19,12 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/niq-run/niq/app/standalone/store/migrate"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 )
+
+// Legacy conversion is a startup precondition: the gateway migrates every
+// project once when it starts and a project process ensures its own directory
+// before loading it. Reads below therefore only ever see schema 2.
 
 // SchemaVersion is the on-disk worker-file format this package reads and
 // writes. Legacy projects are converted once by migrate before they reach here.
@@ -39,24 +43,14 @@ func WorkersPath(dir string) string { return filepath.Join(dir, "workers.json") 
 // ArchivedPath returns the archived worker-manifest file in dir.
 func ArchivedPath(dir string) string { return filepath.Join(dir, "workers.archived.json") }
 
-// ensureProject runs the one-time conversion before a read. A store that read a
-// legacy file directly would silently parse it as the current schema.
-func ensureProject(dir string) error { return migrate.EnsureProject(dir) }
-
 // LoadWorkers loads the active manifest set. A missing file is an empty set (a
 // project may legitimately have no workers).
 func LoadWorkers(dir string) (*WorkerSet, error) {
-	if err := ensureProject(dir); err != nil {
-		return nil, err
-	}
 	return loadSetFile(WorkersPath(dir))
 }
 
 // LoadArchived loads the archived manifest set.
 func LoadArchived(dir string) (*WorkerSet, error) {
-	if err := ensureProject(dir); err != nil {
-		return nil, err
-	}
 	return loadSetFile(ArchivedPath(dir))
 }
 
@@ -250,11 +244,8 @@ func (m *Manifest) Archive(id string, archived bool) error {
 	return SetArchived(m.dir, id, archived)
 }
 
-// loadSet loads one of the two sets, running the migration first.
+// loadSet loads one of the two sets.
 func loadSet(dir string, archived bool) (*WorkerSet, error) {
-	if err := ensureProject(dir); err != nil {
-		return nil, err
-	}
 	path := WorkersPath(dir)
 	if archived {
 		path = ArchivedPath(dir)
