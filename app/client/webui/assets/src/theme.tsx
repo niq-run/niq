@@ -181,7 +181,7 @@ const darkPalette: Palette = {
 }
 
 const lightPalette: Palette = {
-  bg: '#f2f2f2',
+  bg: '#f4f4f4',
   bgLight: '#dbdbdb',
   bgLighter: '#d1d1d1',
   bgChip: '#e0e0e0',
