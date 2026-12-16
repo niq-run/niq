@@ -41,8 +41,11 @@ export default function TalkTitle({ ids, labels, accent }: {
   }, [open])
 
   const nameOf = (id: string) => (labels?.[id] || '').trim() || id
-  // No worker selected means the whole bus, not a nameless "Talk".
-  if (ids.length === 0) return <>{t('talk.title.all')}</>
+  // No worker selected means the whole bus, not a nameless "Talk" -- but it
+  // is still this pane's title, so the active-pane accent applies to it too.
+  if (ids.length === 0) {
+    return <span style={{ color: accent ? colors.accent : undefined }}>{t('talk.title.all')}</span>
+  }
   const more = ids.length > SHOWN
 
   return (
