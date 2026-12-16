@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,77 @@ func TestSaveStateLeavesActivityAlone(t *testing.T) {
 	}
 	if _, ok, err := st.Activity().LastActive("w1"); err != nil || ok {
 		t.Fatalf("LastActive = ok %v, err %v; want false, nil", ok, err)
+	}
+}
+
+// TestLoadStateStatusReadsOnlyHeader verifies the lightweight lifecycle read:
+// it answers from the leading state field even when the snapshot tail is broken,
+// and reports missing workers as absent.
+func TestLoadStateStatusReadsOnlyHeader(t *testing.T) {
+	root := t.TempDir()
+	st, err := NewState(root)
+	if err != nil {
+		t.Fatalf("NewState: %v", err)
+	}
+	if err := st.SaveState("w1", coreworker.StateSuspended, []byte(`{"k":"v"}`)); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	if got, ok, err := st.LoadStateStatus("w1"); err != nil || !ok || got != coreworker.StateSuspended {
+		t.Fatalf("LoadStateStatus(w1) = %q, %v, %v; want suspended, true, nil", got, ok, err)
+	}
+	if _, ok, err := st.LoadStateStatus("missing"); err != nil || ok {
+		t.Fatalf("LoadStateStatus(missing) = ok %v, err %v; want false, nil", ok, err)
+	}
+	// Corrupt the snapshot tail: status must still read from the header.
+	path := filepath.Join(root, "w1", "state.json")
+	if err := os.WriteFile(path, []byte(`{"state":"suspended","snapshot":{broken`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := st.LoadStateStatus("w1"); err != nil || !ok || got != coreworker.StateSuspended {
+		t.Fatalf("LoadStateStatus(corrupt tail) = %q, %v, %v; want suspended, true, nil", got, ok, err)
+	}
+}
+
+// TestLoadStateReadsOnlyTheTarget pins the point-read extension: it returns
+// one worker's record, treats a missing or corrupt target as no state like
+// LoadAll does, and is not disturbed by another worker's unreadable file.
+func TestLoadStateReadsOnlyTheTarget(t *testing.T) {
+	root := t.TempDir()
+	st, err := NewState(root)
+	if err != nil {
+		t.Fatalf("NewState: %v", err)
+	}
+	if err := st.SaveState("w1", coreworker.StateSuspended, []byte(`{"k":"v"}`)); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	const encoded = "泥鳅"
+	if err := st.SaveState(encoded, coreworker.StateRunning, []byte(`{}`)); err != nil {
+		t.Fatalf("SaveState encoded: %v", err)
+	}
+	badDir := filepath.Join(root, "bad")
+	if err := os.MkdirAll(badDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "state.json"), []byte("{truncated"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, ok, err := st.LoadState("w1")
+	if err != nil || !ok {
+		t.Fatalf("LoadState(w1) = ok %v, err %v", ok, err)
+	}
+	if rec.ID != "w1" || rec.State != coreworker.StateSuspended || !strings.Contains(string(rec.Snapshot), `"k"`) {
+		t.Fatalf("LoadState(w1) = %+v", rec)
+	}
+	rec, ok, err = st.LoadState(encoded)
+	if err != nil || !ok || rec.ID != encoded {
+		t.Fatalf("LoadState(encoded) = %+v, ok %v, err %v", rec, ok, err)
+	}
+	if _, ok, err := st.LoadState("missing"); err != nil || ok {
+		t.Fatalf("LoadState(missing) = ok %v, err %v; want false, nil", ok, err)
+	}
+	if _, ok, err := st.LoadState("bad"); err != nil || ok {
+		t.Fatalf("LoadState(bad) = ok %v, err %v; want false, nil", ok, err)
 	}
 }
 

@@ -94,6 +94,13 @@ control plane.
   `workers.json`; linking backfills the id but never rewrites the worker files.
 - **Ports are persisted and authoritative.** A reused port is not re-allocated; a
   failed bind falls back to an ephemeral address and the result is saved.
+- **Lazy restore is event-driven.** With an assembly-injected
+  `SetRestoreTrigger`, a reason-family worker starts without loading its
+  snapshot and calls the trigger once, before the first stateful event
+  (presence/health/activity chatter is handled without it). Preload is deferred until after that restore,
+  `Snapshot` materializes first so it can never clobber persisted state, and an
+  untouched lazy worker reports `Restored() == false` so shutdown leaves its
+  file alone.
 - **Schema 2 only at runtime.** `store/migrate` converts an older project once,
   gated by its single `.compatibility` marker, before startup reads it.
 - **The WebUI worker is joined, not spawned.** Its backend is the process-local

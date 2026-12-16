@@ -142,6 +142,9 @@ func (w *BaseWorker) Unregister(events ...event.EventType) {
 // than dropped: the caller's pending call would otherwise wait forever on a
 // worker that simply does not serve that event.
 func (w *BaseWorker) DispatchExtension(evt event.Event) bool {
+	if !w.PrepareEvent(evt) {
+		return true
+	}
 	if w.handleProtocol(evt) {
 		return true
 	}

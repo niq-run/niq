@@ -840,3 +840,53 @@ func (s *memIdentityStore) All() ([]corebus.Identity, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerID < out[j].WorkerID })
 	return out, nil
 }
+
+// pointStore implements workerctl.WorkerStore plus the LoadState extension;
+// LoadAll fails the test so a call proves the assembly took the whole-store
+// fallback instead of the point read.
+type pointStore struct {
+	rec workerctl.StateRecord
+	ok  bool
+}
+
+func (p *pointStore) SaveState(string, coreworker.WorkerState, []byte) error { return nil }
+func (p *pointStore) LoadAll() ([]workerctl.StateRecord, error) {
+	panic("LoadAll must not be called when the store supports LoadState")
+}
+func (p *pointStore) Delete(string) error { return nil }
+func (p *pointStore) LoadState(id string) (workerctl.StateRecord, bool, error) {
+	return p.rec, p.ok && p.rec.ID == id, nil
+}
+
+// scanStore is a plain WorkerStore without the point-read extension.
+type scanStore struct {
+	recs []workerctl.StateRecord
+}
+
+func (s *scanStore) SaveState(string, coreworker.WorkerState, []byte) error { return nil }
+func (s *scanStore) LoadAll() ([]workerctl.StateRecord, error)              { return s.recs, nil }
+func (s *scanStore) Delete(string) error                                    { return nil }
+
+func TestControlPlaneStateUsesPointRead(t *testing.T) {
+	cp := &ControlPlane{state: &pointStore{
+		rec: workerctl.StateRecord{ID: "user", Snapshot: []byte(`{"inbox":[]}`)},
+		ok:  true,
+	}}
+	snap, ok, err := cp.State("user")
+	if err != nil || !ok || string(snap) != `{"inbox":[]}` {
+		t.Fatalf("State(user) = %q, ok %v, err %v", snap, ok, err)
+	}
+	if snap, ok, err := cp.State("other"); err != nil || ok || snap != nil {
+		t.Fatalf("State(other) = %q, ok %v, err %v; want missing", snap, ok, err)
+	}
+}
+
+func TestControlPlaneStateFallsBackToLoadAll(t *testing.T) {
+	cp := &ControlPlane{state: &scanStore{recs: []workerctl.StateRecord{
+		{ID: "user", Snapshot: []byte(`{"inbox":[]}`)},
+	}}}
+	snap, ok, err := cp.State("user")
+	if err != nil || !ok || string(snap) != `{"inbox":[]}` {
+		t.Fatalf("State(user) = %q, ok %v, err %v", snap, ok, err)
+	}
+}

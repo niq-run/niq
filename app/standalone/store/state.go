@@ -73,6 +73,61 @@ func (s *State) SaveState(id string, state coreworker.WorkerState, snapshot []by
 	return nil
 }
 
+// LoadState reads one worker's persisted record by id without scanning the
+// other worker directories. It has the same tolerance as LoadAll: a missing or
+// unreadable state file is "no state", not an error, because state is
+// derivative and a broken file must not fail startup.
+func (s *State) LoadState(id string) (workerctl.StateRecord, bool, error) {
+	state, snapshot, err := readStateFile(filepath.Join(s.dir(id), "state.json"))
+	if err != nil {
+		return workerctl.StateRecord{}, false, nil
+	}
+	return workerctl.StateRecord{
+		ID:       id,
+		State:    state,
+		Snapshot: snapshot,
+	}, true, nil
+}
+
+// LoadStateStatus reads only the lifecycle state from one worker's state.json
+// without decoding its snapshot. Recovery uses it to decide whether a
+// lazy-restore worker is running or suspended without reading a large snapshot.
+func (s *State) LoadStateStatus(id string) (coreworker.WorkerState, bool, error) {
+	path := filepath.Join(s.dir(id), "state.json")
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, nil
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return "", false, nil
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", false, nil
+		}
+		key, _ := keyTok.(string)
+		if key == "state" {
+			var st coreworker.WorkerState
+			if err := dec.Decode(&st); err != nil {
+				return "", false, nil
+			}
+			return st, true, nil
+		}
+		// SaveState always writes state first; an older/unexpected field order
+		// falls back to the full parse so the answer stays correct.
+		st, _, err := readStateFile(path)
+		if err != nil {
+			return "", false, nil
+		}
+		return st, true, nil
+	}
+	return "", false, nil
+}
+
 // LoadAll implements workerctl.WorkerStore.
 func (s *State) LoadAll() ([]workerctl.StateRecord, error) {
 	entries, err := os.ReadDir(s.root)

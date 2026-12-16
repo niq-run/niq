@@ -214,6 +214,168 @@ func TestRecoverAllRespectsPersistedState(t *testing.T) {
 	}
 }
 
+// lazyStore extends memoryStore with the point/status-read extensions and
+// counters, so a test can prove recovery avoids both LoadAll and reading lazy
+// snapshots.
+type lazyStore struct {
+	*memoryStore
+	loadAllCalls    int
+	loadStateCalls  int
+	loadStatusCalls int
+	saveCalls       map[string]int
+}
+
+func newLazyStore() *lazyStore {
+	return &lazyStore{memoryStore: newMemoryStore(), saveCalls: map[string]int{}}
+}
+func (l *lazyStore) SaveState(id string, state worker.WorkerState, snapshot []byte) error {
+	l.saveCalls[id]++
+	return l.memoryStore.SaveState(id, state, snapshot)
+}
+func (l *lazyStore) LoadAll() ([]StateRecord, error) {
+	l.loadAllCalls++
+	return l.memoryStore.LoadAll()
+}
+func (l *lazyStore) LoadState(id string) (StateRecord, bool, error) {
+	l.loadStateCalls++
+	rec, ok := l.memoryStore.recs[id]
+	return rec, ok, nil
+}
+func (l *lazyStore) LoadStateStatus(id string) (worker.WorkerState, bool, error) {
+	l.loadStatusCalls++
+	rec, ok := l.memoryStore.recs[id]
+	return rec.State, ok, nil
+}
+
+// TestRecoverAllLazySkipsSnapshotReads pins lazy recovery: a LazyRestore spec
+// starts without Restore and without touching its snapshot on disk, while
+// eager neighbours still load and replay theirs; suspended lazy workers stay
+// suspended without loading snapshots.
+func TestRecoverAllLazySkipsSnapshotReads(t *testing.T) {
+	store := newLazyStore()
+	tb := newTestBuilder()
+	svc := New(Config{Build: tb.Build})
+	svc.SetStore(store)
+	built := registerFakeBuilder(tb)
+	tb.register("lazy", func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+		w := &fakeWorker{id: cfg.ID, snap: []byte("fresh")}
+		*built = append(*built, w)
+		return worker.SpawnSpec{
+			Config:      cfg,
+			LazyRestore: true,
+			Connect:     func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build:       func(corebus.WorkerSideChannel) worker.ManagedWorker { return w },
+		}, nil
+	})
+
+	store.recs["lazy-run"] = StateRecord{ID: "lazy-run", State: worker.StateRunning, Snapshot: []byte("big-run")}
+	store.recs["lazy-susp"] = StateRecord{ID: "lazy-susp", State: worker.StateSuspended, Snapshot: []byte("big-susp")}
+	store.recs["eager"] = StateRecord{ID: "eager", State: worker.StateRunning, Snapshot: []byte("eager-snap")}
+
+	declared := []worker.WorkerConfig{
+		{ID: "lazy-run", Type: "lazy"},
+		{ID: "lazy-susp", Type: "lazy"},
+		{ID: "eager", Type: "fake"},
+	}
+	if err := svc.RecoverAll(context.Background(), declared, nil); err != nil {
+		t.Fatalf("RecoverAll: %v", err)
+	}
+
+	if store.loadAllCalls != 0 {
+		t.Fatalf("LoadAll called %d times, want 0 with point/status extensions", store.loadAllCalls)
+	}
+	if store.loadStatusCalls != 2 || store.loadStateCalls != 1 {
+		t.Fatalf("point reads: status=%d state=%d, want status=2 state=1", store.loadStatusCalls, store.loadStateCalls)
+	}
+	if got := store.saveCalls["lazy-run"]; got != 0 {
+		t.Fatalf("lazy-run SaveState called %d times during recovery", got)
+	}
+	if string(store.recs["lazy-run"].Snapshot) != "big-run" {
+		t.Fatalf("lazy-run persisted snapshot = %q, want untouched big-run", store.recs["lazy-run"].Snapshot)
+	}
+	if info := workerStatus(svc, "lazy-run"); info.State != string(worker.StateRunning) {
+		t.Fatalf("lazy-run state = %q, want running", info.State)
+	}
+	if info := workerStatus(svc, "lazy-susp"); info.State != string(worker.StateSuspended) {
+		t.Fatalf("lazy-susp state = %q, want suspended", info.State)
+	}
+
+	var lazyRun, lazySusp, eager *fakeWorker
+	for _, w := range *built {
+		switch w.id {
+		case "lazy-run":
+			lazyRun = w
+		case "lazy-susp":
+			lazySusp = w
+		case "eager":
+			eager = w
+		}
+	}
+	if lazyRun == nil || !lazyRun.started || lazyRun.restored != nil {
+		t.Fatalf("lazy-run worker = %+v, want started without Restore", lazyRun)
+	}
+	if lazySusp != nil && (lazySusp.started || lazySusp.restored != nil) {
+		t.Fatalf("suspended lazy worker started/restored during recovery: %+v", lazySusp)
+	}
+	if eager == nil || string(eager.restored) != "eager-snap" {
+		t.Fatalf("eager worker = %+v, want restored eager-snap", eager)
+	}
+}
+
+// lazyFakeWorker is a fake worker exposing the optional Restored marker so a
+// test can prove SnapshotAll leaves an untouched lazy worker'state on disk.
+type lazyFakeWorker struct {
+	*fakeWorker
+	restored  bool
+	snapCalls int
+}
+
+func (l *lazyFakeWorker) Restored() bool { return l.restored }
+func (l *lazyFakeWorker) Snapshot() ([]byte, error) {
+	l.snapCalls++
+	return l.fakeWorker.snap, nil
+}
+
+// TestSnapshotAllSkipsUnrestoredLazyWorker verifies shutdown neither forces a
+// restore nor overwrites the snapshot of a lazy worker that handled no
+// stateful event, while a restored lazy worker is snapshotted normally.
+func TestSnapshotAllSkipsUnrestoredLazyWorker(t *testing.T) {
+	store := newLazyStore()
+	tb := newTestBuilder()
+	svc := New(Config{Build: tb.Build})
+	svc.SetStore(store)
+	var built *lazyFakeWorker
+	tb.register("lazy", func(cfg worker.WorkerConfig) (worker.SpawnSpec, error) {
+		return worker.SpawnSpec{
+			Config:      cfg,
+			LazyRestore: true,
+			Connect:     func() (corebus.WorkerSideChannel, error) { return fakeChannel{}, nil },
+			Build: func(corebus.WorkerSideChannel) worker.ManagedWorker {
+				built = &lazyFakeWorker{fakeWorker: &fakeWorker{id: cfg.ID, snap: []byte("fresh")}}
+				return built
+			},
+		}, nil
+	})
+	store.recs["lazy"] = StateRecord{ID: "lazy", State: worker.StateRunning, Snapshot: []byte("big")}
+	if err := svc.RecoverAll(context.Background(), []worker.WorkerConfig{{ID: "lazy", Type: "lazy"}}, nil); err != nil {
+		t.Fatalf("RecoverAll: %v", err)
+	}
+	svc.SnapshotAll()
+	if built.snapCalls != 0 || store.saveCalls["lazy"] != 0 {
+		t.Fatalf("unrestored lazy worker snapshotted/saved: snaps=%d saves=%d", built.snapCalls, store.saveCalls["lazy"])
+	}
+	if string(store.recs["lazy"].Snapshot) != "big" {
+		t.Fatalf("untouched lazy snapshot = %q, want big", store.recs["lazy"].Snapshot)
+	}
+
+	built.restored = true
+	svc.SnapshotAll()
+	if built.snapCalls != 1 || store.saveCalls["lazy"] != 1 || string(store.recs["lazy"].Snapshot) != "fresh" {
+		t.Fatalf("restored lazy worker not persisted: snaps=%d saves=%d snap=%q",
+			built.snapCalls, store.saveCalls["lazy"], store.recs["lazy"].Snapshot)
+	}
+}
+
 // TestProtectedWorkersCannotBeSuspendedOrDestroyed verifies ids handed to
 // RecoverAll's protect list are protected afterwards.
 func TestProtectedWorkersCannotBeSuspendedOrDestroyed(t *testing.T) {

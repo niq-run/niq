@@ -28,8 +28,9 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 	}
 
 	connect := specConnect(ctx, in.id, "coding", cfg, in.pubAllow, in.subAllow)
+	lazy := ctx.LoadStateSnapshot != nil
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return coding.NewWorker(coding.Config{
+		w := coding.NewWorker(coding.Config{
 			ID:               in.id,
 			Providers:        in.providers,
 			ProviderName:     in.pname,
@@ -54,9 +55,11 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			ProgramWorkerID: "program",
 			MaxPayloadBytes: 20 * 1024,
 		})
+		wireRestoreTrigger(ctx, in.id, w)
+		return w
 	}
 	cfg.Type = "coding"
-	return coreworker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
+	return coreworker.SpawnSpec{Config: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
 }
 
 // ── spawn contract ──

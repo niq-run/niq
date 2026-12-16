@@ -367,7 +367,10 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.runCtx = runCtx
 
 	busCh, _ := w.Channel.Receive(runCtx)
-	w.beginPreloadLocked(runCtx)
+	w.started = true
+	if w.Restored() {
+		w.beginPreloadLocked(runCtx)
+	}
 	go w.watch(runCtx, busCh)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
@@ -377,27 +380,18 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	// startup broadcast.
 	w.AnnounceReady()
 
-	w.started = true
 	return nil
 }
 
-// watch is the single event loop goroutine. It blocks on busCh waiting
-// for events, calls process() to handle them, and then calls tryReason()
-// which starts reasoning when there is unhandled work and no reasoning is
-// running.
+// watch is the reason event loop: the shared baseworker loop gates restore
+// before each event; the handler starts deferred preload and runs the
+// reasoning gate after dispatch.
 func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	for {
-		select {
-		case evt, ok := <-busCh:
-			if !ok {
-				return
-			}
-			w.process(ctx, evt)
-		case <-ctx.Done():
-			return
-		}
+	w.ServeEvents(ctx, busCh, func(ctx context.Context, evt event.Event) {
+		w.ensurePreload()
+		w.process(ctx, evt)
 		w.tryReason(ctx)
-	}
+	})
 }
 
 // tryReason is the decision gate. It is called after every process() in the
@@ -408,6 +402,9 @@ func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) 
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if !w.Restored() {
+		return
+	}
 	// Publish activity facts whenever the gate leaves (defer LIFO: refresh runs
 	// before the unlock registered above).
 	defer w.refreshActivityLocked()
@@ -530,6 +527,9 @@ type reasonState struct {
 // tool calls it is still awaiting, and the context accounting. Configuration
 // (provider/model, programs) is not state and stays in the declaration.
 func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
+	if err := w.EnsureRestored(); err != nil {
+		return nil, err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	transcript, err := w.transcript.State()
@@ -592,6 +592,20 @@ func (w *BaseReasonWorker) touchActive(t event.EventType) {
 //	Called after construction and before Start.
 func (w *BaseReasonWorker) Restore(state []byte) error {
 	w.mu.Lock()
+	started := w.started
+	w.mu.Unlock()
+	if err := w.restoreState(state); err != nil {
+		return err
+	}
+	w.MarkRestored()
+	if started {
+		w.AnnounceReady()
+	}
+	return nil
+}
+
+func (w *BaseReasonWorker) restoreState(state []byte) error {
+	w.mu.Lock()
 	defer w.mu.Unlock()
 	var s reasonState
 	if err := json.Unmarshal(state, &s); err != nil {
@@ -635,6 +649,21 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 		}
 	}
 	return nil
+}
+
+// ensurePreload kicks off the one-time capability preload once the worker is
+// restored and started. A lazy worker defers preload until then so the seed
+// lands in the restored transcript instead of an empty one that Restore would
+// replace.
+func (w *BaseReasonWorker) ensurePreload() {
+	if !w.Restored() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.started && !w.preloadStarted {
+		w.beginPreloadLocked(w.runCtx)
+	}
 }
 
 // Messages returns the current working transcript for reading (e.g. the

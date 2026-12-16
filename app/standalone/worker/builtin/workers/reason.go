@@ -15,8 +15,9 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return coreworker.SpawnSpec{}, err
 	}
 	connect := specConnect(ctx, in.id, "reason", cfg, in.pubAllow, in.subAllow)
+	lazy := ctx.LoadStateSnapshot != nil
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return reason.NewWorker(reason.Config{
+		w := reason.NewWorker(reason.Config{
 			ID:                in.id,
 			Providers:         in.providers,
 			ProviderName:      in.pname,
@@ -40,9 +41,11 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			// Fixed per-message payload cap for tool results / inputs.
 			MaxPayloadBytes: 20 * 1024,
 		})
+		wireRestoreTrigger(ctx, in.id, w)
+		return w
 	}
 	cfg.Type = "reason"
-	return coreworker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
+	return coreworker.SpawnSpec{Config: cfg, LazyRestore: lazy, Connect: connect, Build: build}, nil
 }
 
 // ── spawn contract ──

@@ -109,6 +109,11 @@ type BaseWorker struct {
 	// made after injection share the same handle.
 	credentials Credentials
 
+	// restore is the lazy-restore gate (see serve.go). Behind a pointer for
+	// the same reason as the other shared runtime state: BaseWorker stays
+	// copyable by value and copies share one gate.
+	restore *restoreState
+
 	// busRuntime is this worker's participation in the bus: the pending-request
 	// table and inbound subscriptions behind the loop (see serve.go). Behind a
 	// pointer for the same reason as extensions: copies share one loop.
@@ -130,6 +135,7 @@ func NewBaseWorker(id string, ch corebus.WorkerSideChannel) BaseWorker {
 		notes:      &capabilityNotes{notes: make(map[event.EventType]CapabilityNoteFunc)},
 		durability: &durability{ch: make(chan struct{}, 1)},
 		activity:   &activityState{},
+		restore:    func() *restoreState { r := &restoreState{}; r.restored.Store(true); return r }(),
 		busRuntime: &busState{
 			pending: make(map[string]chan event.Event),
 			subs:    make(map[*subscription]struct{}),

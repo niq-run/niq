@@ -186,17 +186,7 @@ func (w *WorkspaceWorker) Restore(state []byte) error {
 // ── Event loop ──
 
 func (w *WorkspaceWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	for {
-		select {
-		case evt, ok := <-busCh:
-			if !ok {
-				return
-			}
-			w.process(ctx, evt)
-		case <-ctx.Done():
-			return
-		}
-	}
+	w.ServeEvents(ctx, busCh, w.process)
 }
 
 func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {

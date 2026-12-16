@@ -132,17 +132,7 @@ func (w *HostWorker) Restore([]byte) error { return nil }
 // ── Event loop ──
 
 func (w *HostWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	for {
-		select {
-		case evt, ok := <-busCh:
-			if !ok {
-				return
-			}
-			w.process(evt)
-		case <-ctx.Done():
-			return
-		}
-	}
+	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *HostWorker) process(evt event.Event) {

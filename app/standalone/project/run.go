@@ -366,6 +366,13 @@ func runAssembly(opts assemblyOptions) error {
 				log.Printf("[project] record activity %s: %v", id, err)
 			}
 		},
+		LoadStateSnapshot: func(id string) ([]byte, bool, error) {
+			rec, ok, err := stateStore.LoadState(id)
+			if err != nil || !ok {
+				return nil, ok, err
+			}
+			return rec.Snapshot, true, nil
+		},
 	}
 	cp.RegisterBuilders(buildCtx)
 

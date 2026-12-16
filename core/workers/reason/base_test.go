@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -394,5 +395,108 @@ func TestTouchActiveStampsThroughBaseWorker(t *testing.T) {
 	}
 	if bytes.Contains(blob, []byte("last_active_at")) {
 		t.Fatalf("snapshot still carries the activity stamp: %s", blob)
+	}
+}
+
+// TestLazyRestoreOnStatefulEvent verifies a lazy worker does not restore at
+// construction or Start, ignores presence-only events for restore purposes,
+// and invokes the injected trigger exactly once before handling the first
+// event that needs state.
+func TestLazyRestoreOnStatefulEvent(t *testing.T) {
+	seed := NewWorker(Config{
+		ID: "r1", Bus: newMockChannel(),
+		SeedMessages: []llm.Message{{
+			Role:    llm.RoleUser,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "restored-history"}},
+		}},
+	})
+	blob, err := seed.Snapshot()
+	if err != nil {
+		t.Fatalf("seed snapshot: %v", err)
+	}
+
+	ch := newMockChannel()
+	var triggers atomic.Int32
+	w := NewWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w.SetRestoreTrigger(func() error {
+		err := w.Restore(blob)
+		triggers.Add(1)
+		return err
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if triggers.Load() != 0 {
+		t.Fatal("Start restored a lazy worker")
+	}
+
+	// Presence chatter must not force the restore.
+	ch.in <- event.New(event.TypeWorkerReady, "peer", map[string]any{"type": "reason"})
+	waitCond(t, 2*time.Second, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.peers["peer"] == "reason"
+	}, "presence event processed")
+	if triggers.Load() != 0 {
+		t.Fatal("worker.ready triggered lazy restore")
+	}
+
+	// A stateful request restores first, then sees the restored transcript.
+	ch.in <- event.New(event.TypeWorkerReadme, "peer", map[string]any{})
+	waitCond(t, 2*time.Second, func() bool {
+		return triggers.Load() == 1
+	}, "lazy trigger")
+	msgs := w.Messages()
+	if len(msgs) == 0 || msgs[0].Content[0].Text != "restored-history" {
+		t.Fatalf("transcript after lazy restore = %+v", msgs)
+	}
+
+	// A second stateful event reuses the in-memory state.
+	ch.in <- event.New(event.TypeWorkerReadme, "peer", map[string]any{})
+	time.Sleep(50 * time.Millisecond)
+	if got := triggers.Load(); got != 1 {
+		t.Fatalf("trigger ran %d times, want once", got)
+	}
+}
+
+// TestLazyRestoreOnSnapshot verifies Snapshot (suspend/shutdown/checkpoint)
+// also materializes a lazy worker first, so an untouched worker never writes an
+// empty snapshot over its persisted state.
+func TestLazyRestoreOnSnapshot(t *testing.T) {
+	seed := NewWorker(Config{
+		ID: "r1", Bus: newMockChannel(),
+		SeedMessages: []llm.Message{{
+			Role:    llm.RoleUser,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "kept"}},
+		}},
+	})
+	blob, err := seed.Snapshot()
+	if err != nil {
+		t.Fatalf("seed snapshot: %v", err)
+	}
+	var triggers atomic.Int32
+	w := NewWorker(Config{ID: "r1", Bus: newMockChannel()})
+	w.SetRestoreTrigger(func() error {
+		err := w.Restore(blob)
+		triggers.Add(1)
+		return err
+	})
+	if _, err := w.Snapshot(); err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if triggers.Load() != 1 {
+		t.Fatalf("Snapshot triggers = %d, want 1", triggers.Load())
+	}
+	msgs := w.Messages()
+	if len(msgs) == 0 || msgs[0].Content[0].Text != "kept" {
+		t.Fatalf("Messages after Snapshot restore = %+v", msgs)
+	}
+	if _, err := w.Snapshot(); err != nil {
+		t.Fatalf("second Snapshot: %v", err)
+	}
+	if triggers.Load() != 1 {
+		t.Fatalf("second Snapshot re-triggered restore: %d", triggers.Load())
 	}
 }

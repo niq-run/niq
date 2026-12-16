@@ -90,6 +90,12 @@ type SpawnSpec struct {
 	// Type) and construction params. It is persisted for resumability.
 	Config WorkerConfig
 
+	// LazyRestore means the built worker loads its own persisted snapshot on
+	// first use (through an assembly-injected callback) instead of receiving it
+	// before Start. Recovery therefore neither loads nor replays the snapshot and
+	// must not overwrite the persisted state before the worker has restored it.
+	LazyRestore bool
+
 	// Connect creates and connects a fresh worker-side channel. Each call
 	// must return a new, independent connection so a suspended worker can be
 	// reconnected on resume.
