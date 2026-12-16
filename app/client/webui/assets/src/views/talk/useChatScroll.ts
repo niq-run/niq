@@ -125,6 +125,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     if (lastScrollSignal.current === undefined) { lastScrollSignal.current = scrollToBottomSignal; return }
     if (scrollToBottomSignal === lastScrollSignal.current) return
     lastScrollSignal.current = scrollToBottomSignal
+    // Sending a message only re-pins a reader who is already at the tail. A
+    // reader scrolled up is reading earlier output, and yanking them to the
+    // bottom on send would lose their place for no gain: their sent message is
+    // not something they need to see arrive.
+    if (!atBottomRef.current) return
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])
 
