@@ -166,9 +166,11 @@ function loadWorkersFirst(): boolean {
 // The divider between the project nav and the worker selector, carrying the
 // swap grip in its middle.
 //
-// Hover is CSS-only. Swapping puts the divider at the other end of the two
-// blocks, which remounts it; a JS flag can outlive that (no mouseleave fires
-// for a node that moved away) and leave the grip lit under a pointer elsewhere.
+// Only the grip is the control: the line is just a line, so a click that was
+// aimed at the empty stretch around it does nothing. Hover is CSS-only.
+// Swapping puts the divider at the other end of the two blocks, which remounts
+// it; a JS flag can outlive that (no mouseleave fires for a node that moved
+// away) and leave the grip lit under a pointer elsewhere.
 function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors: Palette; label: string; x: number }) {
   return (
     <div
@@ -186,6 +188,10 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
       } as CSSProperties}
     >
       <div style={{ flex: 1, borderTop: '1px solid ' + colors.border }} />
+      {/* Always visible: the grip is a control, not a reveal. Hover only
+          brightens it, the way the width grip on the right edge does -- and
+          only over the grip itself, which is also the only thing that takes
+          the click. */}
       <span
         role="button"
         aria-label={label}
