@@ -41,7 +41,8 @@ export default function TalkTitle({ ids, labels, accent }: {
   }, [open])
 
   const nameOf = (id: string) => (labels?.[id] || '').trim() || id
-  if (ids.length === 0) return <>{t('nav.talk')}</>
+  // No worker selected means the whole bus, not a nameless "Talk".
+  if (ids.length === 0) return <>{t('talk.title.all')}</>
   const more = ids.length > SHOWN
 
   return (

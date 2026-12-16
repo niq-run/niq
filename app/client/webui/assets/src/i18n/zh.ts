@@ -100,6 +100,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.tagFilter.tooltip.active': '标签筛选已启用 — 点击修改',
   'talk.notify.title': '回复完成',
   'talk.viewSettings': '对话视图设置',
+  'talk.title.all': '全部',
   'talk.title.workers': '这次对话的工作单元',
   'talk.split.resize': '左右拖拽调整宽度',
   'talk.split': '分屏',

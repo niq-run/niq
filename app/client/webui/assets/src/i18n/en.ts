@@ -100,6 +100,7 @@ export const en = {
   'sidebar.tagFilter.tooltip.active': 'tag filter active — click to change',
   'talk.notify.title': 'Reply finished',
   'talk.viewSettings': 'Talk View Settings',
+  'talk.title.all': 'all',
   'talk.title.workers': 'workers in this conversation',
   'talk.split.resize': 'drag to resize the panes',
   'talk.split': 'split view',

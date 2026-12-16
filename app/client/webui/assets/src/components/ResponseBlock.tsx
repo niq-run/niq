@@ -426,7 +426,9 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           landed on the right. Marked so the card's shift-click gesture leaves
           these controls alone. */}
       <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+        {/* One tight row: the buttons already carry their own 6px side
+            padding, so a wide gap doubled the space between the words. */}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <TextButton
             size="xs"
             tone="dim"
