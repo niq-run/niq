@@ -8,9 +8,9 @@
 //
 //   - compaction keeps a coding working set (the files already edited) in the
 //     carried digest;
-//   - a bound workspace worker's tool guide and the project's AGENT.md are
-//     seeded as transcript messages, so a task worker does not spend its first
-//     rounds discovering what it was given.
+//   - bound workspace workers are seeded as transcript guide messages, so a
+//     task worker does not spend its first rounds discovering what it was
+//     given.
 //
 // Everything else is inherited from reason.BaseReasonWorker.
 package coding
@@ -67,9 +67,10 @@ type Config struct {
 	// Mechanism A: schema-by-id. Independent of the static guide (mechanism B).
 	PreloadTargets []string
 
-	// WorkspaceGuide is the independent static workspace seed (mechanism B); see
-	// reason.Config.WorkspaceGuide. Set WorkerID+Cwd to enable it.
-	WorkspaceGuide reason.WorkspaceGuideSeed
+	// WorkspaceGuides is the static workspace seed list; runtime
+	// workspace.attach / workspace.detach mutate the same set (see
+	// reason.Config.WorkspaceGuides).
+	WorkspaceGuides []reason.WorkspaceGuideSeed
 
 	// Collaborators is the reason-worker collaboration whitelist: nil (default)
 	// means every reason peer is visible, a non-nil slice is an allowlist (empty
@@ -117,7 +118,7 @@ func NewWorker(cfg Config) *Worker {
 		TimerWorkerID:    cfg.TimerWorkerID,
 		ProgramWorkerID:  cfg.ProgramWorkerID,
 		PreloadTargets:   cfg.PreloadTargets,
-		WorkspaceGuide:   cfg.WorkspaceGuide,
+		WorkspaceGuides:  cfg.WorkspaceGuides,
 		ToolListBuilder:  reason.DefaultToolListBuilder,
 		// Announce as "coding" (not the default "reason") so peers, the
 		// directory and the control plane see the accurate type.
@@ -127,6 +128,9 @@ func NewWorker(cfg Config) *Worker {
 	// Reuse the default reason-family toolkit (message / request /
 	// context.compress / program.*) — coding shares the baseline.
 	reason.RegisterDefaultExtensions(base, compactDirective)
+	// Workspace attach/detach are data-plane meta-extensions specific to the
+	// workspace-bound coding worker (see reason/workspaces_ledger.go).
+	reason.RegisterWorkspaceExtensions(base)
 
 	return &Worker{BaseReasonWorker: base}
 }

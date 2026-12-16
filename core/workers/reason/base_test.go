@@ -361,11 +361,72 @@ func TestTouchActiveIgnoresPresence(t *testing.T) {
 	w.touchActive(event.TypeWorkerReady)
 	w.touchActive(event.TypeWorkerGone)
 	w.touchActive(event.TypeWorkerHealth)
+	w.touchActive(event.TypeWorkerDiscover)
 	if stamped != 0 {
 		t.Fatalf("presence events reached the sink %d time(s)", stamped)
 	}
 	if !w.LastActive().IsZero() {
 		t.Fatalf("presence events stamped the worker: %v", w.LastActive())
+	}
+}
+
+// TestTouchActiveIgnoresQueries verifies read-only queries (the ones the UI
+// sends when selecting or inspecting a worker) are not use either. Selecting a
+// worker sends provider.list and context.status; if those stamped it, merely
+// clicking through the sidebar would reorder it as recently active.
+func TestTouchActiveIgnoresQueries(t *testing.T) {
+	var stamped int
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Provider: &staticProvider{},
+		Bus:      newTestChannel(),
+		OnActive: func(at time.Time) { stamped++ },
+	})
+
+	for _, t2 := range []event.EventType{
+		event.TypeWorkerReadme,
+		TypeProviderList,
+		TypeProviderCurrent,
+		TypeContextStatus,
+		TypeWorkerActivityStatus,
+		TypeProgramQuery,
+	} {
+		w.touchActive(t2)
+	}
+	if stamped != 0 {
+		t.Fatalf("query events reached the sink %d time(s)", stamped)
+	}
+	if !w.LastActive().IsZero() {
+		t.Fatalf("query events stamped the worker: %v", w.LastActive())
+	}
+
+	w.touchActive(event.TypeWorkerInput)
+	if stamped != 1 {
+		t.Fatalf("worker.input stamps = %d, want 1", stamped)
+	}
+}
+
+// TestProcessQueryDoesNotStamp drives context.status through the real dispatch
+// path and checks the activity stamp stays empty.
+func TestProcessQueryDoesNotStamp(t *testing.T) {
+	prov := &staticProvider{}
+	ch := newTestChannel()
+	var stamped int
+	w := NewBaseReasonWorker(Config{
+		ID:       "r1",
+		Provider: prov,
+		Bus:      ch,
+		OnActive: func(at time.Time) { stamped++ },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { w.Stop(); cancel() })
+
+	w.process(ctx, event.New(TypeContextStatus, "caller", map[string]any{"request_id": "req-1"}))
+	if stamped != 0 || !w.LastActive().IsZero() {
+		t.Fatalf("context.status stamped the worker: stamped=%d at=%v", stamped, w.LastActive())
 	}
 }
 

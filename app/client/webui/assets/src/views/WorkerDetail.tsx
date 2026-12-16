@@ -9,6 +9,7 @@ import ContextUsageReport from '../components/ContextUsageReport'
 import TextButton from '../components/TextButton'
 import SendEventForm from '../components/SendEventForm'
 import ProgramsSection from '../components/ProgramsSection'
+import WorkspacesSection from '../components/WorkspacesSection'
 import WorkerIOSection, { isAgentBridgeType } from './WorkerIO'
 import DetailRow from '../components/DetailRow'
 import Modal from '../components/Modal'
@@ -80,6 +81,8 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // A workspace's mounted directories are its read/write boundary, so they get
   // their own tab right after Info instead of living under Events.
   const isWorkspace = worker.type === 'workspace'
+  // Coding workers bind workspace workers and can mount/unmount them live.
+  const isCoding = worker.type === 'coding'
   // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
   // input/output history gets a tab of its own.
   const isAgentBridge = isAgentBridgeType(worker.type)
@@ -91,6 +94,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
+    ...(isCoding ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -104,6 +108,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
     ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
     (k === 'mounts' && !isWorkspace) ||
+    (k === 'workspaces' && !isCoding) ||
     (k === 'io' && !isAgentBridge)
       ? 'info'
       : (k ?? 'info')
@@ -402,7 +407,10 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           style={{
             display: 'flex', gap: 2, whiteSpace: 'nowrap',
             overflowX: 'auto', overflowY: 'hidden',
-            margin: '0 -16px', padding: '0 16px',
+            // 16px header inset minus the tab's 10px side padding: the first
+            // tab's *text* starts at the title's left edge while its full box
+            // (hover band and active underline) stays unclipped.
+            margin: '0 -16px', padding: '0 16px 0 6px',
             borderBottom: '1px solid ' + colors.border,
           }}
         >
@@ -775,6 +783,20 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 					{reasonFamily && visitedRef.current.has('programs') && (
 						<div style={{ display: tab === 'programs' ? undefined : 'none' }}>
 							<ProgramsSection key={worker.id + '-programs'} workerId={worker.id} params={worker.params} />
+						</div>
+					)}
+
+					{/* Workspaces mounted on a coding worker (declared in its
+							 params), with runtime attach/detach over the bus. */}
+					{isCoding && visitedRef.current.has('workspaces') && (
+						<div style={{ display: tab === 'workspaces' ? undefined : 'none' }}>
+							<WorkspacesSection
+								key={worker.id + '-workspaces'}
+								workerId={worker.id}
+								params={worker.params}
+								allWorkers={allWorkers}
+								onRefresh={onRefresh}
+							/>
 						</div>
 					)}
 

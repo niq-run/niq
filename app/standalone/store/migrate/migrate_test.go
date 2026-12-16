@@ -991,3 +991,73 @@ func TestEnsureTemplatesMarkerSkipsWork(t *testing.T) {
 		t.Fatalf("EnsureTemplates on current marker touched template files: %v", err)
 	}
 }
+
+// TestMigrateCodingWorkspaces: the retired single params.workspace folds into
+// the ordered params.workspaces list, and the retired cwd / workspace_cwds
+// fields are dropped (mounts/cwd belong to the workspace workers).
+func TestMigrateCodingWorkspaces(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "c1", "type": "coding", "params": map[string]any{
+				"workspace": "ws-a", "cwd": "/a", "provider": "openai",
+			}},
+			map[string]any{"id": "c2", "type": "coding", "params": map[string]any{
+				"workspace": "ws-b", "workspaces": []any{"ws-b", "ws-c"},
+				"workspace_cwds": map[string]any{"ws-b": "/b"}, "cwd": "/b",
+			}},
+			map[string]any{"id": "c3", "type": "coding", "params": map[string]any{
+				"workspaces": []any{"ws-x"},
+			}},
+			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{
+				"cwd": "/keep", "whoami": "x",
+			}},
+		},
+	})
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Workers []map[string]any `json:"workers"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]map[string]any{}
+	for _, w := range set.Workers {
+		params[w["id"].(string)], _ = w["params"].(map[string]any)
+	}
+	c1 := params["c1"]
+	if ws, _ := c1["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-a" {
+		t.Fatalf("c1 workspaces = %#v, want [ws-a]", c1["workspaces"])
+	}
+	for _, retired := range []string{"workspace", "cwd", "workspace_cwds"} {
+		if _, ok := c1[retired]; ok {
+			t.Fatalf("c1 still carries %q: %#v", retired, c1)
+		}
+	}
+	if c1["provider"] != "openai" {
+		t.Fatalf("c1 lost unrelated params: %#v", c1)
+	}
+	c2 := params["c2"]
+	if ws, _ := c2["workspaces"].([]any); len(ws) != 2 || ws[0] != "ws-b" || ws[1] != "ws-c" {
+		t.Fatalf("c2 workspaces = %#v, want [ws-b ws-c]", c2["workspaces"])
+	}
+	for _, retired := range []string{"workspace", "cwd", "workspace_cwds"} {
+		if _, ok := c2[retired]; ok {
+			t.Fatalf("c2 still carries %q: %#v", retired, c2)
+		}
+	}
+	if c3 := params["c3"]; len(c3) != 1 {
+		t.Fatalf("c3 should stay untouched: %#v", c3)
+	}
+	if got := params["r1"]["cwd"]; got != "/keep" {
+		t.Fatalf("reason worker cwd must stay untouched: %#v", params["r1"])
+	}
+}

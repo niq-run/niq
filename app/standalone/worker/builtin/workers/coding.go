@@ -1,12 +1,31 @@
 package workers
 
 import (
+	"strings"
+
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/workers/coding"
 	"github.com/niq-run/niq/core/workers/reason"
 )
+
+// codingWorkspaceIDs reads the coding worker's bound workspace list from its
+// declaration params.workspaces, deduplicated. Runtime attach/detach patches
+// the same key.
+func codingWorkspaceIDs(p map[string]any) []string {
+	out := make([]string, 0, 2)
+	seen := map[string]bool{}
+	for _, raw := range pStrings(p, "workspaces") {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
 
 // ── coding reason worker ──
 
@@ -16,15 +35,20 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 		return coreworker.SpawnSpec{}, err
 	}
 	p := cfg.Params
-	workspaceID, _ := p["workspace"].(string)
-	cwd, _ := p["cwd"].(string)
+	workspaceIDs := codingWorkspaceIDs(p)
 
 	// Mechanism A: capability schema by worker id, fetched live at startup. The
-	// program and directory workers are always preloaded; the bound workspace
+	// program and directory workers are always preloaded; every bound workspace
 	// (if any) is too.
 	preload := []string{"program", "directory"}
-	if workspaceID != "" {
-		preload = append(preload, workspaceID)
+	preload = append(preload, workspaceIDs...)
+
+	// Mechanism B: static workspace guides (one per bound workspace, in order).
+	// The workspace's own mounts/cwd stay on the workspace worker and are
+	// discovered through its mount.list/readme events, not copied here.
+	guides := make([]reason.WorkspaceGuideSeed, 0, len(workspaceIDs))
+	for _, id := range workspaceIDs {
+		guides = append(guides, reason.WorkspaceGuideSeed{WorkerID: id})
 	}
 
 	connect := specConnect(ctx, in.id, "coding", cfg, in.pubAllow, in.subAllow)
@@ -48,8 +72,8 @@ func buildCodingSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 			PatchConfig:      in.patchConfig,
 			// Mechanism A: live capability schema fetched at startup.
 			PreloadTargets: preload,
-			// Mechanism B: static workspace seed — bound workspace id + project dir.
-			WorkspaceGuide:  reason.WorkspaceGuideSeed{WorkerID: workspaceID, Cwd: cwd},
+			// Mechanism B: static workspace seeds — bound workspace ids.
+			WorkspaceGuides: guides,
 			Collaborators:   in.collaborators,
 			TimerWorkerID:   "timer",
 			ProgramWorkerID: "program",
@@ -76,8 +100,7 @@ var spawnParamsCoding = []builtin.ParamSpec{
 	{Name: "budget_hard", Type: "number", Group: "budget"},
 	{Name: "tail_tokens", Type: "number", Group: "budget"},
 	{Name: "compact_directive", Type: "string", Group: "budget"},
-	{Name: "workspace", Type: "string", Group: "workspace"},
-	{Name: "cwd", Type: "string", Group: "workspace"},
+	{Name: "workspaces", Type: "array", Group: "workspace"},
 }
 
 func registerCoding(ctx builtin.BuildContext, reg *builtin.Registry) {

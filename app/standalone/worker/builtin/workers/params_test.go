@@ -24,8 +24,8 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 			"compact_directive": "summarize tersely",
 		},
 		"coding": {
-			"workspace": "ws", "cwd": "/tmp/project",
-			"provider": "openai",
+			"workspaces": []any{"ws", "ws2"},
+			"provider":   "openai",
 		},
 		"workspace": {
 			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "user",

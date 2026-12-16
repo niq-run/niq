@@ -44,7 +44,7 @@ const schemaVersion = 2
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 1
+const CompatibilityVersion = 2
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -201,6 +201,11 @@ func ensureProjectLocked(dir string) (bool, error) {
 			// Drop spawn params the reason family no longer accepts (goal/brief/
 			// instruction/keep_tail), so an already-migrated project keeps starting.
 			if err := stripRetiredParams(dir); err != nil {
+				return false, err
+			}
+			// Coding bindings use params.workspaces now: fold the legacy
+			// single params.workspace into it and drop the retired cwd fields.
+			if err := migrateCodingWorkspaces(dir); err != nil {
 				return false, err
 			}
 			// A reason worker's provider selection used to ride its state
@@ -1264,6 +1269,79 @@ func stripStateSelection(path string) error {
 	delete(snapshot, "provider")
 	file["snapshot"] = snapshot
 	return writeJSON(path, file)
+}
+
+// migrateCodingWorkspaces normalizes a coding worker's workspace binding:
+// the retired single params.workspace becomes params.workspaces, and the
+// retired cwd / workspace_cwds fields are removed (mounts and their working
+// directories belong to the workspace workers themselves). Idempotent.
+func migrateCodingWorkspaces(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok || w["type"] != "coding" {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				continue
+			}
+			before, _ := json.Marshal(params)
+			legacy, _ := params["workspace"].(string)
+			delete(params, "workspace")
+			delete(params, "cwd")
+			delete(params, "workspace_cwds")
+			existing := migrateStrings(params, "workspaces")
+			if len(existing) == 0 && strings.TrimSpace(legacy) != "" {
+				params["workspaces"] = []any{strings.TrimSpace(legacy)}
+			}
+			after, _ := json.Marshal(params)
+			if string(before) == string(after) {
+				continue
+			}
+			if len(params) == 0 {
+				delete(w, "params")
+			} else {
+				w["params"] = params
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: coding workspace params normalized", dir)
+		}
+	}
+	return nil
+}
+
+// migrateStrings reads an optional string list param from a worker
+// declaration (JSON-decoded []any or an in-process []string).
+func migrateStrings(params map[string]any, key string) []string {
+	var out []string
+	switch v := params[key].(type) {
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	case []string:
+		for _, s := range v {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	}
+	return out
 }
 
 // migratePrograms moves a reason-family worker's mounted programs from its

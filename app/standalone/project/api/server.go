@@ -959,7 +959,8 @@ type WorkerView struct {
 	// Remote marks a third-party worker that connects on its own; it has no
 	// local process lifecycle (no start/stop).
 	Remote bool `json:"remote,omitempty"`
-	// LastActiveAt is when the worker last received an event, RFC3339 UTC —
+	// LastActiveAt is when the worker was last used (event-driven work; read-only
+	// queries such as provider.list/context.status do not count), RFC3339 UTC —
 	// the ordering key of the list. Empty when the worker keeps no activity
 	// record (a worker that has never been addressed, or a placement whose
 	// state this process does not own).
