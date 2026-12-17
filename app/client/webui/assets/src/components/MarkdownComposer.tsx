@@ -191,7 +191,10 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
       setCaret: (pos) => {
         const view = viewRef.current
         if (!view) return
-        view.dispatch({ selection: { anchor: pos } })
+        // A deferred (rAF) caret move can arrive after the draft changed or
+        // cleared; clamp so CodeMirror never rejects an out-of-range selection.
+        const at = Math.max(0, Math.min(pos, view.state.doc.length))
+        view.dispatch({ selection: { anchor: at } })
         view.focus()
       },
       getHeight: () => hostRef.current?.offsetHeight ?? 0,
