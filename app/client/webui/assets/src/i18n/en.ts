@@ -552,6 +552,7 @@ export const en = {
   'picker.skill.searchSkill': 'search skills',
   'picker.program.group': 'program · pick a group',
   'picker.program.programs': 'program · {group}',
+  'picker.program.all': 'programs',
   'picker.program.searchGroup': 'search groups',
   'picker.program.searchProgram': 'search programs',
   'picker.program.other': 'other',

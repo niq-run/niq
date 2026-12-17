@@ -542,6 +542,7 @@ export const zh: Record<StringKey, string> = {
   'picker.skill.searchSkill': '搜索技能',
   'picker.program.group': '程序 · 选择分组',
   'picker.program.programs': '程序 · {group}',
+  'picker.program.all': '程序 · 全部',
   'picker.program.searchGroup': '搜索分组',
   'picker.program.searchProgram': '搜索程序',
   'picker.program.other': '其他',

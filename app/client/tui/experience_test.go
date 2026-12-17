@@ -49,22 +49,18 @@ func TestExperienceProgramGroups(t *testing.T) {
 	ctx := context.Background()
 
 	c.in.setDraft("/")
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // /experience is the first root row
-	if len(c.cmdPath) != 1 || c.cmdPath[0] != "experience" {
+	// The slash root starts directly with skills and programs (no Experience level).
+	root := menuLabels(c.commandList())
+	if len(root) < 2 || root[0] != "/skills" || root[1] != "/programs" {
+		t.Fatalf("root menu = %v, want /skills and /programs first", root)
+	}
+	c.handleKey(ctx, press{Kind: pressDown}, nil)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // /programs
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "programs" {
 		t.Fatalf("path after root commit = %v", c.cmdPath)
 	}
 	if got := c.in.text(); got != "/" {
 		t.Fatalf("draft after entering branch = %q, want /", got)
-	}
-
-	// Level 2: skills and programs.
-	if got := menuLabels(c.commandList()); len(got) != 2 || got[0] != "skills" || got[1] != "programs" {
-		t.Fatalf("experience page = %v", got)
-	}
-	c.handleKey(ctx, press{Kind: pressDown}, nil)
-	c.handleKey(ctx, press{Kind: pressEnter}, nil)
-	if len(c.cmdPath) != 2 || c.cmdPath[1] != "programs" {
-		t.Fatalf("path after programs = %v", c.cmdPath)
 	}
 
 	// Groups sorted with the ungrouped bucket last.
@@ -101,16 +97,15 @@ func TestExperienceSlashNameFiltering(t *testing.T) {
 	ctx := context.Background()
 
 	c.in.setDraft("/ptc/")
-	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "/experience" {
-		t.Fatalf("root filtered to %v, want just /experience", got)
+	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "/programs" {
+		t.Fatalf("root filtered to %v, want just /programs", got)
 	}
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs (only match)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs branch
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc group (only match)
 	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "ptc/hello" {
 		t.Fatalf("ptc page filtered to %v, want ptc/hello", got)
 	}
-	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc/hello (only match)
 
 	if got := c.in.text(); got != `Use the "ptc/hello" program. ` {
 		t.Fatalf("draft text = %q", got)
@@ -124,9 +119,8 @@ func TestExperienceSkillFlow(t *testing.T) {
 	ctx := context.Background()
 
 	c.in.setDraft("/")
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills
-	if len(c.cmdPath) != 2 || c.cmdPath[1] != "skills" {
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills (first root row)
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "skills" {
 		t.Fatalf("path after skills = %v", c.cmdPath)
 	}
 	// Only the online, running workspace worker is listed.
@@ -163,8 +157,7 @@ func TestExperienceMidSentence(t *testing.T) {
 	}
 
 	c.in.setDraft("please /ptc/")
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs branch
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc/hello
 	got := c.in.text()
@@ -180,7 +173,7 @@ func TestExperienceBackspaceWalksBack(t *testing.T) {
 	ctx := context.Background()
 
 	c.in.setDraft("/")
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills
 	if len(c.cmdPath) != 1 {
 		t.Fatalf("path = %v", c.cmdPath)
 	}
@@ -219,5 +212,90 @@ func TestReferenceChipIsAtomic(t *testing.T) {
 	in.ed.backspace() // the whole chip
 	if got := in.text(); got != "" {
 		t.Fatalf("chip was not atomic: %q", got)
+	}
+}
+
+// TestReferenceTranscriptPlaceholder pins that the echoed user message renders
+// the chip label instead of the raw skill/program sentence, in both languages
+// and alongside surrounding prose.
+func TestReferenceTranscriptPlaceholder(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			name: "zh program",
+			text: `请使用「ops/deploy」程序。`,
+			want: "[program ops/deploy]",
+		},
+		{
+			name: "en program",
+			text: `Use the "ptc/hello" program.`,
+			want: "[program ptc/hello]",
+		},
+		{
+			name: "zh skill",
+			text: `请使用工作区 worker Alpha 工作区 (ws-alpha) 的「review」技能。`,
+			want: "[skill review · Alpha 工作区]",
+		},
+		{
+			name: "en skill",
+			text: `Use the "translate" skill from workspace worker Beta 工作区 (ws-beta).`,
+			want: "[skill translate · Beta 工作区]",
+		},
+		{
+			name: "mixed prose",
+			text: `please 请使用「ops/deploy」程序。 and Use the "ptc/hello" program. thanks`,
+			want: `please [program ops/deploy] and [program ptc/hello] thanks`,
+		},
+	}
+	for _, tc := range cases {
+		if got := replaceReferenceSentences(tc.text); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	ev := contract.Event{Type: "worker.input", WorkerID: "user", Payload: map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": `please 请使用「ops/deploy」程序。`}},
+	}}
+	r, ok := describe(ev, 80)
+	if !ok {
+		t.Fatal("user message not rendered")
+	}
+	joined := strings.Join(r.body, "\n")
+	if !strings.Contains(joined, "[program ops/deploy]") || strings.Contains(joined, "请使用「ops/deploy」程序。") {
+		t.Fatalf("transcript body = %q", joined)
+	}
+}
+
+// TestExperienceFlatPrograms pins that a project with no slash-prefixed program
+// names skips the group level: choosing programs lists them flat, without an
+// "other" bucket row.
+func TestExperienceFlatPrograms(t *testing.T) {
+	c := newRefTestChat(t)
+	c.programs = []contract.Program{
+		{Name: "beta", ContentType: "playbook", Description: "Second"},
+		{Name: "alpha", ContentType: "playbook", Description: "First"},
+	}
+	c.programsLoaded = true
+	ctx := context.Background()
+
+	c.in.setDraft("/")
+	c.handleKey(ctx, press{Kind: pressDown}, nil) // /programs
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "programs" {
+		t.Fatalf("path = %v", c.cmdPath)
+	}
+	rows := menuLabels(c.commandList())
+	if strings.Join(rows, ",") != "alpha,beta" {
+		t.Fatalf("flat programs = %v, want alpha,beta (no other group)", rows)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	if got := c.in.text(); got != `Use the "alpha" program. ` {
+		t.Fatalf("draft = %q", got)
+	}
+	if c.cmdPath != nil {
+		t.Fatalf("menu path not cleared: %v", c.cmdPath)
 	}
 }

@@ -68,17 +68,17 @@ func (c *chat) ensureExperience(ctx context.Context, path []string) {
 	if c.client == nil || c.refResults == nil {
 		return
 	}
-	if len(path) <= 1 {
+	if len(path) == 0 {
 		c.ensurePrograms(ctx)
 		for _, w := range c.skillWorkers() {
 			c.ensureWorkerSkills(ctx, w.ID)
 		}
 		return
 	}
-	switch path[1] {
+	switch path[0] {
 	case "skills":
-		if len(path) >= 3 {
-			c.ensureWorkerSkills(ctx, path[2])
+		if len(path) >= 2 {
+			c.ensureWorkerSkills(ctx, path[1])
 			return
 		}
 		for _, w := range c.skillWorkers() {
@@ -273,6 +273,18 @@ func (c *chat) programGroups() []programGroup {
 	return out
 }
 
+// hasProgramGroups reports whether any program name carries a slash-name
+// prefix ("ops/deploy"). With none, the picker skips the group level and lists
+// programs flat instead of showing a lone "other" bucket.
+func (c *chat) hasProgramGroups() bool {
+	for _, p := range c.programs {
+		if _, other := programGroupOf(p.Name); !other {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *chat) programGroupByKey(key string) (programGroup, bool) {
 	for _, g := range c.programGroups() {
 		if g.key == key {
@@ -317,8 +329,9 @@ func (c *chat) programDescendantMatches(q string) bool {
 	if q == "" {
 		return true
 	}
+	grouped := c.hasProgramGroups()
 	for _, g := range c.programGroups() {
-		if strings.Contains(strings.ToLower(g.label()), q) {
+		if (g.other == false || grouped) && strings.Contains(strings.ToLower(g.label()), q) {
 			return true
 		}
 		for _, p := range g.programs {
@@ -330,15 +343,11 @@ func (c *chat) programDescendantMatches(q string) bool {
 	return false
 }
 
-// experienceDescendantMatches reports whether anything under the Experience
-// branch matches q, so typing a skill or program name at the root still surfaces
-// the branch.
-func (c *chat) experienceDescendantMatches(q string) bool {
+// skillDescendantMatches reports whether any skillable worker or one of its
+// skills matches q, so typing a skill name at the root still surfaces /skills.
+func (c *chat) skillDescendantMatches(q string) bool {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
-		return true
-	}
-	if strings.Contains("skills", q) || strings.Contains("programs", q) {
 		return true
 	}
 	for _, w := range c.skillWorkers() {
@@ -346,7 +355,7 @@ func (c *chat) experienceDescendantMatches(q string) bool {
 			return true
 		}
 	}
-	return c.programDescendantMatches(q)
+	return false
 }
 
 // skillWorkerName is the worker identity written into a skill reference

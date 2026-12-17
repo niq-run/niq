@@ -16,17 +16,20 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/niq-run/niq/app/standalone/contract"
 )
 
-// commandItems is the root menu: the one-shot commands plus the Experience
-// branch, the same tree the WebUI's slash menu exposes.
+// commandItems is the root menu: the one-shot commands plus skills and
+// programs as top-level entries, the same tree the WebUI's slash menu exposes
+// (no separate Experience level on the slash popup).
 func commandItems() []menuItem {
 	return []menuItem{
-		{label: "/experience", value: "experience", note: "reference a skill or program"},
+		{label: "/skills", value: "skills", note: "reference a skill from a workspace worker"},
+		{label: "/programs", value: "programs", note: "reference a program available to this project"},
 		{label: "/target", value: "target", note: "pick the worker to talk to"},
 		{label: "/view", value: "view", note: "filter the conversation by worker"},
 		{label: "/mode", value: "mode", note: "input delivery mode"},
@@ -91,11 +94,11 @@ func (c *chat) commandList() []menuItem {
 	}
 	items := c.commandListFor(c.cmdPath, tok.query)
 	if len(c.cmdPath) == 0 && !tok.whole {
-		// Mid-sentence only the Experience branch is offered: a root one-shot
+		// Mid-sentence only skills/programs are offered: a root one-shot
 		// command would clear the surrounding message.
-		filtered := make([]menuItem, 0, 1)
+		filtered := make([]menuItem, 0, 2)
 		for _, it := range items {
-			if it.value == "experience" {
+			if it.value == "skills" || it.value == "programs" {
 				filtered = append(filtered, it)
 			}
 		}
@@ -131,61 +134,35 @@ func (c *chat) commandListFor(path []string, query string) []menuItem {
 				out = append(out, it)
 				continue
 			}
-			if it.value == "experience" && c.experienceDescendantMatches(q) {
+			// A query that names a skill or program (e.g. "/review", "/ptc/")
+			// keeps its branch visible so it can be drilled into filtered.
+			if it.value == "skills" && c.skillDescendantMatches(q) {
+				out = append(out, it)
+				continue
+			}
+			if it.value == "programs" && c.programDescendantMatches(q) {
 				out = append(out, it)
 			}
 		}
 		return out
 	}
-	if path[0] != "experience" {
-		return nil
-	}
-	switch {
-	case len(path) == 1:
-		return c.experiencePageItems(q)
-	case path[1] == "skills" && len(path) == 2:
-		return c.skillWorkerItems(q)
-	case path[1] == "skills" && len(path) == 3:
-		return c.skillItems(path[2], q)
-	case path[1] == "programs" && len(path) == 2:
-		return c.programGroupItems(q)
-	case path[1] == "programs" && len(path) == 3:
-		return c.programItems(path[2], q)
+	switch path[0] {
+	case "skills":
+		if len(path) == 1 {
+			return c.skillWorkerItems(q)
+		}
+		if len(path) == 2 {
+			return c.skillItems(path[1], q)
+		}
+	case "programs":
+		if len(path) == 1 {
+			return c.programGroupItems(q)
+		}
+		if len(path) == 2 {
+			return c.programItems(path[1], q)
+		}
 	}
 	return nil
-}
-
-func (c *chat) experiencePageItems(q string) []menuItem {
-	all := []menuItem{
-		{label: "skills", value: "skills", note: "reference a skill exposed by a workspace worker"},
-		{label: "programs", value: "programs", note: "reference a program available to this project"},
-	}
-	if q == "" {
-		return all
-	}
-	out := make([]menuItem, 0, len(all))
-	for _, it := range all {
-		if strings.Contains(strings.ToLower(it.label), q) || strings.Contains(strings.ToLower(it.note), q) {
-			out = append(out, it)
-			continue
-		}
-		if it.value == "skills" {
-			for _, w := range c.skillWorkers() {
-				if c.workerMatches(w, q) {
-					out = append(out, it)
-					break
-				}
-			}
-			continue
-		}
-		if c.programDescendantMatches(q) {
-			out = append(out, it)
-		}
-	}
-	if len(out) == 0 {
-		return []menuItem{noMatchItem()}
-	}
-	return out
 }
 
 func (c *chat) skillWorkerItems(q string) []menuItem {
@@ -241,10 +218,14 @@ func (c *chat) programGroupItems(q string) []menuItem {
 		}
 		return []menuItem{loadingItem("loading programs…")}
 	}
-	groups := c.programGroups()
-	if len(groups) == 0 {
+	if len(c.programs) == 0 {
 		return []menuItem{{label: "this project exposes no programs"}}
 	}
+	if !c.hasProgramGroups() {
+		// No slash-prefixed names: flat list, no "other" grouping row.
+		return programRows(c.programs, q)
+	}
+	groups := c.programGroups()
 	out := make([]menuItem, 0, len(groups))
 	for _, g := range groups {
 		matched := q == "" || strings.Contains(strings.ToLower(g.label()), q)
@@ -282,8 +263,15 @@ func (c *chat) programItems(groupKey, q string) []menuItem {
 	if !ok || len(g.programs) == 0 {
 		return []menuItem{noMatchItem()}
 	}
-	out := make([]menuItem, 0, len(g.programs))
-	for _, p := range g.programs {
+	return programRows(g.programs, q)
+}
+
+// programRows lists the projects's programs matching q, sorted by name.
+func programRows(programs []contract.Program, q string) []menuItem {
+	sorted := append([]contract.Program(nil), programs...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	out := make([]menuItem, 0, len(sorted))
+	for _, p := range sorted {
 		if !programMatches(p, q) {
 			continue
 		}
@@ -324,6 +312,7 @@ func (c *chat) handleCommandKey(ctx context.Context, p press) bool {
 	if matches == nil {
 		return false
 	}
+	c.ensureExperience(ctx, c.cmdPath)
 	n := len(matches)
 	if c.cmdCur < 0 || c.cmdCur >= n {
 		c.cmdCur = 0
@@ -440,8 +429,12 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 		return
 	}
 	if len(c.cmdPath) == 0 {
-		if sel.value == "experience" {
-			c.enterCommandPage(ctx, []string{"experience"}, tok)
+		if sel.value == "skills" {
+			c.enterCommandPage(ctx, []string{"skills"}, tok)
+			return
+		}
+		if sel.value == "programs" {
+			c.enterCommandPage(ctx, []string{"programs"}, tok)
 			return
 		}
 		// Root one-shot commands only run when the slash token is the whole
@@ -471,25 +464,16 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 		}
 		return
 	}
-	if len(c.cmdPath) == 1 {
-		switch sel.value {
-		case "skills":
-			c.enterCommandPage(ctx, []string{"experience", "skills"}, tok)
-		case "programs":
-			c.enterCommandPage(ctx, []string{"experience", "programs"}, tok)
-		}
-		return
-	}
-	switch c.cmdPath[1] {
+	switch c.cmdPath[0] {
 	case "skills":
-		if len(c.cmdPath) == 2 {
-			c.enterCommandPage(ctx, []string{"experience", "skills", sel.value}, tok)
+		if len(c.cmdPath) == 1 {
+			c.enterCommandPage(ctx, []string{"skills", sel.value}, tok)
 			return
 		}
-		c.insertSkillReference(c.cmdPath[2], sel.value, tok)
+		c.insertSkillReference(c.cmdPath[1], sel.value, tok)
 	case "programs":
-		if len(c.cmdPath) == 2 {
-			c.enterCommandPage(ctx, []string{"experience", "programs", sel.value}, tok)
+		if len(c.cmdPath) == 1 && c.hasProgramGroups() {
+			c.enterCommandPage(ctx, []string{"programs", sel.value}, tok)
 			return
 		}
 		c.insertProgramReference(sel.value, tok)

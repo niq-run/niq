@@ -242,8 +242,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Opens from a "/" typed in the draft (source 'slash', anchored beside the
   // slash token) or from the Skill button (source 'button', anchored to the
   // button). `menuPath` is the path into the slash command tree:
-  //   []                                     root command list (slash only; future features go here)
-  //   ['experience']                         pick skill or program (button opens here)
+  //   []                                     slash root: pick skill or program
+  //   ['experience']                         experience page (button opens here)
   //   ['experience', 'skills']               pick a workspace worker
   //   ['experience', 'skills', workerId]     pick one of that worker's skills
   //   ['experience', 'programs']             pick a slash-name program group
@@ -809,9 +809,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setSlashAnchor(null)
   }
 
-  // Walk back one level of the command tree (never past its root).
+  // Walk back one level of the command tree (never past its root). The slash
+  // root shows skills and programs directly, so the first branch page backs
+  // out to [] instead of an empty experience page.
   const menuBack = () => {
-    setMenuPath(prev => prev.slice(0, -1))
+    setMenuPath(prev => {
+      if (menuSource === 'slash' && prev.length <= 2) return []
+      return prev.slice(0, -1)
+    })
     setMenuIndex(0)
   }
 
@@ -863,43 +868,39 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // Select the row with the given id on the current menu page. Each branch
   // either pushes deeper into the command tree or performs the leaf action.
+  const openSkillPicker = () => {
+    setMenuPath(['experience', 'skills'])
+    setMenuIndex(0)
+    // Keep the query only when it still matches something below, so typing
+    // "/review" flows into the skill list filtered.
+    setMenuQuery(cur => {
+      const ql = cur.trim().toLowerCase()
+      return ql && skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? cur : ''
+    })
+    for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+  }
+
+  const openProgramPicker = () => {
+    setMenuPath(['experience', 'programs'])
+    setMenuIndex(0)
+    setMenuQuery(cur => {
+      const ql = cur.trim().toLowerCase()
+      return ql && programDescendantMatches(ql) ? cur : ''
+    })
+    void prefetchPrograms()
+  }
+
   const menuSelect = (id: string) => {
     if (menuPath.length === 0) {
-      // Root command list: future slash features add their branch here.
-      if (id === 'experience') {
-        setMenuPath(['experience'])
-        setMenuIndex(0)
-        // Keep the query only when it still matches something below, so
-        // typing "/review" or "/ptc" flows into the experience branch filtered.
-        setMenuQuery(q => {
-          const ql = q.trim().toLowerCase()
-          return ql && experienceDescendantMatches(ql) ? q : ''
-        })
-        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
-        void prefetchPrograms()
-      }
+      // Slash root: skills and programs are the top level; there is no
+      // separate "experience" page on the slash popup.
+      if (id === 'skills') openSkillPicker()
+      else if (id === 'programs') openProgramPicker()
       return
     }
     if (menuPath[0] === 'experience' && menuPath.length === 1) {
-      if (id === 'skills') {
-        setMenuPath(['experience', 'skills'])
-        setMenuIndex(0)
-        setMenuQuery(q => {
-          const ql = q.trim().toLowerCase()
-          return ql && skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? q : ''
-        })
-        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
-        return
-      }
-      if (id === 'programs') {
-        setMenuPath(['experience', 'programs'])
-        setMenuIndex(0)
-        setMenuQuery(q => {
-          const ql = q.trim().toLowerCase()
-          return ql && programDescendantMatches(ql) ? q : ''
-        })
-        void prefetchPrograms()
-      }
+      if (id === 'skills') openSkillPicker()
+      if (id === 'programs') openProgramPicker()
       return
     }
     if (menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 2) {
@@ -925,6 +926,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       return
     }
     if (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2) {
+      if (!hasProgramGroups) {
+        // Flat list: the row is already a program (there is no group page).
+        const prog = programEntry().programs.find(p => p.name === id)
+        if (prog) insertProgramReference(prog)
+        return
+      }
       // Chose a slash-name group: list the programs under it.
       const prefix = programGroupPrefix(id)
       setMenuPath(['experience', 'programs', id])
@@ -1241,13 +1248,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return list
   }, [allPrograms])
   const programGroupLabel = (prefix: string | null) => prefix ?? t('picker.program.other')
+  // With no slash-prefixed program names at all there is no grouping level:
+  // the program list is shown flat, without a lone "other" bucket.
+  const hasProgramGroups = programGroups.some(g => g.prefix !== null)
   const programDescendantMatches = (q: string) =>
-    programGroups.some(g => programGroupLabel(g.prefix).toLowerCase().includes(q) || g.programs.some(p => programMatches(p, q)))
-  const experienceDescendantMatches = (q: string) =>
-    skillableWorkers.some(w => skillWorkerMatches(w, q)) ||
-    programDescendantMatches(q) ||
-    t('slash.skills').toLowerCase().includes(q) ||
-    t('slash.programs').toLowerCase().includes(q)
+    programGroups.some(g =>
+      ((g.prefix !== null || hasProgramGroups) && programGroupLabel(g.prefix).toLowerCase().includes(q)) ||
+      g.programs.some(p => programMatches(p, q)))
 
   const skillShownWorkers = skillableWorkers.filter(w => skillWorkerMatches(w, menuQ))
   const menuWorkerId = menuPath[2] ?? ''
@@ -1269,19 +1276,24 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     hint: s.path,
   }))
 
-  // Programs: group page, then the programs inside the selected group.
-  const menuProgramGroupPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2
-  const menuProgramListPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3
-  const menuProgramGroupId = menuProgramListPage ? menuPath[2] : ''
+  // Programs: group page, then the programs inside the selected group. When
+  // the project has no slash-prefixed names the group page is skipped and the
+  // flat list (no "other" group) is the programs page itself.
+  const menuProgramGroupPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2 && hasProgramGroups
+  const menuFlatProgramPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2 && !hasProgramGroups
+  const menuProgramListPage = (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3) || menuFlatProgramPage
+  const menuProgramGroupId = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3 ? menuPath[2] : ''
   const currentProgramGroup = programGroups.find(g => g.key === menuProgramGroupId)
   const currentProgramGroupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
   const shownProgramGroups = programGroups.filter(g =>
     !menuQ ||
     programGroupLabel(g.prefix).toLowerCase().includes(menuQ) ||
     g.programs.some(p => programMatches(p, menuQ)))
-  const shownPrograms = menuProgramListPage
-    ? (currentProgramGroup?.programs ?? []).filter(p => programMatches(p, menuQ))
-    : []
+  const shownPrograms = menuFlatProgramPage
+    ? allPrograms.filter(p => programMatches(p, menuQ))
+    : menuProgramListPage
+      ? (currentProgramGroup?.programs ?? []).filter(p => programMatches(p, menuQ))
+      : []
   const programGroupOptions: PickerOption[] = shownProgramGroups.map(g => ({
     id: g.key,
     label: programGroupLabel(g.prefix),
@@ -1296,18 +1308,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     hint: p.name,
   }))
 
-  // Root command registry: the single place future slash features register.
-  // A query keeps a command when it matches the command itself, or when
-  // anything below it matches, so typing "/review" or "/ptc" still flows into
-  // the experience branch instead of hiding it as a non-match.
-  const slashRootAll: PickerOption[] = [
-    { id: 'experience', label: t('slash.experience'), description: t('slash.experience.desc'), hint: t('picker.experience') },
-  ]
-  const slashRootOptions = slashRootAll.filter(o => {
-    if (!menuQ) return true
-    if (o.label.toLowerCase().includes(menuQ) || (o.description || '').toLowerCase().includes(menuQ)) return true
-    return o.id === 'experience' && experienceDescendantMatches(menuQ)
-  })
+  // Skill and program entries shared by the slash root and the experience
+  // button's first page. A query keeps an entry when it matches the entry
+  // itself, or when anything below it matches, so typing "/review" or "/ptc"
+  // still surfaces the branch instead of hiding it as a non-match.
   const experienceOptions: PickerOption[] = [
     { id: 'skills', label: t('slash.skills'), description: t('slash.skills.desc'), hint: t('picker.skill.worker') },
     { id: 'programs', label: t('slash.programs'), description: t('slash.programs.desc'), hint: t('picker.program.group') },
@@ -1328,7 +1332,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   if (menuPath.length === 0) {
     menuPage = {
       header: t('picker.slash.root'),
-      options: slashRootOptions,
+      options: experienceOptions,
       onSelect: menuSelect,
       searchPlaceholder: t('picker.slash.search'),
       emptyMessage: t('slash.noMatch'),
@@ -1374,18 +1378,24 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   } else {
     const groupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
     menuPage = {
-      header: t('picker.program.programs', { group: programGroupLabel(groupPrefix) }),
+      header: menuFlatProgramPage
+        ? t('picker.program.all')
+        : t('picker.program.programs', { group: programGroupLabel(groupPrefix) }),
       options: programOptions,
       onSelect: menuSelect,
       searchPlaceholder: t('picker.program.searchProgram'),
-      emptyMessage: programEmptyMessage(currentProgramGroup?.programs.length ?? 0),
+      emptyMessage: menuFlatProgramPage
+        ? programEmptyMessage(allPrograms.length)
+        : programEmptyMessage(currentProgramGroup?.programs.length ?? 0),
     }
   }
   const menuOptionIds = menuPage.options.map(o => o.id)
   const menuActiveIndex = menuOptionIds.length > 0
     ? Math.min(Math.max(menuIndex, 0), menuOptionIds.length - 1)
     : -1
-  const menuCanGoBack = menuSource === 'slash' ? menuPath.length > 0 : menuPath.length > 1
+  // Slash root ([]) shows skills/programs directly; the next page is two deep
+  // (['experience', 'skills'|'programs']), so both sources allow back past 1.
+  const menuCanGoBack = menuPath.length > 1
 
   // Recipients: the target set plus whatever the draft @-mentions.
   const body = leadingMentions(input, partners).rest.trim()

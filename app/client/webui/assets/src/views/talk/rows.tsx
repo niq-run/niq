@@ -22,6 +22,7 @@ import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
+import { parseReferences } from '../../services/references'
 
 // ── Row rendering ──
 // Each talk event renders as one self-contained row component (below). They
@@ -77,6 +78,56 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 
 // Height of one thumbnail in a message's image strip (px).
 const THUMB_H = 140
+
+// The echoed user message carries the exact reference sentence that was sent;
+// replace those sentences with the same placeholder chips the composer shows.
+function InputMessageBody({ content, dark, colors, t }: { content: string; dark: boolean; colors: RowCtx['colors']; t: RowCtx['t'] }) {
+  const md = makeMdComponents(dark, colors)
+  const parts = parseReferences(content)
+  if (!parts.some(p => p.type === 'ref')) {
+    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{linkImageTokens(content)}</Markdown>
+  }
+  return (
+    // A block wrapper keeps the first chip on its own line below an optional
+    // system-reminder caption (which is inline-flex), matching Markdown's <p>.
+    // A roomier line-height leaves vertical breathing room between wrapped
+    // lines that carry chips (the chip box is taller than plain text).
+    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.75 }}>
+      {parts.map((p, i) => p.type === 'ref' ? (
+        <span
+          key={i}
+          className="md-ref-chip"
+          data-ref-kind={p.kind}
+          title={p.sentence}
+          aria-label={p.sentence}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'baseline',
+            gap: '4px',
+            // Baseline alignment keeps the chip's text on the same line as the
+            // surrounding prose; the kind label shares that baseline too.
+            verticalAlign: 'baseline',
+            maxWidth: '100%',
+            padding: '0 6px',
+            margin: '0 1px',
+            borderRadius: '4px',
+            border: '1px solid ' + colors.accentBorder,
+            backgroundColor: colors.accentBg,
+            color: colors.accent,
+            lineHeight: 1.35,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <span style={{ fontSize: '0.8em', opacity: 0.75, flexShrink: 0, lineHeight: 1 }}>{p.kind === 'skill' ? t('talk.skill') : t('talk.program')}</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.35 }}>{p.name}</span>
+          {p.meta && <span style={{ fontSize: '0.85em', color: colors.textDim, overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.35 }}>{p.meta}</span>}
+        </span>
+      ) : (
+        <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
+      ))}
+    </div>
+  )
+}
 
 function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
@@ -160,7 +211,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{linkImageTokens(content)}</Markdown> : null}
+          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} /> : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>
