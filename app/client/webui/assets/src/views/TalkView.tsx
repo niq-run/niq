@@ -687,6 +687,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}
+        {/* Following at the bottom means neither cue applies: the button is
+            hidden, and even if this list is reused for another pane the
+            breathing glow and unread dot stay gated on being scrolled away. */}
         {!atBottom && (
           <ScrollToBottomButton
             onClick={scrollToBottom}

@@ -478,24 +478,27 @@ input[type='checkbox']:disabled {
 
 /* ── Talk jump-to-bottom activity / unread cues ──
    The button is only shown while the reader is scrolled away from the tail, so
-   these animations run only when there is something to draw attention to.
+   the cue runs only when there is something to draw attention to.
    - is-active: a worker in the conversation is working (sidebar "工作中").
    - is-unread: new timeline content arrived while scrolled up (cleared on
-     returning to the bottom). */
-.scroll-bottom-btn .scroll-bottom-arrow { display: block; transform-origin: 50% 50%; }
+     returning to the bottom), shown only as a small static dot on the border
+     line — no glow, no pulse.
+   While active, a soft accent tint breathes inside the circle; the arrow
+   itself stays still and nothing pulses or bounces. */
+.scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
 .scroll-bottom-btn.is-active::before {
   content: '';
   position: absolute;
-  inset: -3px;
+  inset: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--niq-accent, rgb(60, 120, 180));
+  background: var(--niq-accent, rgb(60, 120, 180));
   pointer-events: none;
-  animation: niq-scroll-activity 1.7s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  z-index: 0;
+  animation: niq-scroll-breathe 2.4s ease-in-out infinite;
 }
-@keyframes niq-scroll-activity {
-  0% { transform: scale(0.94); opacity: 0.8; }
-  70% { transform: scale(1.32); opacity: 0; }
-  100% { transform: scale(1.32); opacity: 0; }
+@keyframes niq-scroll-breathe {
+  0%, 100% { opacity: 0.08; }
+  50% { opacity: 0.28; }
 }
 .scroll-bottom-unread {
   position: absolute;
@@ -511,20 +514,8 @@ input[type='checkbox']:disabled {
   background: var(--niq-accent, rgb(60, 120, 180));
   box-shadow: 0 0 0 2px var(--niq-scroll-bg, transparent);
   pointer-events: none;
-  animation: niq-scroll-unread 1.35s ease-in-out infinite;
-}
-@keyframes niq-scroll-unread {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.4); opacity: 0.55; }
-}
-.scroll-bottom-btn.is-unread .scroll-bottom-arrow {
-  animation: niq-scroll-bob 1.2s ease-in-out infinite;
-}
-@keyframes niq-scroll-bob {
-  0%, 100% { transform: translateY(-1px); }
-  50% { transform: translateY(2px); }
+  z-index: 2;
 }
 @media (prefers-reduced-motion: reduce) {
-  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.5; transform: scale(1.05); }
-  .scroll-bottom-unread, .scroll-bottom-btn.is-unread .scroll-bottom-arrow { animation: none; }
+  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
 }

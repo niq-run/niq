@@ -2,10 +2,10 @@
 // bottom. Clicking re-pins so live updates follow again. Two state cues ride
 // on the button while it is visible:
 //   active — a worker in this conversation is working ("工作中" in the
-//            sidebar), shown as an animated accent ring;
+//            sidebar), shown as an accent glow breathing inside the circle;
 //   unread — a new timeline entry arrived while the reader was scrolled up,
-//            shown as a pulsing accent dot and a gentle arrow bob. Reaching
-//            the bottom clears it.
+//            shown only as a small static accent dot on the circle's border.
+//            Reaching the bottom clears it.
 import type { CSSProperties } from 'react'
 import type { Palette } from '../../theme'
 
@@ -34,9 +34,9 @@ export default function ScrollToBottomButton({ onClick, title, colors, bottom = 
       style={{
         position: 'absolute', bottom, left: '50%', transform: 'translateX(-50%)',
         width: 36, height: 36, borderRadius: '50%', padding: 0,
-        border: '1px solid ' + ((active || unread) ? colors.accent : colors.border),
+        border: '1px solid ' + (active ? colors.accent : colors.border),
         background: colors.bg,
-        color: (active || unread) ? colors.accent : colors.textDim,
+        color: active ? colors.accent : colors.textDim,
         cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
         boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
         ['--niq-scroll-bg' as string]: colors.bg,
