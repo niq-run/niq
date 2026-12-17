@@ -438,23 +438,30 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           >
             {copied ? t('response.copied') : t('response.copy')}
           </TextButton>
-          <TextButton
-            size="xs"
-            tone="dim"
-            onClick={() => setFull(true)}
-            title={t('response.fullscreen.tooltip')}
-          >
-            {t('response.fullscreen')}
-          </TextButton>
-          {onScrollToTop && (
-            <TextButton
-              size="xs"
-              tone="dim"
-              onClick={onScrollToTop}
-              title={t('response.top.tooltip')}
-            >
-              {t('response.top')}
-            </TextButton>
+          {/* Reading actions only appear while the pointer is over the reply,
+              keeping the resting footer to the copy link; the right-click
+              menu still offers both without a hover target. */}
+          {hovering && (
+            <>
+              <TextButton
+                size="xs"
+                tone="dim"
+                onClick={() => setFull(true)}
+                title={t('response.fullscreen.tooltip')}
+              >
+                {t('response.fullscreen')}
+              </TextButton>
+              {onScrollToTop && (
+                <TextButton
+                  size="xs"
+                  tone="dim"
+                  onClick={onScrollToTop}
+                  title={t('response.top.tooltip')}
+                >
+                  {t('response.top')}
+                </TextButton>
+              )}
+            </>
           )}
         </span>
         {timestamp !== undefined || durationMs ? (
