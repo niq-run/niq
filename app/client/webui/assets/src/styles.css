@@ -524,8 +524,8 @@ input[type='checkbox']:disabled {
     bottom: 100% !important;
     padding-left: 0 !important;
     padding-bottom: 6px;
-    max-height: calc(100vh - 24px);
-    overflow-y: auto;
+    max-height: none;
+    overflow: visible;
   }
 }
 
