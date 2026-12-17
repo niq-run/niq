@@ -326,30 +326,31 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
   },
   {
-    // Monokai — the classic dark editor palette (#272822 + pink/green/yellow)
-    // with a warm light sibling for the light group.
+    // Monokai Dimmed — VS Code's quieter take on Monokai: near-black neutral
+    // surfaces, muted gold/olive/blue/purple syntax colors and a subdued burnt
+    // orange accent instead of the vivid hot pink.
     key: 'monokai',
-    darkAccent: [249, 38, 114],
-    lightAccent: [204, 38, 95],
+    darkAccent: [206, 103, 0],
+    lightAccent: [168, 82, 20],
     darkSurface: {
-      bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3a3930',
-      inputBg: '#2e2d27', panelBg: '#2e2d27', trackBg: '#23221d', selectedBg: '#272822', overlayBg: '#2e2d27',
-      border: '#5c5a4d', borderLight: '#49483e', eventRowBorder: '#3e3d32', detailBg: '#3e3d32', detailBorder: '#49483e',
+      bg: '#1e1e1e', bgLight: '#282a2e', bgLighter: '#373b41', bgChip: '#2f2f2f',
+      inputBg: '#272727', panelBg: '#272727', trackBg: '#191919', selectedBg: '#1e1e1e', overlayBg: '#272727',
+      border: '#444444', borderLight: '#333333', eventRowBorder: '#282a2e', detailBg: '#272727', detailBorder: '#333333',
     },
     lightSurface: {
-      bg: '#fafaf5', bgLight: '#e8e8df', bgLighter: '#deded3', bgChip: '#e4e4da',
-      inputBg: '#f0f0e8', panelBg: '#f0f0e8', trackBg: '#f2f2ec', selectedBg: '#fafaf5', overlayBg: '#f0f0e8',
-      border: '#c8c6b8', borderLight: '#d6d4c8', eventRowBorder: '#e8e8df', detailBg: '#eeeeE5', detailBorder: '#d0cec0',
+      bg: '#f7f5ef', bgLight: '#eae7de', bgLighter: '#dfdcd1', bgChip: '#e6e3d9',
+      inputBg: '#eeebe3', panelBg: '#eeebe3', trackBg: '#f1efe8', selectedBg: '#f7f5ef', overlayBg: '#eeebe3',
+      border: '#c9c5b8', borderLight: '#d8d4c8', eventRowBorder: '#eae7de', detailBg: '#eeebe3', detailBorder: '#d4d0c3',
     },
     darkExtra: {
-      text: '#f8f8f2', textMuted: '#cfcfc2', replyText: '#e8e8e0', textDim: '#a6a28c', textDimmed: '#75715e',
-      onAccent: '#f8f8f2', toolRequested: '#fd971f', toolCompleted: '#a6e22e', toolFailed: '#f92672', warn: '#e6db74',
-      detailLabel: '#a6a28c', detailValue: '#f8f8f2',
+      text: '#c5c8c6', textMuted: '#b8bcb9', replyText: '#c5c8c6', textDim: '#9a9b99', textDimmed: '#727372',
+      onAccent: '#ffffff', toolRequested: '#d0b344', toolCompleted: '#9aa83a', toolFailed: '#c7444a', warn: '#d0b344',
+      detailLabel: '#9a9b99', detailValue: '#c5c8c6',
     },
     lightExtra: {
-      text: '#272822', textMuted: '#49483e', replyText: '#272822', textDim: '#75715e', textDimmed: '#a09c8a',
-      onAccent: '#ffffff', toolRequested: '#b36a00', toolCompleted: '#5c8a00', toolFailed: '#d92662', warn: '#8a7a00',
-      detailLabel: '#75715e', detailValue: '#49483e',
+      text: '#33312d', textMuted: '#47453f', replyText: '#3a3833', textDim: '#6a675f', textDimmed: '#8c897f',
+      onAccent: '#fdfcf8', toolRequested: '#8a6a16', toolCompleted: '#61731c', toolFailed: '#a83a3f', warn: '#8a6a16',
+      detailLabel: '#6a675f', detailValue: '#47453f',
     },
   },
   {
