@@ -110,7 +110,7 @@ export default function ApprovalPopover({ approvals, onDecide, onOpenApprovals }
             background: colors.overlayBg,
             border: '1px solid ' + colors.border,
             borderRadius: 6,
-            boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+            boxShadow: 'var(--niq-popup-shadow)',
           }}
         >
           {approvals.map((a) => {

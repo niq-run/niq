@@ -1670,7 +1670,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
             width: isMobile ? 280 : 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
             background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.35)', cursor: 'default',
+            boxShadow: 'var(--niq-popup-shadow)', cursor: 'default',
           }}>
             {modelProviders.length === 0 ? (
               <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
@@ -2118,7 +2118,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                   position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100,
                   minWidth: 180, padding: '4px 0',
                   background: colors.overlayBg, border: '1px solid ' + colors.border,
-                  borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+                  borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)',
                 }}
               >
                 <div

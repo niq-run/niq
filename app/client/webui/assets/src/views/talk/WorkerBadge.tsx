@@ -139,7 +139,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
             zIndex: 320,
             padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
             background: colors.overlayBg, border: '1px solid ' + colors.border,
-            boxShadow: '0 6px 18px rgba(0,0,0,0.3)',
+            boxShadow: 'var(--niq-popup-shadow)',
             color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
             fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
             // Faded in on mount and out before unmount: hover reads as a

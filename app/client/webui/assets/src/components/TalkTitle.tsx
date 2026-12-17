@@ -83,7 +83,7 @@ export default function TalkTitle({ ids, labels, accent, onOpenDetail }: {
             position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 50,
             minWidth: 180, maxWidth: 360, maxHeight: 280, overflowY: 'auto',
             background: colors.overlayBg, border: '1px solid ' + colors.border,
-            borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: '6px 0',
+            borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)', padding: '6px 0',
           }}
         >
           {ids.map((id) => {

@@ -145,7 +145,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
   const surface: React.CSSProperties = {
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
-    boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
+    boxShadow: 'var(--niq-popup-shadow)',
     borderRadius: POPUP_RADIUS,
   }
 

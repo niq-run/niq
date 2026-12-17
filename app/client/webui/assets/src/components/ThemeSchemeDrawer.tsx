@@ -123,7 +123,7 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
           display: 'flex', flexDirection: 'column',
           background: colors.panelBg, color: colors.text,
           borderLeft: '1px solid ' + colors.border,
-          boxShadow: '-8px 0 28px rgba(0,0,0,0.32)',
+          boxShadow: 'var(--niq-drawer-shadow)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>

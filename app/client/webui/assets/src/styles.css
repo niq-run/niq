@@ -1,3 +1,5 @@
+/* One shadow for every floating menu / dropdown / popover / tooltip card. */
+:root { --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38); }
 /* ── Disable the mobile whole-page overscroll "rubber band" ──
    The app is a fixed full-height layout where only internal panes scroll. A
    swipe in a non-scrollable area (header, dead space) would otherwise fall

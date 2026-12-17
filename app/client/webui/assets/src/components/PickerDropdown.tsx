@@ -152,7 +152,7 @@ export default function PickerDropdown({
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
-    boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+    boxShadow: 'var(--niq-popup-shadow)',
     zIndex: 91,
   } : {
     // Hug the rows when asked (a short option set), capped by the caller's
@@ -170,7 +170,7 @@ export default function PickerDropdown({
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+    boxShadow: 'var(--niq-popup-shadow)',
   }
 
   return (

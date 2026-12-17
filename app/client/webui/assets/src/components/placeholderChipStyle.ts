@@ -192,7 +192,7 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS + 'px',
-    boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+    boxShadow: 'var(--niq-popup-shadow)',
     color: colors.text,
     fontSize: fontSizes.sm + 'px',
     lineHeight: 1.5,
