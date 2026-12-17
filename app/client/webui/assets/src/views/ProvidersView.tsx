@@ -12,6 +12,7 @@ import TextButton from '../components/TextButton'
 import Modal from '../components/Modal'
 import SecretInput from '../components/SecretInput'
 import KeyValueList from '../components/KeyValueList'
+import EditableList from '../components/EditableList'
 import { discoverModels } from '../services/api'
 
 // The provider types offered in the UI: three WIRE PROTOCOLS, not vendors.
@@ -325,27 +326,6 @@ export default function ProvidersView() {
       {right}
     </div>
   )
-  // A quiet text action inside a card: no border, so a row of them does not
-  // become a row of boxes.
-  const textAction = (label: string, onClick: () => void, accent = false, title?: string, width?: number) => (
-    <span
-      onClick={onClick}
-      className="btn-hover"
-      title={title}
-      style={{
-        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        height: CONTROL_H, padding: '0 8px', borderRadius: 4,
-        color: accent ? colors.accent : colors.textDim,
-        fontSize: fontSizes.sm,
-        // A fixed width for labels that change ("Configure" / "Collapse") keeps
-        // the row's other controls from shifting when the label does.
-        ...(width ? { width, boxSizing: 'border-box' as const } : null),
-      }}
-    >
-      {label}
-    </span>
-  )
   const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }
 
   return (
@@ -545,13 +525,13 @@ export default function ProvidersView() {
                         </div>
                       </div>
 
-                      {/* Models: one line per model, separated by hairlines rather
-                          than boxed individually (the card is already a box). The
-                          capability controls sit inline on the row as multi-select
-                          dropdowns, and the default model is picked from the list
-                          in the section header. */}
-                      <div>
-                        {sectionLabel(t('providers.section.models', { count: models.length }), (
+                      {/* Models: the shared auto-growing list container (hairline
+                          rows, header-row add action). Capability controls sit
+                          inline on each row as multi-select dropdowns, and the
+                          default model is picked from the header. */}
+                      <EditableList
+                        title={t('providers.section.models', { count: models.length })}
+                        headerRight={(
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>
                               {t('providers.field.model')}
@@ -593,193 +573,182 @@ export default function ProvidersView() {
                                 ? t('providers.models.fetching')
                                 : models.length > 0 ? t('providers.models.update') : t('providers.models.fetch')}
                             </span>
-                            {textAction('+ ' + t('providers.addModel'), () => addModel(i), true)}
                           </span>
-                        ))}
-                        {modelsError[i] && (
-                          <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs, marginBottom: 6 }}>{modelsError[i]}</div>
                         )}
-                        {models.length === 0 ? (
-                          <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.models.empty')}</div>
-                        ) : (
-                          <div style={{ borderTop: '1px solid ' + colors.border }}>
-                            {models.map((m: any, j: number) => {
-                              const f = modelFields(m)
-                              const modalities = modelModalities(m)
-                              const inputTypes = f.input_types ?? []
-                              const modalityText = modalities.length > 0
-                                ? modalities.map((mod) => t(MODALITY_LABELS[mod as keyof typeof MODALITY_LABELS])).join(', ')
-                                : inputTypes.length > 0
-                                  ? t('providers.modality.text')
-                                  : t('providers.field.inputsShort')
-                              const reasoningOff = f.reasoning === false
-                              const effortList = allowedEfforts(m)
-                              const explicitEfforts = (f.reasoning_efforts ?? []).length > 0
-                              const effortText = reasoningOff
-                                ? t('providers.field.reasoningOff')
-                                : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAll')
-                              const effortTitle = reasoningOff
-                                ? t('providers.field.reasoningOffHint')
-                                : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAllHint')
-                              return (
-                                <div key={j} style={{ borderBottom: '1px solid ' + colors.border }}>
-                                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0' }}>
-                                    <TextInput
-                                      value={f.name}
-                                      onChange={(e) => setModel(i, j, { name: e.target.value })}
-                                      placeholder="model-name"
-                                      style={{ flex: 1, minWidth: 0 }}
-                                    />
-                                    <TextInput
-                                      value={f.context_window || ''}
-                                      onChange={(e) => {
-                                        const n = parseInt(e.target.value, 10)
-                                        setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                                      }}
-                                      placeholder={t('providers.field.contextShort')}
-                                      title={t('providers.field.contextWindow')}
-                                      style={{ width: 104, flexShrink: 0 }}
-                                    />
-                                    <TextInput
-                                      value={f.max_output || ''}
-                                      onChange={(e) => {
-                                        const n = parseInt(e.target.value, 10)
-                                        setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
-                                      }}
-                                      placeholder={t('providers.field.maxOutputShort')}
-                                      title={t('providers.field.maxOutput')}
-                                      style={{ width: 96, flexShrink: 0 }}
-                                    />
-                                    <Dropdown
-                                      multiple
-                                      size="field"
-                                      options={MODALITIES.map((mod) => ({ value: mod, label: t(MODALITY_LABELS[mod]) }))}
-                                      values={modalities}
-                                      onToggle={(mod) => toggleModality(i, j, m, mod)}
-                                      allowClear
-                                      clearLabel={t('providers.field.inputsUnknown')}
-                                      onClear={() => setModel(i, j, { input_types: undefined })}
-                                      containerStyle={{ width: 132, flexShrink: 0 }}
-                                      maxHeight={170}
-                                      title={t('providers.field.inputsHint')}
-                                      renderTrigger={() => (
-                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
-                                          {modalityText}
+                        addLabel={t('providers.addModel')}
+                        onAdd={() => addModel(i)}
+                        error={modelsError[i]}
+                        emptyText={t('providers.models.empty')}
+                        rows={models.map((m: any, j: number) => {
+                          const f = modelFields(m)
+                          const modalities = modelModalities(m)
+                          const inputTypes = f.input_types ?? []
+                          const modalityText = modalities.length > 0
+                            ? modalities.map((mod) => t(MODALITY_LABELS[mod as keyof typeof MODALITY_LABELS])).join(', ')
+                            : inputTypes.length > 0
+                              ? t('providers.modality.text')
+                              : t('providers.field.inputsShort')
+                          const reasoningOff = f.reasoning === false
+                          const effortList = allowedEfforts(m)
+                          const explicitEfforts = (f.reasoning_efforts ?? []).length > 0
+                          const effortText = reasoningOff
+                            ? t('providers.field.reasoningOff')
+                            : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAll')
+                          const effortTitle = reasoningOff
+                            ? t('providers.field.reasoningOffHint')
+                            : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAllHint')
+                          return {
+                            key: j,
+                            removeTitle: t('templates.delete'),
+                            onRemove: () => removeModel(i, j),
+                            content: (
+                              <>
+                                <TextInput
+                                  value={f.name}
+                                  onChange={(e) => setModel(i, j, { name: e.target.value })}
+                                  placeholder="model-name"
+                                  style={{ flex: 1, minWidth: 0 }}
+                                />
+                                <TextInput
+                                  value={f.context_window || ''}
+                                  onChange={(e) => {
+                                    const n = parseInt(e.target.value, 10)
+                                    setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
+                                  }}
+                                  placeholder={t('providers.field.contextShort')}
+                                  title={t('providers.field.contextWindow')}
+                                  style={{ width: 104, flexShrink: 0 }}
+                                />
+                                <TextInput
+                                  value={f.max_output || ''}
+                                  onChange={(e) => {
+                                    const n = parseInt(e.target.value, 10)
+                                    setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
+                                  }}
+                                  placeholder={t('providers.field.maxOutputShort')}
+                                  title={t('providers.field.maxOutput')}
+                                  style={{ width: 96, flexShrink: 0 }}
+                                />
+                                <Dropdown
+                                  multiple
+                                  size="field"
+                                  options={MODALITIES.map((mod) => ({ value: mod, label: t(MODALITY_LABELS[mod]) }))}
+                                  values={modalities}
+                                  onToggle={(mod) => toggleModality(i, j, m, mod)}
+                                  allowClear
+                                  clearLabel={t('providers.field.inputsUnknown')}
+                                  onClear={() => setModel(i, j, { input_types: undefined })}
+                                  containerStyle={{ width: 132, flexShrink: 0 }}
+                                  maxHeight={170}
+                                  title={t('providers.field.inputsHint')}
+                                  renderTrigger={() => (
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                      {modalityText}
+                                    </span>
+                                  )}
+                                />
+                                <Dropdown
+                                  size="field"
+                                  options={EFFORTS.map((eff) => ({ value: eff, label: eff }))}
+                                  values={reasoningOff ? [] : [...effortList]}
+                                  containerStyle={{ width: 164, flexShrink: 0 }}
+                                  maxHeight={292}
+                                  title={effortTitle}
+                                  renderTrigger={() => (
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                      {effortText}
+                                    </span>
+                                  )}
+                                  panelContent={() => (
+                                    <div>
+                                      <div
+                                        className="dd-row"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => setModel(i, j, { reasoning: f.reasoning === false ? true : false })}
+                                        style={{
+                                          display: 'flex', alignItems: 'center', gap: 8,
+                                          cursor: 'pointer', userSelect: 'none',
+                                          padding: '7px 12px', fontSize: fontSizes.md,
+                                          color: reasoningOff ? colors.textDimmed : colors.text,
+                                          borderBottom: '1px solid ' + colors.border,
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
+                                            alignItems: 'center', justifyContent: 'center', borderRadius: 4,
+                                            border: '1px solid ' + (reasoningOff ? colors.border : colors.accent),
+                                            background: reasoningOff ? 'transparent' : colors.accent,
+                                            color: '#fff', fontSize: 10, lineHeight: 1,
+                                          }}
+                                        >
+                                          {reasoningOff ? '' : '✓'}
                                         </span>
-                                      )}
-                                    />
-                                    <Dropdown
-                                      size="field"
-                                      options={EFFORTS.map((eff) => ({ value: eff, label: eff }))}
-                                      values={reasoningOff ? [] : [...effortList]}
-                                      containerStyle={{ width: 164, flexShrink: 0 }}
-                                      maxHeight={292}
-                                      title={effortTitle}
-                                      renderTrigger={() => (
-                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
-                                          {effortText}
-                                        </span>
-                                      )}
-                                      panelContent={() => (
-                                        <div>
+                                        <span>{t('providers.field.reasoning')}</span>
+                                      </div>
+                                      {reasoningOff ? (
+                                        <div style={{ padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDimmed }}>
+                                          {t('providers.field.reasoningOffHint')}
+                                        </div>
+                                      ) : (
+                                        <>
                                           <div
                                             className="dd-row"
                                             onMouseDown={(e) => e.preventDefault()}
-                                            onClick={() => setModel(i, j, { reasoning: f.reasoning === false ? true : false })}
+                                            onClick={() => setModel(i, j, { reasoning_efforts: undefined })}
                                             style={{
                                               display: 'flex', alignItems: 'center', gap: 8,
                                               cursor: 'pointer', userSelect: 'none',
                                               padding: '7px 12px', fontSize: fontSizes.md,
-                                              color: reasoningOff ? colors.textDimmed : colors.text,
+                                              color: explicitEfforts ? colors.textDimmed : colors.accent,
                                               borderBottom: '1px solid ' + colors.border,
                                             }}
                                           >
-                                            <span
-                                              style={{
-                                                width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
-                                                alignItems: 'center', justifyContent: 'center', borderRadius: 4,
-                                                border: '1px solid ' + (reasoningOff ? colors.border : colors.accent),
-                                                background: reasoningOff ? 'transparent' : colors.accent,
-                                                color: '#fff', fontSize: 10, lineHeight: 1,
-                                              }}
-                                            >
-                                              {reasoningOff ? '' : '✓'}
-                                            </span>
-                                            <span>{t('providers.field.reasoning')}</span>
+                                            <span style={{ flex: 1, minWidth: 0 }}>{t('providers.field.effortsAll')}</span>
+                                            {!explicitEfforts && <span style={{ color: colors.accent }}>✓</span>}
                                           </div>
-                                          {reasoningOff ? (
-                                            <div style={{ padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDimmed }}>
-                                              {t('providers.field.reasoningOffHint')}
-                                            </div>
-                                          ) : (
-                                            <>
+                                          {EFFORTS.map((eff) => {
+                                            const on = effortList.includes(eff)
+                                            return (
                                               <div
+                                                key={eff}
+                                                role="option"
+                                                aria-selected={on}
                                                 className="dd-row"
                                                 onMouseDown={(e) => e.preventDefault()}
-                                                onClick={() => setModel(i, j, { reasoning_efforts: undefined })}
+                                                onClick={() => toggleEffort(i, j, m, eff)}
                                                 style={{
                                                   display: 'flex', alignItems: 'center', gap: 8,
                                                   cursor: 'pointer', userSelect: 'none',
                                                   padding: '7px 12px', fontSize: fontSizes.md,
-                                                  color: explicitEfforts ? colors.textDimmed : colors.accent,
-                                                  borderBottom: '1px solid ' + colors.border,
+                                                  color: on ? colors.accent : colors.text,
                                                 }}
                                               >
-                                                <span style={{ flex: 1, minWidth: 0 }}>{t('providers.field.effortsAll')}</span>
-                                                {!explicitEfforts && <span style={{ color: colors.accent }}>✓</span>}
+                                                <span
+                                                  style={{
+                                                    width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
+                                                    alignItems: 'center', justifyContent: 'center', borderRadius: 4,
+                                                    border: '1px solid ' + (on ? colors.accent : colors.border),
+                                                    background: on ? colors.accent : 'transparent',
+                                                    color: '#fff', fontSize: 10, lineHeight: 1,
+                                                  }}
+                                                >
+                                                  {on ? '✓' : ''}
+                                                </span>
+                                                <span style={{ flex: 1, minWidth: 0 }}>{eff}</span>
                                               </div>
-                                              {EFFORTS.map((eff) => {
-                                                const on = effortList.includes(eff)
-                                                return (
-                                                  <div
-                                                    key={eff}
-                                                    role="option"
-                                                    aria-selected={on}
-                                                    className="dd-row"
-                                                    onMouseDown={(e) => e.preventDefault()}
-                                                    onClick={() => toggleEffort(i, j, m, eff)}
-                                                    style={{
-                                                      display: 'flex', alignItems: 'center', gap: 8,
-                                                      cursor: 'pointer', userSelect: 'none',
-                                                      padding: '7px 12px', fontSize: fontSizes.md,
-                                                      color: on ? colors.accent : colors.text,
-                                                    }}
-                                                  >
-                                                    <span
-                                                      style={{
-                                                        width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
-                                                        alignItems: 'center', justifyContent: 'center', borderRadius: 4,
-                                                        border: '1px solid ' + (on ? colors.accent : colors.border),
-                                                        background: on ? colors.accent : 'transparent',
-                                                        color: '#fff', fontSize: 10, lineHeight: 1,
-                                                      }}
-                                                    >
-                                                      {on ? '✓' : ''}
-                                                    </span>
-                                                    <span style={{ flex: 1, minWidth: 0 }}>{eff}</span>
-                                                  </div>
-                                                )
-                                              })}
-                                            </>
-                                          )}
-                                        </div>
+                                            )
+                                          })}
+                                        </>
                                       )}
-                                    />
-                                    <span
-                                      onClick={() => removeModel(i, j)}
-                                      className="btn-hover"
-                                      title={t('templates.delete')}
-                                      style={{ cursor: 'pointer', color: colors.textDim, height: CONTROL_H, display: 'inline-flex', alignItems: 'center', padding: '0 8px', borderRadius: 4, userSelect: 'none', flexShrink: 0 }}
-                                    >
-                                      ✕
-                                    </span>
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
+                                    </div>
+                                  )}
+                                />
+                              </>
+                            ),
+                          }
+                        })}
+                      />
 
                       {/* Advanced: only the extra request headers. Folded behind
                           a text toggle — nothing here is needed to get a provider
@@ -795,15 +764,14 @@ export default function ProvidersView() {
                         />
                         {openAdvanced.has(i) && (
                           <div style={{ marginTop: 8 }}>
-                            {field(t('providers.field.headers'), (
-                              <KeyValueList
-                                value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
-                                onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
-                                keyPlaceholder={t('providers.field.headerKey')}
-                                valuePlaceholder={t('providers.field.headerValue')}
-                                addLabel={t('providers.field.headerAdd')}
-                              />
-                            ))}
+                            <KeyValueList
+                              title={t('providers.field.headers')}
+                              value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
+                              onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
+                              keyPlaceholder={t('providers.field.headerKey')}
+                              valuePlaceholder={t('providers.field.headerValue')}
+                              addLabel={t('providers.field.headerAdd')}
+                            />
                           </div>
                         )}
                       </div>

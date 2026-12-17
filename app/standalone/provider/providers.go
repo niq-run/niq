@@ -59,7 +59,7 @@ func modelsFor(p Entry, resolve func(string) string) []llm.ModelInfo {
 				MaxOutput:        firstPositive(ms.MaxOutput, p.MaxOutput),
 				InputTypes:       firstNonEmpty(ms.InputTypes, p.InputTypes),
 				Reasoning:        resolveReasoning(ms.Reasoning, p.Reasoning),
-				ReasoningEfforts: firstNonEmpty(ms.ReasoningEfforts, p.ReasoningEfforts),
+				ReasoningEfforts: normalizeEfforts(firstNonEmpty(ms.ReasoningEfforts, p.ReasoningEfforts)),
 			})
 		}
 		return details
@@ -87,7 +87,7 @@ func modelsFor(p Entry, resolve func(string) string) []llm.ModelInfo {
 		// can still declare it, and undeclared means "supported" (backward
 		// compatible with configs that predate the field).
 		m.Reasoning = resolveReasoning(nil, p.Reasoning)
-		m.ReasoningEfforts = firstNonEmpty(m.ReasoningEfforts, p.ReasoningEfforts)
+		m.ReasoningEfforts = normalizeEfforts(firstNonEmpty(m.ReasoningEfforts, p.ReasoningEfforts))
 		m.Provider = p.Type
 		details = append(details, m)
 	}
@@ -108,4 +108,14 @@ func firstNonEmpty(v, fallback []string) []string {
 		return v
 	}
 	return fallback
+}
+
+// normalizeEfforts canonicalizes a declared effort subset for capability
+// reporting: whitespace/case fold, duplicates and unknown values drop. Empty
+// stays nil/empty, which the worker and UI read as unrestricted.
+func normalizeEfforts(v []string) []string {
+	if len(v) == 0 {
+		return nil
+	}
+	return llm.NormalizeReasoningEfforts(v)
 }

@@ -478,18 +478,28 @@ export default function Dropdown<T extends string = string>({
           </>
         )}
         {/* A drawn chevron, not a text triangle: the glyph's shape and baseline
-            never match the line box. Two borders on a rotated square, the same
-            mark the sidebar's group headers use. */}
-        <span
+            never match the line box. The SVG is symmetric about its own centre,
+            so rotating it for the open state keeps it horizontally centred. */}
+        <svg
           aria-hidden
+          width={8} height={8} viewBox="0 0 8 8"
           style={{
-            width: 6, height: 6, flexShrink: 0, marginRight: 2,
-            borderRight: '1.5px solid ' + colors.textDimmed,
-            borderBottom: '1.5px solid ' + colors.textDimmed,
-            transform: open ? 'rotate(-135deg)' : 'rotate(45deg)',
+            flexShrink: 0,
+            display: 'block',
+            transform: open ? 'rotate(180deg)' : 'none',
+            transformOrigin: 'center',
             transition: 'transform 0.12s',
           }}
-        />
+        >
+          <path
+            d="M1.75 3 L4 5.25 L6.25 3"
+            fill="none"
+            stroke={colors.textDimmed}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
       </div>
       {panel}
     </div>

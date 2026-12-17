@@ -24,6 +24,10 @@ import (
 // (provider config, the programs root, the event store) and the lifecycle
 // backend the host worker drives.
 type BuildContext struct {
+	// ProjectID scopes built-in workers to the project being assembled. It is
+	// used to derive a globally stable observability session identity
+	// (project + worker) for model requests.
+	ProjectID string
 	// Bus is the bus identity control plane: a worker's connect path registers
 	// its identity through it.
 	Bus corebus.Control

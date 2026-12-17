@@ -164,7 +164,7 @@ func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction)
 	if err != nil {
 		return w.failedOutcome(req, fmt.Errorf("no LLM provider available for summarization: %w", err))
 	}
-	digest, err := summarize(ctx, prov, projection, directive, previousDigest)
+	digest, err := summarize(ctx, prov, w.requestMeta(req.traceID, "compaction"), projection, directive, previousDigest)
 	if err != nil {
 		return w.failedOutcome(req, fmt.Errorf("summarize: %w", err))
 	}
@@ -259,12 +259,13 @@ func (w *BaseReasonWorker) foldCompactedTranscript(fork transcript.Fork, digest 
 // than Complete. With a previous digest present it runs in update mode: merge
 // new progress into the old summary instead of rebuilding from scratch, so
 // early goals and constraints survive repeated compactions.
-func summarize(ctx context.Context, prov llm.LLMProvider, projection, directive, previousDigest string) (string, error) {
+func summarize(ctx context.Context, prov llm.LLMProvider, meta *llm.RequestMeta, projection, directive, previousDigest string) (string, error) {
 	if previousDigest != "" {
 		directive = directive + "\n\nA previous summary exists; update it incrementally: merge new progress " +
 			"into it, move finished items, keep earlier goals and constraints. Previous summary:\n" + previousDigest
 	}
 	stream, err := prov.CompleteStream(ctx, &llm.CompletionRequest{
+		Meta: meta,
 		Context: &llm.Context{
 			SystemPrompt: directive,
 			Messages:     []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: projection}}}},

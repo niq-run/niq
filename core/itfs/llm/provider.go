@@ -51,6 +51,11 @@ type CompletionRequest struct {
 	Model      string
 	Context    *Context
 	ToolChoice ToolChoice
+
+	// Meta carries the caller identity and causal context for observability
+	// headers. Optional; nil for calls without worker context (e.g. model
+	// discovery).
+	Meta *RequestMeta
 }
 
 // CompletionResponse wraps the result of a non-streaming call.

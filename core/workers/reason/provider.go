@@ -47,11 +47,11 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderSwitch,
 		Response:    baseworker.StringSchema("confirmation naming the provider/model and/or thinking effort now in effect"),
-		Description: "Switch the active LLM provider/model and/or set the thinking intensity. Pass provider+model to switch models, effort (minimal|low|medium|high) to change thinking depth, or both.",
+		Description: "Switch the active LLM provider/model and/or set the thinking intensity. Pass provider+model to switch models, effort (none|minimal|low|medium|high|xhigh|max|ultra) to change thinking depth, or both.",
 		Parameters: obj(map[string]any{
 			"provider": map[string]any{"type": "string", "description": "Provider name (required together with model when switching)"},
 			"model":    map[string]any{"type": "string", "description": "Model name (required together with provider when switching)"},
-			"effort":   map[string]any{"type": "string", "description": "Thinking intensity: minimal, low, medium, high"},
+			"effort":   map[string]any{"type": "string", "description": "Thinking intensity: none, minimal, low, medium, high, xhigh, max, ultra"},
 		}),
 	}, func(evt event.Event) {
 		w.handleSetLLMProvider(evt)
@@ -244,7 +244,7 @@ func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
 		e, ok := llm.ParseReasoningEffort(effortArg)
 		if !ok {
 			w.ReplyFailed(evt.WorkerId, evt.RequestId,
-				fmt.Sprintf("unknown reasoning effort %q (want minimal|low|medium|high)", effortArg), evt.TraceID)
+				fmt.Sprintf("unknown reasoning effort %q (want none|minimal|low|medium|high|xhigh|max|ultra)", effortArg), evt.TraceID)
 			return
 		}
 		w.reasoningEffort = &e

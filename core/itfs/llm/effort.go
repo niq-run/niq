@@ -14,10 +14,14 @@ import "strings"
 type ReasoningEffort string
 
 const (
+	ReasoningEffortNone    ReasoningEffort = "none"
 	ReasoningEffortMinimal ReasoningEffort = "minimal"
 	ReasoningEffortLow     ReasoningEffort = "low"
 	ReasoningEffortMedium  ReasoningEffort = "medium"
 	ReasoningEffortHigh    ReasoningEffort = "high"
+	ReasoningEffortXHigh   ReasoningEffort = "xhigh"
+	ReasoningEffortMax     ReasoningEffort = "max"
+	ReasoningEffortUltra   ReasoningEffort = "ultra"
 )
 
 // DefaultReasoningEffort is the value a worker starts on when neither its
@@ -26,16 +30,22 @@ const DefaultReasoningEffort = ReasoningEffortMedium
 
 // ReasoningEffortLevels is the canonical set in increasing depth order.
 var ReasoningEffortLevels = []ReasoningEffort{
+	ReasoningEffortNone,
 	ReasoningEffortMinimal,
 	ReasoningEffortLow,
 	ReasoningEffortMedium,
 	ReasoningEffortHigh,
+	ReasoningEffortXHigh,
+	ReasoningEffortMax,
+	ReasoningEffortUltra,
 }
 
 // Valid reports whether e is one of the canonical values.
 func (e ReasoningEffort) Valid() bool {
 	switch e {
-	case ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh:
+	case ReasoningEffortNone, ReasoningEffortMinimal, ReasoningEffortLow,
+		ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh,
+		ReasoningEffortMax, ReasoningEffortUltra:
 		return true
 	}
 	return false
@@ -46,7 +56,10 @@ func (e ReasoningEffort) Valid() bool {
 // caller can reject it rather than guess.
 func ParseReasoningEffort(s string) (ReasoningEffort, bool) {
 	e := ReasoningEffort(strings.ToLower(strings.TrimSpace(s)))
-	return e, e.Valid()
+	if e.Valid() {
+		return e, true
+	}
+	return e, false
 }
 
 // ReasoningEfforts returns the canonical list as plain strings — the wire/UI
@@ -55,6 +68,32 @@ func ReasoningEfforts() []string {
 	out := make([]string, len(ReasoningEffortLevels))
 	for i, e := range ReasoningEffortLevels {
 		out[i] = string(e)
+	}
+	return out
+}
+
+// NormalizeReasoningEfforts maps a declared allowed subset to canonical
+// strings: unknown entries are dropped, duplicates removed, and first-seen
+// order preserved. An empty result means the subset declared no canonical
+// level (callers treat that as "unrestricted" when the input itself was empty;
+// ClampReasoningEffort keeps its old fallback for a non-empty but unusable
+// list).
+func NormalizeReasoningEfforts(allowed []string) []string {
+	if len(allowed) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(allowed))
+	seen := make(map[ReasoningEffort]bool, len(allowed))
+	for _, raw := range allowed {
+		e, ok := ParseReasoningEffort(raw)
+		if !ok || seen[e] {
+			continue
+		}
+		seen[e] = true
+		out = append(out, string(e))
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -68,7 +107,12 @@ func ClampReasoningEffort(e ReasoningEffort, allowed []string) ReasoningEffort {
 	if len(allowed) == 0 {
 		return e
 	}
-	for _, a := range allowed {
+	normalized := NormalizeReasoningEfforts(allowed)
+	if len(normalized) == 0 {
+		// allowed had no canonical members: leave the caller's value untouched.
+		return e
+	}
+	for _, a := range normalized {
 		if ReasoningEffort(a) == e {
 			return e
 		}
@@ -78,7 +122,7 @@ func ClampReasoningEffort(e ReasoningEffort, allowed []string) ReasoningEffort {
 	best := ReasoningEffort("")
 	bestDist := -1
 	eIdx := indexOfLevel(e)
-	for _, a := range allowed {
+	for _, a := range normalized {
 		ae := ReasoningEffort(a)
 		aIdx := indexOfLevel(ae)
 		if aIdx < 0 {
@@ -99,7 +143,6 @@ func ClampReasoningEffort(e ReasoningEffort, allowed []string) ReasoningEffort {
 	if best != "" {
 		return best
 	}
-	// allowed had no canonical members: leave the caller's value untouched.
 	return e
 }
 

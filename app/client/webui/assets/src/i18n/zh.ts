@@ -214,7 +214,7 @@ export const zh: Record<StringKey, string> = {
   'providers.modality.image': '图片',
   'providers.modality.audio': '音频',
   'providers.modality.video': '视频',
-  'providers.field.headers': '自定义请求头（每行 KEY=VALUE）',
+  'providers.field.headers': '自定义请求头',
   'providers.models.fetch': '获取模型',
   'providers.models.update': '更新模型',
   'providers.models.fetching': '获取中…',

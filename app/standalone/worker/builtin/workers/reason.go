@@ -19,6 +19,7 @@ func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (cor
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		w := reason.NewWorker(reason.Config{
 			ID:                in.id,
+			SessionID:         in.sessionID,
 			Providers:         in.providers,
 			ProviderName:      in.pname,
 			ProviderModel:     in.pmodel,

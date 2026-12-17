@@ -145,7 +145,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		maxTokens := w.maxOutput
 		c.MaxTokens = &maxTokens
 	}
-	req = &llm.CompletionRequest{Context: c}
+	req = &llm.CompletionRequest{Context: c, Meta: w.requestMeta(traceID, "reason")}
 	if len(tools) > 0 {
 		req.ToolChoice = llm.ToolChoiceAuto
 	}

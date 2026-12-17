@@ -214,7 +214,7 @@ export const en = {
   'providers.modality.image': 'image',
   'providers.modality.audio': 'audio',
   'providers.modality.video': 'video',
-  'providers.field.headers': 'headers (KEY=VALUE per line)',
+  'providers.field.headers': 'Custom headers',
   'providers.models.fetch': 'Fetch models',
   'providers.models.update': 'Update models',
   'providers.models.fetching': 'Fetching…',

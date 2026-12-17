@@ -17,6 +17,7 @@ import (
 type compactionSummarizer struct {
 	mu          sync.Mutex
 	seenPrompt  string
+	seenMeta    *llm.RequestMeta
 	summarized  string
 	chatMessage llm.Message
 }
@@ -38,6 +39,7 @@ func (p *compactionSummarizer) CompleteStream(_ context.Context, req *llm.Comple
 	// follow-up reasoning round (a full transcript) does not clobber it.
 	if isSummarizeRequest(req) {
 		p.seenPrompt = req.Context.SystemPrompt
+		p.seenMeta = req.Meta
 	}
 	digest := "DIGEST(" + p.summarized + ")"
 	chatMsg := p.chatMessage
@@ -62,6 +64,12 @@ func (p *compactionSummarizer) prompt() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.seenPrompt
+}
+
+func (p *compactionSummarizer) meta() *llm.RequestMeta {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seenMeta
 }
 
 // isSummarizeRequest reports whether req is a summarization call (a single
@@ -93,7 +101,7 @@ func newReasonBase(t *testing.T, prov llm.LLMProvider, tailTokens int, seed []ll
 func TestSummarizeAccumulatesStreamedText(t *testing.T) {
 	prov := &compactionSummarizer{summarized: "s1",
 		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
-	got, err := summarize(context.Background(), prov, "projection", "directive", "")
+	got, err := summarize(context.Background(), prov, nil, "projection", "directive", "")
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}
@@ -106,7 +114,7 @@ func TestSummarizeAccumulatesStreamedText(t *testing.T) {
 // emit via EventError on Abort) is returned instead of an empty digest.
 func TestSummarizeSurfacesStreamError(t *testing.T) {
 	prov := &streamErrProvider{}
-	if _, err := summarize(context.Background(), prov, "projection", "directive", ""); err == nil {
+	if _, err := summarize(context.Background(), prov, nil, "projection", "directive", ""); err == nil {
 		t.Fatal("expected stream error to be surfaced")
 	}
 }
@@ -148,7 +156,7 @@ func (p *digestInResultProvider) ListModels(context.Context) ([]llm.ModelInfo, e
 }
 
 func TestSummarizeFallsBackToFinalMessage(t *testing.T) {
-	got, err := summarize(context.Background(), &digestInResultProvider{}, "projection", "directive", "")
+	got, err := summarize(context.Background(), &digestInResultProvider{}, nil, "projection", "directive", "")
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}
@@ -377,4 +385,24 @@ func TestMetaCompressRecordsToolPair(t *testing.T) {
 		}
 		return false
 	}, "compress tool pair (assistant tool_call + tool result) to be recorded")
+}
+
+func TestCompactionCarriesRequestMeta(t *testing.T) {
+	prov := &compactionSummarizer{summarized: "v2",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	seed := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "first goal"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ack"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "next step"}}},
+	}
+	w := newReasonBase(t, prov, 1, seed)
+	evt := event.New(TypeContextCompress, "me", nil)
+	evt.TraceID = "trace-compact"
+	handleContextOp(w, evt, "")
+
+	waitCond(t, 2*time.Second, func() bool { return prov.meta() != nil }, "summarizer to receive request metadata")
+	meta := prov.meta()
+	if meta.WorkerID != "r1" || meta.TraceID != "trace-compact" || meta.RequestKind != "compaction" {
+		t.Fatalf("compaction meta = %+v", meta)
+	}
 }

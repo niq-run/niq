@@ -348,6 +348,7 @@ func runAssembly(opts assemblyOptions) error {
 	})
 
 	buildCtx := projbuiltin.BuildContext{
+		ProjectID:          opts.ContextInfo.Project,
 		Bus:                busControl,
 		Listener:           listener,
 		Manager:            cp.Manager(),
