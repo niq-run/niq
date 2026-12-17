@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, typ
 import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
+import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './ChevronButton'
 import SelectDropdown from './SelectDropdown'
@@ -208,16 +209,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // typed); used to filter the dropdown.
   const [pickerQuery, setPickerQuery] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
-  // ── Skill reference picker ──
-  // Two levels: pick a workspace worker, then one of the skills it exposes.
-  // Opens from the Skill button (source 'button') or from a "/" typed in the
-  // draft (source 'slash'); a slash pick replaces the "/query" token too.
-  const [skillOpen, setSkillOpen] = useState(false)
-  const [skillSource, setSkillSource] = useState<'button' | 'slash'>('button')
-  const [skillLevel, setSkillLevel] = useState<'worker' | 'skill'>('worker')
-  const [skillWorkerId, setSkillWorkerId] = useState('')
-  const [skillQuery, setSkillQuery] = useState('')
-  const [skillIndex, setSkillIndex] = useState(0)
+  // ── Slash command menu (generic multi-level dropdown) ──
+  // Opens from a "/" typed in the draft (source 'slash', anchored beside the
+  // slash token) or from the Skill button (source 'button', anchored to the
+  // button). `menuPath` is the path into the slash command tree:
+  //   []                    root command list (slash only; future features go here)
+  //   ['skills']            pick a workspace worker
+  //   ['skills', workerId]  pick one of that worker's skills
+  // A pick on the leaf inserts the reference sentence, replacing the "/query"
+  // token when the menu was opened by typing "/".
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuSource, setMenuSource] = useState<'button' | 'slash'>('button')
+  const [menuPath, setMenuPath] = useState<string[]>([])
+  const [menuQuery, setMenuQuery] = useState('')
+  const [menuIndex, setMenuIndex] = useState(0)
+  const [slashAnchor, setSlashAnchor] = useState<SlashMenuAnchor | null>(null)
   // Re-render when a prefetched skill list arrives.
   useSkillsVersion()
   const [modeOpen, setModeOpen] = useState(false)
@@ -455,31 +461,32 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // punctuation), and only the pick's own name list can tell how much of it is
     // the name.
     const beforeCursor = val.slice(0, cursorPos)
-    // A "/" at the start of the draft or after whitespace opens the skill
-    // picker. A slash inside a path/URL or a second slash token does not.
+    // A "/" at the start of the draft or after whitespace opens the slash
+    // command menu beside the slash. A slash inside a path/URL or a second
+    // slash token does not.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
     const slashMatch = beforeCursor.match(/(^|\s)\/([^\s/]*)$/)
     if (slashMatch && !atMatch) {
       setPickerOpen(false)
-      if (!skillOpen || skillSource !== 'slash') {
-        // Fresh slash token: always start at the worker level.
-        setSkillLevel('worker')
-        setSkillWorkerId('')
+      if (!menuOpen || menuSource !== 'slash') {
+        // Fresh slash token: always start at the command root.
+        setMenuPath([])
+        // Warm any worker whose prefetch has not landed yet (cache hits are free).
+        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
       }
-      setSkillSource('slash')
-      setSkillOpen(true)
-      setSkillQuery(slashMatch[2].toLowerCase())
-      setSkillIndex(0)
-      // Warm any worker whose prefetch has not landed yet (cache hits are free).
-      for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
-    } else if (skillOpen && skillSource === 'slash') {
-      setSkillOpen(false)
-      setSkillQuery('')
-      setSkillLevel('worker')
-      setSkillWorkerId('')
+      setMenuSource('slash')
+      setMenuOpen(true)
+      setMenuQuery(slashMatch[2].toLowerCase())
+      setMenuIndex(0)
+      // Anchor the popup beside the slash character itself, not the action row.
+      const slashPos = (slashMatch.index ?? 0) + slashMatch[1].length
+      const anchor = composerRef.current?.getCaretRect(slashPos) ?? composerRef.current?.getCaretRect(cursorPos)
+      if (anchor) setSlashAnchor(anchor)
+    } else if (menuOpen && menuSource === 'slash') {
+      closeSlashMenu()
     }
     if (atMatch) {
-      closeSkillPicker()
+      if (menuOpen) closeSlashMenu()
       setPickerFor('text')
       setPickerOpen(true)
       setPickerQuery(atMatch[1].toLowerCase())
@@ -741,39 +748,47 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     else addTarget(id)
   }
 
-  // ── Skill reference picker actions ──
-  // Opens from the Skill button: always starts at the workspace-worker level
-  // with an empty query and refreshes stale/errored skill lists in the
-  // background (fresh ones answer from the prefetch cache).
-  const openSkillPicker = () => {
+  // ── Slash command menu actions ──
+  // Opens from the Skill button directly at the skills branch (the button is
+  // a shortcut for that command) with an empty query, and refreshes stale or
+  // errored skill lists in the background (fresh ones answer from the prefetch
+  // cache).
+  const openSkillButtonMenu = () => {
     setPickerOpen(false)
     setModeOpen(false)
     setMoreOpen(false)
-    setSkillSource('button')
-    setSkillLevel('worker')
-    setSkillWorkerId('')
-    setSkillQuery('')
-    setSkillIndex(0)
-    setSkillOpen(true)
+    setMenuSource('button')
+    setMenuPath(['skills'])
+    setMenuQuery('')
+    setMenuIndex(0)
+    setSlashAnchor(null)
+    setMenuOpen(true)
     for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
   }
 
-  const closeSkillPicker = () => {
-    setSkillOpen(false)
-    setSkillQuery('')
-    setSkillLevel('worker')
-    setSkillWorkerId('')
+  const closeSlashMenu = () => {
+    setMenuOpen(false)
+    setMenuQuery('')
+    setMenuPath([])
+    setMenuIndex(0)
+    setSlashAnchor(null)
+  }
+
+  // Walk back one level of the command tree (never past its root).
+  const menuBack = () => {
+    setMenuPath(prev => prev.slice(0, -1))
+    setMenuIndex(0)
   }
 
   // insertSkillReference writes the reference sentence at the caret, replacing
-  // a trailing "/query" token when the picker was opened by typing "/". The
+  // a trailing "/query" token when the menu was opened by typing "/". The
   // sentence names both the skill and the workspace worker (display label plus
   // id when they differ). No "@" is inserted: workspace workers are not talk
   // partners, so an @-token here would not address anyone.
-  const insertSkillReference = (skill: WorkerSkill) => {
-    const w = workers.find(x => x.id === skillWorkerId)
+  const insertSkillReference = (skill: WorkerSkill, workerId: string) => {
+    const w = workers.find(x => x.id === workerId)
     const label = w?.label?.trim()
-    const workerName = w ? (label && label !== w.id ? `${label} (${w.id})` : w.id) : skillWorkerId
+    const workerName = w ? (label && label !== w.id ? `${label} (${w.id})` : w.id) : workerId
     const sentence = t('talk.skill.insert', { skill: skill.name, worker: workerName })
     const cursorPos = composerRef.current?.getCaret() ?? input.length
     const beforeCursor = input.slice(0, cursorPos)
@@ -785,21 +800,37 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const sep = head && !/\s$/.test(head) ? ' ' : ''
     const prefix = head + sep + sentence + ' '
     onInputChange(prefix + afterCursor)
-    closeSkillPicker()
+    closeSlashMenu()
     requestAnimationFrame(() => composerRef.current?.setCaret(prefix.length))
   }
 
-  // Commit the highlighted row of the skill picker: level 1 moves into the
-  // chosen worker's skills, level 2 inserts the reference sentence.
-  const commitSkillOption = (id: string) => {
-    if (skillLevel === 'worker') {
-      setSkillWorkerId(id)
-      setSkillLevel('skill')
-      setSkillIndex(0)
+  // Select the row with the given id on the current menu page. Each branch
+  // either pushes deeper into the command tree or performs the leaf action.
+  const menuSelect = (id: string) => {
+    if (menuPath.length === 0) {
+      // Root command list: future slash features add their branch here.
+      if (id === 'skills') {
+        setMenuPath(['skills'])
+        setMenuIndex(0)
+        // Keep the query only when it still matches a worker/skill below, so
+        // typing "/review" flows into the skills branch filtered.
+        setMenuQuery(q => {
+          const ql = q.trim().toLowerCase()
+          if (!ql) return ''
+          return skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? q : ''
+        })
+        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+      }
+      return
+    }
+    if (menuPath[0] === 'skills' && menuPath.length === 1) {
+      // Chose a workspace worker: move into its skill list.
+      setMenuPath(['skills', id])
+      setMenuIndex(0)
       // Keep the query only when it matches at least one of this worker's
       // skills (e.g. "/review" lands filtered); a query that only matched the
       // worker's own name would otherwise hide every skill.
-      setSkillQuery(q => {
+      setMenuQuery(q => {
         const ql = q.trim().toLowerCase()
         if (!ql) return ''
         const entry = skillEntry(id)
@@ -808,8 +839,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       void prefetchWorkerSkills(id)
       return
     }
-    const skill = skillEntry(skillWorkerId).skills.find(s => (s.path || s.name) === id)
-    if (skill) insertSkillReference(skill)
+    if (menuPath[0] === 'skills' && menuPath.length === 2) {
+      const workerId = menuPath[1]
+      const skill = skillEntry(workerId).skills.find(s => (s.path || s.name) === id)
+      if (skill) insertSkillReference(skill, workerId)
+    }
   }
 
   // Called by the composer before CodeMirror's own key handling. Returning
@@ -821,38 +855,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // send or mention navigation while composing.
     const composing = e.isComposing || e.keyCode === 229
 
-    if (skillOpen && !composing) {
-      const list = skillOptionIds
-      const n = list.length
-      if (n > 0) {
-        if ((e.ctrlKey && e.key.toLowerCase() === 'n') || e.key === 'ArrowDown') {
-          setSkillIndex(i => (i + 1) % n)
-          return true
-        }
-        if ((e.ctrlKey && e.key.toLowerCase() === 'p') || e.key === 'ArrowUp') {
-          setSkillIndex(i => (i - 1 + n) % n)
-          return true
-        }
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        if (n > 0) {
-          const idx = Math.min(Math.max(skillIndex, 0), n - 1)
-          commitSkillOption(list[idx])
-          return true
-        }
-      }
-      if (e.key === 'Escape') {
-        closeSkillPicker()
-        return true
-      }
-      // Backspace on an empty query steps back from the skill list to the
-      // worker list instead of deleting the "/" in the draft.
-      if (e.key === 'Backspace' && skillLevel === 'skill' && skillQuery === '') {
-        setSkillLevel('worker')
-        setSkillWorkerId('')
-        setSkillIndex(0)
-        return true
-      }
+    if (menuOpen && !composing) {
+      if (handleSlashMenuKey(e, {
+        page: menuPage,
+        activeIndex: menuActiveIndex,
+        onActiveIndexChange: setMenuIndex,
+        onBack: menuCanGoBack ? menuBack : undefined,
+        onClose: closeSlashMenu,
+        backOnEmptyBackspace: menuQuery === '',
+        query: menuQuery,
+      })) return true
     }
 
     if (pickerOpen && !composing) {
@@ -912,7 +924,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // Close the picker on a click outside.
   useEffect(() => {
-    const handler = () => { setPickerOpen(false); setModeOpen(false); setMoreOpen(false); setSkillOpen(false) }
+    const handler = () => {
+      setPickerOpen(false)
+      setModeOpen(false)
+      setMoreOpen(false)
+      setMenuOpen(false)
+      setMenuQuery('')
+      setMenuPath([])
+      setMenuIndex(0)
+      setSlashAnchor(null)
+    }
     window.addEventListener('click', handler)
     return () => window.removeEventListener('click', handler)
   }, [])
@@ -1050,7 +1071,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     ? Math.min(Math.max(mentionIndex, 0), pickerWorkers.length - 1)
     : -1
 
-  // ── Skill picker data ──
+  // ── Slash command menu data ──
   // Workspace workers whose mounts hold skills. Archived/suspended/offline
   // workers cannot answer the skills query, so they stay out of the picker.
   const skillableWorkers = useMemo(
@@ -1060,8 +1081,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     [workers, archived],
   )
 
-  // Prefetch once per set of workspace workers, so opening the skill menu has
-  // the lists ready. The polling refresh changes the array identity but not the
+  // Prefetch once per set of workspace workers, so opening the menu has the
+  // lists ready. The polling refresh changes the array identity but not the
   // ids; keying on the ids avoids re-running the effect on every poll.
   const skillWorkerKey = skillableWorkers.map(w => w.id).join('\n')
   useEffect(() => {
@@ -1069,7 +1090,22 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skillWorkerKey])
 
-  const skillQ = skillQuery.trim().toLowerCase()
+  // Keep the slash popup anchored if the window is resized while it is open.
+  useEffect(() => {
+    if (!menuOpen || menuSource !== 'slash') return
+    const reposition = () => {
+      const pos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, pos)
+      const m = before.match(/(^|\s)\/([^\s/]*)$/)
+      if (!m) return
+      const r = composerRef.current?.getCaretRect((m.index ?? 0) + m[1].length)
+      if (r) setSlashAnchor(r)
+    }
+    window.addEventListener('resize', reposition)
+    return () => window.removeEventListener('resize', reposition)
+  }, [menuOpen, menuSource, input])
+
+  const menuQ = menuQuery.trim().toLowerCase()
   // At the worker level a query keeps a worker when it matches the worker
   // itself, any known skill, or while its skill list is still loading (cannot
   // rule it out yet) — so typing "/review" narrows to workers exposing review.
@@ -1080,10 +1116,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (entry.status !== 'ready') return true
     return entry.skills.some(s => skillMatches(s, q))
   }
-  const skillShownWorkers = skillableWorkers.filter(w => skillWorkerMatches(w, skillQ))
-  const skillWorker = workers.find(w => w.id === skillWorkerId)
-  const skillCurrent = skillEntry(skillWorkerId)
-  const skillShownSkills = skillLevel === 'skill' ? skillCurrent.skills.filter(s => skillMatches(s, skillQ)) : []
+  const skillShownWorkers = skillableWorkers.filter(w => skillWorkerMatches(w, menuQ))
+  const menuWorkerId = menuPath[1] ?? ''
+  const menuWorker = workers.find(w => w.id === menuWorkerId)
+  const menuSkillEntry = skillEntry(menuWorkerId)
+  const menuSkillPage = menuPath[0] === 'skills' && menuPath.length === 2
+  const skillShownSkills = menuSkillPage ? menuSkillEntry.skills.filter(s => skillMatches(s, menuQ)) : []
   const skillWorkerOptions: PickerOption[] = skillShownWorkers.map(w => ({
     id: w.id,
     label: mentionName(w),
@@ -1097,21 +1135,57 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     description: s.description,
     hint: s.path,
   }))
-  const skillOptionIds = skillLevel === 'worker'
-    ? skillShownWorkers.map(w => w.id)
-    : skillShownSkills.map(s => s.path || s.name)
-  const skillActiveIndex = skillOptionIds.length > 0
-    ? Math.min(Math.max(skillIndex, 0), skillOptionIds.length - 1)
+
+  // Root command registry: the single place future slash features register.
+  // A query keeps a command when it matches the command itself, or (for a
+  // branch like skills) when anything below it matches, so typing "/review"
+  // still flows into the skills branch instead of hiding it as a non-match.
+  const slashRootAll: PickerOption[] = [
+    { id: 'skills', label: t('slash.skills'), description: t('slash.skills.desc'), hint: t('picker.skill.worker') },
+  ]
+  const slashRootOptions = slashRootAll.filter(o => {
+    if (!menuQ) return true
+    if (o.label.toLowerCase().includes(menuQ) || (o.description || '').toLowerCase().includes(menuQ)) return true
+    return o.id === 'skills' && skillableWorkers.some(w => skillWorkerMatches(w, menuQ))
+  })
+
+  let menuPage: SlashMenuPage
+  if (menuPath.length === 0) {
+    menuPage = {
+      header: t('picker.slash.root'),
+      options: slashRootOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.slash.search'),
+      emptyMessage: t('slash.noMatch'),
+    }
+  } else if (menuPath[0] === 'skills' && menuPath.length === 1) {
+    menuPage = {
+      header: t('picker.skill.worker'),
+      options: skillWorkerOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.skill.searchWorker'),
+      emptyMessage: skillableWorkers.length === 0 ? t('talk.skill.noWorkers') : t('talk.skill.noMatch'),
+    }
+  } else {
+    menuPage = {
+      header: t('picker.skill.skills', { worker: menuWorker ? mentionName(menuWorker) : menuWorkerId }),
+      options: skillOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.skill.searchSkill'),
+      emptyMessage: menuSkillEntry.status === 'loading' || menuSkillEntry.status === 'idle'
+        ? t('talk.skill.loading')
+        : menuSkillEntry.status === 'error'
+          ? t('talk.skill.loadError')
+          : menuSkillEntry.skills.length === 0
+            ? t('talk.skill.empty')
+            : t('talk.skill.noMatch'),
+    }
+  }
+  const menuOptionIds = menuPage.options.map(o => o.id)
+  const menuActiveIndex = menuOptionIds.length > 0
+    ? Math.min(Math.max(menuIndex, 0), menuOptionIds.length - 1)
     : -1
-  const skillEmptyMessage = skillLevel === 'worker'
-    ? (skillableWorkers.length === 0 ? t('talk.skill.noWorkers') : t('talk.skill.noMatch'))
-    : (skillCurrent.status === 'loading' || skillCurrent.status === 'idle'
-      ? t('talk.skill.loading')
-      : skillCurrent.status === 'error'
-        ? t('talk.skill.loadError')
-        : skillCurrent.skills.length === 0
-          ? t('talk.skill.empty')
-          : t('talk.skill.noMatch'))
+  const menuCanGoBack = menuSource === 'slash' ? menuPath.length > 0 : menuPath.length > 1
 
   // Recipients: the target set plus whatever the draft @-mentions.
   const body = leadingMentions(input, partners).rest.trim()
@@ -1445,7 +1519,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             e.stopPropagation()
             // The chip shows the whole recipient set, so the picker edits that
             // set — the draft is only touched to drop a typed mention.
-            closeSkillPicker()
+            if (menuOpen) closeSlashMenu()
             setPickerFor('target')
             setPickerQuery('')
             setMentionIndex(0)
@@ -1720,75 +1794,41 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {t('talk.attach.add')}
         </span>
         )}
-        {/* Skill reference: two-level picker (workspace worker → its skills).
-            Stays on the row even when Attach folds into the More menu, because
-            referencing a skill is a first-class way to address a worker. */}
+        {/* Skill reference: opens the slash command menu directly at its
+            skills branch (workspace worker → its skills). Stays on the row
+            even when Attach folds into the More menu, because referencing a
+            skill is a first-class way to address a worker. */}
         <div data-w="skill" style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
           <span
-            onClick={(e) => { e.stopPropagation(); if (skillOpen) closeSkillPicker(); else openSkillPicker() }}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (menuOpen && menuSource === 'button') closeSlashMenu()
+              else openSkillButtonMenu()
+            }}
             title={t('talk.skill.tooltip')}
             aria-haspopup="menu"
-            aria-expanded={skillOpen}
+            aria-expanded={menuOpen && menuSource === 'button'}
             style={{
               display: 'inline-flex', alignItems: 'center', fontSize: actionFont, lineHeight: '20px',
-              color: skillOpen ? colors.text : colors.textDim,
-              border: '1px solid ' + (skillOpen ? colors.accent : colors.border), borderRadius: 4,
+              color: menuOpen && menuSource === 'button' ? colors.text : colors.textDim,
+              border: '1px solid ' + (menuOpen && menuSource === 'button' ? colors.accent : colors.border), borderRadius: 4,
               padding: '4px 10px', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
             }}
           >
             {t('talk.skill')}
           </span>
-          {skillOpen && (
+          {menuOpen && menuSource === 'button' && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
-              <PickerDropdown
-                header={skillLevel === 'worker'
-                  ? t('picker.skill.worker')
-                  : t('picker.skill.skills', { worker: skillWorker ? mentionName(skillWorker) : skillWorkerId })}
-                options={skillLevel === 'worker' ? skillWorkerOptions : skillOptions}
-                activeIndex={skillActiveIndex}
-                onSelect={commitSkillOption}
-                width={isMobile ? 480 : 320}
-                onActivate={setSkillIndex}
-                onExpand={skillLevel === 'skill'
-                  ? () => { setSkillLevel('worker'); setSkillWorkerId(''); setSkillIndex(0) }
-                  : undefined}
-                expandLabel={t('talk.skill.back')}
-                searchValue={skillQuery}
-                onSearchValueChange={(v) => { setSkillQuery(v); setSkillIndex(0) }}
-                searchPlaceholder={skillLevel === 'worker' ? t('picker.skill.searchWorker') : t('picker.skill.searchSkill')}
-                onSearchKeyDown={(e) => {
-                  const n = skillOptionIds.length
-                  if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) {
-                    e.preventDefault()
-                    if (n > 0) setSkillIndex(i => (i + 1) % n)
-                    return
-                  }
-                  if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
-                    e.preventDefault()
-                    if (n > 0) setSkillIndex(i => (i - 1 + n) % n)
-                    return
-                  }
-                  if (e.key === 'Enter' || e.key === 'Tab') {
-                    if (n > 0) {
-                      e.preventDefault()
-                      const idx = Math.min(Math.max(skillIndex, 0), n - 1)
-                      commitSkillOption(skillOptionIds[idx])
-                    }
-                    return
-                  }
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    closeSkillPicker()
-                    return
-                  }
-                  if (e.key === 'Backspace' && skillLevel === 'skill' && skillQuery === '') {
-                    e.preventDefault()
-                    setSkillLevel('worker')
-                    setSkillWorkerId('')
-                    setSkillIndex(0)
-                  }
-                }}
-                emptyMessage={skillEmptyMessage}
+              <SlashMenu
+                page={menuPage}
+                query={menuQuery}
+                onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+                activeIndex={menuActiveIndex}
+                onActiveIndexChange={setMenuIndex}
+                onBack={menuCanGoBack ? menuBack : undefined}
+                backLabel={t('talk.skill.back')}
+                onClose={closeSlashMenu}
+                width={320}
               />
             </div>
           )}
@@ -1798,7 +1838,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {compactRow && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
-              onClick={(e) => { e.stopPropagation(); closeSkillPicker(); setMoreOpen(v => !v) }}
+              onClick={(e) => { e.stopPropagation(); if (menuOpen) closeSlashMenu(); setMoreOpen(v => !v) }}
               title={t('talk.input.more')}
               aria-haspopup="menu"
               aria-expanded={moreOpen}
@@ -1876,7 +1916,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {!compactRow && (
         <div data-w="mode" style={{ position: 'relative', display: 'inline-block' }}>
           <span
-            onClick={(e) => { e.stopPropagation(); closeSkillPicker(); setModeOpen(v => !v) }}
+            onClick={(e) => { e.stopPropagation(); if (menuOpen) closeSlashMenu(); setModeOpen(v => !v) }}
             title={modeOptions.find(m => m.id === inputMode)?.hint}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
@@ -1937,6 +1977,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </button>
       </div>
       </div>
+      {/* Slash-triggered command menu: floats beside the slash character in
+          the composer. It starts at the generic command root; selecting a
+          command drills into its own pages (currently Skills). */}
+      {menuOpen && menuSource === 'slash' && (
+        <SlashMenu
+          page={menuPage}
+          query={menuQuery}
+          onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+          activeIndex={menuActiveIndex}
+          onActiveIndexChange={setMenuIndex}
+          onBack={menuCanGoBack ? menuBack : undefined}
+          backLabel={t('talk.skill.back')}
+          onClose={closeSlashMenu}
+          width={320}
+          anchor={slashAnchor}
+        />
+      )}
       {targetModalOpen && (
         // The sidebar's expanded picker, reused: same dialog, same search /
         // tag / online filters, and it toggles the same recipient set the

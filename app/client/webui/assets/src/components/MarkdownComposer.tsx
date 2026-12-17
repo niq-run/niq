@@ -25,6 +25,9 @@ export interface MarkdownComposerHandle {
   getCaret: () => number
   setCaret: (pos: number) => void
   getHeight: () => number
+  // Viewport-space rect of the caret (or of an explicit document position),
+  // used to anchor popups such as the slash command menu beside the text.
+  getCaretRect: (pos?: number) => { left: number; right: number; top: number; bottom: number } | null
   // Inserts text at the caret (replacing a selection) and leaves the caret
   // after it. The composer's own change listener reports the new draft.
   insertText: (text: string) => void
@@ -118,6 +121,13 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
         view.focus()
       },
       getHeight: () => hostRef.current?.offsetHeight ?? 0,
+      getCaretRect: (pos?: number) => {
+        const view = viewRef.current
+        if (!view) return null
+        const at = Math.max(0, Math.min(pos ?? view.state.selection.main.head, view.state.doc.length))
+        const c = view.coordsAtPos(at)
+        return c ? { left: c.left, right: c.right, top: c.top, bottom: c.bottom } : null
+      },
       insertText: (text: string) => {
         const view = viewRef.current
         if (!view) return
