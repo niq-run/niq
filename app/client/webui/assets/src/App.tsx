@@ -2291,7 +2291,7 @@ export default function App() {
   }
 
   // ── Render ──
-  const bgUrl = background.image ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
+  const bgUrl = (background.enabled !== false && background.image) ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
   const appBackground = !!bgUrl && background.scope === 'app'
   // The talk-only scope paints behind the conversation column only, and is
   // limited to the actual talk view (not management panels / other views).

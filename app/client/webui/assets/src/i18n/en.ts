@@ -349,6 +349,8 @@ export const en = {
   'theme.color.toolCompleted': 'Completed',
   'theme.color.toolFailed': 'Failed',
   'theme.background.title': 'Background image',
+  'theme.background.enabled': 'Enable background',
+  'theme.background.enabled.hint': 'Turn off to pause this background; your settings stay saved for later',
   'theme.background.image': 'Image',
   'theme.background.empty': 'No background image',
   'theme.background.choose': 'Choose image',

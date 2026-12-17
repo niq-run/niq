@@ -349,6 +349,8 @@ export const zh: Record<StringKey, string> = {
   'theme.color.toolCompleted': '完成/成功',
   'theme.color.toolFailed': '失败',
   'theme.background.title': '背景图片',
+  'theme.background.enabled': '启用背景',
+  'theme.background.enabled.hint': '关闭后保留当前背景配置，可随时重新开启',
   'theme.background.image': '图片',
   'theme.background.empty': '未选择背景图片',
   'theme.background.choose': '选择图片',

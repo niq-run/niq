@@ -88,13 +88,36 @@ export default function ThemeBackgroundDrawer({ schemeId, onClose }: { schemeId:
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: fontSizes.sm, color: colors.text }}>{t('theme.background.enabled')}</div>
+              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 2 }}>{t('theme.background.enabled.hint')}</div>
+            </div>
+            <span
+              role="switch"
+              aria-checked={background.enabled !== false}
+              aria-label={t('theme.background.enabled')}
+              onClick={() => setBackground({ enabled: background.enabled === false })}
+              style={{
+                position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0, cursor: 'pointer',
+                background: background.enabled !== false ? colors.accent : colors.border,
+                transition: 'background 0.15s ease',
+              }}
+            >
+              <span style={{
+                position: 'absolute', top: 3, left: background.enabled !== false ? 17 : 3, width: 14, height: 14,
+                borderRadius: '50%', background: background.enabled !== false ? colors.onAccent : colors.bg,
+                transition: 'left 0.15s ease',
+              }} />
+            </span>
+          </div>
           <div style={{ fontSize: fontSizes.sm, color: colors.textMuted }}>{t('theme.background.image')}</div>
           {background.image ? (
             <div style={{ border: '1px solid ' + colors.border, borderRadius: 6, overflow: 'hidden', background: colors.bg }}>
               <img
                 src={background.image}
                 alt=""
-                style={{ display: 'block', width: '100%', height: 150, objectFit: 'cover' }}
+                style={{ display: 'block', width: '100%', height: 150, objectFit: 'cover', opacity: background.enabled !== false ? 1 : 0.45 }}
               />
             </div>
           ) : (

@@ -30,7 +30,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   const { colors } = useTheme()
   const { t } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 260 })
 
   // The expanded "more options" fold (mode, tag grouping, connection, tags).
   // The two big cards above are the shortcuts; everything else lives in here.
@@ -47,62 +47,25 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
     { value: 'none', label: t('sidebar.workerSelector.big.resident'), hint: t('sidebar.workerSelector.big.residentHint') },
   ]
 
-  // The panel's width follows its content instead of a fixed English-sized
-  // number: the widest segmented row (whose labels are the long ones, and whose
-  // length differs by language) sets it, with a floor for the two mode cards and
-  // a cap so the long hint lines still wrap rather than run off screen.
-  //
-  // The segmented rows are `fill`, so their children are stretched to whatever
-  // width the panel has and report that, not their natural size. Measuring
-  // therefore flips the list to max-content for one synchronous read (before
-  // paint) and puts the inline styles back exactly as React set them.
-  const contentWidth = (el: HTMLElement): number => {
-    let widest = 0
-    el.querySelectorAll<HTMLElement>('[role="tablist"]').forEach((list) => {
-      const prevWidth = list.style.width
-      const kids = Array.from(list.children) as HTMLElement[]
-      const prevFlex = kids.map((k) => k.style.flex)
-      list.style.width = 'max-content'
-      kids.forEach((k) => { k.style.flex = 'none' })
-      // Segments share the row equally (flex 1 1 0), so the row needs room for
-      // the LONGEST label in every slot, not just their sum: the total can fit
-      // while one long label is still clipped.
-      let longest = 0
-      kids.forEach((k) => { longest = Math.max(longest, k.getBoundingClientRect().width) })
-      const needed = kids.length > 0 ? Math.ceil(longest) * kids.length - (kids.length - 1) : 0
-      list.style.width = prevWidth
-      kids.forEach((k, i) => { k.style.flex = prevFlex[i] })
-      if (needed > widest) widest = needed
-    })
-    return widest
-  }
-
-  // Position after mount: centre the panel on the trigger, then clamp it into
-  // the viewport. The panel is rendered through a portal because the sidebar's
-  // options area clips overflow; it stays hidden until the first measurement so
-  // it never flashes at the raw point or at a wrong width.
+  // Position after mount: right-align the panel with the trigger, then clamp it
+  // into the viewport. The panel is rendered through a portal because the
+  // sidebar's options area clips overflow.
   useLayoutEffect(() => {
-    const el = panelRef.current
-    if (!el) return
     const margin = 8
-    const maxWidth = Math.max(220, window.innerWidth - margin * 2)
-    // 30 = the panel's horizontal padding (12 + 12), its border, and a few
-    // pixels of slack so subpixel rounding never clips the widest segment.
-    const width = Math.min(470, maxWidth, Math.max(260, Math.ceil(contentWidth(el)) + 30))
-    el.style.width = width + 'px'
-    const rect = el.getBoundingClientRect()
-    const h = rect.height
+    // Wide enough for the three grouping pills on one line, and for the two
+    // mode cards' hints to wrap to a couple of lines rather than a tall column
+    // (English needs noticeably more room than Chinese here).
+    const width = Math.min(470, Math.max(320, anchor.width + 240), window.innerWidth - margin * 2)
+    const h = 340
     const spaceBelow = window.innerHeight - anchor.bottom - margin
     const spaceAbove = anchor.top - margin
     let top = anchor.bottom + 6
-    if (spaceBelow < h && spaceAbove > spaceBelow) {
-      top = Math.max(margin, Math.min(anchor.top - h - 6, window.innerHeight - h - margin))
-    }
+    if (spaceBelow < h && spaceAbove > spaceBelow) top = Math.max(margin, anchor.top - h - 6)
+    // Centre the panel on the trigger, then clamp it into the viewport.
     let left = anchor.left + anchor.width / 2 - width / 2
     left = Math.max(margin, Math.min(left, window.innerWidth - width - margin))
     setPos({ left, top, width })
-    // `more` changes the content and `t` the labels: re-measure after either.
-  }, [anchor, more, t])
+  }, [anchor])
 
   // Close on outside click (capture phase, matching the picker dropdowns) and
   // on Escape. A click on the trigger itself is ignored so the trigger's own
@@ -143,11 +106,9 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
-        left: pos?.left ?? 0,
-        top: pos?.top ?? 0,
-        width: pos?.width ?? 260,
-        boxSizing: 'border-box',
-        visibility: pos ? 'visible' : 'hidden',
+        left: pos.left,
+        top: pos.top,
+        width: pos.width,
         zIndex: 400,
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,

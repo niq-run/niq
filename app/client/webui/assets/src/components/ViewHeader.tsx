@@ -42,7 +42,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
   // surfaces reveal the image together.
   const headerBg = withAlphaColor(
     colors.bg,
-    background.image && background.scope === 'app' ? background.sidebarOpacity : 1,
+    background.enabled !== false && background.image && background.scope === 'app' ? background.sidebarOpacity : 1,
   )
   // Every page header gets the "show sidebar" button from the shared context
   // whenever the desktop sidebar is hidden; a caller can still override the

@@ -1431,7 +1431,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Sidebar background transparency only applies when an app-wide background
   // image sits behind the sidebar; talk-only backgrounds stay behind the main
   // column and leave the sidebar opaque.
-  const sidebarBg = background.image && background.scope === 'app'
+  const sidebarBg = background.enabled !== false && background.image && background.scope === 'app'
     ? withAlphaColor(colors.inputBg, background.sidebarOpacity)
     : colors.inputBg
 

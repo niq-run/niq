@@ -127,12 +127,18 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
       </TextButton>
       {open && anchor && createPortal(
         <div ref={panelRef} style={{
-          // Fixed to the trigger's centre, then nudged back inside the
-          // viewport; above every pane, scroll area and split divider.
-          position: 'fixed', top: anchor.top, left: anchor.cx,
-          transform: `translateX(calc(-50% + ${shift}px))`,
+          // Laid out at the viewport's left edge and moved into place by the
+          // transform: anchoring with `left` would make the browser's
+          // shrink-to-fit width depend on the trigger's position, squeezing the
+          // content near the right edge. This way the width is the content's.
+          position: 'fixed', top: anchor.top, left: 0,
+          transform: `translateX(calc(${anchor.cx}px - 50% + ${shift}px))`,
           zIndex: 400,
-          minWidth: 288, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          // Hug the content (the widest row: the four-step size picker in
+          // English, a shorter one in Chinese) instead of a fixed width sized
+          // for English, which leaves the Chinese panel half empty.
+          width: 'max-content', minWidth: 200, maxWidth: 'calc(100vw - 16px)',
+          padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
         }}>

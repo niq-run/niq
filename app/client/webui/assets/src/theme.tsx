@@ -421,6 +421,9 @@ interface StoredSchemes {
 export type BackgroundScope = 'app' | 'talk'
 
 export interface ThemeBackground {
+  // Master switch: temporarily disable this scheme's background while keeping
+  // its image/scope/opacity settings for later re-enabling.
+  enabled: boolean
   // URL returned by POST /api/themes/background (or an external image URL).
   image: string
   // 'app' paints the whole viewport behind the UI; 'talk' paints only the
@@ -436,6 +439,7 @@ export interface ThemeBackground {
 }
 
 export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
+  enabled: true,
   image: '',
   scope: 'app',
   imageOpacity: 0.85,
@@ -450,6 +454,7 @@ const clampOpacity = (n: unknown, fallback = 0.85): number => {
 function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   const next = { ...DEFAULT_THEME_BACKGROUND, ...bg }
   if (next.scope !== 'talk') next.scope = 'app'
+  next.enabled = next.enabled !== false
   next.image = typeof next.image === 'string' ? next.image : ''
   next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
   next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
@@ -550,6 +555,7 @@ const defaultStoredSchemes = (): StoredSchemes => ({
 function parseBackground(raw: any): ThemeBackground {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
+    enabled: src.enabled !== false,
     image: typeof src.image === 'string' ? src.image : '',
     scope: src.scope === 'talk' ? 'talk' : 'app',
     // Legacy content_opacity is read as image opacity for old saved configs.
@@ -800,6 +806,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       selected_light: schemeState.selectedLight,
       custom: schemeState.custom.map((s) => ({ id: s.id, name: s.name, dark: s.dark, colors: s.colors })),
       scheme_backgrounds: Object.fromEntries(Object.entries(schemeBackgrounds).map(([id, bg]) => [id, {
+        enabled: bg.enabled !== false,
         image: bg.image,
         scope: bg.scope,
         image_opacity: bg.imageOpacity,
@@ -887,6 +894,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const current = prev[schemeId] ?? DEFAULT_THEME_BACKGROUND
       const next = { ...current, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
+      next.enabled = next.enabled !== false
       next.imageOpacity = clampOpacity(next.imageOpacity, current.imageOpacity)
       next.sidebarOpacity = clampOpacity(next.sidebarOpacity, current.sidebarOpacity)
       return { ...prev, [schemeId]: next }
