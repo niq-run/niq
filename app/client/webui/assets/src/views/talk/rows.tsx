@@ -696,19 +696,22 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
     : { marginBottom: 12, ...rowBox(ctx, alignRight) }
+  // Tool cards carry the page's opaque canvas color as their own background,
+  // so they stay readable over a background image/pattern and never let it
+  // bleed through their content.
   const cardStyle: CSSProperties = segmented
     ? {
         textAlign: 'left', boxSizing: 'border-box', width: '100%',
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
-	        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+        background: colors.bg,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
         ...cardBox(ctx, alignRight),
         textAlign: 'left', boxSizing: 'border-box',
         border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
+        background: colors.bg,
       }
   return (
     <div key={evt.id} style={outerStyle}>
@@ -720,29 +723,54 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
       >
         <div onClick={() => ctx.toggleTool(evt.id)} style={{ cursor: 'pointer', userSelect: 'none' }}>
           {isMobile ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' }}>
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
-                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
+                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{toolLabel} {summary}</span>
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
                 {elapsedBadge()}
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
               </span>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
-                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
-              </span>
-              {contentLen > 0 && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('thinking.chars', { n: contentLen })}</span></>)}
-              {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
-              {/* The round that dispatched this call, right before the time. */}
-              {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
-              {elapsedBadge(segSep)}
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
-              <EventDetailLink evt={evt} ctx={ctx} />
+            <div className="tool-card-head">
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+                title={[`${toolLabel} ${summary}`, contentLen > 0 ? t('thinking.chars', { n: contentLen }) : '', dir, formatTime(evt.timestamp)].filter(Boolean).join(' · ')}
+              >
+                <span className="tool-head-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
+                  <span className="tool-head-label" style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
+                </span>
+                {contentLen > 0 && (
+                  <span className="tool-opt tool-opt-chars" style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                    {segSep}<span>{t('thinking.chars', { n: contentLen })}</span>
+                  </span>
+                )}
+                {dir && (
+                  <span className="tool-opt tool-opt-dir" style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                    {segSep}<span>{dir}</span>
+                  </span>
+                )}
+                {/* The round that dispatched this call, right before the time. */}
+                {usage && (
+                  <span className="tool-opt tool-opt-usage">
+                    {segSep}<UsageLabel usage={usage} isMobile={false} compact />
+                  </span>
+                )}
+                {!interrupted && !isToolResult(evt.type) && (
+                  <span className="tool-opt tool-opt-elapsed">
+                    {elapsedBadge(segSep)}
+                  </span>
+                )}
+                <span className="tool-head-right">
+                  <span className="tool-opt tool-opt-time" style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{formatTime(evt.timestamp)}</span>
+                  <span className="tool-opt tool-opt-detail">
+                    <EventDetailLink evt={evt} ctx={ctx} />
+                  </span>
+                </span>
+              </div>
             </div>
           )}
         </div>

@@ -86,7 +86,8 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
       setUploadingBg(false)
     }
   }
-  const transparency = Math.round((1 - bg.contentOpacity) * 100)
+  const imageTransparency = Math.round((1 - bg.imageOpacity) * 100)
+  const sidebarTransparency = Math.round((1 - bg.sidebarOpacity) * 100)
 
   const switchGroup = (nextDark: boolean) => {
     if (nextDark === dark) return
@@ -282,22 +283,43 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
               <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.transparency')}</span>
-              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{transparency}%</span>
+              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{imageTransparency}%</span>
             </div>
             <input
               type="range"
               min={0}
               max={90}
               step={1}
-              value={transparency}
+              value={imageTransparency}
               onChange={(e) => {
                 const opacity = 1 - Number(e.target.value) / 100
-                setBg((prev) => ({ ...prev, contentOpacity: opacity }))
+                setBg((prev) => ({ ...prev, imageOpacity: opacity }))
               }}
               style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
             />
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.transparency.hint')}</div>
           </div>
+          {bg.scope === 'app' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.sidebarTransparency')}</span>
+              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{sidebarTransparency}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={1}
+              value={sidebarTransparency}
+              onChange={(e) => {
+                const opacity = 1 - Number(e.target.value) / 100
+                setBg((prev) => ({ ...prev, sidebarOpacity: opacity }))
+              }}
+              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
+            />
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.sidebarTransparency.hint')}</div>
+          </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>

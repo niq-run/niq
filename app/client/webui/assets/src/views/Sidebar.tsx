@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS } from '../theme'
+import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
@@ -1428,6 +1428,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // to half.
   const iconScale = Math.max(0.5, 1 - iconProgress)
   const iconOpacity = Math.max(0, 1 - 2 * iconProgress)
+  // Sidebar background transparency only applies when an app-wide background
+  // image sits behind the sidebar; talk-only backgrounds stay behind the main
+  // column and leave the sidebar opaque.
+  const sidebarBg = background.image && background.scope === 'app'
+    ? withAlphaColor(colors.inputBg, background.sidebarOpacity)
+    : colors.inputBg
 
   const rootStyle: React.CSSProperties = isMobile ? {
     position: 'fixed',
@@ -1443,7 +1449,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     boxShadow: open
       ? '2px 0 10px rgba(0,0,0,0.2)' + (hittingEdge ? ', ' + dividerGlow : '')
       : dividerGlow,
-    background: colors.inputBg,
+    background: sidebarBg,
     borderRight: '1px solid ' + dividerColor,
     padding: '0 24px 16px',
     display: 'flex',
@@ -1454,7 +1460,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     minWidth: MIN_SIDEBAR_WIDTH,
     flexShrink: 0,
     position: 'relative',
-    background: colors.inputBg,
+    background: sidebarBg,
     borderRight: '1px solid ' + dividerColor,
     boxShadow: dividerGlow,
     // Hide and reveal slide the whole panel out of the layout by its own width

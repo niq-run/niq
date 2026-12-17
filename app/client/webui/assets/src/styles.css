@@ -526,3 +526,28 @@ input[type='checkbox']:disabled {
     overflow-y: auto;
   }
 }
+
+/* ── Tool card header: fold secondary metadata on narrow panes ──
+   The tool header is a size container so split-pane widths (not viewport
+   width) decide which optional fields collapse. Primary label truncates with
+   an ellipsis; folded fields remain available in the header tooltip. */
+.tool-card-head { container-type: inline-size; min-width: 0; }
+.tool-head-title { flex: 0 1 auto; }
+.tool-head-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-head-right { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.tool-opt { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
+@container (max-width: 620px) {
+  .tool-opt-chars { display: none !important; }
+}
+@container (max-width: 520px) {
+  .tool-opt-usage { display: none !important; }
+}
+@container (max-width: 440px) {
+  .tool-opt-dir { display: none !important; }
+}
+@container (max-width: 360px) {
+  .tool-opt-elapsed { display: none !important; }
+}
+@container (max-width: 300px) {
+  .tool-opt-time { display: none !important; }
+}

@@ -426,15 +426,20 @@ export interface ThemeBackground {
   // 'app' paints the whole viewport behind the UI; 'talk' paints only the
   // conversation area.
   scope: BackgroundScope
-  // Opacity of the foreground content (0.05..1). Lower lets the background
-  // image show through the translucent UI.
-  contentOpacity: number
+  // Opacity of the background image itself (0.05..1). Message blocks stay
+  // opaque; lowering this fades the picture, not the text or surfaces.
+  imageOpacity: number
+  // Opacity of the sidebar's background fill (0.05..1), separate from the
+  // background image opacity so the sidebar can let an app-wide image show
+  // through on its own.
+  sidebarOpacity: number
 }
 
 export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
   image: '',
   scope: 'app',
-  contentOpacity: 0.85,
+  imageOpacity: 0.85,
+  sidebarOpacity: 1,
 }
 
 const clampOpacity = (n: unknown, fallback = 0.85): number => {
@@ -446,7 +451,8 @@ function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   const next = { ...DEFAULT_THEME_BACKGROUND, ...bg }
   if (next.scope !== 'talk') next.scope = 'app'
   next.image = typeof next.image === 'string' ? next.image : ''
-  next.contentOpacity = clampOpacity(next.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity)
+  next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
+  next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
   return next
 }
 
@@ -488,21 +494,14 @@ export function colorToHex(color: string): string {
 // withAccentDerived keeps the translucent accent surfaces in step with a
 // custom accent edit, so changing the accent color updates borders/background
 // highlights everywhere rather than leaving them on the previous hue.
-const SURFACE_KEYS = ['bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'trackBg', 'selectedBg', 'overlayBg', 'detailBg'] as const
-
-// withTranslucentSurfaces makes only background/surface colors translucent so
-// a background image shows through; text, borders and accents stay opaque.
-// Used for the per-scheme content transparency setting instead of fading the
-// whole UI with CSS opacity.
-export function withTranslucentSurfaces(colors: Palette, opacity: number): Palette {
+// withAlphaColor returns one color at the given alpha; used for the sidebar's
+// independent background transparency. Message/card surfaces stay opaque.
+export function withAlphaColor(color: string, opacity: number): string {
   const a = clampOpacity(opacity, 1)
-  if (a >= 0.999) return colors
-  const out: any = { ...colors }
-  for (const key of SURFACE_KEYS) {
-    const rgb = parseColorRgb((colors as any)[key])
-    if (rgb) out[key] = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`
-  }
-  return out as Palette
+  if (a >= 0.999) return color
+  const rgb = parseColorRgb(color)
+  if (!rgb) return color
+  return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`
 }
 
 export function withAccentDerived(colors: Palette, dark: boolean): Palette {
@@ -553,7 +552,9 @@ function parseBackground(raw: any): ThemeBackground {
   return {
     image: typeof src.image === 'string' ? src.image : '',
     scope: src.scope === 'talk' ? 'talk' : 'app',
-    contentOpacity: clampOpacity(src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity),
+    // Legacy content_opacity is read as image opacity for old saved configs.
+    imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
+    sidebarOpacity: clampOpacity(src.sidebar_opacity ?? src.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity),
   }
 }
 
@@ -801,7 +802,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       scheme_backgrounds: Object.fromEntries(Object.entries(schemeBackgrounds).map(([id, bg]) => [id, {
         image: bg.image,
         scope: bg.scope,
-        content_opacity: bg.contentOpacity,
+        image_opacity: bg.imageOpacity,
+        sidebar_opacity: bg.sidebarOpacity,
       }])),
     })
     const timer = window.setTimeout(() => {
@@ -885,7 +887,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const current = prev[schemeId] ?? DEFAULT_THEME_BACKGROUND
       const next = { ...current, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
-      next.contentOpacity = clampOpacity(next.contentOpacity, current.contentOpacity)
+      next.imageOpacity = clampOpacity(next.imageOpacity, current.imageOpacity)
+      next.sidebarOpacity = clampOpacity(next.sidebarOpacity, current.sidebarOpacity)
       return { ...prev, [schemeId]: next }
     })
   }, [])

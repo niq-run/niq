@@ -21,7 +21,7 @@ import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAG
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
-import { useTheme, fontSizes, ThemePaletteProvider, withTranslucentSurfaces } from './theme'
+import { useTheme, fontSizes } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -419,27 +419,25 @@ export default function App() {
     return panelFromLocation()
   })
   // Markdown surfaces (code, tables, quotes) key off the active palette via
-  // CSS variables so every color scheme restyles them. Background-image mode
-  // passes translucent surface colors here too, keeping text fully opaque.
+  // CSS variables so every color scheme restyles them. These stay fully opaque;
+  // background transparency is applied to the image layer only.
   useEffect(() => {
-    const active = !!background.image && (background.scope === 'app' || (background.scope === 'talk' && view === 'talk' && !panel))
-    const md = active ? withTranslucentSurfaces(colors, background.contentOpacity) : colors
     const vars: Record<string, string> = {
-      '--niq-md-text': md.text,
-      '--niq-md-text-muted': md.textMuted,
-      '--niq-md-text-dim': md.textDim,
-      '--niq-md-code-bg': md.bg,
-      '--niq-md-code-fg': md.text,
-      '--niq-md-fullscreen-code-bg': md.inputBg,
-      '--niq-md-thinking-code-bg': md.bgLight,
-      '--niq-md-inline-code-bg': md.bgLighter,
-      '--niq-md-inline-code-fg': md.accent,
-      '--niq-md-border': md.border,
-      '--niq-md-table-head-bg': md.bgLight,
-      '--niq-md-table-even-bg': md.detailBg,
+      '--niq-md-text': colors.text,
+      '--niq-md-text-muted': colors.textMuted,
+      '--niq-md-text-dim': colors.textDim,
+      '--niq-md-code-bg': colors.bg,
+      '--niq-md-code-fg': colors.text,
+      '--niq-md-fullscreen-code-bg': colors.inputBg,
+      '--niq-md-thinking-code-bg': colors.bgLight,
+      '--niq-md-inline-code-bg': colors.bgLighter,
+      '--niq-md-inline-code-fg': colors.accent,
+      '--niq-md-border': colors.border,
+      '--niq-md-table-head-bg': colors.bgLight,
+      '--niq-md-table-even-bg': colors.detailBg,
     }
     for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value)
-  }, [colors, background, view, panel])
+  }, [colors])
 
   // Ask /api/context which surface the current URL is: the control plane's own
   // page answers "control", a project page (/p/<id>/) answers "project". The
@@ -2290,15 +2288,11 @@ export default function App() {
   // The talk-only scope paints behind the conversation column only, and is
   // limited to the actual talk view (not management panels / other views).
   const talkBackground = !!bgUrl && background.scope === 'talk' && view === 'talk' && !panel
-  const contentOpacity = Math.min(1, Math.max(0.05, background.contentOpacity))
-  // Background-image translucency applies to surface/background colors only;
-  // text stays fully opaque. App scope translucencies the whole shell; talk
-  // scope only the main content column (sidebar keeps its opaque palette).
-  const surfaceColors = (appBackground || talkBackground) ? withTranslucentSurfaces(colors, contentOpacity) : colors
-  const uiColors = (appBackground || talkBackground) ? surfaceColors : colors
+  const imageOpacity = Math.min(1, Math.max(0.05, background.imageOpacity))
   const bgLayerStyle: React.CSSProperties = {
     position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
     backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+    opacity: imageOpacity,
   }
   return (
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
@@ -2308,6 +2302,7 @@ export default function App() {
         style={{
           position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none',
           backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+          opacity: imageOpacity,
         }}
       />
     )}
@@ -2315,14 +2310,13 @@ export default function App() {
       data-theme={dark ? 'dark' : 'light'}
       className="app-shell"
       style={{
-        display: 'flex', color: uiColors.text,
-        background: appBackground ? surfaceColors.bg : colors.bg,
+        display: 'flex', color: colors.text,
+        background: appBackground ? 'transparent' : colors.bg,
         position: 'relative', zIndex: 1,
-        ['--niq-accent' as string]: uiColors.accent,
+        ['--niq-accent' as string]: colors.accent,
       } as React.CSSProperties}
     >
       {isMobile || !sidebarHidden || sidebarClosing ? (
-      <ThemePaletteProvider colors={appBackground ? surfaceColors : colors}>
       <Sidebar
         view={view}
         setView={selectView}
@@ -2364,14 +2358,12 @@ export default function App() {
         onHideSidebar={() => setSidebarHidden(true)}
         collapsed={sidebarClosing || sidebarEntering}
       />
-      </ThemePaletteProvider>
       ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {talkBackground && (
           <div data-niq-talk-background="" style={bgLayerStyle} />
         )}
-        <ThemePaletteProvider colors={(appBackground || talkBackground) ? surfaceColors : colors}>
         <div style={{
           position: 'relative', zIndex: 1, flex: 1, minWidth: 0, minHeight: 0,
           display: 'flex', flexDirection: 'column',
@@ -2381,21 +2373,21 @@ export default function App() {
             Fixed border-box height keeps the detail overlay's top aligned to
             its bottom border. */}
         {isMobile && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + uiColors.border, flexShrink: 0, background: uiColors.bg, zIndex: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + colors.border, flexShrink: 0, background: colors.bg, zIndex: 10 }}>
             <button
               onClick={() => setSidebarOpen(true)}
               title={t('app.menu')}
-              style={{ background: 'none', border: '1px solid ' + uiColors.border, borderRadius: 4, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: 'none', border: '1px solid ' + colors.border, borderRadius: 4, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
               {/* Three drawn bars — the ☰ glyph is not vertically centered in
                   the monospace font, so draw it with real lines instead. */}
               <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={{ width: 14, height: 2, background: uiColors.textDim, borderRadius: 4 }} />
-                <span style={{ width: 14, height: 2, background: uiColors.textDim, borderRadius: 4 }} />
-                <span style={{ width: 14, height: 2, background: uiColors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
+                <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
               </span>
             </button>
-            <strong style={{ fontSize: fontSizes.md, color: uiColors.text }}>
+            <strong style={{ fontSize: fontSizes.md, color: colors.text }}>
               {panel === 'templates' ? t('sidebar.templates')
                 : panel === 'providers' ? t('sidebar.providers')
                 : panel === 'projects' ? t('sidebar.projects')
@@ -2415,49 +2407,49 @@ export default function App() {
           </div>
         )}
         {mode === 'project' && !panel && projectName && projRunning === false && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + uiColors.border, background: uiColors.bgLight, flexShrink: 0 }}>
-            <span style={{ color: uiColors.toolFailed, fontSize: fontSizes.sm }}>●</span>
-            <span style={{ flex: 1, color: uiColors.text, fontSize: fontSizes.sm }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
+            <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>●</span>
+            <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
               {t('project.stoppedBanner')}
             </span>
             {startProjErr && (
-              <span title={startProjErr} style={{ color: uiColors.toolFailed, fontSize: fontSizes.sm, maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{startProjErr}</span>
+              <span title={startProjErr} style={{ color: colors.toolFailed, fontSize: fontSizes.sm, maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{startProjErr}</span>
             )}
             <span
               onClick={startCurrentProject}
               className="btn-hover"
-              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + uiColors.accent, borderRadius: 4, padding: '3px 12px', color: uiColors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: startingProj ? 'default' : 'pointer', opacity: startingProj ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
-              {startingProj && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: uiColors.accent, borderTopColor: 'transparent' }} />}
+              {startingProj && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />}
               {startingProj ? t('projects.starting') : t('projects.start')}
             </span>
           </div>
         )}
         {mode === 'project' && !panel && streamDroppedPanes[view === 'talk' && splitShown && activePane === 1 ? 1 : 0] && projRunning !== false && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + uiColors.border, background: uiColors.bgLight, flexShrink: 0 }}>
-            <span style={{ color: uiColors.toolFailed, fontSize: fontSizes.sm }}>●</span>
-            <span style={{ flex: 1, color: uiColors.text, fontSize: fontSizes.sm }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
+            <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>●</span>
+            <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
               {t('stream.dropped')}
             </span>
             <span
               onClick={() => window.location.reload()}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + uiColors.accent, borderRadius: 4, padding: '3px 12px', color: uiColors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('stream.reload')}
             </span>
           </div>
         )}
         {mode !== 'project' && panel !== 'providers' && providerReady === false && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + uiColors.border, background: uiColors.bgLight, flexShrink: 0 }}>
-            <span style={{ color: uiColors.accent, fontSize: fontSizes.sm }}>●</span>
-            <span style={{ flex: 1, color: uiColors.text, fontSize: fontSizes.sm }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
+            <span style={{ color: colors.accent, fontSize: fontSizes.sm }}>●</span>
+            <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
               {t('providers.setupBanner')}
             </span>
             <span
               onClick={() => selectPanel('providers')}
               className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + uiColors.accent, borderRadius: 4, padding: '3px 12px', color: uiColors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
             >
               {t('providers.setupAction')}
             </span>
@@ -2519,7 +2511,7 @@ export default function App() {
                           setRatioMenu({ x: r.left + r.width / 2, y: e.clientY })
                         }}
                         title={t('talk.split.resize')}
-                        style={{ position: 'relative', width: 1, flexShrink: 0, background: uiColors.border, cursor: 'col-resize', zIndex: 5 }}
+                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
                       >
                         <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
                         {/* The divider's handle: the same pill as the sidebar's
@@ -2676,14 +2668,14 @@ export default function App() {
               <ViewHeader
                 title={t('nav.events')}
                 right={
-                <span style={{ fontSize: fontSizes.sm, color: uiColors.textMuted, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: fontSizes.sm, color: colors.textMuted, display: 'flex', alignItems: 'center', gap: 8 }}>
                   {filterWorkers.size > 0 && (
                     <>
-                      {t('events.filtering')} <strong style={{ color: uiColors.textDim }}>[{[...filterWorkers].join(', ')}]</strong>
+                      {t('events.filtering')} <strong style={{ color: colors.textDim }}>[{[...filterWorkers].join(', ')}]</strong>
                       {/* Traffic direction: which side of the filtered
                           workers' events to show. Both checked = default. */}
                       {(['sent', 'received'] as const).map(role => (
-                        <label key={role} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 12, cursor: 'pointer', color: uiColors.textDim, fontSize: fontSizes.sm }}>
+                        <label key={role} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 12, cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm }}>
                           <input type="checkbox" checked={filterRoles.has(role)} onChange={() => toggleFilterRole(role)} style={{ margin: 0 }} />
                           {t(role === 'sent' ? 'events.role.sent' : 'events.role.received')}
                         </label>
@@ -2693,16 +2685,16 @@ export default function App() {
                   )}
                   {traceFilter && (
                     <>
-                      {t('events.trace')} <strong style={{ color: uiColors.textDim }}>{traceFilter}</strong>
+                      {t('events.trace')} <strong style={{ color: colors.textDim }}>{traceFilter}</strong>
                     </>
                   )}
                   {filterWorkers.size === 0 && !traceFilter && (
-                    <strong style={{ color: uiColors.textDim }}>{t('events.allWorkers')}</strong>
+                    <strong style={{ color: colors.textDim }}>{t('events.allWorkers')}</strong>
                   )}
                   {traceFilter && (
                     <span
                       onClick={clearTraceFilter}
-                      style={{ cursor: 'pointer', color: uiColors.textDimmed, textDecoration: 'underline', marginLeft: 12, fontSize: fontSizes.sm }}
+                      style={{ cursor: 'pointer', color: colors.textDimmed, textDecoration: 'underline', marginLeft: 12, fontSize: fontSizes.sm }}
                     >
                       {t('app.clear')}
                     </span>
@@ -2719,12 +2711,12 @@ export default function App() {
                     narrow (phone) viewports instead of collapsing. */}
                 <table style={{ width: '100%', minWidth: 680, borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', fontSize: fontSizes.md }}>
                   <thead>
-                    <tr style={{ textAlign: 'left', color: uiColors.textDimmed, fontSize: fontSizes.xs }}>
-                      <th style={{ padding: '6px 6px', width: 80, position: 'sticky', top: 0, background: uiColors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + uiColors.border }} title={t('events.col.time.tooltip')}>{t('events.col.time')}</th>
-                      <th style={{ padding: '6px 6px', width: 180, position: 'sticky', top: 0, background: uiColors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + uiColors.border }} title={t('events.col.type.tooltip')}>{t('events.col.type')}</th>
-                      <th style={{ padding: '6px 6px', width: 240, position: 'sticky', top: 0, background: uiColors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + uiColors.border }} title={t('events.col.workerId.tooltip')}>{t('events.col.workerId')}</th>
-                      <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: uiColors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + uiColors.border }} title={t('events.col.reception.tooltip')}>{t('events.col.reception')}</th>
-                      <th style={{ padding: '6px 6px', position: 'sticky', top: 0, background: uiColors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + uiColors.border }} title={t('events.col.content.tooltip')}>{t('events.col.content')}</th>
+                    <tr style={{ textAlign: 'left', color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                      <th style={{ padding: '6px 6px', width: 80, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('events.col.time.tooltip')}>{t('events.col.time')}</th>
+                      <th style={{ padding: '6px 6px', width: 180, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('events.col.type.tooltip')}>{t('events.col.type')}</th>
+                      <th style={{ padding: '6px 6px', width: 240, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('events.col.workerId.tooltip')}>{t('events.col.workerId')}</th>
+                      <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('events.col.reception.tooltip')}>{t('events.col.reception')}</th>
+                      <th style={{ padding: '6px 6px', position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('events.col.content.tooltip')}>{t('events.col.content')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2768,7 +2760,6 @@ export default function App() {
           )
         )}
         </div>
-        </ThemePaletteProvider>
       </div>
 
       {/* In-place worker detail overlay (opened from talk via right-click), so
