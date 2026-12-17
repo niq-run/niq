@@ -330,8 +330,11 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // surfaces, muted gold/olive/blue/purple syntax colors and a subdued burnt
     // orange accent instead of the vivid hot pink.
     key: 'monokai',
-    darkAccent: [206, 103, 0],
-    lightAccent: [168, 82, 20],
+    // Muted Monokai red (the Dimmed theme's red, replacing the original hot
+    // pink): blue would duplicate niq/Solarized/GitHub/One, while red gives
+    // Monokai its own distinct accent family without hot-pink glare.
+    darkAccent: [199, 68, 74],
+    lightAccent: [172, 58, 64],
     darkSurface: {
       bg: '#1e1e1e', bgLight: '#282a2e', bgLighter: '#373b41', bgChip: '#2f2f2f',
       inputBg: '#272727', panelBg: '#272727', trackBg: '#191919', selectedBg: '#1e1e1e', overlayBg: '#272727',
@@ -344,12 +347,12 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
     darkExtra: {
       text: '#c5c8c6', textMuted: '#b8bcb9', replyText: '#c5c8c6', textDim: '#9a9b99', textDimmed: '#727372',
-      onAccent: '#ffffff', toolRequested: '#d0b344', toolCompleted: '#9aa83a', toolFailed: '#c7444a', warn: '#d0b344',
+      onAccent: '#fcfcfa', toolRequested: '#d0b344', toolCompleted: '#9aa83a', toolFailed: '#d65a60', warn: '#d0b344',
       detailLabel: '#9a9b99', detailValue: '#c5c8c6',
     },
     lightExtra: {
       text: '#33312d', textMuted: '#47453f', replyText: '#3a3833', textDim: '#6a675f', textDimmed: '#8c897f',
-      onAccent: '#fdfcf8', toolRequested: '#8a6a16', toolCompleted: '#61731c', toolFailed: '#a83a3f', warn: '#8a6a16',
+      onAccent: '#fdfcf8', toolRequested: '#8a6a16', toolCompleted: '#61731c', toolFailed: '#c2464c', warn: '#8a6a16',
       detailLabel: '#6a675f', detailValue: '#47453f',
     },
   },
