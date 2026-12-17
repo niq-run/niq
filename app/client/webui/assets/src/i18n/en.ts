@@ -517,7 +517,7 @@ export const en = {
   'panel.resize.tooltip': 'drag to resize',
 
   // ── Talk input ──
-  'talk.input.placeholder': 'Type a message... (@ one or more workers, Shift+Enter for new line)',
+  'talk.input.placeholder': 'Type a message... (@ to pick target workers, / to reference resources, Shift+Enter for new line)',
   'talk.input.stop': 'Stop',
   'talk.input.send': 'Send',
   'talk.input.mode': 'mode',

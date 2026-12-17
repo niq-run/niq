@@ -507,7 +507,7 @@ export const zh: Record<StringKey, string> = {
 
   'panel.resize.tooltip': '拖动调整宽度',
 
-  'talk.input.placeholder': '输入消息…（@ 一个或多个 worker，Shift+Enter 换行）',
+  'talk.input.placeholder': '输入消息…（@ 选择目标 worker，/ 引用资源，Shift+Enter 换行）',
   'talk.input.stop': '停止',
   'talk.input.send': '发送',
   'talk.input.mode': '模式',
