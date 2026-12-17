@@ -240,6 +240,12 @@ func (c *Gateway) Start(ctx context.Context) error {
 	// set and reports back "done" or "skipped".
 	mux.HandleFunc("GET /api/onboarding", c.handleGetOnboarding)
 	mux.HandleFunc("PUT /api/onboarding", c.handleUpdateOnboarding)
+	// Local theme configuration + uploaded background images: stored as files
+	// under store.ThemeDir() (<root>/common/theme), shared across projects.
+	mux.HandleFunc("GET /api/themes", c.handleGetThemeConfig)
+	mux.HandleFunc("PUT /api/themes", c.handlePutThemeConfig)
+	mux.HandleFunc("POST /api/themes/background", c.handleUploadThemeBackground)
+	mux.HandleFunc("GET /api/themes/background/{name}", c.handleGetThemeBackground)
 	mux.HandleFunc("GET /api/templates", c.handleListTemplates)
 	mux.HandleFunc("GET /api/templates/{name}", c.handleTemplateDetail)
 	mux.HandleFunc("POST /api/templates", c.handleCreateTemplate)

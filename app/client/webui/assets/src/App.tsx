@@ -375,7 +375,7 @@ interface ComposerState {
 const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
 
 export default function App() {
-  const { dark, colors } = useTheme()
+  const { dark, colors, background } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -2262,9 +2262,38 @@ export default function App() {
   }
 
   // ── Render ──
+  const bgUrl = background.image ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
+  const appBackground = !!bgUrl && background.scope === 'app'
+  // The talk-only scope paints behind the conversation column only, and is
+  // limited to the actual talk view (not management panels / other views).
+  const talkBackground = !!bgUrl && background.scope === 'talk' && view === 'talk' && !panel
+  const contentOpacity = Math.min(1, Math.max(0.05, background.contentOpacity))
+  const bgLayerStyle: React.CSSProperties = {
+    position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
+    backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+  }
   return (
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
-    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg, ['--niq-accent' as string]: colors.accent } as React.CSSProperties}>
+    {appBackground && (
+      <div
+        data-niq-app-background=""
+        style={{
+          position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none',
+          backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+        }}
+      />
+    )}
+    <div
+      data-theme={dark ? 'dark' : 'light'}
+      className="app-shell"
+      style={{
+        display: 'flex', color: colors.text,
+        background: appBackground ? 'transparent' : colors.bg,
+        position: 'relative', zIndex: 1,
+        ...(appBackground && contentOpacity < 1 ? { opacity: contentOpacity } : null),
+        ['--niq-accent' as string]: colors.accent,
+      } as React.CSSProperties}
+    >
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
@@ -2310,6 +2339,14 @@ export default function App() {
       ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+        {talkBackground && (
+          <div data-niq-talk-background="" style={bgLayerStyle} />
+        )}
+        <div style={{
+          position: 'relative', zIndex: 1, flex: 1, minWidth: 0, minHeight: 0,
+          display: 'flex', flexDirection: 'column',
+          ...(talkBackground && contentOpacity < 1 ? { opacity: contentOpacity } : null),
+        }}>
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
             current view. Absent on desktop where the sidebar is always visible.
             Fixed border-box height keeps the detail overlay's top aligned to
@@ -2701,6 +2738,7 @@ export default function App() {
             </ResizablePanel>
           )
         )}
+        </div>
       </div>
 
       {/* In-place worker detail overlay (opened from talk via right-click), so

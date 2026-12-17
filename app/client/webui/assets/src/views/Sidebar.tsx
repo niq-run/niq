@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, POPUP_RADIUS } from '../theme'
+import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
@@ -9,6 +9,8 @@ import ContextMenuSurface from '../components/ContextMenuSurface'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ChevronButton'
 import ChoicePills from '../components/ChoicePills'
 import PopupMenu from '../components/PopupMenu'
+import ThemeSchemeDrawer from '../components/ThemeSchemeDrawer'
+import ThemeBackgroundDrawer from '../components/ThemeBackgroundDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
@@ -17,8 +19,6 @@ import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '
 import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
-import pinSvg from '../assets/pin.svg'
-import pinwSvg from '../assets/pinw.svg'
 
 // The catch-all groups. Sentinels, not worker ids: they are persisted as fold
 // and order keys like the real groups. One per mode, so dragging the tag
@@ -229,7 +229,10 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 }
 
 export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
-  const { dark, mode: themeMode, setMode: setThemeMode, colors } = useTheme()
+  const {
+    dark, mode: themeMode, setMode: setThemeMode, colors,
+    schemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
+  } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
@@ -663,6 +666,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // "⋯" menu; this is its open state and the anchor for outside-click close.
   const [footerMenuOpen, setFooterMenuOpen] = useState(false)
   const footerMenuRef = useRef<HTMLDivElement>(null)
+  // Hover-open submenu for the footer's 配色 row, and the right-side drawer
+  // (palette editor or background image settings) it can launch.
+  const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  const [themeDrawer, setThemeDrawer] = useState<'scheme' | 'background' | null>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
@@ -883,6 +890,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     window.addEventListener('click', close)
     return () => window.removeEventListener('click', close)
   }, [footerMenuOpen])
+  // Closing the footer menu tears down the hovering scheme preview/submenu.
+  useEffect(() => {
+    if (footerMenuOpen) return
+    setSchemeMenuOpen(false)
+    setPreviewScheme(null)
+  }, [footerMenuOpen, setPreviewScheme])
 
   // The footer menu is right-aligned to its "⋯" trigger, which sits near the
   // window's left edge whenever the sidebar is narrow. Any menu wider than the
@@ -1533,6 +1546,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const footerMenuState: CSSProperties = {
     color: colors.text, minWidth: 0, overflow: 'hidden',
     textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  }
+  const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
+  const schemeSubmenuRow: CSSProperties = {
+    cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
+    padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
 
   // Line the project nav's block up with the composer when the block sits BELOW
@@ -2283,11 +2301,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           doesn't take layout space from the draggable text logo, and
           fades+shrinks as the logo is dragged toward it (invisible at the far
           right) so the two never overlap. */}
-      <img
-        src={dark ? pinSvg : pinwSvg}
-        alt=""
-        title={t('sidebar.logo.pattern.tooltip')}
-        draggable={false}
+      <svg
+        viewBox="0 0 3500 3500"
+        role="button"
+        aria-label={t('sidebar.logo.pattern.tooltip')}
         onClick={() => { if (!isMobile) onHideSidebar?.() }}
         onContextMenu={(e) => e.preventDefault()}
         style={{
@@ -2297,11 +2314,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           // Reveal is quick (not tied to the logo's return duration): the logo
           // is already hidden--then-revealed at the tail of the spring-back, so
           // the icon just needs a short fade/grow, not a full-duration match.
-          transition: dragging ? 'none' : 'opacity 0.12s ease, transform 0.12s ease',
+          transition: dragging ? 'none' : 'opacity 0.12s ease, transform 0.12s ease, fill 0.2s ease',
           width: 28, height: 28, display: 'block', cursor: 'pointer',
-          userSelect: 'none', WebkitUserSelect: 'none',
+          userSelect: 'none', WebkitUserSelect: 'none', color: colors.accent, fill: colors.accent,
         }}
-      />
+      >
+        <title>{t('sidebar.logo.pattern.tooltip')}</title>
+        {/* Same three-block pin mark as the decorative SVG, tinted by the
+            active color scheme's accent. */}
+        <rect x="1250" y="500" width="1000" height="1000" />
+        <rect x="2000" y="2000" width="1000" height="1000" />
+        <rect x="500" y="2000" width="1000" height="1000" />
+      </svg>
       </div>
 
       {/* Options between the fixed header and footer. NOT scrollable: the
@@ -2685,9 +2709,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 borderRadius: POPUP_RADIUS,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                 // No vertical padding: the first and last rows' hover bands
-                // reach the panel's own edges.
+                // reach the panel's own edges. The 配色 submenu sits outside
+                // this panel's right edge, so it must not be clipped.
                 padding: 0,
-                overflow: 'hidden',
+                overflow: 'visible',
               }}
             >
               {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
@@ -2704,6 +2729,97 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   ]}
                   onChange={setThemeMode}
                 />
+              </div>
+              {/* Color scheme row: one line, hover opens the grouped schemes
+                  submenu; hovering a scheme previews it globally, clicking
+                  confirms it for its group. */}
+              <div
+                style={{ position: 'relative' }}
+                onMouseEnter={() => setSchemeMenuOpen(true)}
+                onMouseLeave={() => { setSchemeMenuOpen(false); setPreviewScheme(null) }}
+              >
+                <div
+                  style={{ ...footerMenuRow, cursor: 'pointer' }}
+                  onClick={(e) => { e.stopPropagation(); setSchemeMenuOpen(true) }}
+                >
+                  <span style={footerMenuLabel}>{t('theme.scheme.label')}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
+                    <span style={{ width: 10, height: 10, borderRadius: 3, background: activeScheme.colors.accent, border: '1px solid ' + colors.border, flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(activeScheme)}</span>
+                    <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
+                  </span>
+                </div>
+                {schemeMenuOpen && (
+                  <div
+                    className="theme-scheme-submenu"
+                    style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
+                  >
+                    <div style={{
+                      width: 236, background: colors.overlayBg, border: '1px solid ' + colors.border,
+                      borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+                      padding: '6px 0',
+                    }}>
+                      {([true, false] as const).map((groupDark, gi) => (
+                        <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 } : undefined}>
+                          <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                            {t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')}
+                          </div>
+                          {schemes.filter((sc) => sc.dark === groupDark).map((sc) => {
+                            const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
+                            const previewing = previewScheme?.id === sc.id
+                            return (
+                              <div
+                                key={sc.id}
+                                className={previewing ? 'btn-hover is-active' : 'btn-hover'}
+                                onMouseEnter={() => setPreviewScheme(sc)}
+                                onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
+                                style={{ ...schemeSubmenuRow }}
+                              >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
+                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
+                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
+                                </span>
+                                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ))}
+                      <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 }}>
+                        <div
+                          className="btn-hover"
+                          style={{ ...schemeSubmenuRow }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPreviewScheme(null)
+                            setSchemeMenuOpen(false)
+                            setFooterMenuOpen(false)
+                            setThemeDrawer('scheme')
+                          }}
+                        >
+                          <span style={{ color: colors.accent, flexShrink: 0 }}>+</span>
+                          <span>{t('theme.scheme.add')}</span>
+                        </div>
+                        <div
+                          className="btn-hover"
+                          style={{ ...schemeSubmenuRow }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPreviewScheme(null)
+                            setSchemeMenuOpen(false)
+                            setFooterMenuOpen(false)
+                            setThemeDrawer('background')
+                          }}
+                        >
+                          <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
+                          {background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
               {notifyPermission !== 'unsupported' && (
                 <div
@@ -2888,6 +3004,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           onToggleSleep={() => toggleSlept(rowMenu.id)}
           onClose={() => setRowMenu(null)}
         />
+      )}
+      {themeDrawer === 'scheme' && (
+        <ThemeSchemeDrawer initialDark={dark} onClose={() => setThemeDrawer(null)} />
+      )}
+      {themeDrawer === 'background' && (
+        <ThemeBackgroundDrawer onClose={() => setThemeDrawer(null)} />
       )}
     </>
   )

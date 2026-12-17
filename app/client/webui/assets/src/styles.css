@@ -519,3 +519,31 @@ input[type='checkbox']:disabled {
 @media (prefers-reduced-motion: reduce) {
   .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
 }
+
+/* ── Theme drawers (right-side slide-in) ── */
+@keyframes niq-drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes niq-drawer-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.niq-drawer-backdrop { animation: niq-drawer-backdrop-in 0.18s ease-out; }
+.niq-drawer-panel { animation: niq-drawer-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .niq-drawer-backdrop, .niq-drawer-panel { animation: none; }
+}
+
+/* On narrow layouts the footer menu sits close to the left edge; open its
+   配色 submenu upward inside the panel width instead of off to the right. */
+@media (max-width: 720px) {
+  .theme-scheme-submenu {
+    left: 0 !important;
+    bottom: 100% !important;
+    padding-left: 0 !important;
+    padding-bottom: 6px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+}
