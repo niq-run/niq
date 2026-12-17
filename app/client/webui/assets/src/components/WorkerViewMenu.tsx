@@ -113,7 +113,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS,
-        boxShadow: '0 8px 28px rgba(0,0,0,0.42)',
+        boxShadow: 'var(--niq-popup-shadow)',
         padding: '12px 12px 10px',
       }}
     >

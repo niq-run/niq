@@ -72,7 +72,7 @@ export default function QuickSend({ onSend }: {
             background: colors.overlayBg,
             border: '1px solid ' + colors.border,
             borderRadius: POPUP_RADIUS,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
+            boxShadow: 'var(--niq-popup-shadow)',
             padding: 10,
             display: 'flex', flexDirection: 'column', gap: 6,
           }}

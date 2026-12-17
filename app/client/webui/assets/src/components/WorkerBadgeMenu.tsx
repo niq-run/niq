@@ -67,7 +67,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
           style={{
             position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
             background: colors.panelBg, borderTop: '1px solid ' + colors.border,
-            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: '0 -4px 20px rgba(0,0,0,0.28)',
+            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: 'var(--niq-popup-shadow)',
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
         >
@@ -113,7 +113,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
         // panel's bottom inside the viewport when the click lands near the edge.
         top: Math.min(y, (typeof window !== 'undefined' ? window.innerHeight : y) - 150),
         zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
-        borderRadius: POPUP_RADIUS, boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+        borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
         padding: 0, overflow: 'hidden',
       }}
     >

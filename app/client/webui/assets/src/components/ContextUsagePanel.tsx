@@ -68,7 +68,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
   const surface: React.CSSProperties = {
     background: colors.panelBg,
     border: '1px solid ' + colors.border,
-    boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
+    boxShadow: 'var(--niq-popup-shadow)',
     borderRadius: POPUP_RADIUS,
   }
 

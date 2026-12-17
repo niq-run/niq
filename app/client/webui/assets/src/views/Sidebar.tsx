@@ -2715,7 +2715,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 background: colors.overlayBg,
                 border: '1px solid ' + colors.border,
                 borderRadius: POPUP_RADIUS,
-                boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+                boxShadow: 'var(--niq-popup-shadow)',
                 // No vertical padding: the first and last rows' hover bands
                 // reach the panel's own edges. The 配色 submenu sits outside
                 // this panel's right edge, so it must not be clipped.
@@ -2765,7 +2765,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   >
                     <div style={{
                       width: 236, background: colors.overlayBg, border: '1px solid ' + colors.border,
-                      borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+                      borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
                       padding: '6px 0',
                     }}>
                       {([true, false] as const).map((groupDark, gi) => (

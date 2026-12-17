@@ -304,7 +304,7 @@ export default function Dropdown<T extends string = string>({
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS,
-        boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+        boxShadow: 'var(--niq-popup-shadow)',
         zIndex: pos.z,
       }}
     >

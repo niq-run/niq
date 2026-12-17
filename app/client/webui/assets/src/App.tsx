@@ -2139,7 +2139,7 @@ export default function App() {
           position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
-          borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
+          borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)', padding: 4,
           display: 'flex', gap: 6,
         }}
       >

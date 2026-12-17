@@ -140,7 +140,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
           width: 'max-content', minWidth: 200, maxWidth: 'calc(100vw - 16px)',
           padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
           background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+          boxShadow: 'var(--niq-popup-shadow)',
         }}>
           {rows.map(r => (
             <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} dark={dark} />

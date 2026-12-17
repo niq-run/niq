@@ -172,7 +172,7 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
           position: 'fixed', left: tipAt.left, top: tipAt.top, zIndex: 500,
           // The same surface as the avatar's hover hint: one tip language.
           background: colors.overlayBg, border: '1px solid ' + colors.border,
-          borderRadius: 4, boxShadow: '0 6px 18px rgba(0,0,0,0.3)',
+          borderRadius: 4, boxShadow: 'var(--niq-popup-shadow)',
           padding: '5px 9px', pointerEvents: 'none',
           opacity: tipVisible ? 1 : 0, transition: 'opacity 0.15s ease',
           display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 10, rowGap: 2,

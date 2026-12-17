@@ -86,7 +86,7 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
         // panel's own edges (the rounding clips them, so no square corner).
         padding: 0,
         overflow: 'hidden',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+        boxShadow: 'var(--niq-popup-shadow)',
         // Not painted until measured, so it never flashes at the origin.
         visibility: pos ? 'visible' : 'hidden',
       }}

@@ -69,7 +69,7 @@ function optionPanelStyle(colors: Palette): React.CSSProperties {
     background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS,
-    boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+    boxShadow: 'var(--niq-popup-shadow)',
     zIndex: 30,
   }
 }
