@@ -2032,6 +2032,14 @@ export default function App() {
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault()
+    // Double-click (the second mousedown carries detail === 2): reset to an
+    // even 50/50 split instead of starting another drag. Also handled in
+    // onDoubleClick for browsers that dispatch the event separately.
+    if (e.detail >= 2) {
+      setRatioMenu(null)
+      setSplitRatio(0.5)
+      return
+    }
     const row = e.currentTarget.parentElement
     if (!row) return
     const rect = row.getBoundingClientRect()
@@ -2502,6 +2510,13 @@ export default function App() {
                       // nearly impossible to grab).
                       <div
                         onMouseDown={startSplitDrag}
+                        onDoubleClick={(e) => {
+                          // Double-click the divider to reset to an even 50/50 split.
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setRatioMenu(null)
+                          setSplitRatio(0.5)
+                        }}
                         // Right-click picks the share instead of dragging it.
                         onContextMenu={(e) => {
                           e.preventDefault()

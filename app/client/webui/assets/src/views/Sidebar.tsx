@@ -2738,17 +2738,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   onChange={setThemeMode}
                 />
               </div>
-              {/* Color scheme row: one line, hover opens the grouped schemes
-                  submenu; hovering a scheme previews it globally, clicking
-                  confirms it for its group. */}
-              <div
-                style={{ position: 'relative' }}
-                onMouseEnter={() => setSchemeMenuOpen(true)}
-                onMouseLeave={() => { setSchemeMenuOpen(false); setPreviewScheme(null) }}
-              >
+              {/* Color scheme row: one line, click toggles the grouped schemes
+                  submenu (it stays open while the pointer moves away);
+                  hovering a scheme previews it globally, clicking confirms it. */}
+              <div style={{ position: 'relative' }}>
                 <div
                   style={{ ...footerMenuRow, cursor: 'pointer' }}
-                  onClick={(e) => { e.stopPropagation(); setSchemeMenuOpen(true) }}
+                  aria-expanded={schemeMenuOpen}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (schemeMenuOpen) setPreviewScheme(null)
+                    setSchemeMenuOpen(v => !v)
+                  }}
                 >
                   <span style={footerMenuLabel}>{t('theme.scheme.label')}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
@@ -2760,6 +2761,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   <div
                     className="theme-scheme-submenu"
                     style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
+                    onMouseLeave={() => setPreviewScheme(null)}
                   >
                     <div style={{
                       width: 236, background: colors.overlayBg, border: '1px solid ' + colors.border,
