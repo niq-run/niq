@@ -255,9 +255,9 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
               fontSize: fontSizes.sm, color: colors.text, userSelect: 'none',
             }}
           >
-            <span style={{ color: colors.textDimmed, width: 10, flexShrink: 0 }}>{moreOpen ? '▾' : '▸'}</span>
             <span style={{ flex: 1 }}>{t('theme.edit.more')}</span>
             <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.edit.moreHint')}</span>
+            <span style={{ color: colors.textDimmed, width: 10, flexShrink: 0, textAlign: 'center' }}>{moreOpen ? '▾' : '▸'}</span>
           </span>
 
           {moreOpen && MORE_GROUPS.map((group, gi) => (
