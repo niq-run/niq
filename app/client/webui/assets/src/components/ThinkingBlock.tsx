@@ -40,6 +40,9 @@ export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingB
         fontSize: tFontSize,
         lineHeight: 1.5,
         color: colors.textDim,
+        // Opaque page canvas so thinking cards stay readable over a background
+        // image/pattern, matching tool cards.
+        background: colors.bg,
       }}
     >
       <div

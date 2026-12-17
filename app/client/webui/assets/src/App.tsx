@@ -21,7 +21,7 @@ import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAG
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
-import { useTheme, fontSizes } from './theme'
+import { useTheme, fontSizes, withAlphaColor } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -2297,6 +2297,7 @@ export default function App() {
   // limited to the actual talk view (not management panels / other views).
   const talkBackground = !!bgUrl && background.scope === 'talk' && view === 'talk' && !panel
   const imageOpacity = Math.min(1, Math.max(0.05, background.imageOpacity))
+  const headerBg = withAlphaColor(colors.bg, appBackground ? background.sidebarOpacity : 1)
   const bgLayerStyle: React.CSSProperties = {
     position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
     backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
@@ -2381,7 +2382,7 @@ export default function App() {
             Fixed border-box height keeps the detail overlay's top aligned to
             its bottom border. */}
         {isMobile && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + colors.border, flexShrink: 0, background: colors.bg, zIndex: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + colors.border, flexShrink: 0, background: headerBg, zIndex: 10 }}>
             <button
               onClick={() => setSidebarOpen(true)}
               title={t('app.menu')}

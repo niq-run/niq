@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useTheme, fontSizes, VIEW_HEADER_HEIGHT } from '../theme'
+import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, withAlphaColor } from '../theme'
 import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 
 // Height aligned with the sidebar logo area (16px sidebar padding + 36px
@@ -35,7 +35,15 @@ export default function ViewHeader({ title, count, after, right, center, leading
   // side by side and one reveal is enough: the right pane passes this.
   hideSidebarReveal?: boolean
 }) {
-  const { colors } = useTheme()
+  const { colors, background } = useTheme()
+  // The header keeps its own original canvas background (not transparent over
+  // a background image); when an app-wide background image is on, its alpha
+  // follows the sidebar's independent background transparency so the two
+  // surfaces reveal the image together.
+  const headerBg = withAlphaColor(
+    colors.bg,
+    background.image && background.scope === 'app' ? background.sidebarOpacity : 1,
+  )
   // Every page header gets the "show sidebar" button from the shared context
   // whenever the desktop sidebar is hidden; a caller can still override the
   // leading slot explicitly.
@@ -47,9 +55,10 @@ export default function ViewHeader({ title, count, after, right, center, leading
   // jumping: the title glides over as the panel folds away (and back).
   const SLIDE = '220ms cubic-bezier(0.4, 0, 0.2, 1)'
   return (
-    <div style={{
+    <div data-view-header="" style={{
       position: 'relative',
       height: VIEW_HEADER_HEIGHT, flexShrink: 0, boxSizing: 'border-box',
+      background: headerBg,
       borderBottom: '1px solid ' + (accent ? colors.accent : colors.border),
       fontSize: fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
