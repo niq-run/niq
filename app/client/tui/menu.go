@@ -386,7 +386,11 @@ func (c *chat) inlineMenu() (opts []string, footer string, keepCursor, ok bool) 
 		c.cmdCur = 0
 	}
 	start, end := windowRange(len(m), c.cmdCur, maxPaletteRows)
-	return optionBody(m, c.cmdCur, start, end), "↑/↓ move · tab select · esc cancel", true, true
+	footer = "↑/↓ move · tab select · esc cancel"
+	if len(c.cmdPath) > 0 {
+		footer = "↑/↓ move · tab select · ⌫ back · esc cancel"
+	}
+	return optionBody(m, c.cmdCur, start, end), footer, true, true
 }
 
 // inlineDockRows is how many rows inlineMenu adds to the dock (its rows, a blank

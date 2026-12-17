@@ -11,8 +11,10 @@ import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext } from '../services/api'
 import { prefetchWorkerSkills, skillEntry, useSkillsVersion } from '../services/skills'
+import { prefetchPrograms, programEntry, useProgramsVersion } from '../services/programs'
+import { registerReference, type ReferenceInfo } from '../services/references'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
-import { isTalkPartnerType, REASONING_EFFORTS, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
+import { isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
 
@@ -62,6 +64,33 @@ function skillMatches(s: WorkerSkill, q: string): boolean {
   if (terms.length === 0) return true
   const hay = (s.name + ' ' + (s.description || '') + ' ' + s.path).toLowerCase()
   return terms.every(term => hay.includes(term))
+}
+
+// programMatches is the program picker's filter over the registry row's
+// name, description, tags and kind fields.
+function programMatches(p: ProgramInfo, q: string): boolean {
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return true
+  const hay = [p.name, p.description || '', ...(p.tags || []), p.content_type || '', p.form_type || ''].join(' ').toLowerCase()
+  return terms.every(term => hay.includes(term))
+}
+
+// A program's slash-name groups the menu when the name carries a path prefix:
+// "ptc/hello" belongs to the "ptc" group. Flat names share the trailing
+// "other" group.
+function programGroupOf(name: string): string | null {
+  const i = name.indexOf('/')
+  return i > 0 ? name.slice(0, i) : null
+}
+
+// Group ids are encoded so the trailing (ungrouped) group cannot collide with a
+// real slash-name prefix.
+function programGroupKey(prefix: string | null): string {
+  return 'g:' + (prefix ?? '')
+}
+
+function programGroupPrefix(key: string): string | null {
+  return key === 'g:' ? null : key.slice(2)
 }
 
 // Recursively read a directory entry into a flat list of File objects. A
@@ -213,19 +242,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Opens from a "/" typed in the draft (source 'slash', anchored beside the
   // slash token) or from the Skill button (source 'button', anchored to the
   // button). `menuPath` is the path into the slash command tree:
-  //   []                    root command list (slash only; future features go here)
-  //   ['skills']            pick a workspace worker
-  //   ['skills', workerId]  pick one of that worker's skills
-  // A pick on the leaf inserts the reference sentence, replacing the "/query"
-  // token when the menu was opened by typing "/".
+  //   []                                     root command list (slash only; future features go here)
+  //   ['experience']                         pick skill or program (button opens here)
+  //   ['experience', 'skills']               pick a workspace worker
+  //   ['experience', 'skills', workerId]     pick one of that worker's skills
+  //   ['experience', 'programs']             pick a slash-name program group
+  //   ['experience', 'programs', groupKey]   pick a program in that group
+  // A pick on the leaf inserts the reference sentence as a placeholder chip,
+  // replacing the "/query" token when the menu was opened by typing "/".
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSource, setMenuSource] = useState<'button' | 'slash'>('button')
   const [menuPath, setMenuPath] = useState<string[]>([])
   const [menuQuery, setMenuQuery] = useState('')
   const [menuIndex, setMenuIndex] = useState(0)
   const [slashAnchor, setSlashAnchor] = useState<SlashMenuAnchor | null>(null)
-  // Re-render when a prefetched skill list arrives.
+  // Re-render when a prefetched skill or program list arrives.
   useSkillsVersion()
+  useProgramsVersion()
   const [modeOpen, setModeOpen] = useState(false)
   // Narrow composer, in steps: the action row never wraps, it gives things up
   // in the order that costs the reader least. Tier 0 is the full row; tier 1
@@ -462,17 +495,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // the name.
     const beforeCursor = val.slice(0, cursorPos)
     // A "/" at the start of the draft or after whitespace opens the slash
-    // command menu beside the slash. A slash inside a path/URL or a second
-    // slash token does not.
+    // command menu beside the slash. A slash inside a path/URL does not start
+    // the menu; once open, the query may itself contain slashes so a program's
+    // slash-name (e.g. "ptc/hello") can be typed through.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
-    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s/]*)$/)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
     if (slashMatch && !atMatch) {
       setPickerOpen(false)
       if (!menuOpen || menuSource !== 'slash') {
         // Fresh slash token: always start at the command root.
         setMenuPath([])
-        // Warm any worker whose prefetch has not landed yet (cache hits are free).
+        // Warm any worker/program list whose prefetch has not landed yet.
         for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+        void prefetchPrograms()
       }
       setMenuSource('slash')
       setMenuOpen(true)
@@ -749,21 +784,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }
 
   // ── Slash command menu actions ──
-  // Opens from the Skill button directly at the skills branch (the button is
-  // a shortcut for that command) with an empty query, and refreshes stale or
-  // errored skill lists in the background (fresh ones answer from the prefetch
-  // cache).
-  const openSkillButtonMenu = () => {
+  // Opens from the Experience button at its first level (skill / program)
+  // with an empty query, and refreshes stale or errored skill/program lists in
+  // the background (fresh ones answer from the prefetch cache).
+  const openExperienceButtonMenu = () => {
     setPickerOpen(false)
     setModeOpen(false)
     setMoreOpen(false)
     setMenuSource('button')
-    setMenuPath(['skills'])
+    setMenuPath(['experience'])
     setMenuQuery('')
     setMenuIndex(0)
     setSlashAnchor(null)
     setMenuOpen(true)
     for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+    void prefetchPrograms()
   }
 
   const closeSlashMenu = () => {
@@ -780,28 +815,50 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setMenuIndex(0)
   }
 
-  // insertSkillReference writes the reference sentence at the caret, replacing
-  // a trailing "/query" token when the menu was opened by typing "/". The
-  // sentence names both the skill and the workspace worker (display label plus
-  // id when they differ). No "@" is inserted: workspace workers are not talk
-  // partners, so an @-token here would not address anyone.
+  // insertReference writes a reference at the caret, replacing a trailing
+  // "/query" token when the menu was opened by typing "/". The draft stores the
+  // exact sentence that will be sent; registerReference lets the composer show
+  // it as a placeholder chip instead of raw prose.
+  const insertReference = (info: ReferenceInfo) => {
+    registerReference(info)
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
+    const beforeCursor = input.slice(0, cursorPos)
+    const afterCursor = input.slice(cursorPos)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+    const head = slashMatch
+      ? beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+      : beforeCursor
+    const sep = head && !/\s$/.test(head) ? ' ' : ''
+    const prefix = head + sep + info.sentence + ' '
+    onInputChange(prefix + afterCursor)
+    closeSlashMenu()
+    requestAnimationFrame(() => composerRef.current?.setCaret(prefix.length))
+  }
+
+  // insertSkillReference names both the skill and the workspace worker
+  // (display label plus id when they differ). No "@" is inserted: workspace
+  // workers are not talk partners, so an @-token here would not address anyone.
   const insertSkillReference = (skill: WorkerSkill, workerId: string) => {
     const w = workers.find(x => x.id === workerId)
     const label = w?.label?.trim()
     const workerName = w ? (label && label !== w.id ? `${label} (${w.id})` : w.id) : workerId
     const sentence = t('talk.skill.insert', { skill: skill.name, worker: workerName })
-    const cursorPos = composerRef.current?.getCaret() ?? input.length
-    const beforeCursor = input.slice(0, cursorPos)
-    const afterCursor = input.slice(cursorPos)
-    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s/]*)$/)
-    const head = slashMatch
-      ? beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
-      : beforeCursor
-    const sep = head && !/\s$/.test(head) ? ' ' : ''
-    const prefix = head + sep + sentence + ' '
-    onInputChange(prefix + afterCursor)
-    closeSlashMenu()
-    requestAnimationFrame(() => composerRef.current?.setCaret(prefix.length))
+    insertReference({
+      kind: 'skill',
+      kindLabel: t('talk.skill'),
+      name: skill.name,
+      meta: w ? mentionName(w) : workerId,
+      sentence,
+    })
+  }
+
+  const insertProgramReference = (prog: ProgramInfo) => {
+    insertReference({
+      kind: 'program',
+      kindLabel: t('talk.program'),
+      name: prog.name,
+      sentence: t('talk.program.insert', { program: prog.name }),
+    })
   }
 
   // Select the row with the given id on the current menu page. Each branch
@@ -809,23 +866,45 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const menuSelect = (id: string) => {
     if (menuPath.length === 0) {
       // Root command list: future slash features add their branch here.
-      if (id === 'skills') {
-        setMenuPath(['skills'])
+      if (id === 'experience') {
+        setMenuPath(['experience'])
         setMenuIndex(0)
-        // Keep the query only when it still matches a worker/skill below, so
-        // typing "/review" flows into the skills branch filtered.
+        // Keep the query only when it still matches something below, so
+        // typing "/review" or "/ptc" flows into the experience branch filtered.
         setMenuQuery(q => {
           const ql = q.trim().toLowerCase()
-          if (!ql) return ''
-          return skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? q : ''
+          return ql && experienceDescendantMatches(ql) ? q : ''
         })
         for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+        void prefetchPrograms()
       }
       return
     }
-    if (menuPath[0] === 'skills' && menuPath.length === 1) {
+    if (menuPath[0] === 'experience' && menuPath.length === 1) {
+      if (id === 'skills') {
+        setMenuPath(['experience', 'skills'])
+        setMenuIndex(0)
+        setMenuQuery(q => {
+          const ql = q.trim().toLowerCase()
+          return ql && skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? q : ''
+        })
+        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+        return
+      }
+      if (id === 'programs') {
+        setMenuPath(['experience', 'programs'])
+        setMenuIndex(0)
+        setMenuQuery(q => {
+          const ql = q.trim().toLowerCase()
+          return ql && programDescendantMatches(ql) ? q : ''
+        })
+        void prefetchPrograms()
+      }
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 2) {
       // Chose a workspace worker: move into its skill list.
-      setMenuPath(['skills', id])
+      setMenuPath(['experience', 'skills', id])
       setMenuIndex(0)
       // Keep the query only when it matches at least one of this worker's
       // skills (e.g. "/review" lands filtered); a query that only matched the
@@ -839,10 +918,29 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       void prefetchWorkerSkills(id)
       return
     }
-    if (menuPath[0] === 'skills' && menuPath.length === 2) {
-      const workerId = menuPath[1]
+    if (menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 3) {
+      const workerId = menuPath[2]
       const skill = skillEntry(workerId).skills.find(s => (s.path || s.name) === id)
       if (skill) insertSkillReference(skill, workerId)
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2) {
+      // Chose a slash-name group: list the programs under it.
+      const prefix = programGroupPrefix(id)
+      setMenuPath(['experience', 'programs', id])
+      setMenuIndex(0)
+      setMenuQuery(q => {
+        const ql = q.trim().toLowerCase()
+        if (!ql) return ''
+        return programEntry().programs.some(p => programGroupOf(p.name) === prefix && programMatches(p, ql)) ? q : ''
+      })
+      void prefetchPrograms()
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3) {
+      const prefix = programGroupPrefix(menuPath[2])
+      const prog = programEntry().programs.find(p => p.name === id && programGroupOf(p.name) === prefix)
+      if (prog) insertProgramReference(prog)
     }
   }
 
@@ -1081,14 +1179,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     [workers, archived],
   )
 
-  // Prefetch once per set of workspace workers, so opening the menu has the
-  // lists ready. The polling refresh changes the array identity but not the
-  // ids; keying on the ids avoids re-running the effect on every poll.
+  // Prefetch once per set of workspace workers, and the project's programs
+  // once on mount, so opening the menu has the lists ready. The polling
+  // refresh changes the worker array identity but not the ids; keying on the
+  // ids avoids re-running the effect on every poll.
   const skillWorkerKey = skillableWorkers.map(w => w.id).join('\n')
   useEffect(() => {
     for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skillWorkerKey])
+  useEffect(() => {
+    void prefetchPrograms()
+  }, [])
 
   // Keep the slash popup anchored if the window is resized while it is open.
   useEffect(() => {
@@ -1096,7 +1198,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const reposition = () => {
       const pos = composerRef.current?.getCaret() ?? input.length
       const before = input.slice(0, pos)
-      const m = before.match(/(^|\s)\/([^\s/]*)$/)
+      const m = before.match(/(^|\s)\/([^\s]*)$/)
       if (!m) return
       const r = composerRef.current?.getCaretRect((m.index ?? 0) + m[1].length)
       if (r) setSlashAnchor(r)
@@ -1116,11 +1218,42 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (entry.status !== 'ready') return true
     return entry.skills.some(s => skillMatches(s, q))
   }
+  const programsState = programEntry()
+  const allPrograms = programsState.programs
+  // Group programs by the first segment of their slash-name; flat names land
+  // in the trailing "other" group.
+  const programGroups = useMemo(() => {
+    const map = new Map<string, { key: string; prefix: string | null; programs: ProgramInfo[] }>()
+    for (const p of allPrograms) {
+      const prefix = programGroupOf(p.name)
+      const key = programGroupKey(prefix)
+      const g = map.get(key) ?? { key, prefix, programs: [] }
+      g.programs.push(p)
+      map.set(key, g)
+    }
+    const list = [...map.values()]
+    for (const g of list) g.programs.sort((a, b) => a.name.localeCompare(b.name))
+    list.sort((a, b) => {
+      if (a.prefix === null) return 1
+      if (b.prefix === null) return -1
+      return a.prefix.localeCompare(b.prefix)
+    })
+    return list
+  }, [allPrograms])
+  const programGroupLabel = (prefix: string | null) => prefix ?? t('picker.program.other')
+  const programDescendantMatches = (q: string) =>
+    programGroups.some(g => programGroupLabel(g.prefix).toLowerCase().includes(q) || g.programs.some(p => programMatches(p, q)))
+  const experienceDescendantMatches = (q: string) =>
+    skillableWorkers.some(w => skillWorkerMatches(w, q)) ||
+    programDescendantMatches(q) ||
+    t('slash.skills').toLowerCase().includes(q) ||
+    t('slash.programs').toLowerCase().includes(q)
+
   const skillShownWorkers = skillableWorkers.filter(w => skillWorkerMatches(w, menuQ))
-  const menuWorkerId = menuPath[1] ?? ''
+  const menuWorkerId = menuPath[2] ?? ''
   const menuWorker = workers.find(w => w.id === menuWorkerId)
   const menuSkillEntry = skillEntry(menuWorkerId)
-  const menuSkillPage = menuPath[0] === 'skills' && menuPath.length === 2
+  const menuSkillPage = menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 3
   const skillShownSkills = menuSkillPage ? menuSkillEntry.skills.filter(s => skillMatches(s, menuQ)) : []
   const skillWorkerOptions: PickerOption[] = skillShownWorkers.map(w => ({
     id: w.id,
@@ -1136,18 +1269,60 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     hint: s.path,
   }))
 
+  // Programs: group page, then the programs inside the selected group.
+  const menuProgramGroupPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2
+  const menuProgramListPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3
+  const menuProgramGroupId = menuProgramListPage ? menuPath[2] : ''
+  const currentProgramGroup = programGroups.find(g => g.key === menuProgramGroupId)
+  const currentProgramGroupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
+  const shownProgramGroups = programGroups.filter(g =>
+    !menuQ ||
+    programGroupLabel(g.prefix).toLowerCase().includes(menuQ) ||
+    g.programs.some(p => programMatches(p, menuQ)))
+  const shownPrograms = menuProgramListPage
+    ? (currentProgramGroup?.programs ?? []).filter(p => programMatches(p, menuQ))
+    : []
+  const programGroupOptions: PickerOption[] = shownProgramGroups.map(g => ({
+    id: g.key,
+    label: programGroupLabel(g.prefix),
+    sublabel: t('picker.program.count', { n: g.programs.length }),
+    description: g.programs.map(p => p.name).join(', '),
+    hint: g.prefix ? `${g.prefix}/…` : t('picker.program.other'),
+  }))
+  const programOptions: PickerOption[] = shownPrograms.map(p => ({
+    id: p.name,
+    label: p.name,
+    description: p.description,
+    hint: p.name,
+  }))
+
   // Root command registry: the single place future slash features register.
-  // A query keeps a command when it matches the command itself, or (for a
-  // branch like skills) when anything below it matches, so typing "/review"
-  // still flows into the skills branch instead of hiding it as a non-match.
+  // A query keeps a command when it matches the command itself, or when
+  // anything below it matches, so typing "/review" or "/ptc" still flows into
+  // the experience branch instead of hiding it as a non-match.
   const slashRootAll: PickerOption[] = [
-    { id: 'skills', label: t('slash.skills'), description: t('slash.skills.desc'), hint: t('picker.skill.worker') },
+    { id: 'experience', label: t('slash.experience'), description: t('slash.experience.desc'), hint: t('picker.experience') },
   ]
   const slashRootOptions = slashRootAll.filter(o => {
     if (!menuQ) return true
     if (o.label.toLowerCase().includes(menuQ) || (o.description || '').toLowerCase().includes(menuQ)) return true
-    return o.id === 'skills' && skillableWorkers.some(w => skillWorkerMatches(w, menuQ))
+    return o.id === 'experience' && experienceDescendantMatches(menuQ)
   })
+  const experienceOptions: PickerOption[] = [
+    { id: 'skills', label: t('slash.skills'), description: t('slash.skills.desc'), hint: t('picker.skill.worker') },
+    { id: 'programs', label: t('slash.programs'), description: t('slash.programs.desc'), hint: t('picker.program.group') },
+  ].filter(o => {
+    if (!menuQ) return true
+    if (o.label.toLowerCase().includes(menuQ) || (o.description || '').toLowerCase().includes(menuQ)) return true
+    if (o.id === 'skills') return skillableWorkers.some(w => skillWorkerMatches(w, menuQ))
+    return programDescendantMatches(menuQ)
+  })
+
+  const programEmptyMessage = (total: number) => {
+    if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
+    if (programsState.status === 'error') return t('talk.program.loadError')
+    return total === 0 ? t('talk.program.empty') : t('talk.skill.noMatch')
+  }
 
   let menuPage: SlashMenuPage
   if (menuPath.length === 0) {
@@ -1158,7 +1333,15 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       searchPlaceholder: t('picker.slash.search'),
       emptyMessage: t('slash.noMatch'),
     }
-  } else if (menuPath[0] === 'skills' && menuPath.length === 1) {
+  } else if (menuPath.length === 1) {
+    menuPage = {
+      header: t('picker.experience'),
+      options: experienceOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.experience.search'),
+      emptyMessage: t('slash.noMatch'),
+    }
+  } else if (menuPath[1] === 'skills' && menuPath.length === 2) {
     menuPage = {
       header: t('picker.skill.worker'),
       options: skillWorkerOptions,
@@ -1166,7 +1349,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       searchPlaceholder: t('picker.skill.searchWorker'),
       emptyMessage: skillableWorkers.length === 0 ? t('talk.skill.noWorkers') : t('talk.skill.noMatch'),
     }
-  } else {
+  } else if (menuPath[1] === 'skills') {
     menuPage = {
       header: t('picker.skill.skills', { worker: menuWorker ? mentionName(menuWorker) : menuWorkerId }),
       options: skillOptions,
@@ -1179,6 +1362,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           : menuSkillEntry.skills.length === 0
             ? t('talk.skill.empty')
             : t('talk.skill.noMatch'),
+    }
+  } else if (menuProgramGroupPage) {
+    menuPage = {
+      header: t('picker.program.group'),
+      options: programGroupOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.program.searchGroup'),
+      emptyMessage: programEmptyMessage(allPrograms.length),
+    }
+  } else {
+    const groupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
+    menuPage = {
+      header: t('picker.program.programs', { group: programGroupLabel(groupPrefix) }),
+      options: programOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.program.searchProgram'),
+      emptyMessage: programEmptyMessage(currentProgramGroup?.programs.length ?? 0),
     }
   }
   const menuOptionIds = menuPage.options.map(o => o.id)
@@ -1794,18 +1994,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {t('talk.attach.add')}
         </span>
         )}
-        {/* Skill reference: opens the slash command menu directly at its
-            skills branch (workspace worker → its skills). Stays on the row
-            even when Attach folds into the More menu, because referencing a
-            skill is a first-class way to address a worker. */}
-        <div data-w="skill" style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
+        {/* Experience reference: opens the multi-level menu at its first
+            level (skill / program) with an empty query. Stays on the row even
+            when Attach folds into the More menu, because referencing a skill
+            or program is a first-class way to address a worker's knowledge. */}
+        <div data-w="experience" style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
           <span
             onClick={(e) => {
               e.stopPropagation()
               if (menuOpen && menuSource === 'button') closeSlashMenu()
-              else openSkillButtonMenu()
+              else openExperienceButtonMenu()
             }}
-            title={t('talk.skill.tooltip')}
+            title={t('talk.experience.tooltip')}
             aria-haspopup="menu"
             aria-expanded={menuOpen && menuSource === 'button'}
             style={{
@@ -1815,7 +2015,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               padding: '4px 10px', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
             }}
           >
-            {t('talk.skill')}
+            {t('talk.experience')}
           </span>
           {menuOpen && menuSource === 'button' && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
@@ -1979,7 +2179,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       </div>
       {/* Slash-triggered command menu: floats beside the slash character in
           the composer. It starts at the generic command root; selecting a
-          command drills into its own pages (currently Skills). */}
+          command drills into its own pages (currently Experience → skill /
+          program). */}
       {menuOpen && menuSource === 'slash' && (
         <SlashMenu
           page={menuPage}

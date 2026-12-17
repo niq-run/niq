@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type CSSProperties } from 'react'
 import { Compartment, EditorState, Prec, RangeSetBuilder, type Extension } from '@codemirror/state'
 import {
-  Decoration, EditorView, keymap, placeholder as cmPlaceholder,
+  Decoration, EditorView, keymap, placeholder as cmPlaceholder, WidgetType,
   ViewPlugin, type DecorationSet, type ViewUpdate,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands'
@@ -9,6 +9,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
 import { tags } from '@lezer/highlight'
 import type { Palette } from '../theme'
+import { referenceEntries, type ReferenceInfo } from '../services/references'
 
 // MarkdownComposer is the talk view's input: a CodeMirror 6 editor configured
 // as a light markdown editor rather than a full IDE. It keeps the surrounding
@@ -82,6 +83,79 @@ const imageTokenPlugin = ViewPlugin.fromClass(
     constructor(view: EditorView) { this.decorations = scanImageTokens(view) }
     update(u: ViewUpdate) {
       if (u.docChanged || u.viewportChanged) this.decorations = scanImageTokens(u.view)
+    }
+  },
+  { decorations: (v) => v.decorations },
+)
+
+// Inserted skill/program references live in the draft as the exact sentence
+// that will be sent, but the editor shows them as compact placeholder chips.
+// The widget is a span styled by the composer theme; its title (and aria label)
+// carries the underlying sentence so the wording stays inspectable.
+class ReferenceWidget extends WidgetType {
+  constructor(readonly info: ReferenceInfo) { super() }
+  eq(other: ReferenceWidget) {
+    return other.info.sentence === this.info.sentence &&
+      other.info.kind === this.info.kind &&
+      other.info.kindLabel === this.info.kindLabel &&
+      other.info.name === this.info.name &&
+      other.info.meta === this.info.meta
+  }
+  toDOM() {
+    const chip = document.createElement('span')
+    chip.className = 'cm-reference-token'
+    chip.dataset.refKind = this.info.kind
+    chip.title = this.info.sentence
+    chip.setAttribute('aria-label', this.info.sentence)
+    const kind = document.createElement('span')
+    kind.className = 'cm-ref-kind'
+    kind.textContent = this.info.kindLabel
+    const name = document.createElement('span')
+    name.className = 'cm-ref-name'
+    name.textContent = this.info.name
+    chip.append(kind, name)
+    if (this.info.meta) {
+      const meta = document.createElement('span')
+      meta.className = 'cm-ref-meta'
+      meta.textContent = this.info.meta
+      chip.append(meta)
+    }
+    return chip
+  }
+}
+
+function scanReferences(view: EditorView): DecorationSet {
+  const entries = referenceEntries()
+  if (entries.length === 0) return Decoration.none
+  const hits: { from: number; to: number; info: ReferenceInfo }[] = []
+  for (const { from, to } of view.visibleRanges) {
+    const text = view.state.doc.sliceString(from, to)
+    for (const info of entries) {
+      let idx = text.indexOf(info.sentence)
+      while (idx >= 0) {
+        hits.push({ from: from + idx, to: from + idx + info.sentence.length, info })
+        idx = text.indexOf(info.sentence, idx + info.sentence.length)
+      }
+    }
+  }
+  if (hits.length === 0) return Decoration.none
+  hits.sort((a, b) => a.from - b.from || b.to - a.to)
+  const builder = new RangeSetBuilder<Decoration>()
+  let lastTo = -1
+  for (const hit of hits) {
+    if (hit.from < lastTo) continue
+    builder.add(hit.from, hit.to, Decoration.replace({ widget: new ReferenceWidget(hit.info) }))
+    lastTo = hit.to
+  }
+  return builder.finish()
+}
+
+const referencePlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) { this.decorations = scanReferences(view) }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = scanReferences(u.view)
     }
   },
   { decorations: (v) => v.decorations },
@@ -166,6 +240,10 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             EditorView.lineWrapping,
             placeholderSlot.of(cmPlaceholder(placeholder)),
             imageTokenPlugin,
+            referencePlugin,
+            // A placeholder chip is one unit: arrows step over it and Backspace
+            // removes the whole reference instead of editing a hidden sentence.
+            EditorView.atomicRanges.of((view) => view.plugin(referencePlugin)?.decorations ?? Decoration.none),
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
               if (update.docChanged) {
@@ -291,6 +369,38 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
         backgroundColor: colors.accentBg,
         borderRadius: '4px',
         padding: '0 3px',
+      },
+      // Inserted skill/program references read as placeholders, not prose:
+      // a compact accent-tinted chip that hides the sentence sent as-is.
+      '.cm-reference-token': {
+        display: 'inline-flex',
+        alignItems: 'baseline',
+        gap: '4px',
+        verticalAlign: 'baseline',
+        maxWidth: '100%',
+        padding: '0 6px',
+        borderRadius: '4px',
+        border: '1px solid ' + colors.accentBorder,
+        backgroundColor: colors.accentBg,
+        color: colors.accent,
+        lineHeight: '1.45',
+        whiteSpace: 'nowrap',
+      },
+      '.cm-ref-kind': {
+        fontSize: '0.8em',
+        opacity: 0.75,
+        flexShrink: 0,
+      },
+      '.cm-ref-name': {
+        fontWeight: '600',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+      '.cm-ref-meta': {
+        fontSize: '0.85em',
+        color: colors.textDim,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
       },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: colors.text },
       '.cm-selectionBackground, ::selection': { backgroundColor: colors.accentBorder },

@@ -1,0 +1,223 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/niq-run/niq/app/standalone/contract"
+)
+
+func newRefTestChat(t *testing.T) *chat {
+	t.Helper()
+	c, _ := newTestChat(t)
+	c.workers = []contract.Worker{
+		{ID: "ws-alpha", Type: "workspace", Label: "Alpha 工作区", State: "running", Online: true},
+		{ID: "ws-off", Type: "workspace", Label: "Offline", State: "stopped", Online: false},
+		{ID: "niq", Type: "reason", Online: true},
+	}
+	c.skills = map[string][]contract.WorkerSkill{
+		"ws-alpha": {
+			{Name: "review", Description: "Review a diff", Path: "/work/review"},
+			{Name: "changelog", Description: "Draft a changelog", Path: "/work/changelog"},
+		},
+	}
+	c.skillsLoaded = map[string]bool{"ws-alpha": true}
+	c.programs = []contract.Program{
+		{Name: "ops/backup", ContentType: "playbook", Description: "Back up data", Tags: []string{"ops"}},
+		{Name: "ops/deploy", ContentType: "playbook", Description: "Deploy a service", Tags: []string{"ops"}},
+		{Name: "ptc/hello", ContentType: "playbook", Description: "PTC hello"},
+		{Name: "test-simple", ContentType: "instruction", Description: "Simple test"},
+	}
+	c.programsLoaded = true
+	return c
+}
+
+func menuLabels(items []menuItem) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.label
+	}
+	return out
+}
+
+// TestExperienceProgramGroups pins the program branch: slash-prefixed names
+// group by their first segment (ops, ptc) and flat names share the trailing
+// "other" bucket; picking a program inserts a chip that expands to the sentence.
+func TestExperienceProgramGroups(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("/")
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // /experience is the first root row
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "experience" {
+		t.Fatalf("path after root commit = %v", c.cmdPath)
+	}
+	if got := c.in.text(); got != "/" {
+		t.Fatalf("draft after entering branch = %q, want /", got)
+	}
+
+	// Level 2: skills and programs.
+	if got := menuLabels(c.commandList()); len(got) != 2 || got[0] != "skills" || got[1] != "programs" {
+		t.Fatalf("experience page = %v", got)
+	}
+	c.handleKey(ctx, press{Kind: pressDown}, nil)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	if len(c.cmdPath) != 2 || c.cmdPath[1] != "programs" {
+		t.Fatalf("path after programs = %v", c.cmdPath)
+	}
+
+	// Groups sorted with the ungrouped bucket last.
+	groups := menuLabels(c.commandList())
+	want := []string{"ops", "ptc", "other"}
+	if strings.Join(groups, ",") != strings.Join(want, ",") {
+		t.Fatalf("groups = %v, want %v", groups, want)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ops
+	if got := menuLabels(c.commandList()); len(got) != 2 || got[0] != "ops/backup" || got[1] != "ops/deploy" {
+		t.Fatalf("ops programs = %v", got)
+	}
+	c.handleKey(ctx, press{Kind: pressDown}, nil)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+
+	wantSentence := `Use the "ops/deploy" program.`
+	if got := c.in.text(); got != wantSentence+" " {
+		t.Fatalf("draft text = %q, want %q", got, wantSentence+" ")
+	}
+	rows, _, _ := c.in.rows(80)
+	if len(rows) == 0 || !strings.Contains(rows[0], "[program ops/deploy]") {
+		t.Fatalf("chip row = %q", rows)
+	}
+	if c.cmdPath != nil {
+		t.Fatalf("menu path not cleared after insert: %v", c.cmdPath)
+	}
+}
+
+// TestExperienceSlashNameFiltering pins that a typed slash-name filters down
+// through the tree: "/ptc/" → programs → ptc → ptc/hello, replacing the whole
+// token with the chip.
+func TestExperienceSlashNameFiltering(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("/ptc/")
+	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "/experience" {
+		t.Fatalf("root filtered to %v, want just /experience", got)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs (only match)
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc group (only match)
+	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "ptc/hello" {
+		t.Fatalf("ptc page filtered to %v, want ptc/hello", got)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+
+	if got := c.in.text(); got != `Use the "ptc/hello" program. ` {
+		t.Fatalf("draft text = %q", got)
+	}
+}
+
+// TestExperienceSkillFlow pins skill → workspace worker → skill insertion,
+// including the worker label/id in the sentence and the compact chip label.
+func TestExperienceSkillFlow(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("/")
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills
+	if len(c.cmdPath) != 2 || c.cmdPath[1] != "skills" {
+		t.Fatalf("path after skills = %v", c.cmdPath)
+	}
+	// Only the online, running workspace worker is listed.
+	workers := menuLabels(c.commandList())
+	if len(workers) != 1 || workers[0] != "Alpha 工作区" {
+		t.Fatalf("workers = %v", workers)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ws-alpha
+	if got := menuLabels(c.commandList()); len(got) != 2 || got[0] != "review" {
+		t.Fatalf("skills = %v", got)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+
+	wantSentence := `Use the "review" skill from workspace worker Alpha 工作区 (ws-alpha).`
+	if got := c.in.text(); got != wantSentence+" " {
+		t.Fatalf("draft text = %q, want %q", got, wantSentence+" ")
+	}
+	rows, _, _ := c.in.rows(80)
+	if len(rows) == 0 || !strings.Contains(rows[0], "[skill review · Alpha 工作区]") {
+		t.Fatalf("chip row = %q", rows)
+	}
+}
+
+// TestExperienceMidSentence pins a reference picked after prose: only the slash
+// token is replaced, the surrounding text stays, and one-shot commands are not
+// offered mid-sentence.
+func TestExperienceMidSentence(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("hello /mo")
+	if got := c.commandList(); got != nil {
+		t.Fatalf("one-shot commands offered mid-sentence: %v", menuLabels(got))
+	}
+
+	c.in.setDraft("please /ptc/")
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc/hello
+	got := c.in.text()
+	if !strings.HasPrefix(got, "please ") || !strings.Contains(got, `Use the "ptc/hello" program.`) {
+		t.Fatalf("mid-sentence draft = %q", got)
+	}
+}
+
+// TestExperienceBackspaceWalksBack pins Backspace on an empty query steps out
+// of a branch instead of deleting the slash, and Esc clears everything.
+func TestExperienceBackspaceWalksBack(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("/")
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // experience
+	if len(c.cmdPath) != 1 {
+		t.Fatalf("path = %v", c.cmdPath)
+	}
+	c.handleKey(ctx, press{Kind: pressBackspace}, nil)
+	if len(c.cmdPath) != 0 {
+		t.Fatalf("backspace did not walk back: path = %v", c.cmdPath)
+	}
+	if got := c.in.text(); got != "/" {
+		t.Fatalf("draft after walking back = %q, want /", got)
+	}
+	if got := len(c.commandList()); got != len(commandItems()) {
+		t.Fatalf("root list has %d rows, want %d", got, len(commandItems()))
+	}
+
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	c.handleKey(ctx, press{Kind: pressEsc}, nil)
+	if c.cmdPath != nil {
+		t.Fatalf("esc left path %v", c.cmdPath)
+	}
+	if got := c.in.text(); got != "" {
+		t.Fatalf("esc left draft %q", got)
+	}
+}
+
+// TestReferenceChipIsAtomic pins the chip deletes as one character and its
+// sentence is only expanded when reading the message out.
+func TestReferenceChipIsAtomic(t *testing.T) {
+	in := newInput()
+	r := in.addRefChip("program ops/deploy", `Use the "ops/deploy" program.`)
+	in.ed.insert(r)
+	in.ed.insert(' ')
+	if got := in.text(); got != `Use the "ops/deploy" program. ` {
+		t.Fatalf("expanded text = %q", got)
+	}
+	in.ed.backspace() // the trailing space
+	in.ed.backspace() // the whole chip
+	if got := in.text(); got != "" {
+		t.Fatalf("chip was not atomic: %q", got)
+	}
+}

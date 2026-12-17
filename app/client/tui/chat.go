@@ -92,9 +92,10 @@ type chat struct {
 	uploadFiles   bool // file attachments travel to the gateway (remote)
 
 	partners []contract.Worker
-	targets  []menuItem // the target picker's rows
-	target   string     // where the next message goes
-	filter   string     // "" = all workers, else one worker
+	workers  []contract.Worker // the full roster (workspace workers hold the skills)
+	targets  []menuItem        // the target picker's rows
+	target   string            // where the next message goes
+	filter   string            // "" = all workers, else one worker
 
 	events     []contract.Event
 	seen       map[string]bool
@@ -123,8 +124,22 @@ type chat struct {
 	palette    menuKind
 	paletteCur int
 	// cmdCur is the highlighted row of the live command menu (the list shown while
-	// the draft is a /command), an index into the filtered command list.
-	cmdCur int
+	// the draft is a /command), an index into the filtered command list. cmdPath is
+	// the open branch of the command tree: nil at the root, ["experience"], then
+	// ["experience", "skills"|"programs", ...].
+	cmdCur  int
+	cmdPath []string
+	// Experience data for the slash menu, fetched over refResults so opening the
+	// picker never blocks the loop.
+	programs         []contract.Program
+	programsLoaded   bool
+	programsFetching bool
+	programsErr      string
+	skills           map[string][]contract.WorkerSkill
+	skillsLoaded     map[string]bool
+	skillsFetching   map[string]bool
+	skillsErr        map[string]string
+	refResults       chan refResult
 	// hintRow is the screen row of the status rule; spans is the clickable
 	// segments on it, recorded by the last render.
 	hintRow int
@@ -211,6 +226,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 		height:            scr.H,
 		in:                newInput(),
 		partners:          partners,
+		workers:           workers,
 		targets:           buildTargets(workers),
 		target:            pickTarget(partners),
 		uploadFiles:       uploadsFiles(baseURL),
@@ -230,6 +246,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	histories := make(chan historyResult, 4)
 	c.sends = make(chan sendResult, 4)
 	c.provResults = make(chan providerResult, 8)
+	c.refResults = make(chan refResult, 8)
 	keys := make(chan press, 32)
 	readDone := make(chan struct{})
 
@@ -238,6 +255,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 		defer close(readDone)
 		readKeys(ctx, keys)
 	}()
+	c.prefetchExperienceData(ctx)
 
 	c.render()
 
@@ -270,6 +288,9 @@ loop:
 			c.render()
 		case res := <-c.provResults:
 			c.applyProviderResult(res)
+			c.render()
+		case res := <-c.refResults:
+			c.applyRefResult(res)
 			c.render()
 		case <-ticker.C:
 			c.scr.Measure()

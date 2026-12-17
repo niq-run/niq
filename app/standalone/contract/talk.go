@@ -35,7 +35,37 @@ type Worker struct {
 	ID     string `json:"id"`
 	Type   string `json:"type"`
 	Label  string `json:"label,omitempty"`
+	State  string `json:"state,omitempty"`
 	Online bool   `json:"online"`
+}
+
+// Program is one entry of the project's program registry, as GET
+// /p/<id>/api/programs lists it. The composer uses the name (including a
+// slash-prefixed group like "ops/deploy"), description and tags to offer
+// program references.
+type Program struct {
+	Name        string   `json:"name"`
+	ContentType string   `json:"content_type,omitempty"`
+	FormType    string   `json:"form_type,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Locked      bool     `json:"locked,omitempty"`
+	Contents    int      `json:"contents,omitempty"`
+}
+
+// WorkerSkill is one skill a workspace worker exposes, as GET
+// /p/<id>/api/workers/<worker>/skills lists it.
+type WorkerSkill struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path"`
+	Mount       string `json:"mount,omitempty"`
+}
+
+// WorkerSkillList is the response envelope of the skills endpoint.
+type WorkerSkillList struct {
+	Skills []WorkerSkill `json:"skills"`
+	Total  int           `json:"total,omitempty"`
 }
 
 // Event is one bus event as the project's SSE stream delivers it. Payload stays
@@ -153,6 +183,25 @@ func (c *Client) Workers(projectID string) ([]Worker, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// Programs lists the project's program registry.
+func (c *Client) Programs(projectID string) ([]Program, error) {
+	var out []Program
+	if err := c.do("GET", projectPath(projectID, "/api/programs"), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// WorkerSkills lists the skills a workspace worker exposes through its mounts.
+func (c *Client) WorkerSkills(projectID, workerID string) ([]WorkerSkill, error) {
+	var out WorkerSkillList
+	path := projectPath(projectID, "/api/workers/"+url.PathEscape(workerID)+"/skills")
+	if err := c.do("GET", path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Skills, nil
 }
 
 // SendInput publishes a message as the project's interface worker — the human's
