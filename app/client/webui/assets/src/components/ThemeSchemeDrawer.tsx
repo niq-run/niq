@@ -9,14 +9,15 @@ import { pushEscape } from './escapeStack'
 import ChoicePills from './ChoicePills'
 
 type EditableColorKey =
-  | 'accent' | 'bg' | 'bgLight' | 'inputBg' | 'panelBg' | 'overlayBg'
+  | 'accent' | 'bg' | 'bgLight' | 'bgLighter' | 'inputBg' | 'panelBg' | 'overlayBg'
   | 'border' | 'borderLight' | 'text' | 'textMuted' | 'replyText'
-  | 'textDim' | 'textDimmed' | 'toolCompleted' | 'toolFailed'
+  | 'textDim' | 'textDimmed' | 'detailBg' | 'toolRequested' | 'toolCompleted' | 'toolFailed'
 
 const FIELDS: { key: EditableColorKey; labelKey: string }[] = [
   { key: 'accent', labelKey: 'theme.color.accent' },
   { key: 'bg', labelKey: 'theme.color.bg' },
   { key: 'bgLight', labelKey: 'theme.color.bgLight' },
+  { key: 'bgLighter', labelKey: 'theme.color.bgLighter' },
   { key: 'inputBg', labelKey: 'theme.color.inputBg' },
   { key: 'panelBg', labelKey: 'theme.color.panelBg' },
   { key: 'overlayBg', labelKey: 'theme.color.overlayBg' },
@@ -27,6 +28,8 @@ const FIELDS: { key: EditableColorKey; labelKey: string }[] = [
   { key: 'replyText', labelKey: 'theme.color.replyText' },
   { key: 'textDim', labelKey: 'theme.color.textDim' },
   { key: 'textDimmed', labelKey: 'theme.color.textDimmed' },
+  { key: 'detailBg', labelKey: 'theme.color.detailBg' },
+  { key: 'toolRequested', labelKey: 'theme.color.toolRequested' },
   { key: 'toolCompleted', labelKey: 'theme.color.toolCompleted' },
   { key: 'toolFailed', labelKey: 'theme.color.toolFailed' },
 ]
