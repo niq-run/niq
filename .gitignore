@@ -16,8 +16,9 @@ bin/
 # deliberately NOT ignored (a rebuild only changes it when the UI changed:
 # vite bundles are content-hashed).
 
-# npm / node build artifacts
-**/node_modules/
+# npm / node build artifacts. No trailing slash: a trailing slash matches only
+# directories, so a symlink named node_modules slipped past it and was tracked.
+**/node_modules
 # worker-sdk (@niq.run/worker-sdk) node project
 sdk/ts/dist/
 
