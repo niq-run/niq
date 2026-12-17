@@ -608,6 +608,12 @@ done:
 	left := button&3 == 0
 	switch {
 	case wheel && !release:
+		// 64/65 are vertical wheel up/down; 66/67 are horizontal. A trackpad
+		// reports both axes during a two-finger scroll, so reading horizontal
+		// as vertical makes one gesture alternate up and down and shake.
+		if button&2 != 0 {
+			return Press{Kind: PressOther}
+		}
 		if button&1 == 0 {
 			return Press{Kind: PressWheelUp}
 		}

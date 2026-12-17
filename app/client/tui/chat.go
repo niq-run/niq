@@ -306,6 +306,39 @@ loop:
 			}
 			c.syncProviders(ctx)
 		case p := <-keys:
+			if d, ok := wheelDelta(p); ok {
+				// A trackpad emits wheel reports far faster than frames can be
+				// drawn, and one gesture can mix directions. Fold the queued
+				// burst into a single move so the view settles once instead of
+				// redrawing (and shaking) per tick.
+				n := d
+				var next press
+				hasNext := false
+			drain:
+				for {
+					select {
+					case p2 := <-keys:
+						if d2, ok := wheelDelta(p2); ok {
+							n += d2
+							continue
+						}
+						next, hasNext = p2, true
+					default:
+					}
+					break drain
+				}
+				if n != 0 {
+					c.vp.ScrollLines(n)
+					if n < 0 {
+						c.maybeLoadOlder(ctx, histories)
+					}
+					c.render()
+				}
+				if !hasNext {
+					continue
+				}
+				p = next
+			}
 			quit := c.handleKey(ctx, p, histories)
 			c.render()
 			if quit {
