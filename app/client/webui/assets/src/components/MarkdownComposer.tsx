@@ -9,7 +9,15 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
 import { tags } from '@lezer/highlight'
 import type { Palette } from '../theme'
-import { referenceEntries, type ReferenceInfo } from '../services/references'
+import {
+  placeholderHits, referenceBySentence, resolveReferenceInfo, type ReferenceInfo,
+} from '../services/references'
+import {
+  createChipElement, showChipHover, hideChipHover, referenceHoverContent, imageHoverContent,
+  type ChipParts, type HoverCardContent, type Translate,
+} from './placeholderChipStyle'
+import type { MentionSpelling } from './talk-utils'
+import type { StagedAttachment } from '../types'
 
 // MarkdownComposer is the talk view's input: a CodeMirror 6 editor configured
 // as a light markdown editor rather than a full IDE. It keeps the surrounding
@@ -55,111 +63,162 @@ interface MarkdownComposerProps {
   // controls, so the first line never runs underneath them.
   rightInset?: number
   colors: Palette
+  // Placeholder support: @-mention spellings, staged images for hover cards,
+  // and the translator for chip labels / hover field names.
+  mentions?: MentionSpelling[]
+  attachments?: StagedAttachment[]
+  t: Translate
 }
 
-// Inline image references in the draft look like "[Image #1]" (localized
-// noun): the pasted picture itself is staged as an attachment, and the token
-// only marks where in the sentence it belongs. The mark gives it the accent
-// tint so it reads as a reference, not as ordinary words.
-const IMAGE_TOKEN_RE = /\[(?:图片|Image) #\d+\]/g
-const imageTokenMark = Decoration.mark({ class: 'cm-image-token' })
+// Every compact placeholder in the draft (a skill/program reference sentence,
+// an @-mention, a pasted "[图片 #N]" token) lives in the document as its real
+// text but is displayed through one shared chip widget. The scan uses the same
+// grammar as the transcript parser, so composer and echoed message render the
+// same chip; atomic ranges make each chip a single cursor/Backspace unit.
+interface ComposerRuntime {
+  colors: Palette
+  t: Translate
+  mentions: MentionSpelling[]
+  attachments: StagedAttachment[]
+}
+type RuntimeRef = { current: ComposerRuntime }
 
-function scanImageTokens(view: EditorView): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>()
-  for (const { from, to } of view.visibleRanges) {
-    const text = view.state.doc.sliceString(from, to)
-    IMAGE_TOKEN_RE.lastIndex = 0
-    let m: RegExpExecArray | null
-    while ((m = IMAGE_TOKEN_RE.exec(text)) !== null) {
-      builder.add(from + m.index, from + m.index + m[0].length, imageTokenMark)
-    }
-  }
-  return builder.finish()
+type WidgetKind = 'ref' | 'mention' | 'image'
+
+interface ImageWidgetData {
+  noun: string
+  n: number
+  raw: string
 }
 
-const imageTokenPlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) { this.decorations = scanImageTokens(view) }
-    update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged) this.decorations = scanImageTokens(u.view)
-    }
-  },
-  { decorations: (v) => v.decorations },
-)
+class PlaceholderWidget extends WidgetType {
+  constructor(
+    readonly kind: WidgetKind,
+    readonly parts: ChipParts,
+    readonly sentence: string,
+    readonly refInfo: ReferenceInfo | null,
+    readonly image: ImageWidgetData | null,
+    readonly runtimeRef: RuntimeRef,
+  ) { super() }
 
-// Inserted skill/program references live in the draft as the exact sentence
-// that will be sent, but the editor shows them as compact placeholder chips.
-// The widget is a span styled by the composer theme; its title (and aria label)
-// carries the underlying sentence so the wording stays inspectable.
-class ReferenceWidget extends WidgetType {
-  constructor(readonly info: ReferenceInfo) { super() }
-  eq(other: ReferenceWidget) {
-    return other.info.sentence === this.info.sentence &&
-      other.info.kind === this.info.kind &&
-      other.info.kindLabel === this.info.kindLabel &&
-      other.info.name === this.info.name &&
-      other.info.meta === this.info.meta
+  eq(other: PlaceholderWidget) {
+    return other.kind === this.kind &&
+      other.sentence === this.sentence &&
+      other.parts.kindLabel === this.parts.kindLabel &&
+      other.parts.name === this.parts.name &&
+      other.parts.meta === this.parts.meta
   }
-  toDOM() {
-    const chip = document.createElement('span')
-    chip.className = 'cm-reference-token'
-    chip.dataset.refKind = this.info.kind
-    chip.title = this.info.sentence
-    chip.setAttribute('aria-label', this.info.sentence)
-    const kind = document.createElement('span')
-    kind.className = 'cm-ref-kind'
-    kind.textContent = this.info.kindLabel
-    const name = document.createElement('span')
-    name.className = 'cm-ref-name'
-    name.textContent = this.info.name
-    chip.append(kind, name)
-    if (this.info.meta) {
-      const meta = document.createElement('span')
-      meta.className = 'cm-ref-meta'
-      meta.textContent = this.info.meta
-      chip.append(meta)
+
+  toDOM(): HTMLElement {
+    const rt = this.runtimeRef.current
+    const cls = this.kind === 'ref'
+      ? 'cm-reference-token cm-placeholder-token'
+      : this.kind === 'image'
+        ? 'cm-image-token cm-placeholder-token'
+        : 'cm-mention-token cm-placeholder-token'
+    const chip = createChipElement(rt.colors, this.parts, cls)
+    chip.dataset.refKind = this.kind
+    chip.setAttribute('aria-label', this.sentence)
+
+    if (this.kind === 'ref') {
+      const show = () => {
+        const cur = this.runtimeRef.current
+        const info = resolveReferenceInfo(this.refInfo!)
+        const kindLabel = info.kind === 'skill' ? cur.t('talk.skill') : cur.t('talk.program')
+        showChipHover(chip, referenceHoverContent({ ...info, kindLabel }, cur.t), cur.colors)
+      }
+      const hide = () => hideChipHover(chip)
+      chip.addEventListener('mouseenter', show)
+      chip.addEventListener('mouseleave', hide)
+    } else if (this.kind === 'image') {
+      const show = () => {
+        const cur = this.runtimeRef.current
+        const n = this.image!.n
+        const att = cur.attachments.find(a => a.kind === 'image' && a.n === n)
+        const img = att && att.kind === 'image' ? att : undefined
+        const content: HoverCardContent = imageHoverContent({
+          noun: cur.t('talk.image.kind'),
+          n,
+          raw: this.image!.raw,
+          src: img?.data ? `data:${img.mime};base64,${img.data}` : undefined,
+          name: img?.name,
+          size: img?.size,
+        }, cur.t)
+        showChipHover(chip, content, cur.colors)
+      }
+      const hide = () => hideChipHover(chip)
+      chip.addEventListener('mouseenter', show)
+      chip.addEventListener('mouseleave', hide)
     }
     return chip
   }
+
+  destroy(dom: HTMLElement) {
+    hideChipHover(dom)
+  }
 }
 
-function scanReferences(view: EditorView): DecorationSet {
-  const entries = referenceEntries()
-  if (entries.length === 0) return Decoration.none
-  const hits: { from: number; to: number; info: ReferenceInfo }[] = []
+function scanPlaceholders(view: EditorView, runtimeRef: RuntimeRef): DecorationSet {
+  const rt = runtimeRef.current
+  const builder = new RangeSetBuilder<Decoration>()
   for (const { from, to } of view.visibleRanges) {
     const text = view.state.doc.sliceString(from, to)
-    for (const info of entries) {
-      let idx = text.indexOf(info.sentence)
-      while (idx >= 0) {
-        hits.push({ from: from + idx, to: from + idx + info.sentence.length, info })
-        idx = text.indexOf(info.sentence, idx + info.sentence.length)
+    for (const hit of placeholderHits(text, rt.mentions)) {
+      const seg = hit.seg
+      let widget: PlaceholderWidget
+      if (seg.type === 'ref') {
+        const kindLabel = seg.kind === 'skill' ? rt.t('talk.skill') : rt.t('talk.program')
+        const info = resolveReferenceInfo({
+          ...(referenceBySentence(seg.sentence) ?? {}),
+          kind: seg.kind,
+          kindLabel,
+          name: seg.name,
+          meta: seg.meta,
+          worker: seg.worker,
+          sentence: seg.sentence,
+        })
+        widget = new PlaceholderWidget('ref', { kindLabel, name: seg.name, meta: seg.meta }, seg.sentence, info, null, runtimeRef)
+      } else if (seg.type === 'mention') {
+        widget = new PlaceholderWidget('mention', { kindLabel: '@', name: seg.name }, seg.raw, null, null, runtimeRef)
+      } else {
+        const kindLabel = rt.t('talk.image.kind')
+        widget = new PlaceholderWidget(
+          'image',
+          { kindLabel, name: `#${seg.n}` },
+          seg.raw,
+          null,
+          { noun: seg.noun, n: seg.n, raw: seg.raw },
+          runtimeRef,
+        )
       }
+      builder.add(from + hit.start, from + hit.end, Decoration.replace({ widget }))
     }
-  }
-  if (hits.length === 0) return Decoration.none
-  hits.sort((a, b) => a.from - b.from || b.to - a.to)
-  const builder = new RangeSetBuilder<Decoration>()
-  let lastTo = -1
-  for (const hit of hits) {
-    if (hit.from < lastTo) continue
-    builder.add(hit.from, hit.to, Decoration.replace({ widget: new ReferenceWidget(hit.info) }))
-    lastTo = hit.to
   }
   return builder.finish()
 }
 
-const referencePlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) { this.decorations = scanReferences(view) }
-    update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged) this.decorations = scanReferences(u.view)
-    }
-  },
-  { decorations: (v) => v.decorations },
-)
+function placeholderPlugin(runtimeRef: RuntimeRef) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      constructor(view: EditorView) { this.decorations = scanPlaceholders(view, runtimeRef) }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.viewportChanged) this.decorations = scanPlaceholders(u.view, runtimeRef)
+      }
+    },
+    { decorations: (v) => v.decorations },
+  )
+}
+
+function placeholderExtensions(runtimeRef: RuntimeRef): Extension[] {
+  const plugin = placeholderPlugin(runtimeRef)
+  return [
+    plugin,
+    // A placeholder chip is one unit: arrows step over it and Backspace removes
+    // the whole token instead of editing its hidden text.
+    EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations ?? Decoration.none),
+  ]
+}
 
 // Vertical padding inside the editor: half a line of breathing room above the
 // first line and the same below the last. It lives on the editor (outside the
@@ -168,7 +227,7 @@ const CONTENT_PAD_TOP = 12
 const CONTENT_PAD_BOTTOM = 12
 
 const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProps>(
-  function MarkdownComposer({ value, onChange, onKeyDown, onPaste, onFocus, placeholder, height, fontSize, minHeight, maxHeight, rightInset = 0, colors }, ref) {
+  function MarkdownComposer({ value, onChange, onKeyDown, onPaste, onFocus, placeholder, height, fontSize, minHeight, maxHeight, rightInset = 0, colors, mentions = [], attachments = [], t }, ref) {
     const hostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
     // Latest callbacks without rebuilding the editor (which would drop undo
@@ -182,8 +241,12 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
     onPasteRef.current = onPaste
     onFocusRef.current = onFocus
 
+    const runtimeRef = useRef<ComposerRuntime>({ colors, t, mentions, attachments })
+    runtimeRef.current = { colors, t, mentions, attachments }
+
     const themeSlot = useRef(new Compartment()).current
     const placeholderSlot = useRef(new Compartment()).current
+    const placeholderTextSlot = useRef(new Compartment()).current
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
@@ -241,12 +304,8 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             // would also pull in the HTML language and its autocomplete.
             markdownLanguage,
             EditorView.lineWrapping,
-            placeholderSlot.of(cmPlaceholder(placeholder)),
-            imageTokenPlugin,
-            referencePlugin,
-            // A placeholder chip is one unit: arrows step over it and Backspace
-            // removes the whole reference instead of editing a hidden sentence.
-            EditorView.atomicRanges.of((view) => view.plugin(referencePlugin)?.decorations ?? Decoration.none),
+            placeholderTextSlot.of(cmPlaceholder(placeholder)),
+            placeholderSlot.of(placeholderExtensions(runtimeRef)),
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
               if (update.docChanged) {
@@ -306,9 +365,16 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
 
     useEffect(() => {
       viewRef.current?.dispatch({
-        effects: placeholderSlot.reconfigure(cmPlaceholder(placeholder)),
+        effects: placeholderTextSlot.reconfigure(cmPlaceholder(placeholder)),
       })
-    }, [placeholder, placeholderSlot])
+    }, [placeholder, placeholderTextSlot])
+
+    const mentionKey = mentions.map(m => m.spell + '\u0000' + m.name).join('\u0001')
+    useEffect(() => {
+      viewRef.current?.dispatch({
+        effects: placeholderSlot.reconfigure(placeholderExtensions(runtimeRef)),
+      })
+    }, [colors, t, mentionKey, placeholderSlot])
 
     // In auto mode the editor grows with the draft up to maxHeight; the CSS
     // variables below carry that cap and the default content height into the
@@ -365,48 +431,9 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
       },
       '.cm-line': { padding: '0' },
       '.cm-placeholder': { color: colors.textDimmed },
-      // An image pasted at the caret leaves its reference token here; the chip
-      // above the box carries the same number.
-      '.cm-image-token': {
-        color: colors.accent,
-        backgroundColor: colors.accentBg,
-        borderRadius: '4px',
-        padding: '0 3px',
-      },
-      // Inserted skill/program references read as placeholders, not prose:
-      // a compact accent-tinted chip that hides the sentence sent as-is.
-      '.cm-reference-token': {
-        display: 'inline-flex',
-        alignItems: 'baseline',
-        gap: '4px',
-        verticalAlign: 'baseline',
-        maxWidth: '100%',
-        padding: '0 6px',
-        borderRadius: '4px',
-        border: '1px solid ' + colors.accentBorder,
-        backgroundColor: colors.accentBg,
-        color: colors.accent,
-        lineHeight: '1.45',
-        whiteSpace: 'nowrap',
-      },
-      '.cm-ref-kind': {
-        fontSize: '0.8em',
-        opacity: 0.75,
-        flexShrink: 0,
-        lineHeight: '1',
-      },
-      '.cm-ref-name': {
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        lineHeight: '1.35',
-      },
-      '.cm-ref-meta': {
-        fontSize: '0.85em',
-        color: colors.textDim,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        lineHeight: '1.35',
-      },
+      // Placeholder chips carry their own shared inline style (see
+      // placeholderChipStyle.ts); only cursor affordance lives in the theme.
+      '.cm-placeholder-token': { cursor: 'default' },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: colors.text },
       '.cm-selectionBackground, ::selection': { backgroundColor: colors.accentBorder },
       '&.cm-focused .cm-selectionBackground': { backgroundColor: colors.accentBorder },

@@ -220,6 +220,11 @@ html, body {
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
+/* Split send + mode arrow: the left half keeps the send affordance while the
+   right segment is the mode dropdown; each keeps its own rounded outer corner. */
+.btn-send-split-main { border-radius: 4px 0 0 4px !important; }
+.btn-send-split-arrow { border-radius: 0 4px 4px 0 !important; }
+.btn-send-split-arrow:hover { opacity: 0.75; }
 
 /* ── Controls: one small radius ──
    Fields and buttons share the same 4px corner, so an input + button row has

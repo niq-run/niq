@@ -35,6 +35,25 @@ function mentionNames(workers: MentionTarget[]): { name: string; id: string }[] 
   return out.sort((a, b) => b.name.length - a.name.length)
 }
 
+// MentionSpelling is one spelling that addresses a worker (its display label
+// or id) paired with the name the chip should show. Shared by the composer's
+// @-mention decoration and the transcript's placeholder parser so both resolve
+// the same tokens to the same chip label.
+export interface MentionSpelling {
+  spell: string
+  name: string
+}
+
+export function mentionSpellings(workers: MentionTarget[]): MentionSpelling[] {
+  const out: MentionSpelling[] = []
+  for (const w of workers) {
+    const display = mentionName(w)
+    out.push({ spell: display, name: display })
+    if (display !== w.id) out.push({ spell: w.id, name: display })
+  }
+  return out.sort((a, b) => b.spell.length - a.spell.length)
+}
+
 // matchAt returns the worker addressed at text[from] (just past the "@").
 function matchAt(text: string, from: number, names: { name: string; id: string }[]) {
   for (const n of names) {
@@ -144,7 +163,7 @@ export function inputContent(evt: EventPayload): { text: string; attachments: Pa
         if (blk.text) text += (text ? '\n' : '') + blk.text
         break
       case 'image':
-        if (blk.data) attachments.push({ kind: 'image', mime: blk.mime || 'image/png', data: blk.data.replace(/\s+/g, ''), name: blk.name })
+        if (blk.data) attachments.push({ kind: 'image', mime: blk.mime || 'image/png', data: blk.data.replace(/\s+/g, ''), name: blk.name, size: Number(blk.size) || 0 })
         break
       case 'file':
         if (blk.path) attachments.push({ kind: 'file', name: blk.name || blk.path, path: blk.path, size: Number(blk.size) || 0 })
@@ -870,12 +889,4 @@ export function formatElapsed(seconds: number): string {
   // Seconds stay at hour scale: a running counter must keep ticking, and the
   // last unit is what makes "still going" visible at a glance.
   return `${h}h ${m % 60}m ${s}s`
-}
-
-// linkImageTokens rewrites the draft's inline image references ("[图片 #1]" /
-// "[Image #1]") into links with an #img-N target. Markdown renders the text
-// unchanged (the brackets are escaped), and the link override in
-// MarkdownComponents paints them as the same accent chip the composer shows.
-export function linkImageTokens(text: string): string {
-  return text.replace(/\[(图片|Image) #(\d+)\]/g, (_m, noun: string, n: string) => `[\\[${noun} #${n}\\]](#img-${n})`)
 }

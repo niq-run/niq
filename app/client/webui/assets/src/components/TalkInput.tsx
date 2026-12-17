@@ -16,7 +16,7 @@ import { registerReference, type ReferenceInfo } from '../services/references'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
 import { isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
-import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
+import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
 // /api/upload and only their path enters the input.
@@ -262,9 +262,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [modeOpen, setModeOpen] = useState(false)
   // Narrow composer, in steps: the action row never wraps, it gives things up
   // in the order that costs the reader least. Tier 0 is the full row; tier 1
-  // moves Attach and the mode selector into a "More" menu (the model and the
-  // usage readout stay); only when even that is too wide for the pane does
-  // tier 2 fold the model and the readout away behind the worker's name.
+  // moves Attach into a "More" menu (the model, the usage readout, and the
+  // split send/mode control stay); only when even that is too wide for the
+  // pane does tier 2 fold the model and the readout away behind the name.
   // Measured against the row's real width and the controls' real widths, not
   // guessed from a breakpoint: the same composer sits at many widths (a wide
   // single view, a half, a third).
@@ -341,6 +341,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
   // input.
   const partners = useMemo(() => workers.filter(w => isTalkPartnerType(w.type)), [workers])
+  const mentionSpellingList = useMemo(() => mentionSpellings(partners), [partners])
 
   // ── Attachments ──
   const stage = (a: StagedAttachment) => {
@@ -853,6 +854,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       kindLabel: t('talk.skill'),
       name: skill.name,
       meta: w ? mentionName(w) : workerId,
+      worker: workerName,
+      description: skill.description,
+      path: skill.path,
       sentence,
     })
   }
@@ -862,6 +866,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       kind: 'program',
       kindLabel: t('talk.program'),
       name: prog.name,
+      description: prog.description,
+      contentType: [prog.content_type, prog.form_type].filter(Boolean).join(' · ') || undefined,
+      tags: prog.tags,
       sentence: t('talk.program.insert', { program: prog.name }),
     })
   }
@@ -1065,7 +1072,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const send = w.send ?? 0
     const more = w.more ?? 30
     const attach = w.attach ?? 0
-    const mode = w.mode ?? 0
     let need0: number
     let need1: number
     let need2: number
@@ -1076,13 +1082,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       const pct = w.pct ?? 0
       // One 8px gap after the name; the model and the percentage are flush.
       const chipFull = name + model + pct + (model + pct > 0 ? 8 : 0)
-      need0 = chipFull + attach + stop + mode + send + 4 * GAP_FULL
+      need0 = chipFull + attach + stop + send + 3 * GAP_FULL
       need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
       need2 = name + more + stop + send + 3 * GAP_COMPACT
     } else {
       // The recipient chip is one framed control; it never hides more.
       const chip = w.chip ?? 0
-      need0 = chip + attach + stop + mode + send + 4 * GAP_FULL
+      need0 = chip + attach + stop + send + 3 * GAP_FULL
       need1 = chip + more + stop + send + 3 * GAP_COMPACT
       need2 = need1
     }
@@ -1430,7 +1436,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     { id: 'append', label: t('mode.append'), description: t('mode.append.desc'), hint: t('mode.append.hint') },
     { id: 'schedule', label: t('mode.schedule'), description: t('mode.schedule.desc'), hint: t('mode.schedule.hint') },
   ]
-  const currentModeLabel = modeOptions.find(m => m.id === inputMode)?.label ?? inputMode
+  const currentModeHint = modeOptions.find(m => m.id === inputMode)?.hint
+  const sendModeKey = inputMode === 'interrupt'
+    ? 'talk.input.send.mode.interrupt'
+    : inputMode === 'schedule'
+      ? 'talk.input.send.mode.schedule'
+      : 'talk.input.send.mode.append'
+  const sendModeLabel = t(sendModeKey)
   // One size for the whole action cluster (attach/stop/mode/send) so they read
   // as one row; slightly larger on phones for a comfortable tap target.
   const actionFont = isMobile ? 15 : 13
@@ -1971,6 +1983,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         maxHeight={editorMaxH}
         rightInset={isMobile ? 48 : 44}
         colors={colors}
+        t={t}
+        mentions={mentionSpellingList}
+        attachments={attachments}
       />
       {/* In a narrow pane the row never wraps: the chip (whose recipient group
           already clips) gives way instead, and the controls keep their one
@@ -2043,8 +2058,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           )}
         </div>
-        {/* Narrow pane: everything that is not Stop/Send here. Attach and the
-            mode choice are still one press away, in one small menu. */}
+        {/* Narrow pane: everything that is not Stop/Send here. Attach is
+            still one press away, in one small menu. */}
         {compactRow && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
@@ -2079,32 +2094,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 >
                   {t('talk.attach.addFile')}
                 </div>
-                <div style={{ height: 1, background: colors.border, margin: '4px 0' }} />
-                <div style={{ padding: '2px 10px 4px', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                  {t('talk.input.mode')}
-                </div>
-                {modeOptions.map((o) => (
-                  <div
-                    key={o.id}
-                    onClick={() => { onModeChange(o.id); setMoreOpen(false) }}
-                    title={o.hint}
-                    className="btn-hover"
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm,
-                      color: o.id === inputMode ? colors.accent : colors.text,
-                    }}
-                  >
-                    <span style={{ flex: 1 }}>{o.label}</span>
-                    {o.id === inputMode && <span>{'\u2713'}</span>}
-                  </div>
-                ))}
               </div>
             )}
           </div>
         )}
-        {/* Stop sits left of the mode selector, so the mode label — and the
-            dropdown anchored to it — stays next to Send on the right. */}
+        {/* Stop sits left of the split Send/mode control on the right. */}
         <button
           data-w="stop"
           onClick={onAbort}
@@ -2123,27 +2117,63 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.input.stop')}
         </button>
-        {!compactRow && (
-        <div data-w="mode" style={{ position: 'relative', display: 'inline-block' }}>
-          <span
-            onClick={(e) => { e.stopPropagation(); if (menuOpen) closeSlashMenu(); setModeOpen(v => !v) }}
-            title={modeOptions.find(m => m.id === inputMode)?.hint}
+        {/* Send and mode are one split control: the main button sends with the
+            current mode, and the arrow's small right-hand segment opens the
+            mode picker. Both halves read as one control on the action row. */}
+        <div data-w="send" style={{ position: 'relative', display: 'inline-flex', alignItems: 'stretch', flexShrink: 0 }}>
+          <button
+            onClick={() => {
+              setModeOpen(false)
+              if (recipients.length === 0) { flashNoTarget(); return }
+              if (!canSend) return
+              onSend()
+            }}
+            aria-disabled={!canSend}
+            title={recipients.length === 0 ? t('talk.input.send.blocked') : currentModeHint}
+            className={canSend ? 'btn-send btn-send-split-main' : 'btn-send-split-main'}
             style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
-              color: colors.textDim,
-              border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px',
-              cursor: 'pointer', userSelect: 'none',
+              background: 'none',
+              color: canSend ? colors.text : colors.textDimmed,
+              border: '1px solid ' + colors.border,
+              borderRight: 'none',
+              padding: '4px 10px',
+              cursor: canSend ? 'pointer' : 'default',
+              fontSize: actionFont,
+              lineHeight: '20px',
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
             }}
           >
-            {isMobile ? t('talk.input.mode') : (
-              <>
-                <span style={{ color: colors.textDim }}>{t('talk.input.mode')}:</span>
-                {/* Bright only while the picker is open: a permanently lit
-                    label pulled the eye away from the message being typed. */}
-                <span style={{ color: modeOpen ? colors.text : colors.textDim }}>{currentModeLabel}</span>
-              </>
-            )}
-          </span>
+            {sendModeLabel}
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              if (menuOpen) closeSlashMenu()
+              setMoreOpen(false)
+              setModeOpen(v => !v)
+            }}
+            title={currentModeHint || t('talk.input.mode.header')}
+            aria-haspopup="menu"
+            aria-expanded={modeOpen}
+            aria-label={t('talk.input.mode.header')}
+            className="btn-send-split-arrow"
+            style={{
+              background: modeOpen ? colors.bgLight : 'none',
+              color: modeOpen ? colors.text : colors.textDim,
+              border: '1px solid ' + colors.border,
+              padding: '0 7px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
           {modeOpen && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
               <PickerDropdown
@@ -2157,34 +2187,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           )}
         </div>
-        )}
-        {/* Send needs a recipient and some content. It stays clickable while
-            unready — pressing it explains what is missing (a dead button would
-            silently swallow the press), and the tooltip says so on hover. */}
-        <button
-          data-w="send"
-          onClick={() => {
-            if (recipients.length === 0) { flashNoTarget(); return }
-            if (!canSend) return
-            onSend()
-          }}
-          aria-disabled={!canSend}
-          title={canSend ? undefined : recipients.length === 0 ? t('talk.input.send.blocked') : undefined}
-          className={canSend ? 'btn-send' : undefined}
-          style={{
-            background: 'none',
-            color: canSend ? colors.text : colors.textDimmed,
-            border: '1px solid ' + colors.border,
-            padding: '4px 8px',
-            borderRadius: 4,
-            cursor: canSend ? 'pointer' : 'default',
-            fontSize: actionFont,
-            lineHeight: '20px',
-            flexShrink: 0,
-          }}
-        >
-          {t('talk.input.send')}
-        </button>
       </div>
       </div>
       {/* Slash-triggered command menu: floats beside the slash character in

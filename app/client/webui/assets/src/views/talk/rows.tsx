@@ -14,7 +14,7 @@ import SystemReminderBlock from '../../components/SystemReminderBlock'
 import ImageLightbox from '../../components/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
+  formatTime, splitSystemReminder, inputContent, getRoundMeta,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -22,7 +22,9 @@ import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
-import { parseReferences } from '../../services/references'
+import PlaceholderChip from '../../components/PlaceholderChip'
+import { referenceHoverContent, imageHoverContent } from '../../components/placeholderChipStyle'
+import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
 // Each talk event renders as one self-contained row component (below). They
@@ -79,52 +81,90 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 // Height of one thumbnail in a message's image strip (px).
 const THUMB_H = 140
 
-// The echoed user message carries the exact reference sentence that was sent;
-// replace those sentences with the same placeholder chips the composer shows.
-function InputMessageBody({ content, dark, colors, t }: { content: string; dark: boolean; colors: RowCtx['colors']; t: RowCtx['t'] }) {
+// The echoed user message carries the exact text that was sent: reference
+// sentences, mid-body @-mentions and pasted image tokens. Replace all of them
+// with the same placeholder chips the composer shows; plain messages keep the
+// markdown renderer.
+type TranscriptImage = { src: string; name?: string; size?: number }
+
+function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
+  content: string
+  dark: boolean
+  colors: RowCtx['colors']
+  t: RowCtx['t']
+  mentions: RowCtx['mentionSpellings']
+  imageByNo: Record<number, TranscriptImage>
+}) {
   const md = makeMdComponents(dark, colors)
-  const parts = parseReferences(content)
-  if (!parts.some(p => p.type === 'ref')) {
-    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{linkImageTokens(content)}</Markdown>
+  const parts = parsePlaceholders(content, mentions)
+  if (parts.length === 1 && parts[0].type === 'text') {
+    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{content}</Markdown>
   }
   return (
     // A block wrapper keeps the first chip on its own line below an optional
     // system-reminder caption (which is inline-flex), matching Markdown's <p>.
-    // A roomier line-height leaves vertical breathing room between wrapped
-    // lines that carry chips (the chip box is taller than plain text).
-    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.75 }}>
-      {parts.map((p, i) => p.type === 'ref' ? (
-        <span
-          key={i}
-          className="md-ref-chip"
-          data-ref-kind={p.kind}
-          title={p.sentence}
-          aria-label={p.sentence}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'baseline',
-            gap: '4px',
-            // Baseline alignment keeps the chip's text on the same line as the
-            // surrounding prose; the kind label shares that baseline too.
-            verticalAlign: 'baseline',
-            maxWidth: '100%',
-            padding: '0 6px',
-            margin: '0 1px',
-            borderRadius: '4px',
-            border: '1px solid ' + colors.accentBorder,
-            backgroundColor: colors.accentBg,
-            color: colors.accent,
-            lineHeight: 1.35,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          <span style={{ fontSize: '0.8em', opacity: 0.75, flexShrink: 0, lineHeight: 1 }}>{p.kind === 'skill' ? t('talk.skill') : t('talk.program')}</span>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.35 }}>{p.name}</span>
-          {p.meta && <span style={{ fontSize: '0.85em', color: colors.textDim, overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.35 }}>{p.meta}</span>}
-        </span>
-      ) : (
-        <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
-      ))}
+    // A roomier line-height (plus each chip's own vertical margin) leaves
+    // clear breathing room between wrapped lines that carry chips.
+    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.85 }}>
+      {parts.map((p, i) => {
+        if (p.type === 'text') {
+          return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
+        }
+        if (p.type === 'mention') {
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel="@"
+              name={p.name}
+              dataKind="mention"
+              sentence={p.raw}
+              colors={colors}
+            />
+          )
+        }
+        if (p.type === 'image') {
+          const img = imageByNo[p.n]
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel={t('talk.image.kind')}
+              name={`#${p.n}`}
+              dataKind="image"
+              sentence={p.raw}
+              colors={colors}
+              hover={() => imageHoverContent({
+                noun: t('talk.image.kind'),
+                n: p.n,
+                raw: p.raw,
+                src: img?.src,
+                name: img?.name,
+                size: img?.size,
+              }, t)}
+            />
+          )
+        }
+        const kindLabel = p.kind === 'skill' ? t('talk.skill') : t('talk.program')
+        const info: ReferenceInfo = resolveReferenceInfo({
+          kind: p.kind,
+          kindLabel,
+          name: p.name,
+          meta: p.meta,
+          worker: p.worker,
+          sentence: p.sentence,
+        })
+        return (
+          <PlaceholderChip
+            key={i}
+            kindLabel={kindLabel}
+            name={p.name}
+            meta={p.meta}
+            dataKind={p.kind}
+            sentence={p.sentence}
+            colors={colors}
+            hover={() => referenceHoverContent(info, t)}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -148,7 +188,19 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // plain file chip.
   const images = parsed.attachments
     .filter((a) => a.kind === 'image')
-    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment' }))
+    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment', name: a.name, size: a.size }))
+  // Match each "[图片 #N]" token to its staged image. Images are staged in
+  // ascending #N order, so pairing sorted token numbers with attachment order
+  // stays correct even after a picture in the middle was removed.
+  const imageByNo: Record<number, TranscriptImage> = {}
+  const tokenNos: number[] = []
+  const tokenRe = /\[(?:图片|Image) #(\d+)\]/g
+  for (let m: RegExpExecArray | null; (m = tokenRe.exec(content)) !== null;) {
+    const n = Number(m[1])
+    if (!tokenNos.includes(n)) tokenNos.push(n)
+  }
+  tokenNos.sort((a, b) => a - b)
+  tokenNos.forEach((n, i) => { if (images[i]) imageByNo[n] = images[i] })
   const files = parsed.attachments
     .filter((a) => a.kind !== 'image')
     .map((a) => a.name || a.path)
@@ -211,7 +263,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} /> : null}
+          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} /> : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>

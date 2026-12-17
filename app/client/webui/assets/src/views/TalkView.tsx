@@ -5,7 +5,7 @@ import TalkTitle from '../components/TalkTitle'
 import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
-import { isToolResult } from '../components/talk-utils'
+import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
@@ -147,6 +147,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     },
     [humanId, t, workerLabels],
   )
+  // Partner @-mention spellings for transcript chips: same labels/ids the
+  // composer and mentionsIn resolve.
+  const mentionSpellingList = useMemo(() => buildMentionSpellings(
+    Object.keys(workerTypes)
+      .filter((id) => isTalkPartnerType(workerTypes[id]))
+      .map((id) => ({ id, label: workerLabels?.[id] })),
+  ), [workerTypes, workerLabels])
   // Who an event went to. A REQUEST carries no target_worker_id — the bus
   // delivers it to whichever worker serves it — so its single recipient is the
   // address: a tool call, or the request.cancel that stops one. An ANSWER
@@ -350,12 +357,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, active,
   ])
