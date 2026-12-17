@@ -390,3 +390,21 @@ func TestApproverParam(t *testing.T) {
 		t.Fatalf("approver = %q, want reason-auto", got)
 	}
 }
+
+// TestCodingWorkspaceParams verifies the coding builder reads the ordered
+// params.workspaces array, trimmed and deduplicated.
+func TestCodingWorkspaceParams(t *testing.T) {
+	p := map[string]any{
+		"workspaces": []any{"ws-a", " ws-a ", "ws-b", "ws-c", ""},
+	}
+	ids := codingWorkspaceIDs(p)
+	want := []string{"ws-a", "ws-b", "ws-c"}
+	if len(ids) != len(want) {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+	for i := range want {
+		if ids[i] != want[i] {
+			t.Fatalf("ids = %v, want %v", ids, want)
+		}
+	}
+}

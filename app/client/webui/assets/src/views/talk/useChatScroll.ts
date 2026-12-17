@@ -125,6 +125,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     if (lastScrollSignal.current === undefined) { lastScrollSignal.current = scrollToBottomSignal; return }
     if (scrollToBottomSignal === lastScrollSignal.current) return
     lastScrollSignal.current = scrollToBottomSignal
+    // Sending a message only re-pins a reader who is already at the tail. A
+    // reader scrolled up is reading earlier output, and yanking them to the
+    // bottom on send would lose their place for no gain: their sent message is
+    // not something they need to see arrive.
+    if (!atBottomRef.current) return
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])
 
@@ -335,13 +340,15 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // the follow loop repinning; they re-follow by scrolling back down.
   const deactivateFollow = useCallback(() => setFollow(false), [setFollow])
 
-  // gap is the breathing room left above the row. The default keeps a quote
-  // jump from starting flush with the header; "back to the top" passes 0, so
-  // the block above (its bottom border included) is exactly out of view.
-  const scrollToEvent = useCallback((evtId: string, gap = 12) => {
+  // gap is the breathing room left above the target. A quote jump lands on
+  // the event row; reply back-to-top passes a descendant selector (the
+  // response card itself) so the quoted trigger above it stays out of view,
+  // with a few pixels of breathing room above the card.
+  const scrollToEvent = useCallback((evtId: string, gap = 12, selector?: string) => {
     const el = scrollRef.current
     if (!el) return
-    const target = el.querySelector(`[data-evt-id="${CSS.escape(evtId)}"]`) as HTMLElement | null
+    const root = el.querySelector(`[data-evt-id="${CSS.escape(evtId)}"]`) as HTMLElement | null
+    const target = (selector && root?.querySelector(selector) as HTMLElement | null) || root
     if (!target) return
     const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - gap
     // Jumping to a row that is effectively the last one is still "at the end";

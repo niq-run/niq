@@ -679,6 +679,12 @@ const TURN_TRIGGERS = new Set(['worker.input', 'timer.timeout'])
 
 export const isTurnTrigger = (type: string) => TURN_TRIGGERS.has(type)
 
+// The only event types computeTurnUsage reads: the triggers that open/close a
+// turn, the response that carries the chip, and the end event with the usage.
+// The turn-usage backfill queries just these, so a page is a few KB instead of
+// a hundred full conversation rows.
+export const TURN_USAGE_EVENT_TYPES = [...TURN_TRIGGERS, 'reason.response', 'reason.end']
+
 // computeTurnUsage walks the conversation in order and returns the running totals
 // for each worker, keyed by the response event that should carry them: the round
 // that CLOSED the turn. A turn ends when a worker's round dispatches no tool

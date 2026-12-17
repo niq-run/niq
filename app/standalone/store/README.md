@@ -24,9 +24,8 @@ A field added to `project.json` therefore changes nothing on the wire until it
 is also added to `View`.
 
 `SaveProject` stamps `SchemaVersion` when it is zero, refuses an empty id, and
-writes through a temp file and rename. `LoadProject` runs the one-time
-conversion first, so a legacy `project.json` is never parsed as the current
-schema.
+writes through a temp file and rename. `LoadProject` reads the current schema
+only: the startup migration has already converted legacy files.
 
 ## Layout
 
@@ -67,7 +66,7 @@ worker unchanged.
 | `project.go` | `Project`, `ProjectFile`, `LoadProject`, `SaveProject`: the typed reader/writer for one `project.json`, including the conversion-before-read rule. |
 | `manifest.go` | `SchemaVersion`, `WorkerSet`, the two manifest paths, load/save, `FindWorker`, `ArchivedIDs`, the write lock, archive and remove moves, the `worker.ManifestStore` implementation, and the atomic JSON writers the other files share. |
 | `provider.go` | `LoadProvider`, `SaveProvider`, `EnsureProviderExample`: `provider.json` IO, a missing file as an empty config, and a skeleton seeded once and never overwritten. |
-| `state.go` | `State` implementing `workerctl.WorkerStore`: `SaveState`, `LoadAll`, `Delete` over `<stateRoot>/<workerID>/state.json`, with the snapshot kept as raw JSON. It owns no activity logic; `Delete` drops the stamp alongside the directory. |
+| `state.go` | `State` implementing `workerctl.WorkerStore`: `SaveState`, `LoadAll`, `Delete` over `<stateRoot>/<workerID>/state.json`, with the snapshot kept as raw JSON, plus `LoadState(id)` for a single-worker point read and `LoadStateStatus(id)` for a header-only lifecycle-state read. It owns no activity logic; `Delete` drops the stamp alongside the directory. |
 | `activity.go` | `Activity`: the "last active" index (`Save`, `LastActive`) over `<stateRoot>/<workerID>/activity.json`. Not runtime state — it is the worker list's ordering key, written per event and read straight from the file (no cache; one small read per worker per poll). Per-worker stripes serialize the read-modify-write, so stamps never move backwards. |
 | `provider_test.go` | The provider round-trip and seed-once rule (both driven through the `NIQ_PROVIDER_CONFIG` override), plus the `NIQ_HOME` layout the package's path helpers depend on. |
 
@@ -80,8 +79,8 @@ worker unchanged.
   the manifest in both files (repaired by the next archive) rather than in
   neither; `Remove` deletes from both.
 - **Schema 2 only.** `SchemaVersion` is the format this package reads and
-  writes; an older file is `store/migrate`'s job and is converted before it
-  gets here.
+  writes; an older file is `store/migrate`'s job and is converted at startup,
+  before any read reaches here.
 - **`provider.json` is optional.** A missing file is an empty config, not an
   error, and `EnsureProviderExample` never replaces an existing one.
 - **`state.json` is the one file written in place.** The metadata files go

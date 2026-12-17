@@ -247,6 +247,11 @@ button.btn-round { border-radius: 50% !important; }
   .digit-out { display: none; }
 }
 
+/* Plain-text action inside a row hint (the split side choice): no frame, the
+   accent on hover is the only affordance. */
+.hint-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
+.hint-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
 .niq-spinner {
@@ -255,6 +260,25 @@ button.btn-round { border-radius: 50% !important; }
   border-style: solid;
   border-radius: 50%;
   animation: niq-spin 0.7s linear infinite;
+}
+
+/* ── Loading dots (three-dot ellipsis, pulses in sequence) ── */
+@keyframes niq-loading-dot {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1); }
+}
+.niq-loading-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.25;
+  animation: niq-loading-dot 1.2s ease-in-out infinite;
+}
+.niq-loading-dot:nth-child(2) { animation-delay: 0.16s; }
+.niq-loading-dot:nth-child(3) { animation-delay: 0.32s; }
+@media (prefers-reduced-motion: reduce) {
+  .niq-loading-dot { animation-duration: 2.4s; }
 }
 /* Worker activity: a short static state label at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on

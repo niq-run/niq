@@ -15,9 +15,10 @@ type StateRecord struct {
 }
 
 // WorkerStore is the persistence backend for managed workers' runtime state.
-// Manager calls SaveState on every lifecycle transition and LoadAll on
-// recovery. The concrete implementation lives in the assembly layer (project),
-// which owns the storage layout — workerctl only depends on this contract.
+// Manager calls SaveState on every lifecycle transition and LoadAll (or the
+// point-read extensions below) on recovery. The concrete implementation lives
+// in the assembly layer (project), which owns the storage layout — workerctl
+// only depends on this contract.
 type WorkerStore interface {
 	// SaveState writes the worker's lifecycle state and latest snapshot.
 	SaveState(id string, state worker.WorkerState, snapshot []byte) error
@@ -25,4 +26,16 @@ type WorkerStore interface {
 	LoadAll() ([]StateRecord, error)
 	// Delete removes a worker's persisted directory.
 	Delete(id string) error
+}
+
+// stateByIDLoader is the optional point-read extension: recovery reads one
+// worker's full record without scanning every other worker's state file.
+type stateByIDLoader interface {
+	LoadState(id string) (StateRecord, bool, error)
+}
+
+// stateStatusLoader is the optional lightweight-read extension: recovery learns
+// a lazy worker's lifecycle state without loading its snapshot.
+type stateStatusLoader interface {
+	LoadStateStatus(id string) (worker.WorkerState, bool, error)
 }

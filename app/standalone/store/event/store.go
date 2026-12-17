@@ -65,8 +65,6 @@ func (s *Store) migrate() error {
 		delegator_id    TEXT DEFAULT '',
 		parent_request_id TEXT DEFAULT ''
 	);
-	CREATE INDEX IF NOT EXISTS idx_events_worker_time ON events(worker_id, timestamp DESC);
-	CREATE INDEX IF NOT EXISTS idx_events_target_time ON events(target_worker_id, timestamp DESC);
 	-- Chronological pagination of "all history" (no worker filter). The ORDER BY
 	-- is (timestamp, id) — id is the tiebreak that makes same-second events page
 	-- without skips — so the index carries id too: without it every page needed
@@ -81,13 +79,17 @@ func (s *Store) migrate() error {
 	-- recipients JSON column stays as the display source of truth, but queries
 	-- match through this table — exact equality on an indexed column, where
 	-- LIKE on the JSON string both full-scanned AND false-matched substring
-	-- ids (niq matching niq-workspace).
+	-- ids (niq matching niq-workspace). timestamp/event_id are denormalized from
+	-- the event so the recipient branch can seek in time order like the other
+	-- worker-history branches; rows written before those columns existed are
+	-- backfilled from their event on open.
 	CREATE TABLE IF NOT EXISTS event_recipients (
 		event_rowid INTEGER NOT NULL,
 		worker_id   TEXT NOT NULL,
+		timestamp   INTEGER,
+		event_id    TEXT,
 		PRIMARY KEY (event_rowid, worker_id)
 	);
-	CREATE INDEX IF NOT EXISTS idx_event_recipients_worker ON event_recipients(worker_id, event_rowid);
 	`
 	if _, err := s.db.Exec(query); err != nil {
 		return err
@@ -144,10 +146,84 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_request_id ON events(request_id)`); err != nil {
 		return err
 	}
-	// delegator_id is a later column (the ALTER may just have added it), so
-	// index it only after it exists — same ordering rule as request_id above.
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_delegator ON events(delegator_id, timestamp DESC)`)
-	return err
+
+	// event_recipients later gained the denormalized event ordering keys. Add
+	// them without backfilling: old rows stay NULL and are intentionally left
+	// out of the recipient-history branch.
+	rrows, err := s.db.Query(`PRAGMA table_info(event_recipients)`)
+	if err != nil {
+		return err
+	}
+	rhave := map[string]bool{}
+	for rrows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt any
+		if err := rrows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rrows.Close()
+			return err
+		}
+		rhave[name] = true
+	}
+	if err := rrows.Err(); err != nil {
+		_ = rrows.Close()
+		return err
+	}
+	if err := rrows.Close(); err != nil {
+		return err
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"timestamp", "timestamp INTEGER"},
+		{"event_id", "event_id TEXT"},
+	} {
+		if rhave[col.name] {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE event_recipients ADD COLUMN ` + col.ddl); err != nil {
+			return err
+		}
+	}
+	// Older rows were written before the ordering keys existed. Backfill them
+	// from their event: without this, a human worker.input delivered to a
+	// worker only through Recipients falls out of that worker's scoped history
+	// (the talk view then cannot find the input that triggered each reply).
+	// Existing rows are updated once; later opens find no NULL rows to touch.
+	if _, err := s.db.Exec(`
+		UPDATE event_recipients
+		SET timestamp = (SELECT e.timestamp FROM events e WHERE e.rowid = event_recipients.event_rowid),
+		    event_id  = (SELECT e.id        FROM events e WHERE e.rowid = event_recipients.event_rowid)
+		WHERE timestamp IS NULL OR event_id IS NULL
+	`); err != nil {
+		return fmt.Errorf("backfill event_recipients: %w", err)
+	}
+
+	// Worker-scoped history now resolves each branch through an index ordered
+	// by (timestamp DESC, id DESC) and merges only the per-branch limit; these
+	// composite indexes replace the older timestamp-only ones.
+	if _, err := s.db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_events_worker_time_id ON events(worker_id, timestamp DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_events_target_time_id ON events(target_worker_id, timestamp DESC, id DESC);
+		-- Trace lookups (a reply's missing trigger, filtered by trace + type)
+		-- seek straight to the trace's events in time order instead of scanning
+		-- the whole timeline backwards when the trace has no matching event.
+		CREATE INDEX IF NOT EXISTS idx_events_trace_time_id ON events(trace_id, timestamp DESC, id DESC);
+		-- Delegation is rare (most events have no delegator): keep this index
+		-- partial so it only stores delegated rows and stays cheap to write.
+		CREATE INDEX IF NOT EXISTS idx_events_delegator_nonempty_time_id
+			ON events(delegator_id, timestamp DESC, id DESC)
+			WHERE delegator_id != '';
+		CREATE INDEX IF NOT EXISTS idx_event_recipients_worker_time
+			ON event_recipients(worker_id, timestamp DESC, event_id DESC, event_rowid)
+			WHERE timestamp IS NOT NULL;
+		DROP INDEX IF EXISTS idx_events_worker_time;
+		DROP INDEX IF EXISTS idx_events_target_time;
+		DROP INDEX IF EXISTS idx_events_delegator;
+		DROP INDEX IF EXISTS idx_events_delegator_time_id;
+		DROP INDEX IF EXISTS idx_event_recipients_worker;
+	`); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Append implements [event.AppendStore].
@@ -191,7 +267,7 @@ func insertRecipients(ctx context.Context, tx *sql.Tx, evt event.Event) error {
 	if err := tx.QueryRowContext(ctx, `SELECT rowid FROM events WHERE id = ?`, evt.ID).Scan(&rowid); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO event_recipients (event_rowid, worker_id) VALUES (?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO event_recipients (event_rowid, worker_id, timestamp, event_id) VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -200,72 +276,143 @@ func insertRecipients(ctx context.Context, tx *sql.Tx, evt event.Event) error {
 		if id == "" {
 			continue
 		}
-		if _, err := stmt.ExecContext(ctx, rowid, id); err != nil {
+		if _, err := stmt.ExecContext(ctx, rowid, id, evt.Timestamp, evt.ID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+const (
+	eventSelectColumns = `e.id, e.type, e.worker_id, e.payload, e.timestamp,
+		e.target_worker_id, e.recipients, e.trace_id, e.request_id,
+		e.specversion, e.dataschema, e.delegator_id, e.parent_request_id`
+	eventOutputColumns = `id, type, worker_id, payload, timestamp,
+		target_worker_id, recipients, trace_id, request_id,
+		specversion, dataschema, delegator_id, parent_request_id`
+)
+
 // List implements [event.EventStore]: the events matching the query, ordered by
 // (timestamp, id) — ascending by default, descending when opts.Desc is set —
 // with AfterID/BeforeID paging on that same pair.
+//
+// Worker-scoped queries are evaluated per branch (sender, delegator, target,
+// recipient) with each branch ordered and limited through its own index, then
+// merged. This avoids collecting and sorting every event involving a busy
+// worker: the old rowid-IN shape was O(worker's whole history), while each
+// branch now stops after Limit rows.
 func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts) ([]event.Event, error) {
-	query := `SELECT id, type, worker_id, payload, timestamp, target_worker_id,
-			recipients, trace_id, request_id, specversion, dataschema,
-			delegator_id, parent_request_id
-			FROM events WHERE 1=1`
-	var args []any
-
-	if len(opts.WorkerIDs) > 0 {
-		// Which side of the worker's traffic the filter matches. Empty means
-		// both. Recipient matching goes through the normalized table — exact
-		// and indexed (the old LIKE '%id%' on the JSON column full-scanned AND
-		// false-matched substring ids like niq vs niq-workspace).
-		sent := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleSent)
-		received := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleReceived)
-		var branches []string
-		for _, wid := range opts.WorkerIDs {
-			switch {
-			case sent && received:
-				branches = append(branches, `SELECT rowid FROM events WHERE worker_id = ?
-					UNION SELECT rowid FROM events WHERE delegator_id = ?
-					UNION SELECT rowid FROM events WHERE target_worker_id = ?
-					UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?`)
-				args = append(args, wid, wid, wid, wid)
-			case sent:
-				branches = append(branches, "SELECT rowid FROM events WHERE worker_id = ? OR delegator_id = ?")
-				args = append(args, wid, wid)
-			default: // received only
-				branches = append(branches, `SELECT rowid FROM events WHERE target_worker_id = ?
-					UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?`)
-				args = append(args, wid, wid)
-			}
-		}
-		query += " AND rowid IN (" + strings.Join(branches, " UNION ") + ")"
-	} else if workerID != "*" && workerID != "" {
-		query += ` AND rowid IN (
-			SELECT rowid FROM events WHERE worker_id = ? OR delegator_id = ?
-			UNION SELECT rowid FROM events WHERE target_worker_id = ?
-			UNION SELECT event_rowid FROM event_recipients WHERE worker_id = ?)`
-		args = append(args, workerID, workerID, workerID, workerID)
+	workerIDs := opts.WorkerIDs
+	if len(workerIDs) == 0 && workerID != "*" && workerID != "" {
+		workerIDs = []string{workerID}
 	}
+	order := "ASC"
+	if opts.Desc {
+		order = "DESC"
+	}
+	if len(workerIDs) == 0 {
+		var args []any
+		filter := listFilterSQL(&args, opts)
+		query := "SELECT " + eventSelectColumns + " FROM events e WHERE 1=1" + filter +
+			" ORDER BY e.timestamp " + order + ", e.id " + order
+		if opts.Limit > 0 {
+			query += " LIMIT ?"
+			args = append(args, opts.Limit)
+		}
+		return s.query(ctx, query, args...)
+	}
+
+	// Which side of the worker's traffic the filter matches. Empty means both.
+	sent := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleSent)
+	received := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleReceived)
+
+	// SQLite treats LIMIT -1 as unlimited, matching the old no-limit call.
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = -1
+	}
+	type branch struct {
+		query string
+		args  []any
+	}
+	var branches []branch
+	addEvents := func(condition string, condArgs ...any) {
+		var args []any
+		args = append(args, condArgs...)
+		filter := listFilterSQL(&args, opts)
+		q := "SELECT * FROM (SELECT " + eventSelectColumns + " FROM events e WHERE " +
+			condition + " AND 1=1" + filter +
+			" ORDER BY e.timestamp " + order + ", e.id " + order + " LIMIT ?)"
+		args = append(args, limit)
+		branches = append(branches, branch{query: q, args: args})
+	}
+	addRecipients := func(wid string) {
+		args := []any{wid}
+		filter := listFilterSQL(&args, opts)
+		q := "SELECT * FROM (SELECT " + eventSelectColumns +
+			" FROM event_recipients er JOIN events e ON e.rowid = er.event_rowid" +
+			" WHERE er.worker_id = ? AND er.timestamp IS NOT NULL AND 1=1" + filter +
+			" ORDER BY er.timestamp " + order + ", er.event_id " + order + " LIMIT ?)"
+		args = append(args, limit)
+		branches = append(branches, branch{query: q, args: args})
+	}
+	for _, wid := range workerIDs {
+		switch {
+		case sent && received:
+			addEvents("e.worker_id = ?", wid)
+			addEvents("e.delegator_id = ? AND e.delegator_id != ''", wid)
+			addEvents("e.target_worker_id = ?", wid)
+			addRecipients(wid)
+		case sent:
+			addEvents("e.worker_id = ?", wid)
+			addEvents("e.delegator_id = ? AND e.delegator_id != ''", wid)
+		default: // received only
+			addEvents("e.target_worker_id = ?", wid)
+			addRecipients(wid)
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("SELECT " + eventOutputColumns + " FROM (")
+	var args []any
+	for i, br := range branches {
+		if i > 0 {
+			b.WriteString(" UNION ")
+		}
+		b.WriteString(br.query)
+		args = append(args, br.args...)
+	}
+	b.WriteString(") ORDER BY timestamp " + order + ", id " + order)
+	if limit > 0 {
+		b.WriteString(" LIMIT ?")
+		args = append(args, limit)
+	}
+	return s.query(ctx, b.String(), args...)
+}
+
+// listFilterSQL renders the non-worker filters (trace/request/time/type/anchor)
+// against events aliased as e, appending their bind args in placeholder order.
+// Every worker branch applies the same filters inside its indexed LIMIT query,
+// so a later page never comes up short because the newest rows were filtered
+// out after limiting.
+func listFilterSQL(args *[]any, opts event.QueryOpts) string {
+	var b strings.Builder
 	if opts.TraceID != "" {
-		query += " AND trace_id = ?"
-		args = append(args, opts.TraceID)
+		b.WriteString(" AND e.trace_id = ?")
+		*args = append(*args, opts.TraceID)
 	}
 	if opts.RequestID != "" {
-		query += " AND request_id = ?"
-		args = append(args, opts.RequestID)
+		b.WriteString(" AND e.request_id = ?")
+		*args = append(*args, opts.RequestID)
 	}
 	if opts.Since > 0 {
-		query += " AND timestamp >= ?"
-		args = append(args, opts.Since)
+		b.WriteString(" AND e.timestamp >= ?")
+		*args = append(*args, opts.Since)
 	}
 	if len(opts.Types) > 0 {
-		query += " AND type IN (" + strings.TrimRight(strings.Repeat("?,", len(opts.Types)), ",") + ")"
+		b.WriteString(" AND e.type IN (" + strings.TrimRight(strings.Repeat("?,", len(opts.Types)), ",") + ")")
 		for _, t := range opts.Types {
-			args = append(args, t)
+			*args = append(*args, t)
 		}
 	}
 	// Blacklist: exclude exact and prefixed types, unless kept. Rendered as
@@ -276,24 +423,24 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 	if len(opts.ExcludeTypes) > 0 || len(opts.ExcludeTypePrefixes) > 0 {
 		expr := ""
 		if len(opts.KeepTypes) > 0 {
-			expr += "type IN (" + strings.TrimRight(strings.Repeat("?,", len(opts.KeepTypes)), ",") + ")"
+			expr += "e.type IN (" + strings.TrimRight(strings.Repeat("?,", len(opts.KeepTypes)), ",") + ")"
 			for _, t := range opts.KeepTypes {
-				args = append(args, t)
+				*args = append(*args, t)
 			}
 		}
 		var hide []string
 		if len(opts.ExcludeTypes) > 0 {
-			hide = append(hide, "type IN ("+strings.TrimRight(strings.Repeat("?,", len(opts.ExcludeTypes)), ",")+")")
+			hide = append(hide, "e.type IN ("+strings.TrimRight(strings.Repeat("?,", len(opts.ExcludeTypes)), ",")+")")
 			for _, t := range opts.ExcludeTypes {
-				args = append(args, t)
+				*args = append(*args, t)
 			}
 		}
 		for _, p := range opts.ExcludeTypePrefixes {
 			if p == "" {
 				continue
 			}
-			hide = append(hide, "type LIKE ?")
-			args = append(args, p+"%")
+			hide = append(hide, "e.type LIKE ?")
+			*args = append(*args, p+"%")
 		}
 		hideExpr := "(" + strings.Join(hide, " OR ") + ")"
 		if expr != "" {
@@ -301,41 +448,23 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 		} else {
 			expr = "NOT " + hideExpr
 		}
-		query += " AND (" + expr + ")"
+		b.WriteString(" AND (" + expr + ")")
 	}
 	// Order and paginate by (timestamp, id) — a total order on the event id,
 	// matching the client's sort. Do NOT page by rowid: events are persisted
 	// asynchronously, so rowid (insertion order) does not reliably match
 	// creation time, and pages began overlapping (duplicating rows and making
-	// the "before" cursor never advance). The composite key (timestamp, id) is
-	// deterministic and total (ids are unique), with id as the tiebreak so
-	// same-second events (e.g. thinking then response) page without skips.
-	//
-	// Written as a row-value comparison, not as an OR of two timestamp tests:
-	// SQLite only turns the anchor into an index range bound when it can see a
-	// single ordered comparison. The OR form made it collect the whole index
-	// and sort it (1.2M rows / ~2s on a store of this size) before answering
-	// the first page; the row-value form seeks straight to the anchor and
-	// reads only the page (53 rows / <1ms).
+	// the "before" cursor never advance). The row-value comparison lets SQLite
+	// turn the anchor into an index range bound instead of sorting the index.
 	if opts.AfterID != "" {
-		query += " AND (timestamp, id) > (SELECT timestamp, id FROM events WHERE id = ?)"
-		args = append(args, opts.AfterID)
+		b.WriteString(" AND (e.timestamp, e.id) > (SELECT timestamp, id FROM events WHERE id = ?)")
+		*args = append(*args, opts.AfterID)
 	}
 	if opts.BeforeID != "" {
-		query += " AND (timestamp, id) < (SELECT timestamp, id FROM events WHERE id = ?)"
-		args = append(args, opts.BeforeID)
+		b.WriteString(" AND (e.timestamp, e.id) < (SELECT timestamp, id FROM events WHERE id = ?)")
+		*args = append(*args, opts.BeforeID)
 	}
-	if opts.Desc {
-		query += " ORDER BY timestamp DESC, id DESC"
-	} else {
-		query += " ORDER BY timestamp ASC, id ASC"
-	}
-	if opts.Limit > 0 {
-		query += " LIMIT ?"
-		args = append(args, opts.Limit)
-	}
-
-	return s.query(ctx, query, args...)
+	return b.String()
 }
 
 // Get implements [event.EventStore]: a point lookup by event ID, returning the

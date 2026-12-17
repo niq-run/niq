@@ -65,6 +65,18 @@ on a goroutine free to take the lock. `PatchConfig` forwards a merge patch to
 the assembly-injected `SetConfigPatcher` (or returns `ErrConfigUnavailable`): the
 worker asks the control plane to persist, it does not write its own declaration.
 
+## Lazy restore
+
+`SetRestoreTrigger(triggerRestore)` installs the assembly-supplied restore
+trigger on the shared restore gate. A lazy worker starts with
+`Restored() == false`; `PrepareEvent` (called by `Step`, `DispatchExtension`,
+and each worker's event loop) checks the gate before responding and invokes
+`triggerRestore()` once, synchronously. The trigger does one thing: point-load
+the worker's persisted snapshot and call the worker's normal `Restore` method;
+`MarkRestored()` records success. Presence/health/discovery and transient
+live-only events return without triggering it. The gate lives behind a pointer
+in `BaseWorker`, so all copies share it.
+
 ## Activity
 
 `TouchActive` records that the worker was just used, `TouchActiveAt` records a
@@ -113,3 +125,4 @@ w.StartDurableLoop(ctx)
 | `readme.go` | `RegisterReadme` and the `{{key}}` param renderer |
 | `schema.go` | `ObjectSchema` / `ArraySchema` / `StringSchema` constructors |
 | `durable.go` | `SetOnDurableChange` / `NotifyDurableChange` / `StartDurableLoop` |
+| `serve.go` | `Serve` / `StartServing` / `Step` for standard workers, `ServeEvents` — the shared custom-worker loop over `busCh` with restore gating and a handler callback — and the lazy-restore gate (`SetRestoreTrigger`, `EnsureRestored` / `EnsureRestoredFor`, `PrepareEvent`, `MarkRestored`, `Restored`, `NeedsRestore`) |

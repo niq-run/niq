@@ -17,7 +17,7 @@ import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
-import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages } from './components/talk-utils'
+import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -35,11 +35,14 @@ import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } fro
 import { isDesktopShell } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isTalkPartnerType, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
 const HISTORY_PAGE = 100
+// The turn-usage backfill pages through only the accounting event types (see
+// TURN_USAGE_EVENT_TYPES); this is its page size, not a count of raw events.
+const TURN_BACKFILL_PAGE = 20
 // Older events are merged into the timeline in small frames rather than as one
 // 100-row commit. A single commit spends ~100ms mounting rows and parsing
 // markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
@@ -406,6 +409,9 @@ export default function App() {
   }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
+  // False until the first /api/context answer: the talk view is on screen
+  // before the project API base is known, and it is still loading then.
+  const [contextLoaded, setContextLoaded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(() => {
     // ?panel=<tab> keeps the open management tab in the address bar, so a reload
     // (or a link) lands on the tab you were looking at instead of back in the
@@ -417,13 +423,14 @@ export default function App() {
   // base is read from the CURRENT pathname, so this also resolves after an
   // in-SPA mode switch done with history.pushState.
   const refreshContext = useCallback(() => {
-    fetchContext().then(setContext).catch(() => {
+    fetchContext().then((ci) => { setContext(ci); setContextLoaded(true) }).catch(() => {
       // A stopped project's own API is unreachable, but the control plane still
       // serves the shell — fall back to the pathname (control has no match).
       const m = window.location.pathname.match(/^\/p\/([^/]+)/)
       setContext(m
         ? { mode: 'project', project: decodeURIComponent(m[1]) }
         : { mode: 'control' })
+      setContextLoaded(true)
     })
   }, [])
 
@@ -670,14 +677,21 @@ export default function App() {
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
   }, [])
-  // ⌘B (ctrl+B off macOS) folds the sidebar away and back -- the same toggle
-  // the header button and the edge chevron drive. Only in the desktop shell:
-  // in a browser tab ⌘B belongs to the browser (bookmarks bar) and is not
-  // reliably cancellable. A dialog owns the keyboard while it is open.
+  // ⌘B on macOS (Ctrl+B elsewhere) folds the sidebar away and back -- the same
+  // toggle the header button and the edge chevron drive. Only in the desktop
+  // shell: in a browser tab ⌘B belongs to the browser (bookmarks bar) and is
+  // not reliably cancellable. A dialog owns the keyboard while it is open.
+  //
+  // Ctrl+B is NOT a sidebar shortcut on macOS: it is the shell's (Emacs-style)
+  // "move the caret back" edit key, which the composer relies on. One modifier
+  // per platform, matching the other cmd/Ctrl gestures in the UI.
   useEffect(() => {
     if (!isDesktopShell()) return
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return
+      // On macOS a Ctrl chord must fall through even if Cmd is also held.
+      if (mac && e.ctrlKey) return
       if (e.key.toLowerCase() !== 'b') return
       if (document.querySelector('[role="dialog"]')) return
       e.preventDefault()
@@ -1102,8 +1116,9 @@ export default function App() {
   }, [workerSelectMode, singleTalkWorker, leftWorkers, openTalkViews])
   const leftScope = useMemo(() => [...leftScopeSet].sort(), [leftScopeSet])
   const rightScope = useMemo(() => [...rightWorkers].sort(), [rightWorkers])
-  const talkHistoryOpts = useCallback((scope: string[], responseOnly: boolean) => ({
+  const talkHistoryOpts = useCallback((scope: string[], responseOnly: boolean, scopeTypes: string[] = []) => ({
     workers: scope,
+    workerTypes: scopeTypes,
     types: responseOnly ? [...RESPONSE_ONLY_TYPES] as string[] : [],
     exclude: TALK_EXCLUDE,
   }), [])
@@ -1140,18 +1155,43 @@ export default function App() {
     onRebuild: onTimelineRebuilt,
     recentSend: () => lastSendRef.current,
   }
+  // With no worker picked, talk shows every conversation partner -- scoped
+  // server-side by worker type rather than by sending an empty worker list
+  // (which means "every event", noise from bridge/host/pi workers included).
+  // The server resolves the type list to ids when the stream connects, so a
+  // later change in the partner roster bumps a version to reconnect; the first
+  // roster load is only the baseline and does not reconnect on open.
+  const partnerRoster = useMemo(
+    () => workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id).sort().join(','),
+    [workers],
+  )
+  const partnerRosterRef = useRef<string | null>(null)
+  const [partnerRosterVersion, setPartnerRosterVersion] = useState(0)
+  useEffect(() => {
+    if (!partnerRoster) return
+    if (partnerRosterRef.current === null) { partnerRosterRef.current = partnerRoster; return }
+    if (partnerRosterRef.current !== partnerRoster) {
+      partnerRosterRef.current = partnerRoster
+      setPartnerRosterVersion(v => v + 1)
+    }
+  }, [partnerRoster])
+  const leftTalkTypes = view === 'talk' && leftScope.length === 0 ? [...TALK_PARTNER_TYPES] as string[] : undefined
+  const rightTalkTypes = view === 'talk' && rightScope.length === 0 ? [...TALK_PARTNER_TYPES] as string[] : undefined
+  const leftRosterSuffix = leftTalkTypes ? '-r' + partnerRosterVersion : ''
+  const rightRosterSuffix = rightTalkTypes ? '-r' + partnerRosterVersion : ''
   const leftStream = useTimelineStream({
     ...streamDefaults,
     enabled: streamEnabled,
     workers: view === 'events' ? [...filterWorkers] : leftScope,
+    workerTypes: leftTalkTypes,
     roles: view === 'events' ? [...filterRoles] : undefined,
     trace: view === 'events' ? traceFilter : undefined,
     types: view === 'talk' && leftVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
     exclude: view === 'talk' ? leftTalkExclude : undefined,
     history: view === 'events'
       ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
-      : talkHistoryOpts(leftScope, leftVS.responseOnly),
-    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix,
+      : talkHistoryOpts(leftScope, leftVS.responseOnly, leftTalkTypes),
+    key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix + leftRosterSuffix,
     onDropped: (v) => setPaneDropped(0, v),
     keepSuffix: leftTalkSuffix,
     keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
@@ -1162,10 +1202,11 @@ export default function App() {
     // (its list is kept for the next split, filtered by that pane's view).
     enabled: streamEnabled && splitShown && view === 'talk',
     workers: rightScope,
+    workerTypes: rightTalkTypes,
     types: rightVS.responseOnly ? [...RESPONSE_ONLY_TYPES] : undefined,
     exclude: rightTalkExclude,
-    history: talkHistoryOpts(rightScope, rightVS.responseOnly),
-    key: 'talk-' + rightScope.join(',') + rightTalkSuffix,
+    history: talkHistoryOpts(rightScope, rightVS.responseOnly, rightTalkTypes),
+    key: 'talk-' + rightScope.join(',') + rightTalkSuffix + rightRosterSuffix,
     onDropped: (v) => setPaneDropped(1, v),
     keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
@@ -1179,9 +1220,8 @@ export default function App() {
   const activeStream = view === 'talk' && splitShown && activePane === 1 ? rightStream : leftStream
   const events = activeStream.events
   const deliveries = activeStream.deliveries
-  // The conversation the controls are scoped to (the pager, the usage backfill).
+  // The conversation the controls are scoped to (the usage backfill).
   const talkScope = view === 'talk' ? (split && activePane === 1 ? rightScope : leftScope) : []
-  const talkLoadOpts = useMemo(() => talkHistoryOpts(talkScope, viewSettings.responseOnly), [talkHistoryOpts, talkScope, viewSettings.responseOnly])
 
 
   // ── Polling (only meaningful when a project is attached). The URL carries the
@@ -1660,9 +1700,27 @@ export default function App() {
     // Same scope as the rendered timeline's paging: once it is exhausted there
     // is no older trigger to find, so the turn-usage walk must not keep asking.
     if (!leftStream.hasOlder) return []
-    const page = (await loadEventsBefore(beforeId, HISTORY_PAGE, talkLoadOpts)) as EventPayload[]
+    // Only the accounting events (triggers, responses, ends) are needed to find
+    // the trigger and compute the turn totals; a filtered page keeps this side
+    // fetch small instead of re-reading a full page of conversation rows.
+    const page = (await loadEventsBefore(beforeId, TURN_BACKFILL_PAGE, {
+      workers: talkScope,
+      workerTypes: talkScope.length === 0 ? [...TALK_PARTNER_TYPES] : undefined,
+      types: TURN_USAGE_EVENT_TYPES,
+    })) as EventPayload[]
     return page.filter((e) => e.type !== 'event.delivered')
-  }, [talkLoadOpts, leftStream.hasOlder])
+  }, [talkScope, leftStream.hasOlder])
+
+  // Targeted lookup for a reply whose trigger input is outside the loaded
+  // window: query the trace directly for worker.input, anchored at the
+  // response. No worker filter — a human input is addressed to its worker via
+  // recipients, and a worker-scoped query would drop it for older rows.
+  const fetchTalkTrigger = useCallback(async (responseId: string, traceId: string) => {
+    return (await loadEventsBefore(responseId, 10, {
+      trace: traceId,
+      types: ['worker.input'],
+    })) as EventPayload[]
+  }, [])
 
   // ── Events list auto-scroll ──
   // Layout effect (before paint) so the initial load lands directly at the
@@ -1895,20 +1953,52 @@ export default function App() {
   // the full width, but leaving the split must give the one column its own
   // setting back instead of keeping the split's. Kept in storage, not a ref, so
   // it survives a reload that lands back in the split.
-  const toggleSplit = () => {
-    // Both panes have their own settings; the single view is the left copy, so
-    // its width is the one saved before the split and restored after it.
+  // Entering and leaving the split, kept separate so the sidebar's "open in
+  // split" can enter it too. Both panes have their own settings; the single
+  // view is the left copy, so its width is the one saved before the split and
+  // restored after it.
+  const enterSplit = useCallback(() => {
+    const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
+    try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
+    setTalkWidthFor(0, TALK_WIDTH_FULL)
+    setSplit(true)
+  }, [paneViewSettings])
+  const leaveSplit = useCallback(() => {
+    let single: number | null = null
+    try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
+    if (single !== null) setTalkWidthFor(0, single)
+    setSplit(false)
+  }, [])
+  const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  // The sidebar's "open in split" (cmd+click, and the row menu in the single
+  // view). From the single view it puts the worker in the right pane and makes
+  // that pane active; already split, it opens the worker in the pane that is
+  // NOT active (the active one keeps what it was showing).
+  const openWorkerInSplit = useCallback((id: string) => {
     if (!split) {
-      const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
-      try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
-      setTalkWidthFor(0, TALK_WIDTH_FULL)
+      enterSplit()
+      setRightWorkers(new Set([id]))
+      setActivePane(1)
+    } else if (activePane === 0) {
+      setRightWorkers(new Set([id]))
     } else {
-      let single: number | null = null
-      try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
-      if (single !== null) setTalkWidthFor(0, single)
+      setLeftWorkers(new Set([id]))
     }
-    setSplit(!split)
-  }
+    setView('talk')
+    setPanel(null)
+    pushLocation(null, 'talk')
+  }, [split, activePane, enterSplit])
+  // The split's per-side hint/menu entries: open the worker in the named pane
+  // (from the single view there is only the split action, so it falls back to
+  // the same thing).
+  const openWorkerInPane = useCallback((id: string, pi: 0 | 1) => {
+    if (!split) { openWorkerInSplit(id); return }
+    if (pi === 0) setLeftWorkers(new Set([id]))
+    else setRightWorkers(new Set([id]))
+    setView('talk')
+    setPanel(null)
+    pushLocation(null, 'talk')
+  }, [split, openWorkerInSplit])
   // Drag the mid divider: it sets the share of the row the left pane takes,
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -1982,7 +2072,7 @@ export default function App() {
   // line where it would land, so the choice is a picture rather than a label.
   const splitRatioMenu = () => {
     if (!ratioMenu) return null
-    const MENU_W = 124
+    const MENU_W = 148
     const presets = [
       { ratio: 1 / 3, label: t('talk.split.menu.left') },
       { ratio: 0.5, label: t('talk.split.menu.even') },
@@ -1991,7 +2081,7 @@ export default function App() {
     // Centred on the divider, then kept on screen when the line is near an
     // edge. Opened from the pill, the menu hangs ABOVE it (its bottom edge at
     // the anchor), so it never covers the button or the panes below it.
-    const MENU_H = 34
+    const MENU_H = 36
     const x = Math.max(8, Math.min(ratioMenu.x - MENU_W / 2, (window.innerWidth || MENU_W) - MENU_W - 8))
     const y = ratioMenu.above
       ? Math.max(MENU_H + 8, Math.min(ratioMenu.y, (window.innerHeight || 60) - 8))
@@ -2001,8 +2091,8 @@ export default function App() {
     // hover background marks the button under the pointer, inside the menu's
     // own frame.
     const itemStyle: React.CSSProperties = {
-      flex: 1, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center',
-      borderRadius: 4, cursor: 'pointer',
+      flex: 1, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      borderRadius: 5, cursor: 'pointer',
     }
     return (
       <div
@@ -2013,7 +2103,7 @@ export default function App() {
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
           borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
-          display: 'flex', gap: 2,
+          display: 'flex', gap: 6,
         }}
       >
         {presets.map((p) => (
@@ -2024,23 +2114,18 @@ export default function App() {
             title={p.label}
             onClick={() => { setSplitRatio(p.ratio); setRatioMenu(null) }}
             className="btn-hover"
-            style={{ ...itemStyle, color: colors.textDim }}
+            style={{ ...itemStyle, color: colors.textDimmed }}
           >
-            {/* Two panes, both solid, with the divider between them at the
-                share: the line is the gap, not an empty side. */}
-            <span style={{
-              position: 'relative', width: 22, height: 15, overflow: 'hidden',
-              border: '1px solid currentColor', borderRadius: 2, boxSizing: 'border-box',
-            }}>
-              <span style={{ position: 'absolute', inset: 0, display: 'flex' }}>
-                {/* Half the gap comes off each side, so the two panes stay equal
-                    around the divider instead of the right one losing it all. */}
-                <span style={{ width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor' }} />
-                {/* The divider: a clear gap of the menu's own surface, so
-                    the two panes read as equals rather than one filled side. */}
-                <span style={{ width: 2, flexShrink: 0, background: colors.overlayBg }} />
-                <span style={{ flex: 1, background: 'currentColor' }} />
-              </span>
+            {/* Two separate solid panes split by a see-through gap: the
+                divider cuts through top and bottom, with no frame closing it
+                off above or below. */}
+            <span style={{ display: 'flex', width: 22, height: 15, alignItems: 'stretch' }} aria-hidden="true">
+              <span style={{
+                width: `calc(${Math.round(p.ratio * 100)}% - 1px)`, background: 'currentColor',
+                borderRadius: '2px 0 0 2px',
+              }} />
+              <span style={{ width: 2, flexShrink: 0 }} />
+              <span style={{ flex: 1, background: 'currentColor', borderRadius: '0 2px 2px 0' }} />
             </span>
           </span>
         ))}
@@ -2155,9 +2240,12 @@ export default function App() {
         // cached view must not speak for the visible one.
         onFollowChange={visible ? stream.setFollowing : undefined}
         fetchOlder={fetchTalkOlder}
+        fetchTrigger={fetchTalkTrigger}
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
+        scopeSeq={stream.scopeSeq}
       />
       </FreezeWhenHidden>
     </div>
@@ -2167,7 +2255,7 @@ export default function App() {
   // ── Render ──
   return (
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
-    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg }}>
+    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg, ['--niq-accent' as string]: colors.accent } as React.CSSProperties}>
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
@@ -2201,6 +2289,9 @@ export default function App() {
         open={sidebarOpen}
         onMention={handleMention}
         onOpenDetail={openWorkerDetail}
+        onOpenInSplit={isMobile ? undefined : openWorkerInSplit}
+        onOpenInPane={isMobile ? undefined : openWorkerInPane}
+        splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}

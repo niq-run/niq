@@ -713,17 +713,7 @@ func (s *Server) serveSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := eventbusapi.Filter{
-		WorkerIDs:           r.URL.Query()["worker"],
-		WorkerRoles:         parseWorkerRoles(r.URL.Query()),
-		TraceID:             r.URL.Query().Get("trace"),
-		RequestID:           r.URL.Query().Get("request"),
-		Type:                event.EventType(r.URL.Query().Get("type")),
-		Types:               cleanTypeList(r.URL.Query()["type"]),
-		ExcludeTypes:        cleanTypeList(r.URL.Query()["exclude"]),
-		ExcludeTypePrefixes: cleanTypeList(r.URL.Query()["exclude_prefix"]),
-		KeepTypes:           cleanTypeList(r.URL.Query()["keep"]),
-	}
+	filter := s.eventFilterFromQuery(r)
 	// Activity-changed broadcasts are presence-like bookkeeping for
 	// GET /api/workers, not conversation history: keep them off SSE streams
 	// unless a caller asks for that type explicitly.
@@ -969,7 +959,8 @@ type WorkerView struct {
 	// Remote marks a third-party worker that connects on its own; it has no
 	// local process lifecycle (no start/stop).
 	Remote bool `json:"remote,omitempty"`
-	// LastActiveAt is when the worker last received an event, RFC3339 UTC —
+	// LastActiveAt is when the worker was last used (event-driven work; read-only
+	// queries such as provider.list/context.status do not count), RFC3339 UTC —
 	// the ordering key of the list. Empty when the worker keeps no activity
 	// record (a worker that has never been addressed, or a placement whose
 	// state this process does not own).
@@ -1979,6 +1970,12 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(map[string]any{"done": true})
 }
 
+// noWorkerTypeMatch is a filter placeholder that matches no worker. It is used
+// when a worker_type filter names only types nobody in the roster has, so the
+// query returns nothing instead of silently dropping the filter and matching
+// every event.
+const noWorkerTypeMatch = "\x00niq-no-worker-of-requested-type"
+
 // parseWorkerRoles reads the ?role= multi values into worker-traffic roles
 // (event.RoleSent / event.RoleReceived). Unknown values are dropped; an empty
 // result means both roles match.
@@ -1990,6 +1987,67 @@ func parseWorkerRoles(q url.Values) []string {
 		}
 	}
 	return roles
+}
+
+// eventFilterFromQuery builds the event-log filter shared by the SSE stream and
+// the history endpoint. `worker_type` (repeatable) expands to every registered
+// or declared worker of those types: a caller can scope to a whole family (the
+// talk view's partners) without listing ids, and without sending an empty
+// worker list (which means "every event").
+func (s *Server) eventFilterFromQuery(r *http.Request) eventbusapi.Filter {
+	q := r.URL.Query()
+	filter := eventbusapi.Filter{
+		WorkerIDs:           q["worker"],
+		WorkerRoles:         parseWorkerRoles(q),
+		TraceID:             q.Get("trace"),
+		RequestID:           q.Get("request"),
+		Type:                event.EventType(q.Get("type")),
+		Types:               cleanTypeList(q["type"]),
+		ExcludeTypes:        cleanTypeList(q["exclude"]),
+		ExcludeTypePrefixes: cleanTypeList(q["exclude_prefix"]),
+		KeepTypes:           cleanTypeList(q["keep"]),
+	}
+	if raw := q["worker_type"]; len(raw) > 0 {
+		ids := s.workerIDsOfTypes(cleanTypeList(raw))
+		if len(ids) == 0 {
+			ids = []string{noWorkerTypeMatch}
+		}
+		filter.WorkerIDs = append(filter.WorkerIDs, ids...)
+	}
+	return filter
+}
+
+// workerIDsOfTypes returns the sorted ids of registered and declared workers
+// whose type is one of types.
+func (s *Server) workerIDsOfTypes(types []string) []string {
+	if len(types) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(types))
+	for _, t := range types {
+		want[t] = true
+	}
+	set := map[string]bool{}
+	if s.registry != nil {
+		for _, id := range s.registry.List() {
+			if want[id.Type] {
+				set[id.WorkerID] = true
+			}
+		}
+	}
+	if s.catalog != nil {
+		for _, info := range s.catalog.List(false) {
+			if want[info.Type] {
+				set[info.ID] = true
+			}
+		}
+	}
+	ids := make([]string, 0, len(set))
+	for id := range set {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // cleanTypeList returns the non-empty values of the ?type multi-value query
@@ -2010,22 +2068,15 @@ func (s *Server) handleLoadBefore(w http.ResponseWriter, r *http.Request) {
 	anchor := r.PathValue("id")
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 
-	filter := eventbusapi.Filter{
-		WorkerIDs:           r.URL.Query()["worker"],
-		WorkerRoles:         parseWorkerRoles(r.URL.Query()),
-		TraceID:             r.URL.Query().Get("trace"),
-		RequestID:           r.URL.Query().Get("request"),
-		Type:                event.EventType(r.URL.Query().Get("type")),
-		Types:               cleanTypeList(r.URL.Query()["type"]),
-		ExcludeTypes:        cleanTypeList(r.URL.Query()["exclude"]),
-		ExcludeTypePrefixes: cleanTypeList(r.URL.Query()["exclude_prefix"]),
-		KeepTypes:           cleanTypeList(r.URL.Query()["keep"]),
-	}
+	filter := s.eventFilterFromQuery(r)
 
 	events, err := s.eventLog.LoadBefore(r.Context(), filter, anchor, limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if events == nil {
+		events = []event.Event{}
 	}
 	json.NewEncoder(w).Encode(events)
 }

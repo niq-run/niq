@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useState, type CSSProperties } from 'react'
+import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import ViewHeader from '../components/ViewHeader'
 import ViewSettingsControl from '../components/ViewSettingsControl'
 import TalkTitle from '../components/TalkTitle'
@@ -11,8 +11,10 @@ import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
+import LoadingDots from '../components/LoadingDots'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
+import { useQuoteBackfill } from './talk/useQuoteBackfill'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
 
@@ -95,14 +97,24 @@ interface TalkViewProps {
   // Used only to find the trigger of a turn that starts above the window (see
   // useTurnBackfill).
   fetchOlder?: (beforeId: string) => Promise<EventPayload[]>
+  // Resolves the trigger of a terminal response whose input is outside the
+  // loaded window, by trace (see useQuoteBackfill). Optional so callers that
+  // do not wire it keep the scroll-driven loading placeholder.
+  fetchTrigger?: (responseId: string, traceId: string) => Promise<EventPayload[]>
   // Sends a message from the full-screen reader's quick input (see RowCtx).
   onQuickSend?: (text: string) => Promise<boolean>
   // Set on the right pane of a split: the "show sidebar" button lives in the
   // left pane's header only (it is a global control, not a per-pane one).
   hideSidebarReveal?: boolean
+  // The first history page for this pane has not arrived yet: show the
+  // centred loading dots instead of the "no messages yet" line.
+  loading?: boolean
+  // Bumped when this pane's timeline is rebuilt for a new subscription: the
+  // conversation fades in on each bump.
+  scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -257,6 +269,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
   // in on the side, without adding those events to the timeline.
   const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
+  // Trigger quotes for replies whose input sits above the loaded window: looked
+  // up by trace so the row shows its quote without the reader scrolling up.
+  const quoteExtra = useQuoteBackfill(relevantEvents, events, fetchTrigger)
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -288,6 +303,19 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
   })
+
+  // A rebuilt timeline (switching the selected worker, changing the filter)
+  // fades in rather than snapping. The scroller is not remounted, so its scroll
+  // position and the rows' own state survive; the animation is just opacity.
+  // The first value is adopted quietly: the initial load has its own dots.
+  const lastScopeSeqRef = useRef(scopeSeq)
+  useEffect(() => {
+    if (scopeSeq === lastScopeSeqRef.current) return
+    lastScopeSeqRef.current = scopeSeq
+    const el = scrollRef.current
+    if (!el || typeof el.animate !== 'function') return
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+  }, [scopeSeq, scrollRef])
 
   // Shared box metrics for tool-style blocks (also read by the row components).
   const tPad = '6px 12px'
@@ -436,12 +464,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
   }
   // A drawn chevron, matching the sidebar's row marks, instead of a filled
-  // triangle.
+  // triangle. Sized against the split controls beside it: a slightly wider,
+  // heavier stroke keeps the two nav buttons from reading smaller than the
+  // outlined split glyph.
   const arrow = (up: boolean) => (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
       <path
-        d={up ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'}
-        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+        d={up ? 'M2.5 9.25 7 4.75l4.5 4.5' : 'M2.5 4.75 7 9.25l4.5-4.5'}
+        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
       />
     </svg>
   )
@@ -451,6 +481,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // split, the two headers are then telling the panes apart.
       title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
       after={approvalPill}
+      // Loading older history lives in the header's middle (overlaid, no
+      // height change): a folded run can load with no free space at the top of
+      // the list, so a top-of-list indicator would sit under the header or
+      // scroll out of view.
+      center={loadingEarlier ? <LoadingDots label={t('talk.loadEarlier.loading')} /> : undefined}
       hideSidebarReveal={hideSidebarReveal}
       contentWidth={columnMax}
       right={
@@ -486,13 +521,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
             >
               {split ? (
-                <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M1.75 1.75l8.5 8.5M10.25 1.75l-8.5 8.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
-                  <rect x="0.6" y="0.6" width="12.8" height="10.8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
-                  <line x1="7" y1="0.6" x2="7" y2="11.4" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="0.65" y="0.65" width="12.7" height="10.7" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+                  <line x1="7" y1="0.65" x2="7" y2="11.35" stroke="currentColor" strokeWidth="1.3" />
                 </svg>
               )}
             </span>
@@ -560,12 +595,20 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               conversation aren't jammed against the header rule. A spacer
               element, NOT scroller padding: padding on the scroll container
               offsets the sticky run chip's top edge from the header rule (a
-              gap when it sticks), while a spacer just scrolls away above it. */}
-          <div aria-hidden style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
+              gap when it sticks), while a spacer just scrolls away above it.
+              On mobile there is no in-view header to carry the older-history
+              dots, so the fixed-height inset doubles as their slot. */}
+          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {isMobile && loadingEarlier && (
+              <LoadingDots label={t('talk.loadEarlier.loading')} />
+            )}
+          </div>
           {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
             // the only way to ask for another page; it sits at the very top.
+            // Its loading state keeps the label's box height (the animation
+            // plays in the header) so the list never changes height.
             <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 8px' }}>
               <span
                 onClick={loadingEarlier ? undefined : loadEarlier}
@@ -573,10 +616,15 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
                 style={{
                   cursor: loadingEarlier ? 'default' : 'pointer', userSelect: 'none',
                   color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '18px',
-                  padding: '2px 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
+                  height: 24, boxSizing: 'border-box', minWidth: 72,
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  padding: '0 10px', borderRadius: 4, border: '1px solid ' + colors.borderLight,
                 }}
               >
-                {loadingEarlier ? t('talk.loadEarlier.loading') : t('talk.loadEarlier')}
+                {/* The in-flight state is shown by the header's dots, so the
+                    pill keeps its label (and its height) instead of swapping
+                    in a loading text. */}
+                {t('talk.loadEarlier')}
               </span>
             </div>
           )}
@@ -592,6 +640,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               decisionByRequestId={decisionByRequestId}
               toolPartials={toolPartials}
               turnUsageExtra={turnUsageExtra}
+              quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
               ctx={ctx}
             />
@@ -607,7 +656,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             conversation switch. */}
         {showEmpty && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
-            <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>
+            {loading
+              ? <LoadingDots label={t('app.loading')} style={{ transform: 'scale(1.25)' }} />
+              : <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>}
           </div>
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned

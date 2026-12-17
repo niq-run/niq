@@ -325,17 +325,7 @@ func (w *Worker) Restore(state []byte) error {
 }
 
 func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
-	for {
-		select {
-		case evt, ok := <-busCh:
-			if !ok {
-				return
-			}
-			w.process(evt)
-		case <-ctx.Done():
-			return
-		}
-	}
+	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) { w.process(evt) })
 }
 
 func (w *Worker) process(evt event.Event) {

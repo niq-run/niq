@@ -51,6 +51,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -189,10 +190,11 @@ type Config struct {
 	// preload.go).
 	PreloadTargets []string
 
-	// WorkspaceGuide is the independent static workspace seed (mechanism B). Zero
-	// disables it; set WorkerID+Cwd to seed the binding header, working dir, and
-	// AGENT.md before the first round (see guide.go).
-	WorkspaceGuide WorkspaceGuideSeed
+	// WorkspaceGuides are the independent static workspace seeds (mechanism B):
+	// every bound workspace is seeded at the front of the transcript in order.
+	// Runtime workspace.attach/detach appends to this set; the durable list
+	// lives in params.workspaces.
+	WorkspaceGuides []WorkspaceGuideSeed
 
 	// Collaborators, when non-nil, is the whitelist of reason-family workers
 	// this worker may collaborate with. nil (the default) means every reason
@@ -201,6 +203,23 @@ type Config struct {
 	// directed call to it is refused. Capability workers are unaffected: the
 	// scope says who thinks with you, not which capabilities you may call.
 	Collaborators []string
+}
+
+// initialWorkspaces deduplicates the static workspace guide list while
+// preserving order.
+func initialWorkspaces(many []WorkspaceGuideSeed) []WorkspaceGuideSeed {
+	out := make([]WorkspaceGuideSeed, 0, len(many))
+	seen := map[string]bool{}
+	for _, g := range many {
+		id := strings.TrimSpace(g.WorkerID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		g.WorkerID = id
+		out = append(out, g)
+	}
+	return out
 }
 
 // NewBaseReasonWorker assembles a BaseReasonWorker from a Config: applies
@@ -247,6 +266,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		transcript:       cfg.Transcript,
 		eventConverters:  cfg.EventConverters,
 		programs:         programState{Applied: cfg.Programs},
+		workspaces:       workspaceState{Applied: initialWorkspaces(cfg.WorkspaceGuides)},
 		requestTracker:   requesttracker.NewRequestTracker(),
 		toolListBuilder:  toolListBuilder,
 		budgetSoft:       cfg.BudgetSoft,
@@ -274,7 +294,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		w.SetConfigPatcher(cfg.PatchConfig)
 	}
 	w.SetPresence(baseworker.Presence{Type: w.workerType, Description: w.identityLine()})
-	if msgs := workspaceGuideMessages(cfg.WorkspaceGuide); len(msgs) > 0 {
+	if msgs := workspaceGuideMessagesFor(w.workspaces.Applied); len(msgs) > 0 {
 		w.transcript.Apply(transcript.InputPatch{Messages: msgs})
 	}
 	if len(cfg.SeedMessages) > 0 {
@@ -367,7 +387,10 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	w.runCtx = runCtx
 
 	busCh, _ := w.Channel.Receive(runCtx)
-	w.beginPreloadLocked(runCtx)
+	w.started = true
+	if w.Restored() {
+		w.beginPreloadLocked(runCtx)
+	}
 	go w.watch(runCtx, busCh)
 	// The durable-change signal (baseworker) delivers the persistence
 	// callback off the event loop; no goroutine when nothing is installed.
@@ -377,27 +400,18 @@ func (w *BaseReasonWorker) Start(ctx context.Context) error {
 	// startup broadcast.
 	w.AnnounceReady()
 
-	w.started = true
 	return nil
 }
 
-// watch is the single event loop goroutine. It blocks on busCh waiting
-// for events, calls process() to handle them, and then calls tryReason()
-// which starts reasoning when there is unhandled work and no reasoning is
-// running.
+// watch is the reason event loop: the shared baseworker loop gates restore
+// before each event; the handler starts deferred preload and runs the
+// reasoning gate after dispatch.
 func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) {
-	for {
-		select {
-		case evt, ok := <-busCh:
-			if !ok {
-				return
-			}
-			w.process(ctx, evt)
-		case <-ctx.Done():
-			return
-		}
+	w.ServeEvents(ctx, busCh, func(ctx context.Context, evt event.Event) {
+		w.ensurePreload()
+		w.process(ctx, evt)
 		w.tryReason(ctx)
-	}
+	})
 }
 
 // tryReason is the decision gate. It is called after every process() in the
@@ -408,6 +422,9 @@ func (w *BaseReasonWorker) watch(ctx context.Context, busCh <-chan event.Event) 
 func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if !w.Restored() {
+		return
+	}
 	// Publish activity facts whenever the gate leaves (defer LIFO: refresh runs
 	// before the unlock registered above).
 	defer w.refreshActivityLocked()
@@ -530,6 +547,9 @@ type reasonState struct {
 // tool calls it is still awaiting, and the context accounting. Configuration
 // (provider/model, programs) is not state and stays in the declaration.
 func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
+	if err := w.EnsureRestored(); err != nil {
+		return nil, err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	transcript, err := w.transcript.State()
@@ -567,10 +587,20 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 // worker last do something", not "when did the bus last mention it" — a peer
 // coming online must not jump an idle worker to the top of the list.
 //
+// Read-only queries are excluded too. The UI asks selected workers for their
+// provider list and context status on render (and observers poll activity or
+// read readmes); those requests inspect state without asking the worker to do
+// anything, so they must not stamp it as recently used. Only work — input,
+// tool results, control actions, or a real capability call — moves the stamp.
+//
 // Called under w.mu (from process); the sink must be a short write.
 func (w *BaseReasonWorker) touchActive(t event.EventType) {
 	switch t {
-	case event.TypeWorkerReady, event.TypeWorkerGone, event.TypeWorkerHealth:
+	case event.TypeWorkerReady, event.TypeWorkerGone, event.TypeWorkerHealth, event.TypeWorkerDiscover:
+		return
+	case event.TypeWorkerReadme,
+		TypeProviderList, TypeProviderCurrent,
+		TypeContextStatus, TypeWorkerActivityStatus, TypeProgramQuery:
 		return
 	}
 	w.TouchActive()
@@ -591,6 +621,20 @@ func (w *BaseReasonWorker) touchActive(t event.EventType) {
 //
 //	Called after construction and before Start.
 func (w *BaseReasonWorker) Restore(state []byte) error {
+	w.mu.Lock()
+	started := w.started
+	w.mu.Unlock()
+	if err := w.restoreState(state); err != nil {
+		return err
+	}
+	w.MarkRestored()
+	if started {
+		w.AnnounceReady()
+	}
+	return nil
+}
+
+func (w *BaseReasonWorker) restoreState(state []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var s reasonState
@@ -635,6 +679,21 @@ func (w *BaseReasonWorker) Restore(state []byte) error {
 		}
 	}
 	return nil
+}
+
+// ensurePreload kicks off the one-time capability preload once the worker is
+// restored and started. A lazy worker defers preload until then so the seed
+// lands in the restored transcript instead of an empty one that Restore would
+// replace.
+func (w *BaseReasonWorker) ensurePreload() {
+	if !w.Restored() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.started && !w.preloadStarted {
+		w.beginPreloadLocked(w.runCtx)
+	}
 }
 
 // Messages returns the current working transcript for reading (e.g. the
@@ -692,6 +751,11 @@ type BaseReasonWorker struct {
 	// system prompt renders) plus the ledger of operations not applied yet.
 	// See programs.go for why the two are kept apart.
 	programs programState
+
+	// workspaces is the workspace guide attribute: the set rendered at the
+	// transcript head plus the runtime attach/detach ledger (see
+	// workspaces_ledger.go).
+	workspaces workspaceState
 	// promptSent records that a request carrying this worker's system prompt has
 	// already gone out, so a program change must wait for a cache reset boundary
 	// instead of being rendered immediately. Runtime only: a restored transcript

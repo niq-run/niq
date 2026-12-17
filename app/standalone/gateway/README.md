@@ -37,7 +37,9 @@ mounting `webui.Assets()` at `/` through `cli.Spec`.
 
 Reads go through `launcher.List`/`ViewOf` (a `contract.View` with `running`
 probed) and `template.List`; writes call `launcher.Start`/`Stop`/`Restart` and
-`project.CreateProject`/`LinkProject`. `Run` seeds the built-in templates once.
+`project.CreateProject`/`LinkProject`. `Run` seeds the built-in templates once,
+then runs the one-time compatibility migration over the templates directory and
+every project directory before serving, so request handlers never migrate.
 
 ## The `/p/{id}/` proxy
 

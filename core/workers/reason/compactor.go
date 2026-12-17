@@ -38,6 +38,15 @@ const programDigestHint = "\n\nThe worker's mounted programs live in the system 
 	"as a [system] note in the transcript may not have reached the system prompt yet — keep " +
 	"the essentials of such a note (the rule it states), without copying long text verbatim."
 
+// workspaceDigestHint mirrors programDigestHint for the workspace guides. They
+// are rendered at the front of the transcript by the fold itself, so the
+// summary must not carry a second copy; an attach still waiting at the tail is
+// likewise re-rendered at the fold. A detach leaves no message, and the head
+// re-render is the only place its removal appears.
+const workspaceDigestHint = "\n\nThe worker's mounted workspaces are rendered at the front of the transcript " +
+	"out of band: do not reproduce their guide messages in the summary. A workspace change recorded as a " +
+	"[system] note may not have reached that head yet; keep only the fact of the change, not the guide text."
+
 // compactionReason says why a compaction was requested. It travels WITH the
 // compaction: in its request, out through its outcome's notes. It is never
 // worker state — once a compaction is started, the worker does not care why,
@@ -160,7 +169,7 @@ func (w *BaseReasonWorker) compactTranscript(ctx context.Context, c *compaction)
 		return w.failedOutcome(req, fmt.Errorf("summarize: %w", err))
 	}
 
-	res := w.foldTranscript(fork, []llm.Message{digestMessage(digest)})
+	res := w.foldCompactedTranscript(fork, digest)
 	used := tr.EstimatedTokens()
 	if res.Stale {
 		log.Printf("[reason %s] compaction result discarded: the transcript was rewritten mid-flight", w.ID())
@@ -221,6 +230,25 @@ func (w *BaseReasonWorker) foldTranscript(fork transcript.Fork, head []llm.Messa
 		w.mu.Lock()
 		w.programs.ApplyPending = true
 		w.mu.Unlock()
+	}
+	return res
+}
+
+// foldCompactedTranscript is the compaction path's fold: it settles the
+// workspace ledger and renders every effective workspace guide at the very
+// front, followed by the digest. The ledger is only committed when the fold
+// really rewrites the transcript; a no-op leaves pending attach/detach (and the
+// warm prompt cache) untouched.
+func (w *BaseReasonWorker) foldCompactedTranscript(fork transcript.Fork, digest string) transcript.FoldResult {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	applied := w.workspaces.Effective()
+	head := workspaceGuideMessagesFor(applied)
+	head = append(head, digestMessage(digest))
+	res := w.transcript.FoldHead(fork, head, w.tailTokens)
+	if res.Applied {
+		w.workspaces.Apply()
+		w.programs.ApplyPending = true
 	}
 	return res
 }
@@ -302,10 +330,15 @@ func digestMessage(digest string) llm.Message {
 // currentDigest extracts the carried digest text from a transcript whose head
 // is a digest message (the result of a previous compaction), if any.
 func currentDigest(msgs []llm.Message) string {
-	if len(msgs) == 0 {
+	// The head may open with the workspace guide block before the digest.
+	i := 0
+	for i < len(msgs) && isWorkspaceGuideMessage(msgs[i]) {
+		i++
+	}
+	if i >= len(msgs) {
 		return ""
 	}
-	m := msgs[0]
+	m := msgs[i]
 	if m.Role != llm.RoleUser || len(m.Content) == 0 || m.Content[0].Type != llm.ContentText {
 		return ""
 	}

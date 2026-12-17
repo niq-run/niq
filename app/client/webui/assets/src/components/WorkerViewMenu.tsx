@@ -5,7 +5,7 @@ import { useI18n } from '../i18n'
 import type { WorkerFilter, WorkerSelectMode } from '../workerSelectorPrefs'
 import TagFilterDropdown from './TagFilterDropdown'
 import SegmentedControl from './SegmentedControl'
-import type { WorkerGrouping } from '../workerSelectorPrefs'
+import type { WorkerGrouping, WorkerRowAux, WorkerSortMode } from '../workerSelectorPrefs'
 
 interface WorkerViewMenuProps {
   // The trigger's viewport rect; the panel is anchored to it and flips above
@@ -40,6 +40,8 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   const [moreHover, setMoreHover] = useState(false)
   // The grouping currently in force, and the two shortcuts onto it.
   const grouping: WorkerGrouping = filter.groupBy ?? 'none'
+  const sortBy: WorkerSortMode = filter.sortBy === 'active' ? 'active' : 'manual'
+  const rowAux: WorkerRowAux = filter.rowAux === 'id' || filter.rowAux === 'active' ? filter.rowAux : 'none'
   const bigCards: { value: WorkerGrouping; label: string; hint: string }[] = [
     { value: 'workspace', label: t('sidebar.workerSelector.big.workspace'), hint: t('sidebar.workerSelector.big.workspaceHint') },
     { value: 'none', label: t('sidebar.workerSelector.big.resident'), hint: t('sidebar.workerSelector.big.residentHint') },
@@ -211,18 +213,40 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
             )}
           </div>
 
-          {/* Row identity: the remark name alone, or the name with its id on
-              the right. A display option, not a filter. */}
+          {/* Row ordering: the persisted drag order, or last_active_at from the
+              server (most recent first). A display option, not a filter. */}
           <div style={{ marginBottom: 12 }}>
-            <label style={sectionLabel}>{t('sidebar.workerSelector.name.label')}</label>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.sort.label')}</label>
             <SegmentedControl
-              ariaLabel={t('sidebar.workerSelector.name.label')}
+              ariaLabel={t('sidebar.workerSelector.sort.label')}
               fill
-              value={filter.showId ? 'id' : 'label'}
-              onChange={(value) => onFilterChange({ ...filter, showId: value === 'id' })}
+              value={sortBy}
+              onChange={(value) => onFilterChange({ ...filter, sortBy: value })}
               options={[
-                { value: 'label', label: t('workers.col.label') },
-                { value: 'id', label: t('workers.col.label') + ' + ID' },
+                { value: 'manual', label: t('sidebar.workerSelector.sort.manual') },
+                { value: 'active', label: t('sidebar.workerSelector.sort.active') },
+              ]}
+            />
+            {sortBy === 'active' && (
+              <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginTop: 5 }}>
+                {t('sidebar.workerSelector.sort.activeHint')}
+              </div>
+            )}
+          </div>
+
+          {/* The trailing auxiliary slot: nothing, the worker id, or the
+              relative last-active age. A display option, not a filter. */}
+          <div style={{ marginBottom: 12 }}>
+            <label style={sectionLabel}>{t('sidebar.workerSelector.aux.label')}</label>
+            <SegmentedControl<WorkerRowAux>
+              ariaLabel={t('sidebar.workerSelector.aux.label')}
+              fill
+              value={rowAux}
+              onChange={(value) => onFilterChange({ ...filter, rowAux: value })}
+              options={[
+                { value: 'none', label: t('sidebar.workerSelector.aux.none') },
+                { value: 'id', label: t('sidebar.workerSelector.aux.id') },
+                { value: 'active', label: t('sidebar.workerSelector.aux.active') },
               ]}
             />
           </div>

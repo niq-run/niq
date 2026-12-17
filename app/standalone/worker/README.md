@@ -183,7 +183,8 @@ control plane's, so they never touch a lifecycle backend.
 - **Validation at the spawn boundary only.** Recovery deliberately skips the
   param check so an accepted manifest is not stranded by a retired key.
 - **Legacy lives in the migration.** `store/migrate` converts old project and
-  template files once; runtime reads schema 2 only.
+  template files once at startup, gated by the `.compatibility` marker; runtime
+  reads schema 2 only.
 
 ## Editing vs. lifecycle
 

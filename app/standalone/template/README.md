@@ -69,6 +69,6 @@ failure during extraction removes what it wrote.
   `worker.SanitizeID`, entries may not escape the template directory, the
   uncompressed total is capped at 64 MiB, and nothing is written when the
   payload does not validate.
-- **No project knowledge.** The package imports `store` only for `Root()` and
-  `store/migrate` for `EnsureTemplates`; it never imports `launcher` or
-  `gateway`.
+- **No project knowledge.** The package imports `store` only for `Root()`;
+  template migration runs once at gateway startup, never in `List`/`Load`. It
+  never imports `launcher` or `gateway`.

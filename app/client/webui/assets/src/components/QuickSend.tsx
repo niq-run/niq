@@ -92,9 +92,10 @@ export default function QuickSend({ onSend }: {
             }}
             rows={3}
             style={{
+              // No frame of its own: the floating box around it is the one
+              // surface, and the text sits directly on it.
               resize: 'none', outline: 'none', fontFamily: 'inherit',
-              border: '1px solid ' + colors.border, borderRadius: 4,
-              background: colors.inputBg, color: colors.text,
+              border: 'none', background: 'transparent', color: colors.text,
               fontSize: fontSizes.md, lineHeight: 1.5, padding: '6px 8px',
             }}
           />

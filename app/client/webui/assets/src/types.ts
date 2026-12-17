@@ -94,10 +94,11 @@ export interface WorkerInfo {
   description?: string
   // Declared construction params (project.json `params`), shown in the Info tab.
   params?: Record<string, unknown>
-  // last_active_at is when the worker last received an event (RFC3339 UTC).
-  // The server already returns the list ordered by it — most recent first —
-  // so the UI keeps this order rather than sorting again. Absent for a worker
-  // that has never been addressed.
+  // last_active_at is when the worker was last used (RFC3339 UTC; read-only
+  // queries do not count). The server returns the list ordered by it, most
+  // recent first; the sidebar's "last active" sort mode uses the field
+  // directly, while manual mode ignores it. Absent for a worker that has
+  // never been addressed.
   last_active_at?: string
   // Activity facts for reason workers; absent for workers that do not report
   // them or are offline.
@@ -451,6 +452,8 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting, 'model' its
 // model/provider configuration and 'programs' the programs mounted on it; all
-// three are only offered for reason-family workers. 'io' is the input/output
-// history of an agent-bridge worker (pi / codex).
-export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'events' | 'perms'
+// three are only offered for reason-family workers; 'workspaces' (mounted
+// workspace workers, workspace.attach / workspace.detach) is offered for
+// coding workers. 'io' is the input/output history of an agent-bridge worker
+// (pi / codex).
+export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'

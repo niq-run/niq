@@ -20,7 +20,6 @@ import (
 	"sort"
 
 	"github.com/niq-run/niq/app/standalone/store"
-	"github.com/niq-run/niq/app/standalone/store/migrate"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 )
 
@@ -210,9 +209,6 @@ func ReadRaw(dir, name string) ([]byte, error) {
 // common/templates dir (seeded + user editable) and falling back to the
 // embedded built-ins.
 func List() ([]string, error) {
-	if err := migrate.EnsureTemplates(TemplatesDir()); err != nil {
-		return nil, err
-	}
 	if names, err := ListIn(TemplatesDir()); err == nil && len(names) > 0 {
 		return names, nil
 	}
@@ -235,9 +231,6 @@ func List() ([]string, error) {
 // embedded one is the fallback before seeding.
 func Load(dir, name string) (*Template, error) {
 	if dir != "" {
-		if err := migrate.EnsureTemplates(dir); err != nil {
-			return nil, err
-		}
 		raw, err := os.ReadFile(Path(dir, name))
 		if err == nil {
 			return Parse(raw)

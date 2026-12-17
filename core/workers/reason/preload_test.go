@@ -1,9 +1,14 @@
 package reason
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/niq-run/niq/core/itfs/event"
+	"github.com/niq-run/niq/core/itfs/llm"
 )
 
 // TestDefaultPreloadTargets verifies the generic reason worker preloads the
@@ -66,4 +71,50 @@ func TestPreloadSeedsSelfAndPeersIdempotent(t *testing.T) {
 	if after := len(w.transcript.Render()); after != before {
 		t.Fatalf("second finish must be a no-op, added %d messages", after-before)
 	}
+}
+
+// TestLazyRestoreDefersPreload verifies a lazy worker does not run capability
+// preload (or seed its transcript) before restore; the preload starts only
+// after the restore triggered by the first stateful event.
+func TestLazyRestoreDefersPreload(t *testing.T) {
+	seed := NewWorker(Config{
+		ID: "r1", Bus: newMockChannel(),
+		SeedMessages: []llm.Message{{
+			Role:    llm.RoleUser,
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "restored"}},
+		}},
+	})
+	blob, err := seed.Snapshot()
+	if err != nil {
+		t.Fatalf("seed snapshot: %v", err)
+	}
+	ch := newMockChannel()
+	w := NewWorker(Config{
+		ID: "r1", Provider: &staticProvider{}, Bus: ch,
+		ProgramWorkerID: "program", PreloadTargets: []string{"program"},
+	})
+	w.SetRestoreTrigger(func() error { return w.Restore(blob) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// Presence chatter after Start still must not restore or preload.
+	ch.in <- event.New(event.TypeWorkerReady, "peer", map[string]any{"type": "reason"})
+	waitCond(t, 2*time.Second, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.peers["peer"] == "reason"
+	}, "presence processed")
+	if w.Restored() {
+		t.Fatal("presence restored lazy worker")
+	}
+	if n := len(ch.eventsOf(event.TypeWorkerDiscover)); n != 0 {
+		t.Fatalf("preload sent %d discover events before restore", n)
+	}
+
+	ch.in <- event.New(event.TypeWorkerReadme, "peer", nil)
+	waitCond(t, 2*time.Second, func() bool {
+		return w.Restored() && len(ch.eventsOf(event.TypeWorkerDiscover)) > 0
+	}, "restore and deferred preload")
 }

@@ -188,10 +188,29 @@ func (c *ControlPlane) SaveState(id string, snapshot []byte) error {
 	return c.state.SaveState(id, coreworker.StateRunning, snapshot)
 }
 
-// State returns the persisted snapshot for an app-hosted worker.
+// stateLoader is the point-read extension to workerctl.WorkerStore: a store
+// can serve one worker's persisted record without scanning every worker's
+// file. It is optional so any store implementing only WorkerStore still works.
+type stateLoader interface {
+	LoadState(id string) (workerctl.StateRecord, bool, error)
+}
+
+// State returns the persisted snapshot for an app-hosted worker. A store that
+// supports point reads serves only that worker's file; otherwise fall back to
+// the whole-store scan.
 func (c *ControlPlane) State(id string) ([]byte, bool, error) {
 	if c.state == nil {
 		return nil, false, nil
+	}
+	if loader, ok := c.state.(stateLoader); ok {
+		rec, ok, err := loader.LoadState(id)
+		if err != nil {
+			return nil, false, fmt.Errorf("load state: %w", err)
+		}
+		if !ok || len(rec.Snapshot) == 0 {
+			return nil, false, nil
+		}
+		return rec.Snapshot, true, nil
 	}
 	recs, err := c.state.LoadAll()
 	if err != nil {

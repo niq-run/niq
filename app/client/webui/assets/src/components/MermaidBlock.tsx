@@ -38,7 +38,7 @@ const ZONE_CLASS = 'niq-mermaid-zone'
 // element ids.
 let mermaidSeq = 0
 
-async function renderMermaid(code: string, dark: boolean): Promise<string> {
+async function renderMermaid(code: string, dark: boolean, colors: any): Promise<string> {
   const mermaid = (await import('mermaid')).default
   mermaid.initialize({
     startOnLoad: false,
@@ -51,6 +51,15 @@ async function renderMermaid(code: string, dark: boolean): Promise<string> {
     // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
     // "default" theme whose purple nodes clash with the app's light palette.
     theme: dark ? 'dark' : 'neutral',
+    // The diagram sits on the conversation's surface, so its brightest fill is
+    // that surface: the neutral theme's pure-white clusters, edge-label boxes
+    // and canvas would otherwise glare out of the page (and the dark theme's
+    // own near-black clusters would not match it either).
+    themeVariables: {
+      background: colors.bg,
+      clusterBkg: colors.bg,
+      edgeLabelBackground: colors.bg,
+    },
     fontFamily: 'inherit',
   })
   const { svg } = await mermaid.render(`niq-mermaid-${++mermaidSeq}`, code)
@@ -152,7 +161,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     let alive = true
     setSvg('')
     setError('')
-    renderMermaid(code, dark)
+    renderMermaid(code, dark, colors)
       .then(out => { if (alive) setSvg(out) })
       .catch(err => { if (alive) setError(String(err?.message ?? err)) })
     return () => { alive = false }
@@ -327,7 +336,10 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         style={{
           margin: '10px 0', padding: 8,
           border: '1px solid ' + colors.border, borderRadius: 4,
-          background: colors.bgLight,
+          // The page's own surface, not a darker plate: a darker frame made
+          // the diagram's fills (which are the page colour) read as brighter
+          // than they are. The border still marks the block.
+          background: colors.bg,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
@@ -339,7 +351,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           className={ZONE_CLASS}
           onPointerDown={startPan}
           style={{
-            overflow: 'auto', height: '70vh', border: '1px solid ' + colors.borderLight, borderRadius: 4,
+            // As tall as the diagram needs, up to 70vh: a short diagram must
+            // not sit in a tall empty frame (past the cap the region scrolls).
+            // No border of its own: the block already draws one, and two
+            // nested frames read as noise.
+            overflow: 'auto', maxHeight: '70vh', borderRadius: 4,
             cursor: dragging ? 'grabbing' : 'grab',
             userSelect: dragging ? 'none' : undefined,
           }}

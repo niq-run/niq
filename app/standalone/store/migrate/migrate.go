@@ -13,11 +13,13 @@ package migrate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,29 +32,71 @@ import (
 
 const schemaVersion = 2
 
-// Migration is triggered by every read (a store that skipped it would hand a
-// legacy file to the runtime), and two processes read the same project at once
-// by design: the gateway proxy loads the project while the project's own
-// process is starting and migrating. The steps are idempotent but they rewrite
-// the same files, so they must not interleave.
+// CompatibilityVersion is the current compatibility protocol version. It is
+// one number covering every on-disk shape a project (or a templates directory)
+// carries — project.json, workers.json, workers.archived.json, identities.json
+// and worker state snapshots. Bump it whenever a one-time in-place rewrite is
+// added below; a directory whose marker already carries this version is left
+// alone at startup.
+//
+// The marker is one file, <dir>/.compatibility, holding the decimal version.
+// It is written only after every migration step finishes; a step skipped
+// because a derivative state file was temporarily unreadable leaves the marker
+// at its old version so the next startup retries. When the migration code is
+// retired at release, this file and the compatibility gate go with it.
+const CompatibilityVersion = 2
+
+// compatibilityFile is the single version marker for all file shapes in dir.
+const compatibilityFile = ".compatibility"
+
+// Migration is triggered at startup (gateway start scans every project and the
+// shared templates; a project process also ensures its own directory before
+// reading it). The marker makes the steady state one small read per startup.
+// Two processes can still enter the slow path for the same directory at once
+// (startup plus a linked project, or an externally started runtime), and the
+// steps rewrite the same files, so the slow path holds a per-directory lock.
 const (
 	migrateLockName  = ".migrate.lock"
 	migrateLockWait  = 20 * time.Second
 	migrateLockStale = 2 * time.Minute
 )
 
-// EnsureProject converts dir's project.json/identities.json to the schema-2
-// layout if needed. It is idempotent and leaves project.json.bak /
-// identities.json.bak behind for inspection.
+func compatibilityPath(dir string) string { return filepath.Join(dir, compatibilityFile) }
+
+// compatible reports whether dir already carries a marker at or beyond the
+// current compatibility version. A missing, unreadable or malformed marker
+// reads as not compatible and falls through to the migration.
+func compatible(dir string) bool {
+	raw, err := os.ReadFile(compatibilityPath(dir))
+	if err != nil {
+		return false
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return err == nil && v >= CompatibilityVersion
+}
+
+func markCompatible(dir string) error {
+	path := compatibilityPath(dir)
+	return writeFileAtomic(path, []byte(strconv.Itoa(CompatibilityVersion)+"\n"))
+}
+
+// EnsureProject brings dir's compatibility state up to date. In steady state
+// this is one read of the marker; only when the marker is missing or older
+// does it take the per-directory lock, run the idempotent migration steps, and
+// write the new marker.
 //
-// It holds a per-directory lock for the whole conversion: concurrent callers
-// (another process, another goroutine) would otherwise race on the
-// read-modify-write of workers.json / identities.json and surface a transient
-// "project not found" from a read that happened mid-migration.
+// It is idempotent and leaves project.json.bak / identities.json.bak behind
+// for inspection. It holds a per-directory lock for the whole conversion:
+// concurrent callers (another process, another goroutine) would otherwise race
+// on the read-modify-write of workers.json / identities.json and surface a
+// transient "project not found" from a read that happened mid-migration.
 func EnsureProject(dir string) error {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		// No project directory: nothing to migrate (and creating a lock here
 		// would bring a phantom project into existence).
+		return nil
+	}
+	if compatible(dir) {
 		return nil
 	}
 	unlock, err := lockProject(dir)
@@ -60,7 +104,46 @@ func EnsureProject(dir string) error {
 		return err
 	}
 	defer unlock()
-	return ensureProjectLocked(dir)
+	if compatible(dir) {
+		return nil
+	}
+	complete, err := ensureProjectLocked(dir)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		// A derivative state file was unreadable; leave the marker alone so the
+		// next startup retries those state moves.
+		return nil
+	}
+	return markCompatible(dir)
+}
+
+// EnsureProjects runs EnsureProject over every project directory under root,
+// for the gateway's startup pass. A bad project is logged and skipped so one
+// broken directory cannot keep the others from being migrated or the gateway
+// from starting.
+func EnsureProjects(root string) error {
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("migrate: read projects %s: %w", root, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		dir := filepath.Join(root, e.Name())
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		if err := EnsureProject(dir); err != nil {
+			log.Printf("[migrate] %s: %v", dir, err)
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // lockProject takes the per-project migration lock. A lock is a directory,
@@ -86,74 +169,97 @@ func lockProject(dir string) (func(), error) {
 	}
 }
 
-// ensureProjectLocked is EnsureProject without the lock. Caller holds it.
-func ensureProjectLocked(dir string) error {
+// ensureProjectLocked is EnsureProject without the marker check or lock.
+// Caller holds it. complete is false when a derivative state file was
+// unreadable and skipped, so the caller must leave the compatibility marker
+// alone and retry on the next startup.
+func ensureProjectLocked(dir string) (bool, error) {
 	projectPath := filepath.Join(dir, "project.json")
 	raw, err := os.ReadFile(projectPath)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("migrate: read project.json: %w", err)
+		return false, fmt.Errorf("migrate: read project.json: %w", err)
 	}
 	var meta map[string]any
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return fmt.Errorf("migrate: parse project.json: %w", err)
+		return false, fmt.Errorf("migrate: parse project.json: %w", err)
 	}
 
 	workersPath := filepath.Join(dir, "workers.json")
 	if version, ok := number(meta["schema_version"]); ok && int(version) >= schemaVersion {
 		if _, err := os.Stat(workersPath); err == nil {
+			complete := true
 			// Already schema 2. Schema 2 is not released yet, so its worker-type
 			// vocabulary is still being settled: bring a project written against an
 			// older spelling up to date in place. This is a NAME normalization, not
 			// a format change, so the schema version stays 2.
 			if err := normalizeNames(dir); err != nil {
-				return err
+				return false, err
 			}
 			// Drop spawn params the reason family no longer accepts (goal/brief/
 			// instruction/keep_tail), so an already-migrated project keeps starting.
 			if err := stripRetiredParams(dir); err != nil {
-				return err
+				return false, err
+			}
+			// Coding bindings use params.workspaces now: fold the legacy
+			// single params.workspace into it and drop the retired cwd fields.
+			if err := migrateCodingWorkspaces(dir); err != nil {
+				return false, err
 			}
 			// A reason worker's provider selection used to ride its state
 			// snapshot; the declaration is its home now.
-			if err := migrateProviderSelection(dir); err != nil {
-				return err
+			ok, err := migrateProviderSelection(dir)
+			if err != nil {
+				return false, err
 			}
+			complete = complete && ok
 			// A reason worker's mounted programs used to ride its state
 			// snapshot; the declaration is their home now.
-			if err := migratePrograms(dir); err != nil {
-				return err
+			ok, err = migratePrograms(dir)
+			if err != nil {
+				return false, err
 			}
+			complete = complete && ok
 			// A workspace's mount set used to ride its state snapshot; the
 			// declaration is its home now.
-			if err := migrateWorkspaceMounts(dir); err != nil {
-				return err
+			ok, err = migrateWorkspaceMounts(dir)
+			if err != nil {
+				return false, err
 			}
+			complete = complete && ok
 			// The approval role used to ride the state snapshot; the
 			// declaration is its home now.
-			if err := migrateApproverToParams(dir); err != nil {
-				return err
+			ok, err = migrateApproverToParams(dir)
+			if err != nil {
+				return false, err
 			}
+			complete = complete && ok
 			// MCP lost its fixed/exposure modes: drop the retired keys so an
 			// edited declaration passes the (now smaller) spawn contract.
 			if err := stripMCPModes(dir); err != nil {
-				return err
+				return false, err
 			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			if err := migrateInlineIdentities(dir); err != nil {
-				return err
+				return false, err
 			}
 			// Old defaults gave presence workers worker.discover instead of
 			// worker.health; without the repair an upgraded project loses
 			// host/timer from the directory roster.
-			return repairPresenceGrants(dir)
+			if err := repairPresenceGrants(dir); err != nil {
+				return false, err
+			}
+			return complete, nil
 		}
 		// Metadata is already schema 2 but the active file is missing: create
 		// an empty one rather than re-running the legacy conversion.
-		return writeJSON(workersPath, map[string]any{"schema_version": schemaVersion, "workers": []any{}})
+		if err := writeJSON(workersPath, map[string]any{"schema_version": schemaVersion, "workers": []any{}}); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 
 	// Legacy project: split out metadata, worker declarations and archive.
@@ -178,7 +284,7 @@ func ensureProjectLocked(dir string) error {
 		}
 		d, idt, err := convertWorker(wm, legacy)
 		if err != nil {
-			return err
+			return false, err
 		}
 		known[d.ID] = true
 		if idt != nil {
@@ -200,7 +306,7 @@ func ensureProjectLocked(dir string) error {
 
 	// Backups before any write.
 	if err := backup(projectPath); err != nil {
-		return err
+		return false, err
 	}
 	if src := filepath.Join(dir, "id", "identities.json"); fileExists(src) {
 		_ = copyTo(src, filepath.Join(dir, "identities.json.bak"))
@@ -214,31 +320,40 @@ func ensureProjectLocked(dir string) error {
 		}
 	}
 	if err := writeJSON(projectPath, newMeta); err != nil {
-		return err
+		return false, err
 	}
 	if err := writeJSON(workersPath, map[string]any{"schema_version": schemaVersion, "workers": active}); err != nil {
-		return err
+		return false, err
 	}
 	if err := writeJSON(filepath.Join(dir, "workers.archived.json"), map[string]any{"schema_version": schemaVersion, "workers": archived}); err != nil {
-		return err
+		return false, err
 	}
 	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
-		return fmt.Errorf("migrate: write identities: %w", err)
+		return false, fmt.Errorf("migrate: write identities: %w", err)
 	}
-	if err := migrateProviderSelection(dir); err != nil {
-		return err
+	complete := true
+	ok, err := migrateProviderSelection(dir)
+	if err != nil {
+		return false, err
 	}
-	if err := migratePrograms(dir); err != nil {
-		return err
+	complete = complete && ok
+	ok, err = migratePrograms(dir)
+	if err != nil {
+		return false, err
 	}
-	if err := migrateWorkspaceMounts(dir); err != nil {
-		return err
+	complete = complete && ok
+	ok, err = migrateWorkspaceMounts(dir)
+	if err != nil {
+		return false, err
 	}
-	if err := migrateApproverToParams(dir); err != nil {
-		return err
+	complete = complete && ok
+	ok, err = migrateApproverToParams(dir)
+	if err != nil {
+		return false, err
 	}
+	complete = complete && ok
 	if err := stripMCPModes(dir); err != nil {
-		return err
+		return false, err
 	}
 
 	// root_secret moves from id/ to the project root. The bytes are unchanged,
@@ -250,7 +365,7 @@ func ensureProjectLocked(dir string) error {
 			// The root copy already exists; the old one is redundant.
 			_ = os.Remove(oldSecret)
 		} else if err := os.Rename(oldSecret, newSecret); err != nil {
-			return fmt.Errorf("migrate: move root_secret: %w", err)
+			return false, fmt.Errorf("migrate: move root_secret: %w", err)
 		}
 	}
 	_ = os.Chmod(newSecret, 0600)
@@ -264,17 +379,49 @@ func ensureProjectLocked(dir string) error {
 	if len(orphans) > 0 {
 		log.Printf("[migrate] %s: discarded orphan identities: %s", dir, strings.Join(orphans, ", "))
 	}
-	return writeJSON(filepath.Join(dir, "migration-report.json"), map[string]any{
+	if err := writeJSON(filepath.Join(dir, "migration-report.json"), map[string]any{
 		"schema_version":    schemaVersion,
 		"active_workers":    len(active),
 		"archived_workers":  len(archived),
 		"orphan_identities": orphans,
-	})
+	}); err != nil {
+		return false, err
+	}
+	return complete, nil
 }
 
 // EnsureTemplates converts every legacy template.json under dir. Each template
-// keeps its workers in the new declaration shape.
+// keeps its workers in the new declaration shape. Like EnsureProject it is
+// marker-gated and called at startup, never per template read.
 func EnsureTemplates(dir string) error {
+	if compatible(dir) {
+		return nil
+	}
+	fi, err := os.Stat(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("migrate: stat templates %s: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("migrate: templates %s is not a directory", dir)
+	}
+	unlock, err := lockProject(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if compatible(dir) {
+		return nil
+	}
+	if err := ensureTemplatesLocked(dir); err != nil {
+		return err
+	}
+	return markCompatible(dir)
+}
+
+func ensureTemplatesLocked(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil
@@ -1005,7 +1152,8 @@ func readWorkerSet(path string) (map[string]any, error) {
 // (params.provider / params.model), where it now belongs. A declaration that
 // already names a provider wins; the state entry is then removed so there is
 // one authority. Idempotent: a second run finds nothing to move.
-func migrateProviderSelection(dir string) error {
+func migrateProviderSelection(dir string) (bool, error) {
+	complete := true
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
@@ -1039,8 +1187,9 @@ func migrateProviderSelection(dir string) error {
 			if err != nil {
 				// The running project writes its state while this read happens.
 				// A state file is derivative: an unreadable one is left for the
-				// next run instead of failing the whole project load.
+				// next startup instead of failing the whole project load.
 				log.Printf("[migrate] %s: skip provider selection for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			if sel == nil {
@@ -1048,6 +1197,7 @@ func migrateProviderSelection(dir string) error {
 			}
 			if err := stripStateSelection(statePath); err != nil {
 				log.Printf("[migrate] %s: skip provider selection for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			params["provider"] = sel.Name
@@ -1059,12 +1209,12 @@ func migrateProviderSelection(dir string) error {
 		}
 		if changed {
 			if err := writeJSON(path, set); err != nil {
-				return err
+				return false, err
 			}
 			log.Printf("[migrate] %s: reason provider selections moved into the declaration", dir)
 		}
 	}
-	return nil
+	return complete, nil
 }
 
 type stateSelection struct {
@@ -1121,13 +1271,87 @@ func stripStateSelection(path string) error {
 	return writeJSON(path, file)
 }
 
+// migrateCodingWorkspaces normalizes a coding worker's workspace binding:
+// the retired single params.workspace becomes params.workspaces, and the
+// retired cwd / workspace_cwds fields are removed (mounts and their working
+// directories belong to the workspace workers themselves). Idempotent.
+func migrateCodingWorkspaces(dir string) error {
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		set, err := readWorkerSet(path)
+		if err != nil || set == nil {
+			continue
+		}
+		workers, _ := set["workers"].([]any)
+		changed := false
+		for _, raw := range workers {
+			w, ok := raw.(map[string]any)
+			if !ok || w["type"] != "coding" {
+				continue
+			}
+			params, _ := w["params"].(map[string]any)
+			if params == nil {
+				continue
+			}
+			before, _ := json.Marshal(params)
+			legacy, _ := params["workspace"].(string)
+			delete(params, "workspace")
+			delete(params, "cwd")
+			delete(params, "workspace_cwds")
+			existing := migrateStrings(params, "workspaces")
+			if len(existing) == 0 && strings.TrimSpace(legacy) != "" {
+				params["workspaces"] = []any{strings.TrimSpace(legacy)}
+			}
+			after, _ := json.Marshal(params)
+			if string(before) == string(after) {
+				continue
+			}
+			if len(params) == 0 {
+				delete(w, "params")
+			} else {
+				w["params"] = params
+			}
+			changed = true
+		}
+		if changed {
+			if err := writeJSON(path, set); err != nil {
+				return err
+			}
+			log.Printf("[migrate] %s: coding workspace params normalized", dir)
+		}
+	}
+	return nil
+}
+
+// migrateStrings reads an optional string list param from a worker
+// declaration (JSON-decoded []any or an in-process []string).
+func migrateStrings(params map[string]any, key string) []string {
+	var out []string
+	switch v := params[key].(type) {
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	case []string:
+		for _, s := range v {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	}
+	return out
+}
+
 // migratePrograms moves a reason-family worker's mounted programs from its
 // state snapshot into the declaration (params.programs). The snapshot is the
 // runtime authority: its effective set (applied + pending attach/detach ledger)
 // replaces the config seed, and both program fields are removed from the
 // snapshot afterwards. Idempotent: a migrated state file has nothing left to
 // move.
-func migratePrograms(dir string) error {
+func migratePrograms(dir string) (bool, error) {
+	complete := true
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
@@ -1153,8 +1377,9 @@ func migratePrograms(dir string) error {
 			effective, ok, err := readStatePrograms(statePath)
 			if err != nil {
 				// Derivative state, possibly being written by the project right
-				// now: skip it, do not fail the project load.
+				// now: skip it, do not fail startup.
 				log.Printf("[migrate] %s: skip programs for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			if !ok {
@@ -1170,6 +1395,7 @@ func migratePrograms(dir string) error {
 			}
 			if err := stripStatePrograms(statePath); err != nil {
 				log.Printf("[migrate] %s: skip programs for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			params["programs"] = list
@@ -1178,12 +1404,12 @@ func migratePrograms(dir string) error {
 		}
 		if changed {
 			if err := writeJSON(path, set); err != nil {
-				return err
+				return false, err
 			}
 			log.Printf("[migrate] %s: mounted programs moved into the declaration", dir)
 		}
 	}
-	return nil
+	return complete, nil
 }
 
 // migrateApproverToParams moves a worker's approval role from its STATE
@@ -1200,7 +1426,8 @@ func migratePrograms(dir string) error {
 // worker it now belongs to.
 //
 // Idempotent: a migrated state file has no approver left to move.
-func migrateApproverToParams(dir string) error {
+func migrateApproverToParams(dir string) (bool, error) {
+	complete := true
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
@@ -1222,8 +1449,9 @@ func migrateApproverToParams(dir string) error {
 			approver, found, err := takeStateApprover(statePath)
 			if err != nil {
 				// Derivative state, possibly being written by the project right
-				// now: skip it, do not fail the project load.
+				// now: skip it, do not fail startup.
 				log.Printf("[migrate] %s: skip approver for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			if !found {
@@ -1241,12 +1469,12 @@ func migrateApproverToParams(dir string) error {
 		}
 		if changed {
 			if err := writeJSON(path, set); err != nil {
-				return err
+				return false, err
 			}
 			log.Printf("[migrate] %s: approval roles moved into the declaration", dir)
 		}
 	}
-	return nil
+	return complete, nil
 }
 
 // takeStateApprover removes a worker's approver from its state snapshot,
@@ -1304,7 +1532,8 @@ func takeStateApprover(path string) (string, bool, error) {
 // runtime authority: its set replaces the config seed, and the field is removed
 // from the snapshot afterwards. Idempotent: a migrated state file has nothing
 // left to move.
-func migrateWorkspaceMounts(dir string) error {
+func migrateWorkspaceMounts(dir string) (bool, error) {
+	complete := true
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
@@ -1326,8 +1555,9 @@ func migrateWorkspaceMounts(dir string) error {
 			mounts, ok, err := readStateMounts(statePath)
 			if err != nil {
 				// Derivative state, possibly being written by the project right
-				// now: skip it, do not fail the project load.
+				// now: skip it, do not fail startup.
 				log.Printf("[migrate] %s: skip mounts for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			if !ok {
@@ -1335,6 +1565,7 @@ func migrateWorkspaceMounts(dir string) error {
 			}
 			if err := stripStateMounts(statePath); err != nil {
 				log.Printf("[migrate] %s: skip mounts for %s: %v", dir, id, err)
+				complete = false
 				continue
 			}
 			params, _ := w["params"].(map[string]any)
@@ -1349,12 +1580,12 @@ func migrateWorkspaceMounts(dir string) error {
 		}
 		if changed {
 			if err := writeJSON(path, set); err != nil {
-				return err
+				return false, err
 			}
 			log.Printf("[migrate] %s: workspace mounts moved into the declaration", dir)
 		}
 	}
-	return nil
+	return complete, nil
 }
 
 // readStateMounts returns the mount list a legacy workspace snapshot carries.

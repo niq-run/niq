@@ -116,7 +116,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 				wp.Label = &label
 			}
 			params := map[string]any{}
-			for _, k := range []string{"provider", "model", "programs"} {
+			for _, k := range []string{"provider", "model", "programs", "workspaces"} {
 				if v, ok := patch[k]; ok {
 					params[k] = v
 				}
@@ -158,6 +158,30 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		patchConfig:      patchConfig,
 		collaborators:    collaborators,
 	}, nil
+}
+
+// ── lazy restore wiring ──
+
+type restoreTriggered interface {
+	SetRestoreTrigger(func() error)
+	Restore([]byte) error
+}
+
+// wireRestoreTrigger injects the assembly's restore trigger into a newly built
+// worker. The trigger does one thing: point-load this worker's persisted
+// snapshot and call its normal Restore method synchronously. nil Loader keeps
+// the worker eager.
+func wireRestoreTrigger(ctx builtin.BuildContext, id string, w restoreTriggered) {
+	if ctx.LoadStateSnapshot == nil {
+		return
+	}
+	w.SetRestoreTrigger(func() error {
+		snapshot, ok, err := ctx.LoadStateSnapshot(id)
+		if err != nil || !ok || len(snapshot) == 0 {
+			return err
+		}
+		return w.Restore(snapshot)
+	})
 }
 
 // ── program / event seeding ──

@@ -262,7 +262,9 @@ func (s *Manager) restoreAndRunLocked(ctx context.Context, spec worker.SpawnSpec
 	})
 	store := s.store
 	s.mu.Unlock()
-	if store != nil {
+	// A lazy worker that started without loading its snapshot has left the
+	// durable state untouched; writing an empty snapshot back would clobber it.
+	if store != nil && !(spec.LazyRestore && len(snapshot) == 0) {
 		if err := store.SaveState(spec.ID(), worker.StateRunning, snapshot); err != nil {
 			log.Printf("[workerctl] persist state %s: %v", spec.ID(), err)
 		}
@@ -390,7 +392,7 @@ func (s *Manager) Resume(ctx context.Context, id string) error {
 	store := s.store
 	s.mu.Unlock()
 	log.Printf("[workerctl] resumed worker %s", id)
-	if store != nil {
+	if store != nil && !(spec.LazyRestore && len(snapshot) == 0) {
 		if err := store.SaveState(id, worker.StateRunning, snapshot); err != nil {
 			log.Printf("[workerctl] persist state %s: %v", id, err)
 		}
@@ -574,6 +576,17 @@ func (s *Manager) persistedSnapshot(id string) []byte {
 	if s.store == nil {
 		return nil
 	}
+	if loader, ok := s.store.(stateByIDLoader); ok {
+		rec, ok, err := loader.LoadState(id)
+		if err != nil {
+			log.Printf("[workerctl] read persisted state %s: %v", id, err)
+			return nil
+		}
+		if !ok {
+			return nil
+		}
+		return rec.Snapshot
+	}
 	recs, err := s.store.LoadAll()
 	if err != nil {
 		log.Printf("[workerctl] read persisted state %s: %v", id, err)
@@ -607,6 +620,12 @@ func (s *Manager) SnapshotAll() {
 	s.mu.Unlock()
 
 	for _, t := range targets {
+		// An untouched lazy worker still has its authoritative state on disk;
+		// snapshotting it would force the very load it deferred (and an empty
+		// snapshot would clobber the persisted one).
+		if lw, ok := t.w.(interface{ Restored() bool }); ok && !lw.Restored() {
+			continue
+		}
 		snap, err := t.w.Snapshot()
 		if err != nil {
 			log.Printf("[workerctl] shutdown snapshot %s: %v", t.id, err)
@@ -697,7 +716,10 @@ func (s *Manager) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) err
 	if err != nil {
 		return err
 	}
+	return s.restoreSuspendedSpec(spec, snapshot)
+}
 
+func (s *Manager) restoreSuspendedSpec(spec worker.SpawnSpec, snapshot []byte) error {
 	l := s.idLock(spec.ID())
 	l.Lock()
 	defer l.Unlock()
@@ -718,17 +740,25 @@ func (s *Manager) RestoreSuspended(cfg worker.WorkerConfig, snapshot []byte) err
 
 // RecoverAll restores the whole declared worker set: every config is
 // re-materialized per its persisted state (running → restore+run, suspended →
-// suspended). protect lists ids that may never be suspended, restarted or
-// destroyed. It is the single startup entry point — the assembly only builds the
-// Manager and calls this.
+// suspended). Lazy-restore workers start without loading or replaying their
+// snapshot and pull it on first use. protect lists ids that may never be
+// suspended, restarted or destroyed. It is the single startup entry point —
+// the assembly only builds the Manager and calls this.
 func (s *Manager) RecoverAll(ctx context.Context, workers []worker.WorkerConfig, protect []string) error {
-	recs, err := s.LoadAll()
+	// Build the specs first so we know which workers are lazy before touching
+	// the store; their large state files must not be read on startup.
+	specs := make([]worker.SpawnSpec, 0, len(workers))
+	for _, cfg := range workers {
+		spec, err := s.buildSpec(cfg)
+		if err != nil {
+			log.Printf("[workerctl] recover worker %s: %v", cfg.ID, err)
+			continue
+		}
+		specs = append(specs, spec)
+	}
+	byID, err := s.loadRecoveryStates(specs)
 	if err != nil {
 		return fmt.Errorf("workerctl: load all: %w", err)
-	}
-	byID := map[string]StateRecord{}
-	for _, rec := range recs {
-		byID[rec.ID] = rec
 	}
 
 	protected := map[string]bool{}
@@ -739,30 +769,91 @@ func (s *Manager) RecoverAll(ctx context.Context, workers []worker.WorkerConfig,
 	s.protected = protected
 	s.mu.Unlock()
 
-	for _, cfg := range workers {
-		rec, ok := byID[cfg.ID]
+	for _, spec := range specs {
+		id := spec.ID()
+		rec, ok := byID[id]
 		if !ok {
 			// Declared but never started: no persisted state yet means a
 			// fresh start, not a suspended one.
-			rec = StateRecord{ID: cfg.ID, State: worker.StateRunning}
+			rec = StateRecord{ID: id, State: worker.StateRunning}
 		}
-		if err := s.restoreOne(ctx, cfg, rec); err != nil {
-			log.Printf("[workerctl] recover worker %s: %v", cfg.ID, err)
+		if rec.State == worker.StateRunning {
+			l := s.idLock(id)
+			l.Lock()
+			err := s.restoreAndRunLocked(ctx, spec, rec.Snapshot)
+			l.Unlock()
+			if err != nil {
+				log.Printf("[workerctl] recover worker %s: %v", id, err)
+			}
+			continue
+		}
+		if err := s.restoreSuspendedSpec(spec, rec.Snapshot); err != nil {
+			log.Printf("[workerctl] recover worker %s: %v", id, err)
 		}
 	}
 	return nil
 }
 
-// restoreOne materializes one worker per its persisted state.
-func (s *Manager) restoreOne(ctx context.Context, cfg worker.WorkerConfig, rec StateRecord) error {
-	if rec.State == worker.StateRunning {
-		if len(rec.Snapshot) > 0 {
-			return s.RestoreAndRun(ctx, cfg, rec.Snapshot)
-		}
-		_, err := s.Create(ctx, cfg)
-		return err
+// loadRecoveryStates reads persisted records for the declared specs. With the
+// assembly's point/status extensions it reads only non-lazy snapshots and only
+// lazy lifecycle states; a plain WorkerStore keeps the whole-store fallback.
+func (s *Manager) loadRecoveryStates(specs []worker.SpawnSpec) (map[string]StateRecord, error) {
+	byID := map[string]StateRecord{}
+	if s.store == nil {
+		return byID, nil
 	}
-	return s.RestoreSuspended(cfg, rec.Snapshot)
+	lazy := map[string]bool{}
+	for _, spec := range specs {
+		if spec.LazyRestore {
+			lazy[spec.ID()] = true
+		}
+	}
+	loader, hasLoader := s.store.(stateByIDLoader)
+	statusLoader, hasStatus := s.store.(stateStatusLoader)
+	hasLazy := false
+	for _, v := range lazy {
+		if v {
+			hasLazy = true
+			break
+		}
+	}
+	if !hasLoader || (hasLazy && !hasStatus) {
+		recs, err := s.store.LoadAll()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			if lazy[rec.ID] {
+				rec.Snapshot = nil
+			}
+			byID[rec.ID] = rec
+		}
+		return byID, nil
+	}
+	for _, spec := range specs {
+		id := spec.ID()
+		if _, seen := byID[id]; seen {
+			continue
+		}
+		if lazy[id] {
+			st, ok, err := statusLoader.LoadStateStatus(id)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				byID[id] = StateRecord{ID: id, State: st}
+			}
+			continue
+		}
+		rec, ok, err := loader.LoadState(id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			byID[id] = rec
+		}
+	}
+	return byID, nil
 }
 
 // StopAll stops all registered workers in reverse registration order.

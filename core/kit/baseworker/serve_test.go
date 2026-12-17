@@ -357,3 +357,90 @@ func TestStopServingFailsInFlightRequests(t *testing.T) {
 		t.Fatal("StopServing did not unblock the request")
 	}
 }
+
+// TestLazyRestoreStepGate pins the generic gate in BaseWorker: presence and
+// transient events do not restore, a stateful event invokes the trigger once
+// before its handler runs, and the restored marker stays set for later events.
+func TestLazyRestoreStepGate(t *testing.T) {
+	w := NewBaseWorker("w1", &recordingChannel{})
+	triggers := 0
+	applied := ""
+	w.SetRestoreTrigger(func() error {
+		triggers++
+		applied = "snapshot"
+		w.MarkRestored()
+		return nil
+	})
+	if w.Restored() {
+		t.Fatal("worker with a lazy trigger starts restored")
+	}
+
+	// Presence chatter must not trigger the restore.
+	w.Step(event.New(event.TypeWorkerReady, "peer", nil))
+	transient := event.New(event.EventType("live.query"), "user", nil)
+	transient.Transient = true
+	w.Step(transient)
+	if triggers != 0 || w.Restored() {
+		t.Fatalf("presence/transient triggered restore: triggers=%d restored=%v", triggers, w.Restored())
+	}
+
+	var sawRestored bool
+	w.Register(Extension{Event: "tool.evt", Description: "test"}, func(event.Event) {
+		sawRestored = w.Restored()
+	})
+	w.Step(event.New(event.EventType("tool.evt"), "peer", nil))
+	if triggers != 1 || applied != "snapshot" || !sawRestored {
+		t.Fatalf("stateful Step: triggers=%d applied=%q handlerSawRestored=%v", triggers, applied, sawRestored)
+	}
+
+	w.Step(event.New(event.EventType("tool.evt"), "peer", nil))
+	if triggers != 1 {
+		t.Fatalf("second event re-triggered restore: %d", triggers)
+	}
+}
+
+// TestServeEventsIsTheSharedCustomLoop pins the reusable loop helper: it gates
+// restore before each event, hands surviving events to the handler in order,
+// and exits when the channel closes.
+func TestServeEventsIsTheSharedCustomLoop(t *testing.T) {
+	w := NewBaseWorker("w1", &recordingChannel{})
+	triggers := 0
+	w.SetRestoreTrigger(func() error {
+		triggers++
+		return nil
+	})
+	ch := make(chan event.Event, 4)
+	handled := make(chan event.EventType, 4)
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		w.ServeEvents(ctx, ch, func(_ context.Context, evt event.Event) {
+			handled <- evt.Type
+		})
+		close(done)
+	}()
+
+	ch <- event.New(event.TypeWorkerReady, "peer", nil)
+	if got := <-handled; got != event.TypeWorkerReady {
+		t.Fatalf("handled %s, want worker.ready", got)
+	}
+	if triggers != 0 {
+		t.Fatal("presence event triggered restore")
+	}
+
+	ch <- event.New(event.EventType("tool.evt"), "peer", nil)
+	if got := <-handled; got != "tool.evt" {
+		t.Fatalf("handled %s, want tool.evt", got)
+	}
+	if triggers != 1 {
+		t.Fatalf("stateful event triggers = %d, want 1", triggers)
+	}
+
+	close(ch)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeEvents did not return when busCh closed")
+	}
+}

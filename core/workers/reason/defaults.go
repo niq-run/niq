@@ -250,6 +250,11 @@ func handleContextOp(w *BaseReasonWorker, evt event.Event, overrideDirective str
 	// the summary from holding a second (stale) copy of them while still preserving
 	// a change that has not reached the prompt yet.
 	directive = directive + programDigestHint
+	// The mounted workspaces are rendered at the transcript head after a real
+	// fold; keep the digest from copying them (same rationale as programs).
+	if len(w.workspaces.Applied) > 0 || len(w.workspaces.Delta) > 0 {
+		directive = directive + workspaceDigestHint
+	}
 
 	reason := ReasonBudget
 	if r, _ := evt.Payload["reason"].(string); r != "" {

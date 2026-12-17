@@ -26,11 +26,13 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/store"
+	"github.com/niq-run/niq/app/standalone/store/migrate"
 	"github.com/niq-run/niq/app/standalone/template"
 )
 
@@ -57,6 +59,16 @@ func Run(opts Options) error {
 	// dropdown has something to offer on first run.
 	if err := template.Seed(template.TemplatesDir()); err != nil {
 		log.Printf("[gateway] seed templates: %v", err)
+	}
+	// Compatibility migration happens once, here at startup. Project and
+	// template reads below assume the current layout and never migrate again.
+	// A failure is logged and skipped so one bad directory does not keep the
+	// control plane from starting.
+	if err := migrate.EnsureTemplates(template.TemplatesDir()); err != nil {
+		log.Printf("[gateway] migrate templates: %v", err)
+	}
+	if err := migrate.EnsureProjects(store.ProjectsRoot()); err != nil {
+		log.Printf("[gateway] migrate projects: %v", err)
 	}
 	c := New(opts.Addr)
 	for _, m := range opts.UI {
@@ -113,6 +125,11 @@ type Gateway struct {
 
 	// ui is the mount table filled by the composition root (see Mount).
 	ui []UIMount
+	// uiCache holds each served bundle file (identity + gzipped bytes, ETag),
+	// keyed by its path relative to the mount. Embedded files carry no modtime
+	// for ServeContent to validate against, so the ETag and the pre-compressed
+	// body are kept here instead of recomputed on every request.
+	uiCache sync.Map
 
 	authUser string // basic-auth user for non-loopback access ("" = disabled)
 	authPass string

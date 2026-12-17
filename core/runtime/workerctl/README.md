@@ -10,7 +10,10 @@ External effects are two explicit ports, not imports:
 
 - `WorkerStore` (`SaveState` / `LoadAll` / `Delete`) persists the runtime half
   of a worker — `StateRecord{ID, State, Snapshot}`. The definition half (id,
-  type, params) belongs to the declaring layer.
+  type, params) belongs to the declaring layer. Optional point-read extensions
+  (`LoadState(id)` / `LoadStateStatus(id)`) let recovery avoid scanning every
+  worker file and let lazy workers check only their lifecycle state without
+  loading a snapshot.
 - `SetSpawnHook` records a worker created at runtime so it survives a restart;
   if the hook fails, `Create` rolls the worker back rather than leaving a live
   instance with no durable declaration.
@@ -36,9 +39,15 @@ dropped.
 Recovery has two entry points: `RestoreAndRun` (build + restore + start from
 persisted params and snapshot) and `RestoreSuspended` (materialize as suspended,
 keeping the snapshot for a later `Resume`). `RecoverAll` is the single startup
-call — it reads every record, then re-materializes each declared config per
-its persisted state, treating "declared but never started" as a fresh start.
-`SnapshotAll` and `StopAll` are the shutdown path.
+call — it builds the specs first, reads only the records each one needs (using
+the point/status extensions when available), then re-materializes each declared
+config per its persisted state, treating "declared but never started" as a
+fresh start. A `SpawnSpec` marked `LazyRestore` starts without receiving a
+snapshot: it uses its own assembly-injected callback to load state on first
+use, and recovery never writes an empty snapshot over the persisted one.
+`SnapshotAll` and `StopAll` are the shutdown path; `SnapshotAll` skips an
+untouched lazy worker (one exposing `Restored() == false`) so shutdown does not
+force the load it deferred.
 
 ## Concurrency
 

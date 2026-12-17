@@ -797,7 +797,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       const name = w.name ?? 0
       const model = w.model ?? 0
       const pct = w.pct ?? 0
-      const chipFull = name + model + pct + (model + pct > 0 ? 16 : 0)
+      // One 8px gap after the name; the model and the percentage are flush.
+      const chipFull = name + model + pct + (model + pct > 0 ? 8 : 0)
       need0 = chipFull + attach + stop + mode + send + 4 * GAP_FULL
       need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
       need2 = name + more + stop + send + 3 * GAP_COMPACT
@@ -1055,11 +1056,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   const modelFieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: colors.textDimmed }
   const modelChip = loneTarget ? (
-    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, marginRight: 'auto' }}>
+    // The model name and the context percentage sit flush (each control brings
+    // its own padding); only the worker name keeps a gap before the model.
+    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto' }}>
       {/* No frame in single mode: the fixed target reads as a line of text.
           The worker name opens its detail overlay; the model name is the
           provider/model/effort control. */}
-      <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0 }}>
+      <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0, marginRight: 8 }}>
       <TextButton
         band
         onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}

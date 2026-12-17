@@ -17,7 +17,11 @@ that predate it, and only then indexes that column.
 Recipients are stored twice: as a JSON column for display, and normalized into
 `event_recipients`, one row per delivered-to worker. Worker filters go through
 the normalized table so a match is exact equality on an indexed column instead
-of a `LIKE` that would both scan and match substring ids.
+of a `LIKE` that would both scan and match substring ids. Each new recipient row
+also denormalizes the event's `timestamp` and `event_id`, backed by a partial
+index ordered `(worker_id, timestamp DESC, event_id DESC)`; rows written before
+this column existed keep them NULL and are intentionally outside the recipient
+history branch (the event itself stays in global history / by-request).
 
 `List` composes the filter in SQL: `WorkerIDs` (overriding the `workerID`
 argument, where `"*"` or empty means all), `WorkerRoles` (`sent` /
@@ -25,16 +29,20 @@ argument, where `"*"` or empty means all), `WorkerRoles` (`sent` /
 `ExcludeTypes` / `ExcludeTypePrefixes` / `KeepTypes` blacklist, where a kept
 exact type survives a covering prefix. It pages on `(timestamp, id)` through a
 row-value comparison — a total order that survives asynchronous persistence,
-unlike `rowid`. `Append` runs one transaction with a 5 s timeout and inserts
-with `INSERT OR IGNORE`, so a replayed event id is not an error and its missing
-recipient rows are still added.
+unlike `rowid`. Worker-scoped queries are split into sender/delegator/target/
+recipient branches; each branch applies the filters and takes its own ordered
+`LIMIT` through a composite index, then the small branch results are merged, so
+history cost is bounded by the page size rather than the worker's full history.
+`Append` runs one transaction with a 5 s timeout and inserts with `INSERT OR
+IGNORE`, so a replayed event id is not an error and its missing recipient rows
+are still added.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
 | `store.go` | `New`/`Close`, the DSN pragmas, the in-place schema migration, `Append` and its recipient rows, `List` and `Get`, and the scan helper that decodes payload and recipients. |
-| `store_test.go` | The exact/prefix type blacklist with keep overrides, the `request_id` round-trip and filter, the pre-`request_id` database upgrade, and the `EXPLAIN QUERY PLAN` check that the poll seeks its index. |
+| `store_test.go` | The exact/prefix type blacklist with keep overrides, the `request_id` round-trip and filter, the pre-`request_id` database upgrade, the recipient ordering columns/migration, branch filtering before limit, and the `EXPLAIN QUERY PLAN` check that the poll seeks its index. |
 
 ## Invariants
 

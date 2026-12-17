@@ -9,6 +9,12 @@ export type WorkerSelectMode = 'single' | 'multi'
 /** How the sidebar rows are grouped: nothing, one group per linked workspace,
  *  or one group per (top-level) tag. */
 export type WorkerGrouping = 'none' | 'workspace' | 'tag'
+/** How the sidebar orders its worker rows: the user's drag order, or the
+ *  server's last_active_at stamp (most recently active first). */
+export type WorkerSortMode = 'manual' | 'active'
+/** What the row's trailing auxiliary slot shows: nothing, the worker id, or
+ *  the last-active time rendered as a relative age. */
+export type WorkerRowAux = 'none' | 'id' | 'active'
 
 export interface WorkerFilter {
   /** Free-text filter over id / label / type / description / tags. */
@@ -23,10 +29,15 @@ export interface WorkerFilter {
   /** The sidebar's grouping (default none). A display option, so it stays out
    *  of workerFilterActive. */
   groupBy?: WorkerGrouping
-  /** Show the worker id beside its remark name in the sidebar rows (default
-   *  off: one identity per row). A display option, so it stays out of
-   *  workerFilterActive. */
+  /** Trailing auxiliary info beside the worker name (default none): nothing,
+   *  id, or relative last-active time. A display option, so it stays out of
+   *  workerFilterActive. `showId` is the legacy boolean this replaced. */
+  rowAux?: WorkerRowAux
+  /** @deprecated use rowAux; kept only to migrate old saved filters. */
   showId?: boolean
+  /** Row ordering (default manual): the persisted drag order, or last_active_at
+   *  descending. A display option, so it stays out of workerFilterActive. */
+  sortBy?: WorkerSortMode
 }
 
 export const DEFAULT_WORKER_FILTER: WorkerFilter = {
@@ -35,7 +46,8 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
   online: 'online',
   groupByTag: true,
   groupBy: 'none',
-  showId: false,
+  rowAux: 'none',
+  sortBy: 'manual',
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
@@ -67,7 +79,10 @@ export function loadWorkerFilter(): WorkerFilter {
       groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
         ? parsed.groupBy
         : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
-      showId: parsed.showId === true,
+      rowAux: parsed.rowAux === 'id' || parsed.rowAux === 'active'
+        ? parsed.rowAux
+        : parsed.showId === true ? 'id' : 'none',
+      sortBy: parsed.sortBy === 'active' ? 'active' : 'manual',
     }
   } catch {
     return emptyFilter()
@@ -178,6 +193,35 @@ export function moveGroupOrder(
 
 // Tags under this prefix are WebUI bookkeeping (currently the resident /
 // temporary filing), not the worker's own taxonomy: tag views skip them.
+// Workspace associations a worker carries in its declaration params. A
+// workspace worker is its own workspace; any other worker names its workspaces
+// in the ordered `params.workspaces` list. The sidebar's workspace grouping
+// lists the worker under every one it is bound to.
+export function workspaceIdsFromParams(params?: Record<string, unknown>): string[] {
+  const raw = params?.workspaces
+  if (raw === undefined) return []
+  const out: string[] = []
+  const add = (v: unknown) => {
+    if (typeof v === 'string') {
+      const id = v.trim()
+      if (id) out.push(id)
+    } else if (Array.isArray(v)) {
+      for (const item of v) add(item)
+    }
+  }
+  add(raw)
+  return [...new Set(out)]
+}
+
+export function workerWorkspaceIds(w: {
+  id: string
+  type?: string
+  params?: Record<string, unknown>
+}): string[] {
+  if (w.type === 'workspace') return [w.id]
+  return workspaceIdsFromParams(w.params)
+}
+
 export const WEBUI_TAG_PREFIX = 'webui/'
 
 export function groupingTags(w: { tags?: string[] }): string[] {

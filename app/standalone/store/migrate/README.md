@@ -1,12 +1,38 @@
 # store/migrate — the only reader of older file formats
 
 `store/migrate` converts the pre-schema-2 layout into the current one, and is
-the only package allowed to know what that layout looked like. It also renames
-the retired schema-2 worker vocabulary in place, a name change rather than a
-format change. The runtime reads schema 2 exclusively, so compatibility
-branches never reach the worker model or project storage. `store` calls
-`EnsureProject` before a project or manifest read; `template` calls
-`EnsureTemplates` before listing or loading a template.
+the only package allowed to know what that layout looked like. It also carries
+the later in-place rewrites (name normalization, retired params, moving state
+snapshot fields into declarations, identity split). The runtime reads the
+current layout exclusively, so compatibility branches never reach the worker
+model, project storage or template reads.
+
+## When it runs: once, at startup
+
+Compatibility migration is a startup pass, not a read hook: the gateway seeds
+and migrates the shared templates and scans every project directory in
+`gateway.Run`, and a project process ensures its own directory in
+`RunProject`. `LinkProject` and `CreateProject` also ensure their directory
+before returning. `store` and `template` reads do no migration at all.
+
+Every migrated directory carries one marker file, `<dir>/.compatibility`,
+holding the decimal `CompatibilityVersion` (migrate.go). It is a single number
+covering every file shape in that directory — `project.json`, `workers.json`,
+`workers.archived.json`, `identities.json`, worker `state.json` snapshots and,
+for a templates directory, every `template.json`. When a new one-time rewrite
+is added, bump `CompatibilityVersion` once in `migrate.go`.
+
+`EnsureProject` / `EnsureTemplates` first read the marker and return if it is
+at or above `CompatibilityVersion`; that is the steady-state cost of a project
+start. Only a missing or older marker takes the per-directory `.migrate.lock`,
+runs the idempotent steps, and writes the new marker atomically. `EnsureProjects`
+runs `EnsureProject` over each project under the projects root; one broken
+project is logged and reported without preventing the others.
+
+A derivative `state.json` that is unreadable (e.g. caught mid-write) is still
+skipped without failing startup, but a skipped state move leaves the marker
+unadvanced: the next startup retries it. When migration code is retired at
+release, the marker file and the compatibility gate are removed with it.
 
 ## What a legacy project becomes
 
@@ -25,15 +51,17 @@ conflicting duplicate is an error rather than a silent override. `managed` /
 keeps no `params`, and only `unmanaged-process` keeps a credential. Identities
 that belong to no worker are dropped and reported, not carried along.
 
-## Convert once, on first read
+## Convert once, with a marker
 
-The gate is `schema_version >= 2` plus a `workers.json` on disk; schema-2
-metadata with no declaration file gets an empty `workers.json`, not a second
-conversion. A converted project costs a read of `project.json` and of each
-declaration file, plus one stat of `identities.json`, per call; it writes
-nothing unless there is a name to normalize, and a second run leaves the bytes
-untouched. Backups are taken before the first rewrite (`project.json.bak`,
-`identities.json.bak`). The only files removed are the old
+The legacy conversion gate is `schema_version >= 2` plus a `workers.json` on
+disk; schema-2 metadata with no declaration file gets an empty `workers.json`,
+not a second conversion. On top of that, the project's `.compatibility` marker
+records that every compatibility step for the current `CompatibilityVersion`
+has completed; a marked directory is not opened again on later startups. A
+first pass costs one read of `project.json` and each declaration file, plus the
+state snapshots scanned by the state-to-params moves, then writes nothing on
+subsequent starts. Backups are taken before the first rewrite
+(`project.json.bak`, `identities.json.bak`). The only files removed are the old
 `id/identities.json` (and an `id/` left empty) and a redundant legacy
 `root_secret` when the root copy already exists.
 
@@ -41,14 +69,18 @@ untouched. Backups are taken before the first rewrite (`project.json.bak`,
 
 | File | Responsibility |
 |---|---|
-| `migrate.go` | `EnsureProject`, `EnsureTemplates`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, and the retired type/id renaming (including the app-hosted WebUI declaration that is dropped rather than renamed). |
-| `migrate_test.go` | The full legacy-project conversion, template conversion, and the idempotence of name normalization. |
+| `migrate.go` | `CompatibilityVersion` / `.compatibility` marker, `EnsureProject`, `EnsureProjects`, `EnsureTemplates`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, and the retired type/id renaming (including the app-hosted WebUI declaration that is dropped rather than renamed). |
+| `migrate_test.go` | The full legacy-project conversion, template conversion, marker fast path, startup directory scan, unreadable-state retry, and the idempotence of name normalization. |
 
 ## Invariants
 
-- **Runtime code never sees a legacy shape.** Conversion is a precondition of a
-  read, not a repair pass someone remembers to run.
+- **Runtime code never sees a legacy shape.** Conversion is a startup
+  precondition, not a per-read repair pass.
+- **One marker covers every file shape in a directory.** Bump
+  `CompatibilityVersion` for a new step; never add a second per-file marker.
 - **Every conversion is idempotent**, and re-running it changes no bytes.
+- **A skipped state move does not advance the marker**, so the next startup
+  retries instead of losing the move.
 - **User prose is never rewritten.** Retired names are fixed in declaration and
   ACL fields; free text is left for a human.
 - **A broken template worker is skipped, a broken project worker fails.** The

@@ -62,6 +62,48 @@ func transcriptText(w *Worker) string {
 // TestToolSurfaceMatchesReason pins the alignment: coding exposes exactly the
 // reason worker's default whitelist (message / request). The program worker's
 // run is reached through request, not as a listed tool.
+// TestWorkspaceExtensionsRegistered verifies coding exposes the workspace
+// data-plane attach/detach events to peers/control plane, while keeping them out
+// of the model's own tool list.
+func TestWorkspaceExtensionsRegistered(t *testing.T) {
+	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
+	have := map[string]bool{}
+	for _, e := range w.Extensions() {
+		have[string(e.Event)] = true
+	}
+	for _, want := range []string{string(reason.TypeWorkspaceAttach), string(reason.TypeWorkspaceDetach)} {
+		if !have[want] {
+			t.Errorf("workspace capability %q must be registered (got %v)", want, have)
+		}
+	}
+	names := toolNames(w)
+	for _, unwanted := range []string{"workspace_attach", "workspace_detach"} {
+		if names[unwanted] {
+			t.Errorf("workspace meta event %q must not be a model tool (got %v)", unwanted, names)
+		}
+	}
+}
+
+// TestMultipleWorkspaceGuideSeed verifies the multi-workspace config seeds every
+// workspace guide at the transcript head in order.
+func TestMultipleWorkspaceGuideSeed(t *testing.T) {
+	w := NewWorker(Config{
+		ID:  "coder",
+		Bus: stubChannel{},
+		WorkspaceGuides: []reason.WorkspaceGuideSeed{
+			{WorkerID: "ws-a"},
+			{WorkerID: "ws-b"},
+		},
+	})
+	got := transcriptText(w)
+	if !strings.Contains(got, "[bound workspace: ws-a]") || !strings.Contains(got, "[bound workspace: ws-b]") {
+		t.Fatalf("multi-workspace seeds missing:\n%s", got)
+	}
+	if strings.Index(got, "ws-a") > strings.Index(got, "ws-b") {
+		t.Fatalf("workspace guides out of order:\n%s", got)
+	}
+}
+
 func TestToolSurfaceMatchesReason(t *testing.T) {
 	w := NewWorker(Config{ID: "coder", Bus: stubChannel{}})
 	names := toolNames(w)
@@ -129,22 +171,24 @@ func TestCompactionAddendumSurvivesCustomDirective(t *testing.T) {
 // message (binding header + working dir), not a system-prompt program. No file
 // content is read here: AGENT.md is the workspace worker's job.
 func TestWorkspaceGuideSeed(t *testing.T) {
-	dir := t.TempDir()
 	w := NewWorker(Config{
-		ID:             "coder",
-		Bus:            stubChannel{},
-		PreloadTargets: []string{"ws"},
-		WorkspaceGuide: reason.WorkspaceGuideSeed{WorkerID: "ws", Cwd: dir},
+		ID:              "coder",
+		Bus:             stubChannel{},
+		PreloadTargets:  []string{"ws"},
+		WorkspaceGuides: []reason.WorkspaceGuideSeed{{WorkerID: "ws"}},
 	})
 
 	got := transcriptText(w)
 	for _, want := range []string{
 		"[bound workspace: ws]",
-		"Work in ",
+		"mount.list",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("transcript seed missing %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "Work in ") {
+		t.Errorf("workspace guide must not carry a cwd:\n%s", got)
 	}
 
 	// Seeds are messages, not system-prompt programs.

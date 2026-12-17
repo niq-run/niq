@@ -21,6 +21,11 @@ import { isVisibleRow } from './timeline'
 // reader stays put while history fills in.
 const HISTORY_PAGE = 100
 const HISTORY_CHUNK = 10
+// The first screen only needs enough events to cover the viewport; the view's
+// short-timeline backfill pages more in automatically when it does not. Pulling
+// a full 100-event page up front made opening a conversation wait for, and
+// parse, far more history than is visible.
+const INITIAL_HISTORY_PAGE = 40
 
 // Round-watchdog bookkeeping: delivered live but never persisted, and never
 // worth showing. Keep this in sync with the Go constant.
@@ -50,14 +55,17 @@ export interface TimelineStreamConfig {
   enabled: boolean
   // The project's API base.
   base: string
-  // Subscription scope. An empty worker list leaves the filter off entirely.
+  // Subscription scope. An empty worker list leaves the filter off entirely,
+  // unless workerTypes names worker types to include (the server resolves them
+  // to the workers of those types).
   workers: string[]
+  workerTypes?: string[]
   roles?: string[]
   trace?: string
   types?: string[]
   exclude?: string[]
   // What the initial history pull and the "load earlier" pager ask for.
-  history: { workers: string[]; types: string[]; exclude: string[]; roles?: string[]; trace?: string }
+  history: { workers: string[]; workerTypes?: string[]; types: string[]; exclude: string[]; roles?: string[]; trace?: string }
   // Identity of the subscription. A change re-subscribes; with keepAcrossScope
   // the loaded timeline survives it (the view filters rows itself) as long as
   // the non-scope part of the key (keepSuffix: response-only, streaming, fold)
@@ -85,6 +93,14 @@ export interface TimelineStream {
   events: EventPayload[]
   loadMore: () => Promise<boolean>
   hasOlder: boolean
+  // True until the first history page for the current subscription has been
+  // answered (or the stream failed): the talk view shows its loading dots
+  // instead of "no messages yet" while this is set.
+  initialLoading: boolean
+  // Bumped every time the timeline is rebuilt for a new subscription (a
+  // conversation switch, a filter change). The view fades its content in on
+  // each bump; the events never remount it, so scroll state survives.
+  scopeSeq: number
   // The reader is pinned to the bottom of this timeline.
   setFollowing: (v: boolean) => void
   deliveries: Record<string, string[]>
@@ -93,6 +109,13 @@ export interface TimelineStream {
 export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   const [events, setEvents] = useState<EventPayload[]>([])
   const [noMore, setNoMore] = useState(false)
+  // Which subscription key's first history page has been settled (answered or
+  // failed). Comparing it with the current key during render means a brand-new
+  // subscription — including the very first paint before the effect runs — is
+  // already "loading": the view's dots appear immediately instead of flashing
+  // the "no messages yet" line until an effect has had a chance to run.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const [scopeSeq, setScopeSeq] = useState(0)
   const [deliveries, setDeliveries] = useState<Record<string, string[]>>({})
   const eventsRef = useRef<EventPayload[]>([])
   const seenRef = useRef<Set<string>>(new Set())
@@ -104,6 +127,10 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // What the current subscription covers, so a change that only adds a
   // conversation can keep the loaded events.
   const scopeRef = useRef({ suffix: '', key: '' })
+  // The worker set of the current subscription, to tell a conversation switch
+  // from a mere re-render (see scopeSeq).
+  const workersRef = useRef('')
+  const workersPrimedRef = useRef(false)
   const keyRef = useRef(cfg.key)
   keyRef.current = cfg.key
   const sseOpenAtRef = useRef(0)
@@ -141,6 +168,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
 
     const params = new URLSearchParams()
     for (const id of conf.workers) params.append('worker', id)
+    for (const wt of conf.workerTypes ?? []) params.append('worker_type', wt)
     for (const role of conf.roles ?? []) params.append('role', role)
     if (conf.trace) params.set('trace', conf.trace)
     for (const t of conf.types ?? []) params.append('type', t)
@@ -153,6 +181,17 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     // filters rows by its own worker set, so rows the stream no longer covers
     // are simply not rendered, while keeping them lets the reader keep their
     // scroll position instead of being emptied and refilled.
+    // A change of the watched worker set is a conversation switch even when
+    // the loaded events are kept across it: the view fades its content in.
+    const workersKey = conf.workers.join(',')
+    if (!workersPrimedRef.current) {
+      // The first subscription is the initial load, not a switch.
+      workersPrimedRef.current = true
+      workersRef.current = workersKey
+    } else if (workersRef.current !== workersKey) {
+      workersRef.current = workersKey
+      setScopeSeq((n) => n + 1)
+    }
     const suffix = conf.keepSuffix ?? ''
     const prev = scopeRef.current
     const kept = !!conf.keepAcrossScope && prev.key.startsWith('talk-') && myKey.startsWith('talk-') && prev.suffix === suffix
@@ -166,16 +205,23 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       deliveriesRef.current = {}
       cfgRef.current.onRebuild?.()
     }
+    // A re-subscription (e.g. the stream was disabled while a panel was open)
+    // starts its history pull over; clearing the key marks it loading until the
+    // new watermark is answered.
+    setLoadedKey(null)
 
     // Page backwards from the watermark to fill history. Merged into whatever
     // the live stream already delivered (the watermark event itself arrives
     // this way) instead of wiping: events consumed between connect and this
     // response are newer than the history page and would be lost.
     const loadInitialHistory = async (watermark: string) => {
-      if (!watermark) return
+      if (!watermark) {
+        if (keyRef.current === myKey) setLoadedKey(myKey)
+        return
+      }
       markNoMore(false)
       try {
-        const older = (await loadEventsBefore(watermark, HISTORY_PAGE, conf.history)) as EventPayload[]
+        const older = (await loadEventsBefore(watermark, INITIAL_HISTORY_PAGE, conf.history)) as EventPayload[]
         if (keyRef.current !== myKey) return
         const filtered = older.filter((e) => e.type !== 'event.delivered' && !isWatchdogNoise(e))
         const merged = mergeEvents(eventsRef.current, filtered)
@@ -190,6 +236,9 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
           console.warn(`[stream-diag] re-pull: recent-send=${found ? 'found' : 'MISSING'} sent='${ls.text}' evts=${merged.length}`)
         }
       } catch { /* a failed pull leaves the live timeline as it is */ }
+      finally {
+        if (keyRef.current === myKey) setLoadedKey(myKey)
+      }
     }
 
     // The browser's EventSource reconnects on its own only while every attempt
@@ -246,6 +295,7 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       src.onerror = () => {
         if (disposed || src !== es) return
         if (keyRef.current === myKey) {
+          setLoadedKey(myKey)
           cfgRef.current.onDropped?.(true)
           const now = Date.now()
           const ls = cfgRef.current.recentSend?.()
@@ -368,5 +418,6 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
     }
   }, [markNoMore])
 
-  return { events, loadMore, hasOlder: !noMore, setFollowing, deliveries }
+  const initialLoading = cfg.enabled && loadedKey !== cfg.key
+  return { events, loadMore, hasOlder: !noMore, initialLoading, scopeSeq, setFollowing, deliveries }
 }

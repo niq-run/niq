@@ -7,6 +7,7 @@ import type { CreateWorkerResult, ProgramInfo, WorkerInfo } from '../types'
 import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
 import ChoicePills from '../components/ChoicePills'
 import ProgramPicker from '../components/ProgramPicker'
+import WorkspacePicker from '../components/WorkspacePicker'
 import Modal from '../components/Modal'
 import TagInput from '../components/TagInput'
 import { isValidWorkerId } from '../ids'
@@ -115,18 +116,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
 
   // The worker's mount list: live when the bus answered, the declaration's
   // params.mounts otherwise. The first (or the primary) mount is the cwd.
-  const mountListOf = (w: WorkerInfo): string[] => {
-    const live = mounts[w.id]?.mounts
-    if (live && live.length > 0) return live
-    const declared = w.params?.mounts
-    return Array.isArray(declared) ? declared.filter((x): x is string => typeof x === 'string') : []
-  }
-  const primaryMountOf = (w: WorkerInfo): string => {
-    const list = mountListOf(w)
-    const primary = mounts[w.id]?.primary
-    return primary && list.includes(primary) ? primary : (list[0] ?? '')
-  }
-
   const toggleWorkspace = (wid: string) => {
     if (!workspaceEnabled) return
     setWorkspaceIds((prev) => {
@@ -136,38 +125,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
       return next
     })
   }
-
-  const check = (active: boolean) => (
-    <span
-      aria-hidden="true"
-      style={{
-        flexShrink: 0,
-        width: 14,
-        height: 14,
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 4,
-        border: '1px solid ' + (active ? colors.accent : colors.border),
-        background: active ? colors.accent : 'transparent',
-      }}
-    >
-      {active && (
-        <span
-          style={{
-            display: 'inline-block',
-            width: 4,
-            height: 8,
-            borderStyle: 'solid',
-            borderColor: '#fff',
-            borderWidth: '0 2px 2px 0',
-            transform: 'rotate(45deg)',
-            marginTop: -1,
-          }}
-        />
-      )}
-    </span>
-  )
 
   const toggleProgram = (name: string) => {
     setSelectedPrograms((prev) => {
@@ -189,16 +146,8 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
     setBusy(true)
     try {
       const params: Record<string, unknown> = {}
-      if (type === 'coding') {
-        // The backend binds one workspace today; the UI keeps the multi-select
-        // so a later backend can take the whole set. The first pick wins.
-        const first = Array.from(workspaceIds)[0]
-        if (first) {
-          params.workspace = first
-          const ws = workspaceWorkers.find((w) => w.id === first)
-          const cwd = ws ? primaryMountOf(ws) : ''
-          if (cwd) params.cwd = cwd
-        }
+      if (type === 'coding' && workspaceIds.size > 0) {
+        params.workspaces = Array.from(workspaceIds)
       }
 
       // Seed the chosen programs. Instruction programs contribute their body to
@@ -292,75 +241,14 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
               param, so the field is not rendered for them at all. */}
           {workspaceEnabled && (
             <Field label={t('unit.create.workspace')}>
-              {workspaceWorkers.length === 0 ? (
-                <div style={{ ...fs.hint, marginTop: 0 }}>{t('unit.create.workspace.empty')}</div>
-              ) : (
-                <div
-                  style={{
-                    border: '1px solid ' + colors.border,
-                    borderRadius: 4,
-                    height: 232,
-                    minHeight: 140,
-                    maxHeight: 480,
-                    overflowY: 'auto',
-                    resize: 'vertical',
-                  }}
-                >
-                  {workspaceWorkers.map((w) => {
-                    const on = workspaceIds.has(w.id)
-                    const dirs = mountListOf(w)
-                    const primary = primaryMountOf(w)
-                    return (
-                      <div
-                        key={w.id}
-                        onClick={() => toggleWorkspace(w.id)}
-                        style={{
-                          display: 'flex', alignItems: 'flex-start', gap: 8,
-                          padding: '7px 10px', cursor: 'pointer',
-                          background: on ? colors.bg : undefined,
-                        }}
-                      >
-                        <span style={{ marginTop: 2 }}>{check(on)}</span>
-                        {/* Name and id on the first line; the mounted
-                            directories underneath as secondary information. */}
-                        <span style={{ minWidth: 0, flex: 1 }}>
-                          <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                            <span style={{ color: colors.text, fontSize: fontSizes.base, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {w.label || w.id}
-                            </span>
-                            {w.label && w.label !== w.id && (
-                              <span style={{ marginLeft: 'auto', color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>
-                                {w.id}
-                              </span>
-                            )}
-                          </span>
-                          {dirs.length > 0 && (
-                            <span
-                              title={dirs.join('\n')}
-                              style={{
-                                display: 'block', color: colors.textDimmed, fontSize: fontSizes.sm,
-                                lineHeight: 1.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {dirs.map((d, i) => (
-                                <span key={d}>
-                                  {i > 0 && <span style={{ opacity: 0.6 }}> · </span>}
-                                  <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>{d}</span>
-                                  {d === primary && (
-                                    <span style={{ marginLeft: 6, color: colors.accent, fontSize: fontSizes.xs }}>
-                                      {t('wd.mounts.primary')}
-                                    </span>
-                                  )}
-                                </span>
-                              ))}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+              <WorkspacePicker
+                workspaces={workspaceWorkers}
+                selected={workspaceIds}
+                onToggle={toggleWorkspace}
+                liveMounts={mounts}
+                height={232}
+                emptyText={t('unit.create.workspace.empty')}
+              />
             </Field>
           )}
 

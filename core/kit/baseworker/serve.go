@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/niq-run/niq/core/itfs/event"
@@ -227,6 +228,125 @@ func (w *BaseWorker) StopServing() error {
 	return nil
 }
 
+// restoreState is the shared lazy-restore gate. It lives behind a pointer so
+// BaseWorker stays copyable by value and copies share one state, like the
+// extension registry, durability channel and activity stamp.
+type restoreState struct {
+	mu             sync.Mutex
+	restored       atomic.Bool
+	triggerRestore func() error
+}
+
+// SetRestoreTrigger injects the assembly-supplied restore trigger. A non-nil
+// trigger leaves the worker unrestored: the first stateful event calls
+// triggerRestore once, synchronously, and the trigger itself invokes the
+// worker's normal Restore method with the snapshot it loaded. A nil trigger
+// keeps the worker eager (already restored).
+func (w *BaseWorker) SetRestoreTrigger(triggerRestore func() error) {
+	r := w.restoreGate()
+	r.mu.Lock()
+	r.triggerRestore = triggerRestore
+	r.restored.Store(triggerRestore == nil)
+	r.mu.Unlock()
+}
+
+// EnsureRestored runs the injected restore trigger at most once. It is safe to
+// call from the event loop and from Snapshot concurrently.
+func (w *BaseWorker) EnsureRestored() error {
+	r := w.restoreGate()
+	if r.restored.Load() {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.restored.Load() {
+		return nil
+	}
+	if r.triggerRestore == nil {
+		r.restored.Store(true)
+		return nil
+	}
+	if err := r.triggerRestore(); err != nil {
+		return err
+	}
+	r.restored.Store(true)
+	return nil
+}
+
+// MarkRestored records that the worker's persisted state is now in memory.
+// Concrete Restore implementations call it after applying a snapshot.
+func (w *BaseWorker) MarkRestored() { w.restoreGate().restored.Store(true) }
+
+// Restored reports whether the worker's state is loaded (always true for eager
+// workers; false for an untouched lazy worker).
+func (w *BaseWorker) Restored() bool { return w.restoreGate().restored.Load() }
+
+// NeedsRestore reports whether an inbound event can need the worker's persisted
+// state. Presence/health/discovery and transient live-only events are answered
+// without state, so the startup broadcast burst does not force every lazy
+// worker to load its snapshot.
+func NeedsRestore(evt event.Event) bool {
+	switch evt.Type {
+	case event.TypeWorkerReady, event.TypeWorkerGone,
+		event.TypeWorkerHealth, event.TypeWorkerDiscover:
+		return false
+	}
+	return !evt.Transient
+}
+
+// EnsureRestoredFor applies the event-level filter and then the restore gate.
+func (w *BaseWorker) EnsureRestoredFor(evt event.Event) error {
+	if !NeedsRestore(evt) {
+		return nil
+	}
+	return w.EnsureRestored()
+}
+
+// PrepareEvent is the event-loop entry check: before a worker handles any
+// event, this verifies its state is restored (skipping state-free presence and
+// transient events) and answers a failed restore to a waiting request. Returns
+// false when the event must be dropped.
+func (w *BaseWorker) PrepareEvent(evt event.Event) bool {
+	if err := w.EnsureRestoredFor(evt); err != nil {
+		logf("%s: lazy restore: %v", w.ID(), err)
+		if evt.RequestId != "" {
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, "restore persisted state: "+err.Error(), evt.TraceID)
+		}
+		return false
+	}
+	return true
+}
+
+func (w *BaseWorker) restoreGate() *restoreState {
+	if w.restore == nil {
+		w.restore = &restoreState{}
+		w.restore.restored.Store(true)
+	}
+	return w.restore
+}
+
+// ServeEvents is the shared event loop for workers with a custom handler:
+// it consumes busCh until the channel closes or ctx is done, runs the lazy
+// restore gate before each event (dropping events whose restore failed), and
+// hands the event synchronously to handle. Workers that only need the standard
+// Step flow can use Serve / StartServing instead.
+func (w *BaseWorker) ServeEvents(ctx context.Context, busCh <-chan event.Event, handle func(context.Context, event.Event)) {
+	for {
+		select {
+		case evt, ok := <-busCh:
+			if !ok {
+				return
+			}
+			if !w.PrepareEvent(evt) {
+				continue
+			}
+			handle(ctx, evt)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // Step routes one inbound event through the three consumers, in this order:
 //
 //  1. a reply to something this worker asked resolves it (and is then offered
@@ -236,6 +356,9 @@ func (w *BaseWorker) StopServing() error {
 //  3. everything else goes to the extension registry, which answers protocol
 //     events, runs the registered handler, or answers request.failed.
 func (w *BaseWorker) Step(evt event.Event) {
+	if !w.PrepareEvent(evt) {
+		return
+	}
 	if w.resolveReply(evt) {
 		w.publish(evt)
 		return

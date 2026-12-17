@@ -68,6 +68,12 @@ func CreateProject(id, templateName string, template *TemplateConfig) (*Project,
 			return nil, fmt.Errorf("project: copy template programs: %w", err)
 		}
 	}
+	// Run the compatibility pass once on the new directory and stamp its
+	// marker, so normalization of any legacy template keys happens now and
+	// later reads and starts can trust the current layout.
+	if err := migrate.EnsureProject(store.ProjectDir(id)); err != nil {
+		return nil, fmt.Errorf("project: prepare compatibility: %w", err)
+	}
 	return p, nil
 }
 
