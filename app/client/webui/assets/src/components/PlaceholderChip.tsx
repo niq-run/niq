@@ -26,7 +26,7 @@ export default function PlaceholderChip({ kindLabel, name, meta, dataKind, sente
   const hide = () => { if (ref.current) hideChipHover(ref.current) }
   useEffect(() => {
     const el = ref.current
-    return () => { if (el) hideChipHover(el) }
+    return () => { if (el) hideChipHover(el, true) }
   }, [])
   return (
     <span

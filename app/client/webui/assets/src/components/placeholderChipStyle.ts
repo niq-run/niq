@@ -100,6 +100,27 @@ export interface HoverCardContent {
 
 let hoverCard: HTMLDivElement | null = null
 let hoverAnchor: HTMLElement | null = null
+let hideTimer: number | null = null
+// Finishing the trip from a chip to its card takes a few frames; keeping the
+// card alive briefly after the pointer leaves lets the pointer cross the gap
+// and land on the card instead of seeing it vanish.
+const HOVER_HIDE_DELAY_MS = 180
+
+function clearHideTimer() {
+  if (hideTimer != null) {
+    window.clearTimeout(hideTimer)
+    hideTimer = null
+  }
+}
+
+function hideHoverCardNow() {
+  clearHideTimer()
+  if (!hoverCard) return
+  hoverCard.style.visibility = 'hidden'
+  hoverCard.style.left = '-9999px'
+  hoverCard.style.top = '-9999px'
+  hoverAnchor = null
+}
 
 function ensureHoverCard(colors: Palette): HTMLDivElement {
   if (hoverCard) return hoverCard
@@ -110,10 +131,14 @@ function ensureHoverCard(colors: Palette): HTMLDivElement {
   // Keep the palette in sync: the card is recreated without listeners and
   // restyled on every show, so only the base chrome lives here.
   void colors
+  // The card itself is interactive: entering it cancels a pending leave, and
+  // leaving it dismisses after the same short grace period.
+  el.addEventListener('mouseenter', clearHideTimer)
+  el.addEventListener('mouseleave', () => hideChipHover())
   // Scrolling or resizing moves the anchor out from under the card; dismiss it
   // rather than leaving a floating card pinned to stale coordinates.
-  window.addEventListener('scroll', () => hideChipHover(), true)
-  window.addEventListener('resize', () => hideChipHover())
+  window.addEventListener('scroll', () => hideChipHover(undefined, true), true)
+  window.addEventListener('resize', () => hideChipHover(undefined, true))
   return el
 }
 
@@ -127,7 +152,13 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
-    background: colors.overlayBg,
+    // A soft sheen gives the floating card depth: a cool accent glow in the
+    // top-left corner fading into the panel surface, then the page tone at the
+    // bottom edge. It stays legible on both themes because every stop is drawn
+    // from the palette (the accent tint is already a low-opacity wash).
+    background:
+      `radial-gradient(130% 100% at 0% 0%, ${colors.accentBg} 0%, transparent 58%), ` +
+      `linear-gradient(160deg, ${colors.bgLight} 0%, ${colors.overlayBg} 48%, ${colors.bg} 100%)`,
     border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS + 'px',
     boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
@@ -135,8 +166,10 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
     fontSize: fontSizes.sm + 'px',
     lineHeight: 1.5,
     boxSizing: 'border-box',
-    pointerEvents: 'none',
-    overflow: 'hidden',
+    // Interactive: the pointer can move onto the card to read/select details.
+    pointerEvents: 'auto',
+    cursor: 'default',
+    overflow: 'visible',
   } as CSSProperties)
   el.replaceChildren()
 
@@ -223,6 +256,7 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
 
 export function showChipHover(anchor: HTMLElement, content: HoverCardContent, colors: Palette) {
   const el = ensureHoverCard(colors)
+  clearHideTimer()
   hoverAnchor = anchor
   renderHoverCard(el, content, colors)
   el.style.visibility = 'hidden'
@@ -235,20 +269,36 @@ export function showChipHover(anchor: HTMLElement, content: HoverCardContent, co
   let left = rect.left + rect.width / 2 - w / 2
   left = Math.max(margin, Math.min(left, window.innerWidth - w - margin))
   let top = rect.top - h - 8
-  if (top < margin) top = rect.bottom + 8
+  let placement: 'top' | 'bottom' = 'top'
+  if (top < margin) {
+    placement = 'bottom'
+    top = rect.bottom + 8
+  }
   if (top + h > window.innerHeight - margin) top = Math.max(margin, window.innerHeight - h - margin)
+  // The stylesheet's ::before bridge extends from this edge toward the anchor
+  // so the pointer stays over the card while crossing the gap.
+  el.dataset.placement = placement
   el.style.left = Math.round(left) + 'px'
   el.style.top = Math.round(top) + 'px'
   el.style.visibility = 'visible'
 }
 
-export function hideChipHover(anchor?: HTMLElement) {
+// hideChipHover schedules the dismissal with a short grace period; when an
+// anchor is given, a leave from a different chip is ignored. Pass immediate
+// for teardown/scroll/resize where the card must not linger.
+export function hideChipHover(anchor?: HTMLElement, immediate = false) {
   if (!hoverCard) return
   if (anchor && hoverAnchor !== anchor) return
-  hoverCard.style.visibility = 'hidden'
-  hoverCard.style.left = '-9999px'
-  hoverCard.style.top = '-9999px'
-  hoverAnchor = null
+  clearHideTimer()
+  if (immediate) {
+    hideHoverCardNow()
+    return
+  }
+  hideTimer = window.setTimeout(() => {
+    hideTimer = null
+    if (anchor && hoverAnchor !== anchor) return
+    hideHoverCardNow()
+  }, HOVER_HIDE_DELAY_MS)
 }
 
 // ── Hover content builders ──
@@ -261,7 +311,6 @@ export function referenceHoverContent(info: ReferenceInfo, t: Translate): HoverC
   if (info.path) fields.push({ label: t('talk.chip.detail.path'), value: info.path })
   if (info.contentType) fields.push({ label: t('talk.chip.detail.contentType'), value: info.contentType })
   if (info.tags?.length) fields.push({ label: t('talk.chip.detail.tags'), value: info.tags.join(', ') })
-  fields.push({ label: t('talk.chip.detail.sentence'), value: info.sentence })
   return {
     header: { kind: info.kindLabel, name: info.name },
     description: info.description,

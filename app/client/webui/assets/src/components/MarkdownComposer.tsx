@@ -154,7 +154,7 @@ class PlaceholderWidget extends WidgetType {
   }
 
   destroy(dom: HTMLElement) {
-    hideChipHover(dom)
+    hideChipHover(dom, true)
   }
 }
 

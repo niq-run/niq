@@ -463,3 +463,15 @@ input[type='checkbox']:disabled {
    !important rules override the inline max-width/width/height mermaid puts on
    its own <svg>, which otherwise caps enlargement. */
 .niq-mermaid svg { width: 100% !important; height: auto !important; max-width: none !important; display: block; margin: 0 auto; }
+
+/* Interactive hover cards: bridge the gap between the trigger chip and the
+   card so the pointer can travel onto the card without dismissing it. */
+[data-niq-hover-card]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 12px;
+}
+[data-niq-hover-card][data-placement='top']::before { bottom: -12px; }
+[data-niq-hover-card][data-placement='bottom']::before { top: -12px; }
