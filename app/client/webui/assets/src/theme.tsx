@@ -251,12 +251,23 @@ export interface ColorScheme {
   custom?: boolean
 }
 
+// Palette fields the scheme editor exposes. The first few are surfaced as the
+// "main colors" before the rest fold away under more details.
+export const SCHEME_EDIT_KEYS = [
+  'accent', 'bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'overlayBg',
+  'trackBg', 'selectedBg', 'border', 'borderLight', 'text', 'textMuted', 'replyText',
+  'textDim', 'textDimmed', 'detailBg', 'toolRequested', 'toolCompleted', 'toolFailed',
+] as const
+export type SchemeEditKey = typeof SCHEME_EDIT_KEYS[number]
+type SchemeEdit = Partial<Record<SchemeEditKey, string>>
+type SchemeEdits = Record<string, SchemeEdit>
+
 type SurfaceTint = Pick<Palette,
   'bg' | 'bgLight' | 'bgLighter' | 'bgChip' | 'inputBg' | 'panelBg' | 'trackBg' |
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'ayu' | 'one' | 'gruvbox'
+  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -330,11 +341,12 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
   },
   {
     // Monokai — Wimer Hazenberg's original classic palette: #272822 canvas,
-    // #f8f8f2 foreground and the signature bright pink #f92672 (plus the
-    // official orange/yellow/green/cyan/purple syntax colors). Dark only.
+    // #f8f8f2 foreground and the official syntax colors. The accent uses its
+    // classic blue/cyan (#66d9ef) instead of the glaring hot-pink keyword.
+    // Dark only.
     key: 'monokai',
     darkOnly: true,
-    darkAccent: [249, 38, 114], // #f92672
+    darkAccent: [102, 217, 239], // #66d9ef
     darkSurface: {
       bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3e3d32',
       inputBg: '#3e3d32', panelBg: '#3e3d32', trackBg: '#272822', selectedBg: '#272822', overlayBg: '#3e3d32',
@@ -344,6 +356,25 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       text: '#f8f8f2', textMuted: '#f8f8f2', replyText: '#f8f8f2', textDim: 'rgba(248,248,242,0.62)', textDimmed: '#75715e',
       onAccent: '#272822', toolRequested: '#fd971f', toolCompleted: '#a6e22e', toolFailed: '#f92672', warn: '#e6db74',
       detailLabel: '#75715e', detailValue: '#f8f8f2',
+    },
+  },
+  {
+    // Cobalt2 — Wes Bos's official Cobalt2 theme (dark only): deep cobalt
+    // editor #193549, darker sidebar #15232d and borders #0d3a58, white text,
+    // signature yellow #ffc600 accent (black text on it), plus its official
+    // orange #ff9d00, green #3ad900, blush #ff628c, aqua #9effff and #0088ff.
+    key: 'cobalt2',
+    darkOnly: true,
+    darkAccent: [255, 198, 0], // #ffc600
+    darkSurface: {
+      bg: '#193549', bgLight: '#1f4662', bgLighter: '#234e6d', bgChip: '#15232d',
+      inputBg: '#15232d', panelBg: '#15232d', trackBg: '#122738', selectedBg: '#193549', overlayBg: '#122738',
+      border: '#0d3a58', borderLight: '#1f4662', eventRowBorder: '#1f4662', detailBg: '#15232d', detailBorder: '#0d3a58',
+    },
+    darkExtra: {
+      text: '#ffffff', textMuted: '#ffffff', replyText: '#ffffff', textDim: '#aaaaaa', textDimmed: '#808080',
+      onAccent: '#000000', toolRequested: '#ff9d00', toolCompleted: '#3ad900', toolFailed: '#ff628c', warn: '#ffc600',
+      detailLabel: '#9effff', detailValue: '#ffffff',
     },
   },
   {
@@ -429,11 +460,12 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     // DesertEx — mbbill's enhanced Vim desert scheme (dark only): gray17
     // #2b2b2b canvas, gray foreground #bebebe, palegreen3 comments #7ccd7c,
-    // skyblue functions #87ceeb, #ff7878 constants, #fcd38d statements,
-    // lightsalmon types #ffa07a, palevioletred2 preprocessor #ee799f.
+    // skyblue functions #87ceeb, #ff7878 constants, warm yellow statements
+    // #fcd38d, lightsalmon types #ffa07a, palevioletred2 preprocessor #ee799f.
+    // Accent uses the authentic Statement yellow #fcd38d (dark text on it).
     key: 'desert',
     darkOnly: true,
-    darkAccent: [135, 206, 235], // #87ceeb (skyblue — desertEx Identifier/Function)
+    darkAccent: [252, 211, 141], // #fcd38d (desertEx Statement yellow)
     darkSurface: {
       bg: '#2b2b2b', bgLight: '#333333', bgLighter: '#4d4d4d', bgChip: '#333333',
       inputBg: '#333333', panelBg: '#333333', trackBg: '#262626', selectedBg: '#2b2b2b', overlayBg: '#333333',
@@ -514,6 +546,12 @@ interface StoredSchemes {
   selectedDark: string
   selectedLight: string
   custom: ColorScheme[]
+  // Scheme ids hidden from the first-level picker. New built-ins default to
+  // visible, so the list stays forward-compatible without a migration.
+  hidden: string[]
+  // Per-scheme palette edits layered over the shipped/custom base palette.
+  // Removing an entry restores that scheme's original colors.
+  overrides: SchemeEdits
 }
 
 export type BackgroundScope = 'app' | 'talk'
@@ -645,6 +683,8 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   selectedDark: DEFAULT_DARK_SCHEME_ID,
   selectedLight: DEFAULT_LIGHT_SCHEME_ID,
   custom: [],
+  hidden: [],
+  overrides: {},
 })
 
 // parseThemeConfig reads the JSON written by PUT /api/themes (server disk
@@ -660,6 +700,39 @@ function parseBackground(raw: any): ThemeBackground {
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
     sidebarOpacity: clampOpacity(src.sidebar_opacity ?? src.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity),
   }
+}
+
+// pickSchemeDiff compares the edited palette with the original and keeps only
+// fields whose colour actually changed (formats like rgb() and #rrggbb are
+// normalised before comparing). No real changes means no override at all.
+function pickSchemeDiff(base: Palette, next: Palette): SchemeEdit | null {
+  const out: SchemeEdit = {}
+  for (const key of SCHEME_EDIT_KEYS) {
+    const from = (base as any)[key]
+    const to = (next as any)[key]
+    if (typeof to !== 'string' || !to.trim()) continue
+    if (colorToHex(from) !== colorToHex(to)) out[key] = to
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function parseSchemeEdit(raw: unknown): SchemeEdit | null {
+  if (!raw || typeof raw !== 'object') return null
+  const out: SchemeEdit = {}
+  for (const key of SCHEME_EDIT_KEYS) {
+    const value = (raw as any)[key]
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim()
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function applySchemeEdit(colors: Palette, edit: SchemeEdit, dark: boolean): Palette {
+  const merged: any = { ...colors }
+  for (const key of SCHEME_EDIT_KEYS) {
+    const value = edit[key]
+    if (typeof value === 'string' && value.trim()) merged[key] = value
+  }
+  return withAccentDerived(merged as Palette, dark)
 }
 
 function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; background: ThemeBackground } {
@@ -680,6 +753,20 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
     }
   }
   const all = [...BUILTIN_SCHEMES, ...custom]
+  const knownIds = new Set(all.map((s) => s.id))
+  const rawHidden = parsed?.hidden_schemes ?? parsed?.hiddenSchemes
+  const hidden = Array.isArray(rawHidden)
+    ? Array.from(new Set(rawHidden.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))))
+    : []
+  const overrides: SchemeEdits = {}
+  const rawOverrides = parsed?.scheme_overrides ?? parsed?.schemeOverrides
+  if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+    for (const [id, rawEdit] of Object.entries(rawOverrides)) {
+      if (!knownIds.has(id)) continue
+      const edit = parseSchemeEdit(rawEdit)
+      if (edit) overrides[id] = edit
+    }
+  }
   const selDark = parsed?.selected_dark ?? parsed?.selectedDark
   const selLight = parsed?.selected_light ?? parsed?.selectedLight
   const selectedDark = typeof selDark === 'string' && all.some((s) => s.id === selDark && s.dark)
@@ -701,7 +788,7 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
       if (pick && typeof pick === 'object') background = parseBackground(pick)
     }
   }
-  return { mode, schemes: { selectedDark, selectedLight, custom }, background }
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides }, background }
 }
 
 // ── Conversation font scale ──
@@ -792,6 +879,15 @@ interface ThemeCtx {
   colors: Palette
   // All available color schemes (built-ins + saved customs).
   schemes: ColorScheme[]
+  // Scheme ids unchecked in the theme manager and therefore hidden from the
+  // footer's first-level scheme picker. They stay available in the manager.
+  hiddenSchemes: string[]
+  setSchemeHidden: (id: string, hidden: boolean) => void
+  // Scheme ids with saved edits layered over their original palette.
+  editedSchemes: string[]
+  // Save/reset palette edits for an existing scheme (built-in or custom).
+  saveSchemeEdit: (id: string, colors: Palette) => void
+  resetSchemeEdit: (id: string) => void
   // The confirmed scheme per group, so dark and light each keep one active.
   selectedByGroup: { dark: string; light: string }
   activeScheme: ColorScheme
@@ -823,6 +919,11 @@ const fallbackScheme = BUILTIN_SCHEMES[0]
 const ThemeContext = createContext<ThemeCtx>({
   dark: true, mode: 'auto', setMode: () => {}, colors: darkPalette,
   schemes: BUILTIN_SCHEMES,
+  hiddenSchemes: [],
+  setSchemeHidden: () => {},
+  editedSchemes: [],
+  saveSchemeEdit: () => {},
+  resetSchemeEdit: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
   previewScheme: null,
@@ -905,6 +1006,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       selected_dark: schemeState.selectedDark,
       selected_light: schemeState.selectedLight,
       custom: schemeState.custom.map((s) => ({ id: s.id, name: s.name, dark: s.dark, colors: s.colors })),
+      hidden_schemes: schemeState.hidden,
+      scheme_overrides: schemeState.overrides,
       background: {
         enabled: background.enabled !== false,
         image: background.image,
@@ -923,7 +1026,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer)
   }, [configLoaded, mode, schemeState, background])
 
-  const schemes = useMemo(() => [...BUILTIN_SCHEMES, ...schemeState.custom], [schemeState.custom])
+  const schemes = useMemo(() => {
+    const all = [...BUILTIN_SCHEMES, ...schemeState.custom]
+    if (Object.keys(schemeState.overrides).length === 0) return all
+    return all.map((sc) => {
+      const edit = schemeState.overrides[sc.id]
+      return edit ? { ...sc, colors: applySchemeEdit(sc.colors, edit, sc.dark) } : sc
+    })
+  }, [schemeState.custom, schemeState.overrides])
+  const editedSchemes = useMemo(() => Object.keys(schemeState.overrides), [schemeState.overrides])
   const selectedByGroup = useMemo(
     () => ({ dark: schemeState.selectedDark, light: schemeState.selectedLight }),
     [schemeState.selectedDark, schemeState.selectedLight],
@@ -944,6 +1055,38 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
     setPreviewSchemeState(scheme)
+  }, [])
+
+  const setSchemeHidden = useCallback((id: string, hidden: boolean) => {
+    setSchemeState((prev) => {
+      const has = prev.hidden.includes(id)
+      if (hidden === has) return prev
+      return {
+        ...prev,
+        hidden: hidden ? [...prev.hidden, id] : prev.hidden.filter((x) => x !== id),
+      }
+    })
+  }, [])
+
+  const saveSchemeEdit = useCallback((id: string, colors: Palette) => {
+    setSchemeState((prev) => {
+      const base = BUILTIN_SCHEMES.find((s) => s.id === id) ?? prev.custom.find((s) => s.id === id)
+      if (!base) return prev
+      const diff = pickSchemeDiff(base.colors, colors)
+      const overrides = { ...prev.overrides }
+      if (diff) overrides[id] = diff
+      else delete overrides[id]
+      return { ...prev, overrides }
+    })
+  }, [])
+
+  const resetSchemeEdit = useCallback((id: string) => {
+    setSchemeState((prev) => {
+      if (!(id in prev.overrides)) return prev
+      const overrides = { ...prev.overrides }
+      delete overrides[id]
+      return { ...prev, overrides }
+    })
   }, [])
 
   const confirmScheme = useCallback((id: string) => {
@@ -998,7 +1141,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return (
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
-      schemes, selectedByGroup, activeScheme, previewScheme,
+      schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
+      editedSchemes, saveSchemeEdit, resetSchemeEdit,
+      selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
       background, setBackground, uploadBackground,
     }}>

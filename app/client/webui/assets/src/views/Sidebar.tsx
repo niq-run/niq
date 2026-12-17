@@ -11,6 +11,7 @@ import ChoicePills from '../components/ChoicePills'
 import PopupMenu from '../components/PopupMenu'
 import ThemeSchemeDrawer from '../components/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/ThemeBackgroundDrawer'
+import ThemeManagerDrawer from '../components/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
 import { pushEscape } from '../components/escapeStack'
 import { updateWorkerMeta } from '../services/api'
@@ -231,7 +232,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
-    schemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
+    schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -670,7 +671,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
   const [schemeQuery, setSchemeQuery] = useState('')
-  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' }>(null)
+  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
@@ -1559,10 +1560,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
   const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
   const schemeSearch = schemeQuery.trim().toLowerCase()
+  const hiddenSchemeSet = new Set(hiddenSchemes)
+  // Only schemes checked in the theme manager are listed in the first-level
+  // picker; hidden ones stay available in the manager itself.
+  const visibleSchemeCount = schemes.filter((sc) => !hiddenSchemeSet.has(sc.id)).length
   const schemeGroupsShown = ([true, false] as const).map((groupDark) => {
     const groupLabel = t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')
     const items = schemes.filter((sc) => {
-      if (sc.dark !== groupDark) return false
+      if (sc.dark !== groupDark || hiddenSchemeSet.has(sc.id)) return false
       if (!schemeSearch) return true
       return schemeLabel(sc).toLowerCase().includes(schemeSearch) ||
         sc.name.toLowerCase().includes(schemeSearch) ||
@@ -2804,7 +2809,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                       <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
                         {schemeGroupsShown.length === 0 ? (
                           <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-                            {t('theme.scheme.noMatch')}
+                            {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
                           </div>
                         ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
                           <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
@@ -2849,6 +2854,21 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           }}
                         >
                           <span>{t('theme.scheme.add')}</span>
+                        </div>
+                        <div
+                          className="btn-hover"
+                          style={{ ...schemeSubmenuRow }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPreviewScheme(null)
+                            setSchemeQuery('')
+                            setSchemeMenuOpen(false)
+                            setFooterMenuOpen(false)
+                            setThemeDrawer({ kind: 'manage' })
+                          }}
+                        >
+                          <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
+                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
                         </div>
                         <div
                           className="btn-hover"
@@ -3060,6 +3080,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       {themeDrawer?.kind === 'background' && (
         <ThemeBackgroundDrawer onClose={() => setThemeDrawer(null)} />
       )}
+      {themeDrawer?.kind === 'manage' && (
+        <ThemeManagerDrawer
+          onClose={() => setThemeDrawer(null)}
+          onEdit={(schemeId) => setThemeDrawer({ kind: 'edit', schemeId })}
+        />
+      )}
+      {themeDrawer?.kind === 'edit' && (() => {
+        const editScheme = schemes.find((sc) => sc.id === themeDrawer.schemeId)
+        if (!editScheme) return null
+        return (
+          <ThemeSchemeDrawer
+            key={editScheme.id}
+            scheme={editScheme}
+            onClose={() => { setPreviewScheme(null); setThemeDrawer({ kind: 'manage' }) }}
+          />
+        )
+      })()}
     </>
   )
 }
