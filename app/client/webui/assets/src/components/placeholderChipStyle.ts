@@ -19,9 +19,12 @@ export type Translate = (key: StringKey, vars?: Record<string, string | number>)
 export function chipStyle(colors: Palette): CSSProperties {
   return {
     display: 'inline-flex',
-    alignItems: 'baseline',
+    // Centre every part of the chip inside its own frame, and centre the frame
+    // on the text line: baseline alignment pushed the smaller kind/meta labels
+    // down relative to the name, so the whole label read low inside the box.
+    alignItems: 'center',
     gap: '4px',
-    verticalAlign: 'baseline',
+    verticalAlign: 'middle',
     maxWidth: '100%',
     padding: '0 6px',
     // A little vertical breathing room keeps two wrapped lines of chips from
