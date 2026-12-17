@@ -1,8 +1,7 @@
 import { Children, isValidElement } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import MermaidBlock from './MermaidBlock'
+import { syntaxTheme } from './syntaxTheme'
 
 // buildMdComponents creates the component-override set for one theme. Callers
 // must go through makeMdComponents (below), which caches the result: the
@@ -11,7 +10,7 @@ import MermaidBlock from './MermaidBlock'
 // identity and remounts the whole markdown subtree — which made an async
 // MermaidBlock blank and re-render on every right-click.
 function buildMdComponents(dark: boolean, colors: any) {
-  const hlStyle = dark ? vscDarkPlus : oneLight
+  const hlStyle = syntaxTheme(colors)
   return {
     code({ className, children, ...props }: any) {
       const match = /language-(\w+)/.exec(className || '')

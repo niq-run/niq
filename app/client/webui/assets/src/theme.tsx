@@ -306,15 +306,19 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       inputBg: '#eee8d5', panelBg: '#eee8d5', trackBg: '#f5efdd', selectedBg: '#fdf6e3', overlayBg: '#eee8d5',
       border: '#c9c1a9', borderLight: '#d8d0b9', eventRowBorder: '#e3dcc8', detailBg: '#eee8d5', detailBorder: '#cdc5ae',
     },
+    // Official Solarized semantics: Dark uses base0 (#839496) for body text
+    // with base1 (#93a1a1) as emphasis; Light uses base00 (#657b83) on base3
+    // with base01 (#586e75) as emphasis. Dimmer tiers step through the same
+    // base00/base01/base0/base1 ramp.
     darkExtra: {
-      text: '#eee8d5', textMuted: '#93a1a1', replyText: '#c5cbc3', textDim: '#839496', textDimmed: '#657b83',
+      text: '#93a1a1', textMuted: '#839496', replyText: '#839496', textDim: '#657b83', textDimmed: '#586e75',
       onAccent: '#fdf6e3', toolRequested: '#b58900', toolCompleted: '#859900', toolFailed: '#dc322f', warn: '#b58900',
-      detailLabel: '#657b83', detailValue: '#93a1a1',
+      detailLabel: '#586e75', detailValue: '#93a1a1',
     },
     lightExtra: {
-      text: '#073642', textMuted: '#586e75', replyText: '#435c61', textDim: '#586e75', textDimmed: '#657b83',
+      text: '#586e75', textMuted: '#657b83', replyText: '#657b83', textDim: '#839496', textDimmed: '#93a1a1',
       onAccent: '#fdf6e3', toolRequested: '#b58900', toolCompleted: '#859900', toolFailed: '#dc322f', warn: '#b58900',
-      detailLabel: '#657b83', detailValue: '#586e75',
+      detailLabel: '#93a1a1', detailValue: '#586e75',
     },
   },
   {

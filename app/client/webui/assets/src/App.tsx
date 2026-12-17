@@ -386,7 +386,24 @@ export default function App() {
     document.body.style.background = colors.bg
     const root = document.getElementById('root')
     if (root) root.style.background = colors.bg
-  }, [colors.bg])
+    // Markdown surfaces (code, tables, quotes) key off the active palette via
+    // CSS variables so every color scheme — not just dark/light — restyles them.
+    const vars: Record<string, string> = {
+      '--niq-md-text': colors.text,
+      '--niq-md-text-muted': colors.textMuted,
+      '--niq-md-text-dim': colors.textDim,
+      '--niq-md-code-bg': colors.bg,
+      '--niq-md-code-fg': colors.text,
+      '--niq-md-fullscreen-code-bg': colors.inputBg,
+      '--niq-md-thinking-code-bg': colors.bgLight,
+      '--niq-md-inline-code-bg': colors.bgLighter,
+      '--niq-md-inline-code-fg': colors.accent,
+      '--niq-md-border': colors.border,
+      '--niq-md-table-head-bg': colors.bgLight,
+      '--niq-md-table-even-bg': colors.detailBg,
+    }
+    for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value)
+  }, [colors])
 
   // Mirror the theme onto <html> as well: styles.css keys off [data-theme],
   // and portaled UI (context menus, pickers) mounts outside .app-shell, so the
