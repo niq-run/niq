@@ -261,10 +261,13 @@ type SchemeVariant = {
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
   lightLabelKey?: string
+  // Dark-only official themes (Monokai Dimmed has no official light variant;
+  // do not invent one).
+  darkOnly?: boolean
   darkAccent: [number, number, number]
-  lightAccent: [number, number, number]
+  lightAccent?: [number, number, number]
   darkSurface: SurfaceTint
-  lightSurface: SurfaceTint
+  lightSurface?: SurfaceTint
   darkExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
   lightExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
 }
@@ -326,34 +329,21 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
   },
   {
-    // Monokai Dimmed — VS Code's quieter take on Monokai: near-black neutral
-    // surfaces, muted gold/olive/blue/purple syntax colors and a subdued burnt
-    // orange accent instead of the vivid hot pink.
+    // Monokai — Wimer Hazenberg's original classic palette: #272822 canvas,
+    // #f8f8f2 foreground and the signature bright pink #f92672 (plus the
+    // official orange/yellow/green/cyan/purple syntax colors). Dark only.
     key: 'monokai',
-    // Muted Monokai red (the Dimmed theme's red, replacing the original hot
-    // pink): blue would duplicate niq/Solarized/GitHub/One, while red gives
-    // Monokai its own distinct accent family without hot-pink glare.
-    darkAccent: [199, 68, 74],
-    lightAccent: [172, 58, 64],
+    darkOnly: true,
+    darkAccent: [249, 38, 114], // #f92672
     darkSurface: {
-      bg: '#1e1e1e', bgLight: '#282a2e', bgLighter: '#373b41', bgChip: '#2f2f2f',
-      inputBg: '#272727', panelBg: '#272727', trackBg: '#191919', selectedBg: '#1e1e1e', overlayBg: '#272727',
-      border: '#444444', borderLight: '#333333', eventRowBorder: '#282a2e', detailBg: '#272727', detailBorder: '#333333',
-    },
-    lightSurface: {
-      bg: '#f7f5ef', bgLight: '#eae7de', bgLighter: '#dfdcd1', bgChip: '#e6e3d9',
-      inputBg: '#eeebe3', panelBg: '#eeebe3', trackBg: '#f1efe8', selectedBg: '#f7f5ef', overlayBg: '#eeebe3',
-      border: '#c9c5b8', borderLight: '#d8d4c8', eventRowBorder: '#eae7de', detailBg: '#eeebe3', detailBorder: '#d4d0c3',
+      bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3e3d32',
+      inputBg: '#3e3d32', panelBg: '#3e3d32', trackBg: '#272822', selectedBg: '#272822', overlayBg: '#3e3d32',
+      border: '#49483e', borderLight: '#3e3d32', eventRowBorder: '#3e3d32', detailBg: '#3e3d32', detailBorder: '#49483e',
     },
     darkExtra: {
-      text: '#c5c8c6', textMuted: '#b8bcb9', replyText: '#c5c8c6', textDim: '#9a9b99', textDimmed: '#727372',
-      onAccent: '#fcfcfa', toolRequested: '#d0b344', toolCompleted: '#9aa83a', toolFailed: '#d65a60', warn: '#d0b344',
-      detailLabel: '#9a9b99', detailValue: '#c5c8c6',
-    },
-    lightExtra: {
-      text: '#33312d', textMuted: '#47453f', replyText: '#3a3833', textDim: '#6a675f', textDimmed: '#8c897f',
-      onAccent: '#fdfcf8', toolRequested: '#8a6a16', toolCompleted: '#61731c', toolFailed: '#c2464c', warn: '#8a6a16',
-      detailLabel: '#6a675f', detailValue: '#47453f',
+      text: '#f8f8f2', textMuted: '#f8f8f2', replyText: '#f8f8f2', textDim: 'rgba(248,248,242,0.62)', textDimmed: '#75715e',
+      onAccent: '#272822', toolRequested: '#fd971f', toolCompleted: '#a6e22e', toolFailed: '#f92672', warn: '#e6db74',
+      detailLabel: '#75715e', detailValue: '#f8f8f2',
     },
   },
   {
@@ -437,29 +427,22 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
   },
   {
-    // Desert — warm sand/ochre surfaces with the classic orange accent.
+    // DesertEx — mbbill's enhanced Vim desert scheme (dark only): gray17
+    // #2b2b2b canvas, gray foreground #bebebe, palegreen3 comments #7ccd7c,
+    // skyblue functions #87ceeb, #ff7878 constants, #fcd38d statements,
+    // lightsalmon types #ffa07a, palevioletred2 preprocessor #ee799f.
     key: 'desert',
-    darkAccent: [230, 147, 60],
-    lightAccent: [168, 98, 28],
+    darkOnly: true,
+    darkAccent: [135, 206, 235], // #87ceeb (skyblue — desertEx Identifier/Function)
     darkSurface: {
-      bg: '#2d2a24', bgLight: '#423d33', bgLighter: '#4c463a', bgChip: '#3d382e',
-      inputBg: '#38342b', panelBg: '#38342b', trackBg: '#302c25', selectedBg: '#2d2a24', overlayBg: '#38342b',
-      border: '#5c5444', borderLight: '#4a4438', eventRowBorder: '#423d33', detailBg: '#38342b', detailBorder: '#4a4438',
-    },
-    lightSurface: {
-      bg: '#f5ecd8', bgLight: '#e2d3b6', bgLighter: '#d8c8a8', bgChip: '#eadfc8',
-      inputBg: '#e9dcc3', panelBg: '#e9dcc3', trackBg: '#f0e6d0', selectedBg: '#fbf4e5', overlayBg: '#efe3cc',
-      border: '#c9b28b', borderLight: '#d9c7a6', eventRowBorder: '#e2d3b6', detailBg: '#e9dcc3', detailBorder: '#d9c7a6',
+      bg: '#2b2b2b', bgLight: '#333333', bgLighter: '#4d4d4d', bgChip: '#333333',
+      inputBg: '#333333', panelBg: '#333333', trackBg: '#262626', selectedBg: '#2b2b2b', overlayBg: '#333333',
+      border: '#4d4d4d', borderLight: '#333333', eventRowBorder: '#333333', detailBg: '#333333', detailBorder: '#4d4d4d',
     },
     darkExtra: {
-      text: '#f2e8d5', textMuted: '#e0d2b8', replyText: '#ddd0b6', textDim: '#b9a98c', textDimmed: '#93856d',
-      onAccent: '#1e1a14', toolRequested: '#e0b050', toolCompleted: '#9bb35a', toolFailed: '#c45a4a', warn: '#d6a64f',
-      detailLabel: '#b9a98c', detailValue: '#e0d2b8',
-    },
-    lightExtra: {
-      text: '#3a2f20', textMuted: '#4a3c29', replyText: '#403423', textDim: '#7d6a4e', textDimmed: '#9c8868',
-      onAccent: '#fbf5e8', toolRequested: '#9a6b1f', toolCompleted: '#5f7a34', toolFailed: '#b0422e', warn: '#9a6b1f',
-      detailLabel: '#7d6a4e', detailValue: '#4a3c29',
+      text: '#bebebe', textMuted: '#bebebe', replyText: '#bebebe', textDim: '#999999', textDimmed: '#666666',
+      onAccent: '#000000', toolRequested: '#fcd38d', toolCompleted: '#7ccd7c', toolFailed: '#ff7878', warn: '#fcd38d',
+      detailLabel: '#999999', detailValue: '#bebebe',
     },
   },
   {
@@ -504,9 +487,9 @@ function accentPalette(base: Palette, rgb: [number, number, number], dark: boole
 
 function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const base = dark ? darkPalette : lightPalette
-  const surface = dark ? variant.darkSurface : variant.lightSurface
+  const surface = (dark ? variant.darkSurface : variant.lightSurface)!
   const extra = dark ? variant.darkExtra : variant.lightExtra
-  const rgb = dark ? variant.darkAccent : variant.lightAccent
+  const rgb = (dark ? variant.darkAccent : variant.lightAccent)!
   const labelKey = dark
     ? (variant.darkLabelKey ?? 'theme.scheme.' + variant.key)
     : (variant.lightLabelKey ?? 'theme.scheme.' + variant.key)
@@ -521,7 +504,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
 
 export const BUILTIN_SCHEMES: ColorScheme[] = [
   ...SCHEME_VARIANTS.map((v) => builtinScheme(v, true)),
-  ...SCHEME_VARIANTS.map((v) => builtinScheme(v, false)),
+  ...SCHEME_VARIANTS.filter((v) => !v.darkOnly).map((v) => builtinScheme(v, false)),
 ]
 
 export const DEFAULT_DARK_SCHEME_ID = 'dark-blue'
