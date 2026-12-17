@@ -52,11 +52,15 @@ export const chipNameStyle: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   lineHeight: 1.35,
-  // The name is the largest part of the chip, so when every line box is
-  // centred its baseline lands ~1px below the smaller kind/meta labels (the
-  // baseline offset from a centred line box scales with font size). A 1px
-  // optical lift lines all three baselines back up so the name no longer
-  // reads low inside the frame.
+}
+
+// Reference names (skill/program) are often lowercase Latin without ascenders
+// or descenders, so their visual weight sits low inside the centred line box:
+// a 1px optical lift centres them. Mention targets ("Alpha 前端", …) already
+// centre under plain box alignment, so they keep chipNameStyle unshifted —
+// lifting those too made them read high inside the chip.
+export const chipNameLiftStyle: CSSProperties = {
+  ...chipNameStyle,
   position: 'relative',
   top: '-1px',
 }
@@ -71,7 +75,12 @@ export function chipMetaStyle(colors: Palette): CSSProperties {
   }
 }
 
-export function createChipElement(colors: Palette, parts: ChipParts, rootClass: string): HTMLSpanElement {
+export function createChipElement(
+  colors: Palette,
+  parts: ChipParts,
+  rootClass: string,
+  nameStyle: CSSProperties = chipNameStyle,
+): HTMLSpanElement {
   const chip = document.createElement('span')
   chip.className = rootClass
   Object.assign(chip.style, chipStyle(colors))
@@ -82,7 +91,7 @@ export function createChipElement(colors: Palette, parts: ChipParts, rootClass: 
   const name = document.createElement('span')
   name.className = 'cm-ref-name'
   name.textContent = parts.name
-  Object.assign(name.style, chipNameStyle)
+  Object.assign(name.style, nameStyle)
   chip.append(kind, name)
   if (parts.meta) {
     const meta = document.createElement('span')

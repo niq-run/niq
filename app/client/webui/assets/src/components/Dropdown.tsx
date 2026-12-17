@@ -54,6 +54,9 @@ interface DropdownProps<T extends string = string> {
   // panel measures the trigger, not the wrapper.
   containerStyle?: CSSProperties
   panelWidth?: number
+  // Size the panel to the widest option/clear label instead of the trigger,
+  // so a short selected value does not truncate the rest of the list.
+  panelFitContent?: boolean
   // Preferred panel height. The panel still shrinks to the room on the side it
   // opens toward, so a big cap never pushes it off screen.
   maxHeight?: number
@@ -122,6 +125,7 @@ export default function Dropdown<T extends string = string>({
   style,
   containerStyle,
   panelWidth,
+  panelFitContent = false,
   maxHeight = PANEL_MAX_H,
   searchable = false,
   searchPlaceholder,
@@ -180,9 +184,30 @@ export default function Dropdown<T extends string = string>({
     // could push a short panel past the viewport edge.
     const height = Math.max(32, Math.min(cap, room))
     const cardZ = dialog ? parseInt(getComputedStyle(dialog).zIndex, 10) || 0 : 0
+    let width = panelWidth ?? r.width
+    if (panelWidth === undefined && panelFitContent) {
+      const cs = getComputedStyle(el)
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      if (ctx) {
+        ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+        const labels: string[] = []
+        for (const o of opts) {
+          if (typeof o.label === 'string') labels.push(o.label)
+          else if (typeof o.value === 'string') labels.push(o.value)
+        }
+        if (allowClear && clearLabel) labels.push(clearLabel)
+        let widest = 0
+        for (const label of labels) widest = Math.max(widest, ctx.measureText(label).width)
+        // Row padding (12px × 2), gap (8px), checkbox/check mark (13–14px)
+        // and the panel border: enough room for the longest label.
+        width = Math.max(r.width, Math.ceil(widest) + 60)
+      }
+    }
+    width = Math.min(width, Math.max(120, window.innerWidth - 16))
     setPos({
-      left: Math.max(8, Math.min(r.left, window.innerWidth - (panelWidth ?? r.width) - 8)),
-      width: panelWidth ?? r.width,
+      left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+      width,
       up,
       top: up ? undefined : r.bottom + PANEL_GAP,
       bottom: up ? window.innerHeight - r.top + PANEL_GAP : undefined,

@@ -218,8 +218,8 @@ export interface ModelCapability {
 
 // ReasoningEffort is the canonical thinking-intensity vocabulary; the backend
 // defines the same set (llm.ReasoningEffort).
-export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high'
-export const REASONING_EFFORTS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high']
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+export const REASONING_EFFORTS: ReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 
 // ProviderSelection is a provider/model pair — both the worker's current
 // choice and the target of a switch. effort + model_detail are present on the

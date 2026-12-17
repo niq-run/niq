@@ -13,7 +13,8 @@ import {
   placeholderHits, referenceBySentence, resolveReferenceInfo, type ReferenceInfo,
 } from '../services/references'
 import {
-  createChipElement, showChipHover, hideChipHover, referenceHoverContent, imageHoverContent,
+  createChipElement, chipNameStyle, chipNameLiftStyle, showChipHover, hideChipHover,
+  referenceHoverContent, imageHoverContent,
   type ChipParts, type HoverCardContent, type Translate,
 } from './placeholderChipStyle'
 import type { MentionSpelling } from './talk-utils'
@@ -116,7 +117,10 @@ class PlaceholderWidget extends WidgetType {
       : this.kind === 'image'
         ? 'cm-image-token cm-placeholder-token'
         : 'cm-mention-token cm-placeholder-token'
-    const chip = createChipElement(rt.colors, this.parts, cls)
+    const chip = createChipElement(
+      rt.colors, this.parts, cls,
+      this.kind === 'ref' ? chipNameLiftStyle : chipNameStyle,
+    )
     chip.dataset.refKind = this.kind
     chip.setAttribute('aria-label', this.sentence)
 

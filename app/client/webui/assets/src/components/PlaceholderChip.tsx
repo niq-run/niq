@@ -4,7 +4,7 @@
 import { useEffect, useRef } from 'react'
 import type { Palette } from '../theme'
 import {
-  chipStyle, chipKindStyle, chipNameStyle, chipMetaStyle,
+  chipStyle, chipKindStyle, chipNameStyle, chipNameLiftStyle, chipMetaStyle,
   showChipHover, hideChipHover, type HoverCardContent,
 } from './placeholderChipStyle'
 
@@ -39,7 +39,7 @@ export default function PlaceholderChip({ kindLabel, name, meta, dataKind, sente
       style={chipStyle(colors)}
     >
       <span style={chipKindStyle}>{kindLabel}</span>
-      <span style={chipNameStyle}>{name}</span>
+      <span style={dataKind === 'skill' || dataKind === 'program' ? chipNameLiftStyle : chipNameStyle}>{name}</span>
       {meta && <span style={chipMetaStyle(colors)}>{meta}</span>}
     </span>
   )

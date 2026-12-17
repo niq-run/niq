@@ -14,6 +14,8 @@ interface SelectDropdownProps {
   prefix?: string
   /** Panel width when it should differ from the trigger's. */
   panelWidth?: number
+  /** Size the expanded panel to its widest option instead of the trigger. */
+  panelFitContent?: boolean
   /** 'compact' (the default) is the small filter box; 'field' is a form field:
    *  full input height, page background. */
   size?: DropdownSize
@@ -37,6 +39,7 @@ export default function SelectDropdown({
   allowClear = true,
   prefix,
   panelWidth,
+  panelFitContent,
   size = 'compact',
   searchable,
   searchPlaceholder,
@@ -52,6 +55,7 @@ export default function SelectDropdown({
       allowClear={allowClear}
       prefix={prefix}
       panelWidth={panelWidth}
+      panelFitContent={panelFitContent}
       size={size}
       searchable={searchable}
       searchPlaceholder={searchPlaceholder}
