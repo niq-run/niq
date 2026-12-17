@@ -315,7 +315,7 @@ export const zh: Record<StringKey, string> = {
   'theme.scheme.lightGroup': '浅色',
   'theme.scheme.blue': 'niq',
   'theme.scheme.solarized': 'Solarized',
-  'theme.scheme.desert': 'Desert',
+  'theme.scheme.desert': 'DesertEx',
   'theme.scheme.github': 'GitHub',
   'theme.scheme.monokai': 'Monokai',
   'theme.scheme.ayu': 'Ayu',

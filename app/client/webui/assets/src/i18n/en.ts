@@ -315,7 +315,7 @@ export const en = {
   'theme.scheme.lightGroup': 'Light',
   'theme.scheme.blue': 'niq',
   'theme.scheme.solarized': 'Solarized',
-  'theme.scheme.desert': 'Desert',
+  'theme.scheme.desert': 'DesertEx',
   'theme.scheme.github': 'GitHub',
   'theme.scheme.monokai': 'Monokai',
   'theme.scheme.ayu': 'Ayu',
