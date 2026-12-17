@@ -9,6 +9,18 @@ import (
 	"unicode/utf8"
 )
 
+// wheelDelta maps a wheel press to its line delta. It reports false for every
+// other key, so the event loop can fold a burst of wheel reports into one move.
+func wheelDelta(p press) (int, bool) {
+	switch p.Kind {
+	case pressWheelUp:
+		return -wheelStep, true
+	case pressWheelDown:
+		return wheelStep, true
+	}
+	return 0, false
+}
+
 // handleKey applies one keystroke. It returns true when the user asked to leave.
 func (c *chat) handleKey(ctx context.Context, p press, histories chan<- historyResult) bool {
 	if c.palette != menuNone {

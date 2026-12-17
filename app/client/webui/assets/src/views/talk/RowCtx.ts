@@ -6,6 +6,7 @@ import type { CSSProperties } from 'react'
 import type { Palette } from '../../theme'
 import type { StringKey } from '../../i18n'
 import type { EventPayload, WorkerDetailTab } from '../../types'
+import type { MentionSpelling } from '../../components/talk-utils'
 
 export interface RowCtx {
   dark: boolean
@@ -33,6 +34,9 @@ export interface RowCtx {
   // Whether a worker can appear in talk (partner or agent-bridge observer).
   isVisible: (id: string) => boolean
   displayName: (id?: string) => string
+  // Spellings that address a talk partner (@label or @id), shared with the
+  // composer so transcript @-mentions resolve to the same chips.
+  mentionSpellings: MentionSpelling[]
   isReason: (id: string) => boolean
   // isPartner reports whether a worker is a talk partner (reason / coding / niq) — the gate for ⌘-click avatar mention.
   isPartner: (id: string) => boolean

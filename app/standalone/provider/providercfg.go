@@ -26,6 +26,14 @@
 // Custom headers are applied after the built-in auth headers and may therefore
 // override them.
 //
+// Inference requests also carry automatic observability headers derived from the
+// worker's llm.RequestMeta: User-Agent, W3C traceparent (niq trace id), x-niq-trace-id,
+// x-session-id, x-niq-session-id (project-scoped worker session), x-request-id and
+// x-niq-request-kind. Set "auto_headers": false on an entry to disable them; custom
+// headers still apply and can override any automatic value. Header values may also
+// reference request-scoped templates: ${worker.id}, ${session.id}, ${trace.id},
+// ${request.id}, ${request.kind}.
+//
 // A provider with a non-empty models list is authoritative: the list is
 // served as-is and the provider's model-list API is never queried, letting a
 // user override discovery (some providers report unwieldy lists) with a
@@ -76,13 +84,22 @@ type Entry struct {
 	// and therefore treated as SUPPORTED (the pre-existing behavior of always
 	// sending an effort); explicit false disables it; explicit true enables it.
 	// Per-model ModelSpec.Reasoning overrides this.
-	Reasoning        *bool    `json:"reasoning,omitempty"`
+	Reasoning *bool `json:"reasoning,omitempty"`
+	// ReasoningEfforts is the provider-wide default subset of canonical effort
+	// levels offered for its models. A non-empty per-model list overrides it; an
+	// empty per-model list inherits it; both empty means unrestricted.
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 	// Headers are extra HTTP headers sent on every provider request, applied
 	// after the built-in auth headers so they may override them. Values (and
 	// api_key) are credential references: whole-string `vault://` / `env://` /
 	// `file://`, or an inline `${env://NAME}` placeholder.
 	Headers map[string]string `json:"headers,omitempty"`
+	// AutoHeaders controls the automatic per-request observability headers
+	// (User-Agent, traceparent, session/request ids). Nil (the default) keeps
+	// them enabled; false disables them while configured Headers still apply.
+	// Header values may also use request-scoped templates: ${worker.id},
+	// ${session.id}, ${trace.id}, ${request.id}, ${request.kind}.
+	AutoHeaders *bool `json:"auto_headers,omitempty"`
 	// EchoReasoningContent forces reasoning_content onto every assistant
 	// message, including when empty. DeepSeek's thinking mode requires it when
 	// tools are present; other OpenAI-compatible endpoints ignore it (or reject
@@ -109,7 +126,10 @@ type ModelSpec struct {
 	// Reasoning declares this model's reasoning support. Tri-state: nil =
 	// undeclared and treated as SUPPORTED (backward compatible with configs that
 	// predate the field); explicit false disables; explicit true enables.
-	Reasoning        *bool    `json:"reasoning,omitempty"`
+	Reasoning *bool `json:"reasoning,omitempty"`
+	// ReasoningEfforts overrides the provider-level allowed subset for this
+	// model. Empty inherits Entry.ReasoningEfforts; both empty means all
+	// canonical levels are offered.
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 }
 
@@ -339,6 +359,7 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 	for k, v := range p.Headers {
 		headers[k] = resolveValue(v, resolve)
 	}
+	disableAutoHeaders := p.AutoHeaders != nil && !*p.AutoHeaders
 	switch p.Type {
 	case "claude", "anthropic":
 		if p.APIKey == "" {
@@ -351,11 +372,12 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			p.Model = "claude-sonnet-4-20250514"
 		}
 		return anthropic.New(anthropic.Config{
-			APIKey:   p.APIKey,
-			BaseURL:  p.BaseURL,
-			Model:    p.Model,
-			Headers:  headers,
-			Thinking: p.thinkingEnabled(),
+			APIKey:             p.APIKey,
+			BaseURL:            p.BaseURL,
+			Model:              p.Model,
+			Headers:            headers,
+			Thinking:           p.thinkingEnabled(),
+			DisableAutoHeaders: disableAutoHeaders,
 		})
 	case "openai-responses", "responses", "deepseek-responses":
 		if p.APIKey == "" {
@@ -368,10 +390,11 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			p.Model = "deepseek-flash"
 		}
 		return openairesponses.New(openairesponses.Config{
-			APIKey:  p.APIKey,
-			BaseURL: p.BaseURL,
-			Model:   p.Model,
-			Headers: headers,
+			APIKey:             p.APIKey,
+			BaseURL:            p.BaseURL,
+			Model:              p.Model,
+			Headers:            headers,
+			DisableAutoHeaders: disableAutoHeaders,
 		})
 	case "deepseek":
 		// Legacy alias, no longer offered in the UI: DeepSeek speaks the OpenAI
@@ -393,6 +416,7 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			Model:                p.Model,
 			Headers:              headers,
 			EchoReasoningContent: echoReasoning(p),
+			DisableAutoHeaders:   disableAutoHeaders,
 		})
 	default:
 		if p.APIKey == "" {
@@ -414,6 +438,7 @@ func BuildWithRefs(p Entry, resolve func(string) string) llm.LLMProvider {
 			Model:                p.Model,
 			Headers:              headers,
 			EchoReasoningContent: echoReasoning(p),
+			DisableAutoHeaders:   disableAutoHeaders,
 		})
 	}
 }

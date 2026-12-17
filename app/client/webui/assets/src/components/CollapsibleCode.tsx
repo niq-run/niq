@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { vscDarkPlus, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { useTheme, fontSizes } from '../theme'
+import { syntaxTheme } from './syntaxTheme'
 import { useI18n } from '../i18n'
 
 interface CollapsibleCodeProps {
@@ -42,7 +42,7 @@ export default function CollapsibleCode({ code, language = 'json', foldThreshold
 
   const foldable = code.length > foldThreshold
   const folded = foldable && !expanded
-  const hlStyle = dark ? vscDarkPlus : oneLight
+  const hlStyle = syntaxTheme(colors)
   // The folded clip fades into the card surface it sits on, not a stark
   // black/white; bgLight is the shared card/message background colour.
   const foldBase = hexToRgba(colors.bgLight, 1)

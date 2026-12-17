@@ -22,6 +22,13 @@ func TestDecodeMouseWheel(t *testing.T) {
 	if k := decodeMouse(bufio.NewReader(strings.NewReader("65;10;5M"))); k.Kind != pressWheelDown {
 		t.Fatalf("wheel down = %v", k.Kind)
 	}
+	// Horizontal wheel reports (a diagonal trackpad scroll sends these between
+	// vertical ones) must not read as up/down, or the view shakes.
+	for _, seq := range []string{"66;10;5M", "67;10;5M"} {
+		if k := decodeMouse(bufio.NewReader(strings.NewReader(seq))); k.Kind != pressOther {
+			t.Fatalf("horizontal wheel %q = %v, want other", seq, k.Kind)
+		}
+	}
 	if k := decodeMouse(bufio.NewReader(strings.NewReader("0;10;5M"))); k.Kind != pressClick || k.X != 10 || k.Y != 5 {
 		t.Fatalf("left click = %+v, want click at 10,5", k)
 	}

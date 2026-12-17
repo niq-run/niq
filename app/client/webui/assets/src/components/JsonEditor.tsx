@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { vscDarkPlus, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import { syntaxTheme } from './syntaxTheme'
 
 // JsonEditor is a syntax-highlighted JSON editor styled after the talk view's
 // tool bodies: a highlighted <pre> from the same react-syntax-highlighter sits
@@ -29,7 +29,7 @@ export default function JsonEditor({ value, onChange, dark, colors }: {
     ta.style.height = ta.scrollHeight + 'px'
   }, [value, wrap])
 
-  const hlStyle = dark ? vscDarkPlus : oneLight
+  const hlStyle = syntaxTheme(colors)
   const layer: React.CSSProperties = {
     fontFamily: 'monospace',
     fontSize: fontSizes.base,

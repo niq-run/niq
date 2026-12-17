@@ -28,6 +28,7 @@ import (
 // Config holds the configuration for a coding reason worker.
 type Config struct {
 	ID              string
+	SessionID       string // stable observability session; forwarded to reason.Config
 	EventConverters []reason.EventConverter
 	Provider        llm.LLMProvider
 	Providers       llm.Binding
@@ -94,6 +95,7 @@ func NewWorker(cfg Config) *Worker {
 
 	base := reason.NewBaseReasonWorker(reason.Config{
 		ID:               cfg.ID,
+		SessionID:        cfg.SessionID,
 		Bus:              cfg.Bus,
 		Provider:         cfg.Provider,
 		Providers:        cfg.Providers,

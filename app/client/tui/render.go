@@ -166,6 +166,11 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		}
 		body := []string{headerWithTime(head, inner, ev.Timestamp)}
 		if txt := text.StripSystemReminder(text.ContentText(ev.Payload["content"], ev.Payload["text"])); strings.TrimSpace(txt) != "" {
+			// The human's echoed message shows the reference placeholder the
+			// composer showed, not the full sentence that went over the wire.
+			if human {
+				txt = replaceReferenceSentences(txt)
+			}
 			body = append(body, "")
 			body = append(body, render.RenderMarkdown(txt, inner)...)
 		}

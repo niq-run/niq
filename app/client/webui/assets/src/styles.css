@@ -33,15 +33,11 @@ html, body {
   word-break: break-word;
 }
 
-[data-theme="dark"] .md-content code:not(pre code):not(div code) {
-  background: #404040; color: #e6c7a0;
-}
-[data-theme="light"] .md-content code:not(pre code):not(div code) {
-  background: #c3c3c3; color: #a1455c;
-}
-.md-content code:not(pre code):not(div code) {
+.md-content code:not(pre code) {
   /* Same reasoning as tables: relative to the body, so it scales with it. */
   padding: 1px 5px; border-radius: 4px; font-size: 0.86em;
+  background: var(--niq-md-inline-code-bg, #404040);
+  color: var(--niq-md-inline-code-fg, #e6c7a0);
 }
 /* Fenced blocks: a single panel, clearly distinct from the inline chip.
    The syntax highlighter renders its own inner <div> (with a white bg in
@@ -52,21 +48,18 @@ html, body {
 .md-content pre {
   padding: 10px; border-radius: 4px; overflow-x: auto; margin: 8px 0;
 }
-/* The page's own canvas (#1f1f1f = palette.bg), not a shade between it and the
-   reply bubble's #2a2a2a: a code block should read as a cut-out back to the
-   conversation surface, clearly distinct from the reply it sits in. */
-[data-theme="dark"] .md-content pre {
-  background: #1f1f1f; color: #d9d9d9;
+/* The page's own canvas, not a shade between it and the reply bubble: a code
+   block reads as a cut-out back to the conversation surface. Driven by the
+   active palette's variables so every color scheme restyles it. */
+.md-content pre {
+  background: var(--niq-md-code-bg, #1f1f1f);
+  color: var(--niq-md-code-fg, #d9d9d9);
 }
-/* Light mode uses the same cut-out as dark: the page canvas (#f2f2f2), which
-   is lighter than the #ebebeb reply bubble rather than a grey between them. */
-[data-theme="light"] .md-content pre {
-  background: #f2f2f2; color: #333;
-}
-/* Thinking code blocks read the other way: slightly deeper than the response
-   block in light mode, so the two are visually distinct. */
+/* Thinking code blocks read the other way in light modes: slightly deeper than
+   the response block so the two are visually distinct. */
 [data-theme="light"] .md-content.thinking-md pre {
-  background: #cfcfcf; color: #333;
+  background: var(--niq-md-thinking-code-bg, #cfcfcf);
+  color: var(--niq-md-code-fg, #333);
 }
 .md-content pre code {
   background: none; color: inherit; padding: 0;
@@ -83,7 +76,7 @@ html, body {
    mode the block must read as one flat surface, so clear any background its
    descendants add and let the <pre> colour win. (Dark keeps the theme's own
    depth, so this is light-only.) */
-[data-theme="light"] .md-content pre > div * {
+.md-content pre > div * {
   background: transparent !important;
   background-color: transparent !important;
 }
@@ -91,46 +84,32 @@ html, body {
 .md-content ul, .md-content ol { margin: 4px 0; padding-left: 20px; }
 .md-content li { margin: 2px 0; }
 .md-content h1, .md-content h2, .md-content h3 { margin: 12px 0 6px 0; }
-[data-theme="dark"] .md-content h1, [data-theme="dark"] .md-content h2, [data-theme="dark"] .md-content h3,
-[data-theme="dark"] .md-content strong { color: #e0e0e0; }
-[data-theme="light"] .md-content h1, [data-theme="light"] .md-content h2, [data-theme="light"] .md-content h3,
-[data-theme="light"] .md-content strong { color: #1a1a1a; }
-[data-theme="dark"] .md-content blockquote {
-  border-left: 3px solid #525252; color: #aaa;
-}
-[data-theme="light"] .md-content blockquote {
-  border-left: 3px solid #c3c3c3; color: #666;
+.md-content h1, .md-content h2, .md-content h3, .md-content strong { color: var(--niq-md-text, inherit); }
+.md-content blockquote {
+  border-left: 3px solid var(--niq-md-border, #525252);
+  color: var(--niq-md-text-dim, #aaa);
 }
 .md-content blockquote { margin: 8px 0; padding: 4px 12px; }
 /* Relative, so the table follows the reader's text-size choice instead of
    staying at a fixed 12px while the prose around it grows. 0.86em is that same
    12px at the default 14px body. */
 .md-content table { border-collapse: collapse; margin: 8px 0; font-size: 0.86em; }
-[data-theme="dark"] .md-content th, [data-theme="dark"] .md-content td {
-  border: 1px solid #525252;
-}
-[data-theme="light"] .md-content th, [data-theme="light"] .md-content td {
-  border: 1px solid #c3c3c3;
-}
 .md-content th, .md-content td {
   padding: 6px 10px; text-align: left;
+  border: 1px solid var(--niq-md-border, #525252);
 }
-[data-theme="dark"] .md-content th {
-  background: #404040; color: #e0e0e0; font-weight: bold;
+.md-content th {
+  background: var(--niq-md-table-head-bg, #404040);
+  color: var(--niq-md-text, #e0e0e0);
+  font-weight: bold;
 }
-[data-theme="light"] .md-content th {
-  background: #dbdbdb; color: #1a1a1a; font-weight: bold;
-}
-[data-theme="dark"] .md-content td { color: #ccc; }
-[data-theme="light"] .md-content td { color: #333; }
-[data-theme="dark"] .md-content tr:nth-child(even) td { background: #383838; }
-[data-theme="light"] .md-content tr:nth-child(even) td { background: #e3e3e3; }
+.md-content td { color: var(--niq-md-text-muted, #ccc); }
+.md-content tr:nth-child(even) td { background: var(--niq-md-table-even-bg, #383838); }
 
 /* Fullscreen reader: the response sits directly on the page canvas, so the
    code block's "cut-out" background (which equals the canvas above) would
    vanish. Lift it one step instead, so a fenced block still reads as a panel. */
-[data-theme="dark"] .md-fullscreen pre { background: #2a2a2a; }
-[data-theme="light"] .md-fullscreen pre { background: #e3e3e3; }
+.md-fullscreen pre { background: var(--niq-md-fullscreen-code-bg, #2a2a2a); }
 /* Tables are set at 12px inside a bubble to fit the narrow column; here the
    column is wide, so they can grow with the body text. */
 .md-fullscreen table { font-size: 0.93em; }
@@ -220,6 +199,11 @@ html, body {
 .dropdown-opt:hover { background: rgba(128,128,128,0.15) !important; }
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
+/* Split send + mode arrow: the left half keeps the send affordance while the
+   right segment is the mode dropdown; each keeps its own rounded outer corner. */
+.btn-send-split-main { border-radius: 4px 0 0 4px !important; }
+.btn-send-split-arrow { border-radius: 0 4px 4px 0 !important; }
+.btn-send-split-arrow:hover { opacity: 0.75; }
 
 /* ── Controls: one small radius ──
    Fields and buttons share the same 4px corner, so an input + button row has
@@ -458,3 +442,112 @@ input[type='checkbox']:disabled {
    !important rules override the inline max-width/width/height mermaid puts on
    its own <svg>, which otherwise caps enlargement. */
 .niq-mermaid svg { width: 100% !important; height: auto !important; max-width: none !important; display: block; margin: 0 auto; }
+
+/* Interactive hover cards: bridge the gap between the trigger chip and the
+   card so the pointer can travel onto the card without dismissing it. */
+[data-niq-hover-card]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 12px;
+}
+[data-niq-hover-card][data-placement='top']::before { bottom: -12px; }
+[data-niq-hover-card][data-placement='bottom']::before { top: -12px; }
+
+/* ── Talk jump-to-bottom activity / unread cues ──
+   The button is only shown while the reader is scrolled away from the tail, so
+   the cue runs only when there is something to draw attention to.
+   - is-active: a worker in the conversation is working (sidebar "工作中").
+   - is-unread: new timeline content arrived while scrolled up (cleared on
+     returning to the bottom), shown only as a small static dot on the border
+     line — no glow, no pulse.
+   While active, a soft accent tint breathes inside the circle; the arrow
+   itself stays still and nothing pulses or bounces. */
+.scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
+.scroll-bottom-btn.is-active::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--niq-accent, rgb(60, 120, 180));
+  pointer-events: none;
+  z-index: 0;
+  animation: niq-scroll-breathe 2.4s ease-in-out infinite;
+}
+@keyframes niq-scroll-breathe {
+  0%, 100% { opacity: 0.08; }
+  50% { opacity: 0.28; }
+}
+.scroll-bottom-unread {
+  position: absolute;
+  /* 6px dot centred on the 36px circle's 1px border line at the upper-right
+     diagonal: border-line radius is 17.5px, so its centre sits at outer
+     (18 + 12.4, 18 - 12.4). Absolute offsets are measured from the padding
+     box (1px inside the border), so 2.6px outer origin becomes 1.6px here. */
+  top: 1.6px;
+  right: 1.6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--niq-accent, rgb(60, 120, 180));
+  box-shadow: 0 0 0 2px var(--niq-scroll-bg, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
+}
+
+/* ── Theme drawers (right-side slide-in) ── */
+@keyframes niq-drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes niq-drawer-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.niq-drawer-backdrop { animation: niq-drawer-backdrop-in 0.18s ease-out; }
+.niq-drawer-panel { animation: niq-drawer-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .niq-drawer-backdrop, .niq-drawer-panel { animation: none; }
+}
+
+/* On narrow layouts the footer menu sits close to the left edge; open its
+   配色 submenu upward inside the panel width instead of off to the right. */
+@media (max-width: 720px) {
+  .theme-scheme-submenu {
+    left: 0 !important;
+    bottom: 100% !important;
+    padding-left: 0 !important;
+    padding-bottom: 6px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+}
+
+/* ── Tool card header: fold secondary metadata on narrow panes ──
+   The tool header is a size container so split-pane widths (not viewport
+   width) decide which optional fields collapse. Primary label truncates with
+   an ellipsis; folded fields remain available in the header tooltip. */
+.tool-card-head { container-type: inline-size; min-width: 0; }
+.tool-head-title { flex: 0 1 auto; }
+.tool-head-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-head-right { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.tool-opt { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
+@container (max-width: 620px) {
+  .tool-opt-chars { display: none !important; }
+}
+@container (max-width: 520px) {
+  .tool-opt-usage { display: none !important; }
+}
+@container (max-width: 440px) {
+  .tool-opt-dir { display: none !important; }
+}
+@container (max-width: 360px) {
+  .tool-opt-elapsed { display: none !important; }
+}
+@container (max-width: 300px) {
+  .tool-opt-time { display: none !important; }
+}

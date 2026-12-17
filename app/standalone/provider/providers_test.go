@@ -170,22 +170,24 @@ func TestModelsForPropagatesReasoning(t *testing.T) {
 		Name: "acme",
 		Type: "openai-compatible",
 		Models: Models{
-			{Name: "thinker", Reasoning: boolPtr(true), ReasoningEfforts: []string{"low", "high"}},
+			// Non-empty per-model list overrides the provider-wide default;
+			// duplicates/unknown entries normalize away.
+			{Name: "thinker", Reasoning: boolPtr(true), ReasoningEfforts: []string{"max", "ultra", "turbo", "max"}},
 			{Name: "inherits"},
 		},
 		Reasoning:        boolPtr(true),
-		ReasoningEfforts: []string{"medium"},
+		ReasoningEfforts: []string{"medium", "high"},
 	}
 	details := modelsFor(p, nil)
 	if len(details) != 2 {
 		t.Fatalf("details = %d, want 2", len(details))
 	}
-	if !details[0].Reasoning || len(details[0].ReasoningEfforts) != 2 || details[0].ReasoningEfforts[0] != "low" {
-		t.Fatalf("thinker reasoning = %+v, want true with [low high]", details[0])
+	if !details[0].Reasoning || len(details[0].ReasoningEfforts) != 2 || details[0].ReasoningEfforts[0] != "max" || details[0].ReasoningEfforts[1] != "ultra" {
+		t.Fatalf("thinker reasoning = %+v, want true with [max ultra] override", details[0])
 	}
 	// inherits: no per-model declaration, so the provider-wide default applies.
-	if !details[1].Reasoning || len(details[1].ReasoningEfforts) != 1 || details[1].ReasoningEfforts[0] != "medium" {
-		t.Fatalf("inherits reasoning = %+v, want true with [medium]", details[1])
+	if !details[1].Reasoning || len(details[1].ReasoningEfforts) != 2 || details[1].ReasoningEfforts[0] != "medium" || details[1].ReasoningEfforts[1] != "high" {
+		t.Fatalf("inherits reasoning = %+v, want true with [medium high]", details[1])
 	}
 }
 

@@ -55,11 +55,19 @@ type pasteChip struct {
 	text  string
 }
 
+// refChip is an inserted skill/program reference: the composer shows a compact
+// label, while the draft expands it to the exact sentence that gets sent.
+type refChip struct {
+	label    string // shown in the composer, e.g. "program ops/deploy"
+	sentence string // expanded on send
+}
+
 // input is the composer: text, staged attachments and the mode the next message
 // is sent with.
 type input struct {
 	ed     editor
 	pastes map[rune]*pasteChip
+	refs   map[rune]*refChip
 	next   rune
 	attach []attachment
 	// mode is the reason worker's input_mode: "interrupt", "append" or
@@ -71,7 +79,7 @@ type input struct {
 }
 
 func newInput() *input {
-	in := &input{pastes: map[rune]*pasteChip{}, next: tokenBase, mode: "append"}
+	in := &input{pastes: map[rune]*pasteChip{}, refs: map[rune]*refChip{}, next: tokenBase, mode: "append"}
 	in.ed.norm()
 	return in
 }
@@ -253,6 +261,43 @@ func (in *input) addChip(text string, lines int) {
 	in.ed.insert(r)
 }
 
+// addRefChip hides a reference sentence behind one token rune that renders as a
+// compact label. The sentence is what text() expands it to on send.
+func (in *input) addRefChip(label, sentence string) rune {
+	r := in.next
+	in.next++
+	if in.next-tokenBase > 0x1000 {
+		in.next = tokenBase
+	}
+	if in.refs == nil {
+		in.refs = map[rune]*refChip{}
+	}
+	in.refs[r] = &refChip{label: label, sentence: sentence}
+	return r
+}
+
+// replaceRange replaces [start, end) on the cursor's line and puts the cursor
+// after the replacement, so a picked reference can replace the "/query" token.
+func (in *input) replaceRange(start, end int, rs []rune) {
+	in.ed.norm()
+	ln := in.ed.lines[in.ed.row]
+	if start < 0 {
+		start = 0
+	}
+	if end > len(ln) {
+		end = len(ln)
+	}
+	if start > end {
+		start = end
+	}
+	out := make([]rune, 0, len(ln)-(end-start)+len(rs))
+	out = append(out, ln[:start]...)
+	out = append(out, rs...)
+	out = append(out, ln[end:]...)
+	in.ed.lines[in.ed.row] = out
+	in.ed.col = start + len(rs)
+}
+
 func isTokenRune(r rune) bool {
 	return r >= tokenBase && r < tokenBase+0x1000
 }
@@ -279,6 +324,10 @@ func (in *input) text() string {
 	for i, ln := range in.ed.lines {
 		var b strings.Builder
 		for _, r := range ln {
+			if c, ok := in.refs[r]; ok {
+				b.WriteString(c.sentence)
+				continue
+			}
 			if c, ok := in.pastes[r]; ok {
 				b.WriteString(c.text)
 				continue
@@ -314,6 +363,7 @@ func (in *input) empty() bool {
 func (in *input) clear() {
 	in.ed.clear()
 	in.pastes = map[rune]*pasteChip{}
+	in.refs = map[rune]*refChip{}
 	in.next = tokenBase
 	in.attach = nil
 	in.note = ""
@@ -323,6 +373,7 @@ func (in *input) clear() {
 func (in *input) setDraft(text string) {
 	in.ed.clear()
 	in.pastes = map[rune]*pasteChip{}
+	in.refs = map[rune]*refChip{}
 	in.next = tokenBase
 	in.ed.setText(text)
 }
@@ -360,6 +411,11 @@ type atom struct {
 func (in *input) atoms(rs []rune) []atom {
 	out := make([]atom, 0, len(rs))
 	for _, r := range rs {
+		if c, ok := in.refs[r]; ok {
+			label := "[" + c.label + "]"
+			out = append(out, atom{text: brand(label), cells: displayWidth(label), runes: 1})
+			continue
+		}
 		if _, ok := in.pastes[r]; ok {
 			label := in.chipLabel(r)
 			out = append(out, atom{text: brand(label), cells: displayWidth(label), runes: 1})

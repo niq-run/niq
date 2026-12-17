@@ -12,6 +12,7 @@ import TextButton from '../components/TextButton'
 import Modal from '../components/Modal'
 import SecretInput from '../components/SecretInput'
 import KeyValueList from '../components/KeyValueList'
+import EditableList from '../components/EditableList'
 import { discoverModels } from '../services/api'
 
 // The provider types offered in the UI: three WIRE PROTOCOLS, not vendors.
@@ -21,6 +22,16 @@ import { discoverModels } from '../services/api'
 // decides what can be picked.
 export const PROVIDER_TYPES = ['openai-compatible', 'openai-responses', 'claude'] as const
 
+// Canonical model capabilities offered by the provider editor. The backend's
+// llm.ReasoningEffort list is the source of truth for the effort vocabulary.
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+const MODALITIES = ['image', 'audio', 'video'] as const
+const MODALITY_LABELS = {
+  image: 'providers.modality.image',
+  audio: 'providers.modality.audio',
+  video: 'providers.modality.video',
+} as const
+
 // ProvidersView manages the provider config (provider.json from the common
 // config layer) with the same dual view as the template editor: worker-style
 // cards over the common fields, plus the raw JSON. Providers are referenced by
@@ -29,9 +40,9 @@ export const PROVIDER_TYPES = ['openai-compatible', 'openai-responses', 'claude'
 //
 // The page is read top-down in three bands: the view header (tabs + save), the
 // default-provider pick, then one card per provider. A card names the provider
-// in a header band, groups its connection fields under one label, and keeps the
-// per-model metadata folded away — the dense part of the file is rarely the
-// part being edited.
+// in a header band, groups its connection fields under one label, then keeps
+// each model on one compact row with its capabilities as inline multi-select
+// dropdowns.
 //
 // Every field is the shared TextInput (page surface: a dark well on the card,
 // the reverse in light mode), and the only outlines on the page are the card
@@ -79,11 +90,6 @@ export default function ProvidersView() {
   // every card shows its full field set, so each card folds down to its header
   // row. Indices shift when a card above is removed, so removal renumbers.
   const [collapsedCards, setCollapsedCards] = useState<Set<number>>(new Set())
-  // Expanded model rows, keyed "<provider>:<model>". A model's capabilities
-  // (modalities, reasoning, efforts) stay folded: most rows only need a name and
-  // its context window, and showing all five controls per model made the card
-  // unreadable.
-  const [openModels, setOpenModels] = useState<Set<string>>(new Set())
   const toggleCard = (i: number) => {
     setCollapsedCards((prev) => {
       const next = new Set(prev)
@@ -108,16 +114,6 @@ export default function ProvidersView() {
   // Which cards are waiting on a live model-list request.
   const [modelsBusy, setModelsBusy] = useState<Record<number, boolean>>({})
   const [modelsError, setModelsError] = useState<Record<number, string>>({})
-  const modelKey = (pi: number, mi: number) => pi + ':' + mi
-  const toggleModel = (pi: number, mi: number) => {
-    const key = modelKey(pi, mi)
-    setOpenModels((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
 
   // A provider.json that cannot be read or parsed fails the GET. Rather than a
   // dead-end panel, fall back to a blank config the user can rebuild — with the
@@ -177,12 +173,6 @@ export default function ProvidersView() {
     // Collapsed / expanded state is index-keyed: drop the removed card and slide
     // the rest up, or a neighbour would inherit its state.
     setCollapsedCards((prev) => new Set([...prev].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))))
-    setOpenModels((prev) => new Set(
-      [...prev]
-        .map((k) => k.split(':').map(Number) as [number, number])
-        .filter(([pi]) => pi !== i)
-        .map(([pi, mi]) => (pi > i ? pi - 1 : pi) + ':' + mi),
-    ))
     applyConfig(next)
   }
 
@@ -207,20 +197,25 @@ export default function ProvidersView() {
     models[mi] = row
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
   }
-  // Modalities are a token list; "text" is always implied, and clearing every
-  // box means "unknown" (the reader then assumes the model accepts anything).
+  // Modalities are a token list; "text" is always implied when a modality is
+  // selected, and clearing every modality writes text-only. Clearing the
+  // dropdown itself resets input_types to unknown (the reader then assumes the
+  // model accepts anything).
+  const modelModalities = (m: any): string[] => {
+    const types = modelFields(m).input_types ?? []
+    if (types.includes('multimodal')) return [...MODALITIES]
+    return MODALITIES.filter((mod) => types.includes(mod))
+  }
   const toggleModality = (pi: number, mi: number, m: any, modality: string) => {
-    const cur = modelFields(m).input_types ?? []
-    const has = cur.includes(modality) || cur.includes('multimodal')
-    const next = has ? cur.filter((t) => t !== modality) : [...new Set([...cur, 'text', modality])]
-    setModel(pi, mi, { input_types: next })
+    const cur = modelModalities(m)
+    const next = MODALITIES.filter((mod) => (mod === modality ? !cur.includes(mod) : cur.includes(mod)))
+    setModel(pi, mi, { input_types: next.length > 0 ? ['text', ...next] : ['text'] })
   }
 
   // The canonical effort levels, in order. An empty allowed list means "no
   // restriction", which is the same thing as allowing all of them — so the
-  // checkboxes show every level ticked by default, and unticking one is what
-  // writes an explicit list.
-  const EFFORTS = ['minimal', 'low', 'medium', 'high'] as const
+  // dropdown shows every level checked by default, and unticking one writes an
+  // explicit list.
   const allowedEfforts = (m: any): readonly string[] => {
     const cur = modelFields(m).reasoning_efforts ?? []
     return cur.length === 0 ? EFFORTS : cur
@@ -228,12 +223,14 @@ export default function ProvidersView() {
   const toggleEffort = (pi: number, mi: number, m: any, effort: string) => {
     const cur = allowedEfforts(m)
     const next = cur.includes(effort) ? cur.filter((e) => e !== effort) : [...cur, effort].sort((a, b) => EFFORTS.indexOf(a as any) - EFFORTS.indexOf(b as any))
+    // An empty allowed list means unrestricted, which would immediately check
+    // every level again. Keep at least the last chosen level instead.
+    if (next.length === 0) return
     setModel(pi, mi, { reasoning_efforts: next })
   }
   const removeModel = (pi: number, mi: number) => {
     if (!cfg || jsonError) return
     const models = (cfg.providers[pi].models || []).filter((_: any, j: number) => j !== mi)
-    setOpenModels((prev) => new Set([...prev].filter((k) => k !== modelKey(pi, mi))))
     applyConfig({ ...cfg, providers: cfg.providers.map((p: any, j: number) => (j === pi ? { ...p, models } : p)) })
   }
   const addModel = (pi: number) => {
@@ -328,27 +325,6 @@ export default function ProvidersView() {
       <span style={{ flex: 1 }} />
       {right}
     </div>
-  )
-  // A quiet text action inside a card: no border, so a row of them does not
-  // become a row of boxes.
-  const textAction = (label: string, onClick: () => void, accent = false, title?: string, width?: number) => (
-    <span
-      onClick={onClick}
-      className="btn-hover"
-      title={title}
-      style={{
-        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        height: CONTROL_H, padding: '0 8px', borderRadius: 4,
-        color: accent ? colors.accent : colors.textDim,
-        fontSize: fontSizes.sm,
-        // A fixed width for labels that change ("Configure" / "Collapse") keeps
-        // the row's other controls from shifting when the label does.
-        ...(width ? { width, boxSizing: 'border-box' as const } : null),
-      }}
-    >
-      {label}
-    </span>
   )
   const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }
 
@@ -539,27 +515,45 @@ export default function ProvidersView() {
                           {field(t('providers.field.baseUrl'), (
                             <TextInput value={p.base_url || ''} onChange={(e) => updateProvider(i, { base_url: e.target.value })} placeholder="https://api.example.com/v1" />
                           ))}
-                          <div style={grid2}>
-                            {field(t('providers.field.apiKey'), (
-                              <SecretInput
-                                value={p.api_key || ''}
-                                onChange={(v) => updateProvider(i, { api_key: v })}
-                                placeholder="vault://acme/key · env://ACME_KEY"
-                              />
-                            ), 'k')}
-                            {field(t('providers.field.model'), (
-                              <TextInput value={p.model || ''} onChange={(e) => updateProvider(i, { model: e.target.value })} />
-                            ), 'm')}
-                          </div>
+                          {field(t('providers.field.apiKey'), (
+                            <SecretInput
+                              value={p.api_key || ''}
+                              onChange={(v) => updateProvider(i, { api_key: v })}
+                              placeholder="vault://acme/key · env://ACME_KEY"
+                            />
+                          ), 'k')}
                         </div>
                       </div>
 
-                      {/* Models: one line per model, separated by hairlines rather
-                          than boxed individually (the card is already a box). The
-                          capability controls live behind the row's Configure. */}
-                      <div>
-                        {sectionLabel(t('providers.section.models', { count: models.length }), (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                      {/* Models: the shared auto-growing list container (hairline
+                          rows, header-row add action). Capability controls sit
+                          inline on each row as multi-select dropdowns, and the
+                          default model is picked from the header. */}
+                      <EditableList
+                        title={t('providers.section.models', { count: models.length })}
+                        headerRight={(
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}>
+                              {t('providers.field.model')}
+                            </span>
+                            <Dropdown
+                              size="field"
+                              value={p.model || ''}
+                              options={Array.from(new Set(models.map((m: any) => modelFields(m).name).filter(Boolean)))}
+                              placeholder={t('providers.field.model')}
+                              onChange={(v) => updateProvider(i, { model: v })}
+                              allowClear
+                              clearLabel={t('providers.field.modelNone')}
+                              panelFitContent
+                              containerStyle={{ width: 'max-content', flexShrink: 0 }}
+                              style={{ width: 'max-content' }}
+                              renderTrigger={() => (
+                                <span style={{ whiteSpace: 'nowrap' }}>
+                                  {p.model || t('providers.field.model')}
+                                </span>
+                              )}
+                            />
+                            <span style={{ width: 1, height: 16, background: colors.border, margin: '0 2px', flexShrink: 0 }} />
                             <span
                               onClick={modelsBusy[i] ? undefined : () => void fetchModels(i)}
                               className={modelsBusy[i] ? undefined : 'btn-hover'}
@@ -579,127 +573,182 @@ export default function ProvidersView() {
                                 ? t('providers.models.fetching')
                                 : models.length > 0 ? t('providers.models.update') : t('providers.models.fetch')}
                             </span>
-                            {textAction('+ ' + t('providers.addModel'), () => addModel(i), true)}
                           </span>
-                        ))}
-                        {modelsError[i] && (
-                          <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs, marginBottom: 6 }}>{modelsError[i]}</div>
                         )}
-                        {models.length === 0 ? (
-                          <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('providers.models.empty')}</div>
-                        ) : (
-                          <div style={{ borderTop: '1px solid ' + colors.border }}>
-                            {models.map((m: any, j: number) => {
-                              const f = modelFields(m)
-                              const open = openModels.has(modelKey(i, j))
-                              return (
-                                <div key={j} style={{ borderBottom: '1px solid ' + colors.border }}>
-                                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 0' }}>
-                                    <TextInput
-                                      value={f.name}
-                                      onChange={(e) => setModel(i, j, { name: e.target.value })}
-                                      placeholder="model-name"
-                                      style={{ flex: 1, minWidth: 0 }}
-                                    />
-                                    <TextInput
-                                      value={f.context_window || ''}
-                                      onChange={(e) => {
-                                        const n = parseInt(e.target.value, 10)
-                                        setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
-                                      }}
-                                      placeholder={t('providers.field.contextShort')}
-                                      title={t('providers.field.contextWindow')}
-                                      style={{ width: 116, flexShrink: 0 }}
-                                    />
-                                    <TextInput
-                                      value={f.max_output || ''}
-                                      onChange={(e) => {
-                                        const n = parseInt(e.target.value, 10)
-                                        setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
-                                      }}
-                                      placeholder={t('providers.field.maxOutputShort')}
-                                      title={t('providers.field.maxOutput')}
-                                      style={{ width: 108, flexShrink: 0 }}
-                                    />
-                                    <span
-                                      onClick={() => toggleModel(i, j)}
-                                      className="btn-hover"
-                                      title={t('providers.model.configure')}
-                                      style={{
-                                        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                        width: 74, flexShrink: 0, boxSizing: 'border-box',
-                                        height: CONTROL_H, padding: '0 6px', borderRadius: 4,
-                                        color: colors.textDim, fontSize: fontSizes.sm,
-                                      }}
-                                    >
-                                      {open ? t('providers.model.collapse') : t('providers.model.configure')}
+                        addLabel={t('providers.addModel')}
+                        onAdd={() => addModel(i)}
+                        error={modelsError[i]}
+                        emptyText={t('providers.models.empty')}
+                        rows={models.map((m: any, j: number) => {
+                          const f = modelFields(m)
+                          const modalities = modelModalities(m)
+                          const inputTypes = f.input_types ?? []
+                          const modalityText = modalities.length > 0
+                            ? modalities.map((mod) => t(MODALITY_LABELS[mod as keyof typeof MODALITY_LABELS])).join(', ')
+                            : inputTypes.length > 0
+                              ? t('providers.modality.text')
+                              : t('providers.field.inputsShort')
+                          const reasoningOff = f.reasoning === false
+                          const effortList = allowedEfforts(m)
+                          const explicitEfforts = (f.reasoning_efforts ?? []).length > 0
+                          const effortText = reasoningOff
+                            ? t('providers.field.reasoningOff')
+                            : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAll')
+                          const effortTitle = reasoningOff
+                            ? t('providers.field.reasoningOffHint')
+                            : explicitEfforts ? effortList.join(', ') : t('providers.field.effortsAllHint')
+                          return {
+                            key: j,
+                            removeTitle: t('templates.delete'),
+                            onRemove: () => removeModel(i, j),
+                            content: (
+                              <>
+                                <TextInput
+                                  value={f.name}
+                                  onChange={(e) => setModel(i, j, { name: e.target.value })}
+                                  placeholder="model-name"
+                                  style={{ flex: 1, minWidth: 0 }}
+                                />
+                                <TextInput
+                                  value={f.context_window || ''}
+                                  onChange={(e) => {
+                                    const n = parseInt(e.target.value, 10)
+                                    setModel(i, j, { context_window: Number.isFinite(n) && n > 0 ? n : undefined })
+                                  }}
+                                  placeholder={t('providers.field.contextShort')}
+                                  title={t('providers.field.contextWindow')}
+                                  style={{ width: 104, flexShrink: 0 }}
+                                />
+                                <TextInput
+                                  value={f.max_output || ''}
+                                  onChange={(e) => {
+                                    const n = parseInt(e.target.value, 10)
+                                    setModel(i, j, { max_output: Number.isFinite(n) && n > 0 ? n : undefined })
+                                  }}
+                                  placeholder={t('providers.field.maxOutputShort')}
+                                  title={t('providers.field.maxOutput')}
+                                  style={{ width: 96, flexShrink: 0 }}
+                                />
+                                <Dropdown
+                                  multiple
+                                  size="field"
+                                  options={MODALITIES.map((mod) => ({ value: mod, label: t(MODALITY_LABELS[mod]) }))}
+                                  values={modalities}
+                                  onToggle={(mod) => toggleModality(i, j, m, mod)}
+                                  allowClear
+                                  clearLabel={t('providers.field.inputsUnknown')}
+                                  onClear={() => setModel(i, j, { input_types: undefined })}
+                                  containerStyle={{ width: 132, flexShrink: 0 }}
+                                  maxHeight={170}
+                                  title={t('providers.field.inputsHint')}
+                                  renderTrigger={() => (
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                      {modalityText}
                                     </span>
-                                    <span
-                                      onClick={() => removeModel(i, j)}
-                                      className="btn-hover"
-                                      title={t('templates.delete')}
-                                      style={{ cursor: 'pointer', color: colors.textDim, height: CONTROL_H, display: 'inline-flex', alignItems: 'center', padding: '0 8px', borderRadius: 4, userSelect: 'none', flexShrink: 0 }}
-                                    >
-                                      ✕
+                                  )}
+                                />
+                                <Dropdown
+                                  size="field"
+                                  options={EFFORTS.map((eff) => ({ value: eff, label: eff }))}
+                                  values={reasoningOff ? [] : [...effortList]}
+                                  containerStyle={{ width: 164, flexShrink: 0 }}
+                                  maxHeight={292}
+                                  title={effortTitle}
+                                  renderTrigger={() => (
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                      {effortText}
                                     </span>
-                                  </div>
-                                  {open && (
-                                    <div style={{ padding: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                      {/* Two rows, each opening with its own small
-                                          heading: what the model accepts, then how
-                                          it thinks. The explainers live in the
-                                          titles. */}
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
-                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }} title={t('providers.field.inputsHint')}>{t('providers.field.inputsTitle')}</span>
-                                        {(['image', 'audio', 'video'] as const).map((mod) => {
-                                          const label = {
-                                            image: 'providers.modality.image',
-                                            audio: 'providers.modality.audio',
-                                            video: 'providers.modality.video',
-                                          } as const
-                                          const types = f.input_types ?? []
-                                          const on = types.includes(mod) || types.includes('multimodal')
-                                          return (
-                                            <label key={mod} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                                              <input type="checkbox" checked={on} onChange={() => toggleModality(i, j, m, mod)} />
-                                              {t(label[mod])}
-                                            </label>
-                                          )
-                                        })}
+                                  )}
+                                  panelContent={() => (
+                                    <div>
+                                      <div
+                                        className="dd-row"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => setModel(i, j, { reasoning: f.reasoning === false ? true : false })}
+                                        style={{
+                                          display: 'flex', alignItems: 'center', gap: 8,
+                                          cursor: 'pointer', userSelect: 'none',
+                                          padding: '7px 12px', fontSize: fontSizes.md,
+                                          color: reasoningOff ? colors.textDimmed : colors.text,
+                                          borderBottom: '1px solid ' + colors.border,
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
+                                            alignItems: 'center', justifyContent: 'center', borderRadius: 4,
+                                            border: '1px solid ' + (reasoningOff ? colors.border : colors.accent),
+                                            background: reasoningOff ? 'transparent' : colors.accent,
+                                            color: '#fff', fontSize: 10, lineHeight: 1,
+                                          }}
+                                        >
+                                          {reasoningOff ? '' : '✓'}
+                                        </span>
+                                        <span>{t('providers.field.reasoning')}</span>
                                       </div>
-                                      <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: fontSizes.base, color: colors.textDim, flexWrap: 'wrap' }}>
-                                        <span style={{ color: colors.text, fontSize: fontSizes.base, fontWeight: 600 }}>{t('providers.field.reasoningTitle')}</span>
-                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                                          <input type="checkbox" checked={f.reasoning !== false} onChange={() => setModel(i, j, { reasoning: f.reasoning !== false ? false : true })} />
-                                          {t('providers.field.reasoning')}
-                                        </label>
-                                        {f.reasoning !== false && (
-                                          <>
-                                            {/* A hairline separates "can think" from
-                                                the strengths it may be asked for. */}
-                                            <span aria-hidden style={{ width: 1, height: 12, background: colors.borderLight, flexShrink: 0 }} />
-                                            <span style={{ color: colors.textDimmed }} title={t('providers.field.effortsHint')}>{t('providers.field.efforts')}</span>
-                                            {EFFORTS.map((eff) => {
-                                              const on = allowedEfforts(m).includes(eff)
-                                              return (
-                                                <label key={eff} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' }}>
-                                                  <input type="checkbox" checked={on} onChange={() => toggleEffort(i, j, m, eff)} />
-                                                  {eff}
-                                                </label>
-                                              )
-                                            })}
-                                          </>
-                                        )}
-                                      </div>
+                                      {reasoningOff ? (
+                                        <div style={{ padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDimmed }}>
+                                          {t('providers.field.reasoningOffHint')}
+                                        </div>
+                                      ) : (
+                                        <>
+                                          <div
+                                            className="dd-row"
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => setModel(i, j, { reasoning_efforts: undefined })}
+                                            style={{
+                                              display: 'flex', alignItems: 'center', gap: 8,
+                                              cursor: 'pointer', userSelect: 'none',
+                                              padding: '7px 12px', fontSize: fontSizes.md,
+                                              color: explicitEfforts ? colors.textDimmed : colors.accent,
+                                              borderBottom: '1px solid ' + colors.border,
+                                            }}
+                                          >
+                                            <span style={{ flex: 1, minWidth: 0 }}>{t('providers.field.effortsAll')}</span>
+                                            {!explicitEfforts && <span style={{ color: colors.accent }}>✓</span>}
+                                          </div>
+                                          {EFFORTS.map((eff) => {
+                                            const on = effortList.includes(eff)
+                                            return (
+                                              <div
+                                                key={eff}
+                                                role="option"
+                                                aria-selected={on}
+                                                className="dd-row"
+                                                onMouseDown={(e) => e.preventDefault()}
+                                                onClick={() => toggleEffort(i, j, m, eff)}
+                                                style={{
+                                                  display: 'flex', alignItems: 'center', gap: 8,
+                                                  cursor: 'pointer', userSelect: 'none',
+                                                  padding: '7px 12px', fontSize: fontSizes.md,
+                                                  color: on ? colors.accent : colors.text,
+                                                }}
+                                              >
+                                                <span
+                                                  style={{
+                                                    width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
+                                                    alignItems: 'center', justifyContent: 'center', borderRadius: 4,
+                                                    border: '1px solid ' + (on ? colors.accent : colors.border),
+                                                    background: on ? colors.accent : 'transparent',
+                                                    color: '#fff', fontSize: 10, lineHeight: 1,
+                                                  }}
+                                                >
+                                                  {on ? '✓' : ''}
+                                                </span>
+                                                <span style={{ flex: 1, minWidth: 0 }}>{eff}</span>
+                                              </div>
+                                            )
+                                          })}
+                                        </>
+                                      )}
                                     </div>
                                   )}
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
+                                />
+                              </>
+                            ),
+                          }
+                        })}
+                      />
 
                       {/* Advanced: only the extra request headers. Folded behind
                           a text toggle — nothing here is needed to get a provider
@@ -715,15 +764,14 @@ export default function ProvidersView() {
                         />
                         {openAdvanced.has(i) && (
                           <div style={{ marginTop: 8 }}>
-                            {field(t('providers.field.headers'), (
-                              <KeyValueList
-                                value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
-                                onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
-                                keyPlaceholder={t('providers.field.headerKey')}
-                                valuePlaceholder={t('providers.field.headerValue')}
-                                addLabel={t('providers.field.headerAdd')}
-                              />
-                            ))}
+                            <KeyValueList
+                              title={t('providers.field.headers')}
+                              value={(p.headers && typeof p.headers === 'object') ? p.headers : {}}
+                              onChange={(headers) => updateProvider(i, { headers: Object.keys(headers).length > 0 ? headers : undefined })}
+                              keyPlaceholder={t('providers.field.headerKey')}
+                              valuePlaceholder={t('providers.field.headerValue')}
+                              addLabel={t('providers.field.headerAdd')}
+                            />
                           </div>
                         )}
                       </div>

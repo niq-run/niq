@@ -14,6 +14,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/helper"
+	"github.com/niq-run/niq/core/kit/provider/internal/reqheaders"
 )
 
 // Config holds the configuration for the Anthropic-compatible provider.
@@ -34,6 +35,11 @@ type Config struct {
 	// Headers are extra HTTP headers sent on every request, applied after the
 	// built-in auth headers so they may override them.
 	Headers map[string]string
+
+	// DisableAutoHeaders turns off the automatic observability headers
+	// (User-Agent, traceparent, session/request ids). Configured Headers still
+	// apply. The zero value keeps automatic headers enabled.
+	DisableAutoHeaders bool
 
 	// Thinking enables extended-thinking emission. When true and the request
 	// carries a canonical reasoning effort, the adapter maps it to a
@@ -68,26 +74,28 @@ func (c *Config) defaults() {
 
 // Provider implements llm.LLMProvider for Anthropic-compatible Messages APIs.
 type Provider struct {
-	apiKey           string
-	baseURL          string
-	model            string
-	anthropicVersion string
-	headers          map[string]string
-	client           *http.Client
-	thinking         bool
+	apiKey             string
+	baseURL            string
+	model              string
+	anthropicVersion   string
+	headers            map[string]string
+	disableAutoHeaders bool
+	client             *http.Client
+	thinking           bool
 }
 
 // New creates a Provider from Config.
 func New(cfg Config) *Provider {
 	cfg.defaults()
 	return &Provider{
-		apiKey:           cfg.APIKey,
-		baseURL:          cfg.BaseURL,
-		model:            cfg.Model,
-		anthropicVersion: cfg.AnthropicVersion,
-		headers:          cfg.Headers,
-		client:           cfg.Client,
-		thinking:         cfg.Thinking,
+		apiKey:             cfg.APIKey,
+		baseURL:            cfg.BaseURL,
+		model:              cfg.Model,
+		anthropicVersion:   cfg.AnthropicVersion,
+		headers:            cfg.Headers,
+		disableAutoHeaders: cfg.DisableAutoHeaders,
+		client:             cfg.Client,
+		thinking:           cfg.Thinking,
 	}
 }
 
@@ -102,7 +110,7 @@ func (p *Provider) Complete(ctx context.Context, req *llm.CompletionRequest) (*l
 		return nil, err
 	}
 
-	resp, err := p.do(ctx, http.MethodPost, "/v1/messages", body)
+	resp, err := p.do(ctx, http.MethodPost, "/v1/messages", body, req.Meta)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +139,7 @@ func (p *Provider) CompleteStream(ctx context.Context, req *llm.CompletionReques
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: create request: %w", err)
 	}
-	p.setHeaders(httpReq)
+	p.setHeaders(httpReq, req.Meta)
 
 	httpResp, err := p.client.Do(httpReq)
 	if err != nil {
@@ -150,7 +158,7 @@ func (p *Provider) CompleteStream(ctx context.Context, req *llm.CompletionReques
 
 // ListModels returns models visible through this provider.
 func (p *Provider) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
-	resp, err := p.do(ctx, http.MethodGet, "/v1/models", nil)
+	resp, err := p.do(ctx, http.MethodGet, "/v1/models", nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +189,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-func (p *Provider) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (p *Provider) do(ctx context.Context, method, path string, body []byte, meta *llm.RequestMeta) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)
@@ -191,20 +199,18 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) (*h
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: new request: %w", err)
 	}
-	p.setHeaders(req)
+	p.setHeaders(req, meta)
 
 	return p.client.Do(req)
 }
 
-func (p *Provider) setHeaders(req *http.Request) {
+func (p *Provider) setHeaders(req *http.Request, meta *llm.RequestMeta) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", p.anthropicVersion)
 	if p.apiKey != "" {
 		req.Header.Set("x-api-key", p.apiKey)
 	}
-	for k, v := range p.headers {
-		req.Header.Set(k, v)
-	}
+	reqheaders.Apply(req.Header, meta, p.headers, !p.disableAutoHeaders)
 }
 
 // ---------------------------------------------------------------------------
@@ -234,9 +240,14 @@ type anthropicThinking struct {
 // anthropicThinkingBudget maps niq's canonical effort to a thinking token
 // budget. Anthropic requires budget_tokens >= 1024 and strictly less than
 // max_tokens. The exact numbers are a reasonable, documented spread rather than
-// an official mapping — the point is a monotonic low→high ladder.
+// an official mapping — the point is a monotonic low→max ladder.
 func anthropicThinkingBudget(e llm.ReasoningEffort) int {
+	if parsed, ok := llm.ParseReasoningEffort(string(e)); ok {
+		e = parsed
+	}
 	switch e {
+	case llm.ReasoningEffortNone:
+		return 0
 	case llm.ReasoningEffortMinimal:
 		return 1024
 	case llm.ReasoningEffortLow:
@@ -245,6 +256,12 @@ func anthropicThinkingBudget(e llm.ReasoningEffort) int {
 		return 8192
 	case llm.ReasoningEffortHigh:
 		return 16384
+	case llm.ReasoningEffortXHigh:
+		return 32768
+	case llm.ReasoningEffortMax:
+		return 65536
+	case llm.ReasoningEffortUltra:
+		return 131072
 	}
 	return 0
 }

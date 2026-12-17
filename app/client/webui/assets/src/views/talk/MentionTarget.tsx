@@ -9,6 +9,7 @@
 import { useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
+import { chipStyle, chipKindStyle, chipNameStyle } from '../../components/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { RowCtx } from './RowCtx'
 
@@ -41,22 +42,18 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
       onTouchMove={contextMenu.onTouchMove}
       onTouchEnd={contextMenu.onTouchEnd}
       onTouchCancel={contextMenu.onTouchCancel}
-      className={mentionable ? 'badge-mention' : undefined}
+      className={(mentionable ? 'badge-mention ' : '') + 'md-ref-chip mention-chip'}
+      data-ref-kind="mention"
       style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 1,
+        ...chipStyle(colors),
         fontSize: fontSizes.sm,
-        color: colors.accent,
         cursor: mentionable || onOpenDetail ? 'pointer' : (hasMenu ? 'context-menu' : 'default'),
-        whiteSpace: 'nowrap',
         ...contextMenuElementStyle,
       }}
     >
-      {/* Just "@name" — a message header should read as text, not as a row of
-          boxed tokens. */}
-      <span style={{ color: colors.textDimmed }}>@</span>
-      {displayName(id)}
+      {/* The same shared placeholder chip as @-mentions in the message body. */}
+      <span style={chipKindStyle}>@</span>
+      <span style={chipNameStyle}>{displayName(id)}</span>
       {menu && (
         <WorkerBadgeMenu
           x={menu.x}

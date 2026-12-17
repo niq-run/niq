@@ -144,6 +144,16 @@ export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
 }
 
+// isWorkerWorking is the sidebar's "工作中" verdict: any activity fact that
+// says there is work in flight or queued. Offline or silent workers are idle.
+// Shared with the talk jump-to-bottom button's live-activity animation so both
+// surfaces agree on what "working" means.
+export function isWorkerWorking(w: WorkerInfo): boolean {
+  const a = w.activity
+  if (!a || w.online === false) return false
+  return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0
+}
+
 // isTalkVisibleType reports whether a worker can be selected in the talk view's
 // worker picker: partners plus read-only observers (agent bridges).
 export function isTalkVisibleType(type: string): boolean {
@@ -208,8 +218,8 @@ export interface ModelCapability {
 
 // ReasoningEffort is the canonical thinking-intensity vocabulary; the backend
 // defines the same set (llm.ReasoningEffort).
-export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high'
-export const REASONING_EFFORTS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high']
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+export const REASONING_EFFORTS: ReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 
 // ProviderSelection is a provider/model pair — both the worker's current
 // choice and the target of a switch. effort + model_detail are present on the
@@ -457,3 +467,18 @@ export interface ProjectStartResult {
 // coding workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
 export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
+
+// WorkerSkill is one skill a workspace worker exposes in its mounts: the
+// SKILL.md frontmatter metadata plus the directory to read for instructions.
+export interface WorkerSkill {
+  name: string
+  description?: string
+  path: string
+  mount?: string
+}
+
+// WorkerSkillListResult is what GET /api/workers/{id}/skills returns.
+export interface WorkerSkillListResult {
+  skills: WorkerSkill[]
+  total?: number
+}

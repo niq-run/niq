@@ -3,8 +3,8 @@
 // The header used to say a generic "Talk", which said nothing in a split view,
 // where each pane watches its own set. It now names the selected workers by
 // remark name (falling back to the id): at most two, the rest folded behind an
-// ellipsis. Clicking the title opens the full list -- in a split, that is how
-// you tell the panes apart.
+// ellipsis. A single worker opens its detail directly; multiple workers open a
+// dropdown and each item opens that worker's detail.
 import { useEffect, useRef, useState } from 'react'
 import { fontSizes, useTheme, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
@@ -12,7 +12,7 @@ import { useI18n } from '../i18n'
 // How many names the title itself shows before folding.
 const SHOWN = 2
 
-export default function TalkTitle({ ids, labels, accent }: {
+export default function TalkTitle({ ids, labels, accent, onOpenDetail }: {
   // The selected worker ids, in selection order.
   ids: string[]
   // Display labels by worker id (remark names).
@@ -20,6 +20,8 @@ export default function TalkTitle({ ids, labels, accent }: {
   // Paints the names in the theme accent: in a split view this marks the pane
   // the sidebar and composer act on (the header line stays neutral).
   accent?: boolean
+  // Opens one worker's detail panel (same target as a worker badge).
+  onOpenDetail?: (workerId: string) => void
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -47,11 +49,21 @@ export default function TalkTitle({ ids, labels, accent }: {
     return <span style={{ color: accent ? colors.accent : undefined }}>{t('talk.title.all')}</span>
   }
   const more = ids.length > SHOWN
+  const multiple = ids.length > 1
 
   return (
     <span ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
       <span
-        onClick={() => setOpen(v => !v)}
+        onClick={() => {
+          // One worker: no picker needed, open it directly. Several: pick from
+          // the dropdown, whose items each open that worker's detail.
+          if (!multiple) {
+            setOpen(false)
+            onOpenDetail?.(ids[0])
+            return
+          }
+          setOpen(v => !v)
+        }}
         className="btn-hover"
         title={t('talk.title.workers')}
         style={{
@@ -65,7 +77,7 @@ export default function TalkTitle({ ids, labels, accent }: {
             more, not another worker. */}
         {more && <span style={{ color: colors.textDimmed }}>{' …'}</span>}
       </span>
-      {open && (
+      {open && multiple && (
         <div
           style={{
             position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 50,
@@ -79,9 +91,12 @@ export default function TalkTitle({ ids, labels, accent }: {
             return (
               <div
                 key={id}
+                className="btn-hover"
+                onClick={() => { setOpen(false); onOpenDetail?.(id) }}
+                title={t('talk.title.workerDetail')}
                 style={{
                   display: 'flex', alignItems: 'baseline', gap: 8, padding: '4px 12px',
-                  fontSize: fontSizes.md, color: colors.text, whiteSpace: 'nowrap',
+                  fontSize: fontSizes.md, color: colors.text, whiteSpace: 'nowrap', cursor: 'pointer',
                 }}
               >
                 <span>{label || id}</span>

@@ -60,6 +60,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/program"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason/requesttracker"
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
@@ -84,8 +85,14 @@ const (
 // worker assembles a Config with its own goals, programs, converters and
 // transcript, then calls NewBaseReasonWorker.
 type Config struct {
-	ID              string
-	Bus             corebus.WorkerSideChannel
+	ID  string
+	Bus corebus.WorkerSideChannel
+	// SessionID is the stable, header-safe session identity providers attach
+	// to model requests (x-session-id / x-niq-session-id). Optional: when
+	// empty the mechanism derives one from ID via helper.SessionID so embedded
+	// workers still carry a stable session. The standalone assembly supplies a
+	// project-scoped value.
+	SessionID       string
 	Programs        []program.Program
 	EventConverters []EventConverter
 	Transcript      transcript.Transcript
@@ -222,6 +229,15 @@ func initialWorkspaces(many []WorkspaceGuideSeed) []WorkspaceGuideSeed {
 	return out
 }
 
+// sessionIDFor returns the configured session identity or derives a stable
+// worker-scoped fallback for embedded/test workers with no project context.
+func sessionIDFor(cfg Config) string {
+	if cfg.SessionID != "" {
+		return cfg.SessionID
+	}
+	return helper.SessionID("", cfg.ID)
+}
+
 // NewBaseReasonWorker assembles a BaseReasonWorker from a Config: applies
 // budget defaults, initializes the empty tool-call tracker, and seeds the
 // transcript with any handover brief.
@@ -259,6 +275,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 
 	w := &BaseReasonWorker{
 		BaseWorker:       baseworker.NewBaseWorker(cfg.ID, cfg.Bus),
+		sessionID:        sessionIDFor(cfg),
 		staticProvider:   cfg.Provider,
 		providers:        cfg.Providers,
 		providerName:     cfg.ProviderName,
@@ -337,6 +354,18 @@ func (w *BaseReasonWorker) newClient() (llm.LLMProvider, error) {
 		return w.staticProvider, nil
 	}
 	return nil, errors.New("no LLM provider configured")
+}
+
+// requestMeta builds the caller identity and causal context for one model
+// invocation. traceID is the round/compaction's captured trace snapshot (never
+// the live currentTraceID, which can change while a request is in flight).
+func (w *BaseReasonWorker) requestMeta(traceID, kind string) *llm.RequestMeta {
+	return &llm.RequestMeta{
+		WorkerID:    w.ID(),
+		SessionID:   w.sessionID,
+		TraceID:     traceID,
+		RequestKind: kind,
+	}
 }
 
 // CurrentTraceID returns the trace id of the event currently being processed.
@@ -712,6 +741,7 @@ type BaseReasonWorker struct {
 	baseworker.BaseWorker
 	mu sync.Mutex
 
+	sessionID       string
 	staticProvider  llm.LLMProvider
 	providers       llm.Binding
 	providerName    string // active provider name (status reporting)

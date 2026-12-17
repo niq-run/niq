@@ -10,6 +10,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/llm"
 	programpkg "github.com/niq-run/niq/core/itfs/program"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
+	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/workers/reason"
 )
 
@@ -21,6 +22,7 @@ import (
 // resolution, program seeding, budget knobs and durable-checkpoint hook.
 type reasonFamilyIn struct {
 	id               string
+	sessionID        string
 	pubAllow         []event.PublishPattern
 	subAllow         []event.EventPattern
 	programs         []programpkg.Program
@@ -94,7 +96,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 	if raw, ok := p["reasoning_effort"].(string); ok && strings.TrimSpace(raw) != "" {
 		e, ok := llm.ParseReasoningEffort(raw)
 		if !ok {
-			return nil, fmt.Errorf("%s: reasoning_effort %q is not one of minimal|low|medium|high", typ, raw)
+			return nil, fmt.Errorf("%s: reasoning_effort %q is not one of none|minimal|low|medium|high|xhigh|max|ultra", typ, raw)
 		}
 		reasoningEffort = &e
 	}
@@ -140,6 +142,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 
 	return &reasonFamilyIn{
 		id:               id,
+		sessionID:        helper.SessionID(ctx.ProjectID, id),
 		pubAllow:         pubAllow,
 		subAllow:         subAllow,
 		programs:         programs,

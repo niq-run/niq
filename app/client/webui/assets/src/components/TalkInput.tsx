@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, typ
 import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
+import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from './WorkerPickerModal'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './ChevronButton'
 import SelectDropdown from './SelectDropdown'
@@ -9,10 +10,13 @@ import TextButton from './TextButton'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
 import { uploadFile, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext } from '../services/api'
+import { prefetchWorkerSkills, skillEntry, useSkillsVersion } from '../services/skills'
+import { prefetchPrograms, programEntry, useProgramsVersion } from '../services/programs'
+import { registerReference, type ReferenceInfo } from '../services/references'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
-import { isTalkPartnerType, REASONING_EFFORTS, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo } from '../types'
+import { isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
-import { mentionsIn, leadingMentions, mergeTargets, mentionName } from './talk-utils'
+import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
 
 // Attachment limits: images ride inline as base64, files go through
 // /api/upload and only their path enters the input.
@@ -50,6 +54,43 @@ function maxBoxHeight(): number {
 function expandedBoxHeight(): number {
   const h = typeof window !== 'undefined' ? window.innerHeight : 800
   return Math.round(Math.min(maxBoxHeight(), h * 0.45))
+}
+
+// skillMatches is the skill picker's case-insensitive filter: every
+// whitespace-separated term must appear in the name, description or path,
+// mirroring the workspace worker's own query semantics.
+function skillMatches(s: WorkerSkill, q: string): boolean {
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return true
+  const hay = (s.name + ' ' + (s.description || '') + ' ' + s.path).toLowerCase()
+  return terms.every(term => hay.includes(term))
+}
+
+// programMatches is the program picker's filter over the registry row's
+// name, description, tags and kind fields.
+function programMatches(p: ProgramInfo, q: string): boolean {
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return true
+  const hay = [p.name, p.description || '', ...(p.tags || []), p.content_type || '', p.form_type || ''].join(' ').toLowerCase()
+  return terms.every(term => hay.includes(term))
+}
+
+// A program's slash-name groups the menu when the name carries a path prefix:
+// "ptc/hello" belongs to the "ptc" group. Flat names share the trailing
+// "other" group.
+function programGroupOf(name: string): string | null {
+  const i = name.indexOf('/')
+  return i > 0 ? name.slice(0, i) : null
+}
+
+// Group ids are encoded so the trailing (ungrouped) group cannot collide with a
+// real slash-name prefix.
+function programGroupKey(prefix: string | null): string {
+  return 'g:' + (prefix ?? '')
+}
+
+function programGroupPrefix(key: string): string | null {
+  return key === 'g:' ? null : key.slice(2)
 }
 
 // Recursively read a directory entry into a flat list of File objects. A
@@ -197,12 +238,33 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // typed); used to filter the dropdown.
   const [pickerQuery, setPickerQuery] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
+  // ── Slash command menu (generic multi-level dropdown) ──
+  // Opens from a "/" typed in the draft (source 'slash', anchored beside the
+  // slash token) or from the Skill button (source 'button', anchored to the
+  // button). `menuPath` is the path into the slash command tree:
+  //   []                                     slash root: pick skill or program
+  //   ['experience']                         experience page (button opens here)
+  //   ['experience', 'skills']               pick a workspace worker
+  //   ['experience', 'skills', workerId]     pick one of that worker's skills
+  //   ['experience', 'programs']             pick a slash-name program group
+  //   ['experience', 'programs', groupKey]   pick a program in that group
+  // A pick on the leaf inserts the reference sentence as a placeholder chip,
+  // replacing the "/query" token when the menu was opened by typing "/".
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuSource, setMenuSource] = useState<'button' | 'slash'>('button')
+  const [menuPath, setMenuPath] = useState<string[]>([])
+  const [menuQuery, setMenuQuery] = useState('')
+  const [menuIndex, setMenuIndex] = useState(0)
+  const [slashAnchor, setSlashAnchor] = useState<SlashMenuAnchor | null>(null)
+  // Re-render when a prefetched skill or program list arrives.
+  useSkillsVersion()
+  useProgramsVersion()
   const [modeOpen, setModeOpen] = useState(false)
   // Narrow composer, in steps: the action row never wraps, it gives things up
   // in the order that costs the reader least. Tier 0 is the full row; tier 1
-  // moves Attach and the mode selector into a "More" menu (the model and the
-  // usage readout stay); only when even that is too wide for the pane does
-  // tier 2 fold the model and the readout away behind the worker's name.
+  // moves Attach into a "More" menu (the model, the usage readout, and the
+  // split send/mode control stay); only when even that is too wide for the
+  // pane does tier 2 fold the model and the readout away behind the name.
   // Measured against the row's real width and the controls' real widths, not
   // guessed from a breakpoint: the same composer sits at many widths (a wide
   // single view, a half, a third).
@@ -279,6 +341,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
   // input.
   const partners = useMemo(() => workers.filter(w => isTalkPartnerType(w.type)), [workers])
+  const mentionSpellingList = useMemo(() => mentionSpellings(partners), [partners])
 
   // ── Attachments ──
   const stage = (a: StagedAttachment) => {
@@ -432,8 +495,34 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // punctuation), and only the pick's own name list can tell how much of it is
     // the name.
     const beforeCursor = val.slice(0, cursorPos)
+    // A "/" at the start of the draft or after whitespace opens the slash
+    // command menu beside the slash. A slash inside a path/URL does not start
+    // the menu; once open, the query may itself contain slashes so a program's
+    // slash-name (e.g. "ptc/hello") can be typed through.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+    if (slashMatch && !atMatch) {
+      setPickerOpen(false)
+      if (!menuOpen || menuSource !== 'slash') {
+        // Fresh slash token: always start at the command root.
+        setMenuPath([])
+        // Warm any worker/program list whose prefetch has not landed yet.
+        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+        void prefetchPrograms()
+      }
+      setMenuSource('slash')
+      setMenuOpen(true)
+      setMenuQuery(slashMatch[2].toLowerCase())
+      setMenuIndex(0)
+      // Anchor the popup beside the slash character itself, not the action row.
+      const slashPos = (slashMatch.index ?? 0) + slashMatch[1].length
+      const anchor = composerRef.current?.getCaretRect(slashPos) ?? composerRef.current?.getCaretRect(cursorPos)
+      if (anchor) setSlashAnchor(anchor)
+    } else if (menuOpen && menuSource === 'slash') {
+      closeSlashMenu()
+    }
     if (atMatch) {
+      if (menuOpen) closeSlashMenu()
       setPickerFor('text')
       setPickerOpen(true)
       setPickerQuery(atMatch[1].toLowerCase())
@@ -695,6 +784,197 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     else addTarget(id)
   }
 
+  // ── Slash command menu actions ──
+  // Opens from the Experience button at its first level (skill / program)
+  // with an empty query, and refreshes stale or errored skill/program lists in
+  // the background (fresh ones answer from the prefetch cache).
+  const openExperienceButtonMenu = () => {
+    setPickerOpen(false)
+    setModeOpen(false)
+    setMoreOpen(false)
+    setMenuSource('button')
+    setMenuPath(['experience'])
+    setMenuQuery('')
+    setMenuIndex(0)
+    setSlashAnchor(null)
+    setMenuOpen(true)
+    for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+    void prefetchPrograms()
+  }
+
+  const closeSlashMenu = () => {
+    setMenuOpen(false)
+    setMenuQuery('')
+    setMenuPath([])
+    setMenuIndex(0)
+    setSlashAnchor(null)
+  }
+
+  // Walk back one level of the command tree (never past its root). The slash
+  // root shows skills and programs directly, so the first branch page backs
+  // out to [] instead of an empty experience page.
+  const menuBack = () => {
+    setMenuPath(prev => {
+      if (menuSource === 'slash' && prev.length <= 2) return []
+      return prev.slice(0, -1)
+    })
+    setMenuIndex(0)
+  }
+
+  // insertReference writes a reference at the caret, replacing a trailing
+  // "/query" token when the menu was opened by typing "/". The draft stores the
+  // exact sentence that will be sent; registerReference lets the composer show
+  // it as a placeholder chip instead of raw prose.
+  const insertReference = (info: ReferenceInfo) => {
+    registerReference(info)
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
+    const beforeCursor = input.slice(0, cursorPos)
+    const afterCursor = input.slice(cursorPos)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+    const head = slashMatch
+      ? beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+      : beforeCursor
+    const sep = head && !/\s$/.test(head) ? ' ' : ''
+    const prefix = head + sep + info.sentence + ' '
+    onInputChange(prefix + afterCursor)
+    closeSlashMenu()
+    requestAnimationFrame(() => composerRef.current?.setCaret(prefix.length))
+  }
+
+  // insertSkillReference names both the skill and the workspace worker
+  // (display label plus id when they differ). No "@" is inserted: workspace
+  // workers are not talk partners, so an @-token here would not address anyone.
+  const insertSkillReference = (skill: WorkerSkill, workerId: string) => {
+    const w = workers.find(x => x.id === workerId)
+    const label = w?.label?.trim()
+    const workerName = w ? (label && label !== w.id ? `${label} (${w.id})` : w.id) : workerId
+    const sentence = t('talk.skill.insert', { skill: skill.name, worker: workerName })
+    insertReference({
+      kind: 'skill',
+      kindLabel: t('talk.skill'),
+      name: skill.name,
+      meta: w ? mentionName(w) : workerId,
+      worker: workerName,
+      description: skill.description,
+      path: skill.path,
+      sentence,
+    })
+  }
+
+  const insertProgramReference = (prog: ProgramInfo) => {
+    insertReference({
+      kind: 'program',
+      kindLabel: t('talk.program'),
+      name: prog.name,
+      description: prog.description,
+      contentType: [prog.content_type, prog.form_type].filter(Boolean).join(' · ') || undefined,
+      tags: prog.tags,
+      sentence: t('talk.program.insert', { program: prog.name }),
+    })
+  }
+
+  // Select the row with the given id on the current menu page. Each branch
+  // either pushes deeper into the command tree or performs the leaf action.
+  const openSkillPicker = () => {
+    setMenuPath(['experience', 'skills'])
+    setMenuIndex(0)
+    // Keep the query only when it still matches something below, so typing
+    // "/review" flows into the skill list filtered.
+    setMenuQuery(cur => {
+      const ql = cur.trim().toLowerCase()
+      return ql && skillableWorkers.some(w => skillWorkerMatches(w, ql)) ? cur : ''
+    })
+    for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+  }
+
+  const openProgramPicker = () => {
+    setMenuPath(['experience', 'programs'])
+    setMenuIndex(0)
+    setMenuQuery(cur => {
+      const ql = cur.trim().toLowerCase()
+      return ql && programDescendantMatches(ql) ? cur : ''
+    })
+    void prefetchPrograms()
+  }
+
+  // Attachment picked from the slash menu: the "/query" token disappears
+  // like it does for a reference, and the file picker opens in its place.
+  const openSlashAttachmentPicker = () => {
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
+    const beforeCursor = input.slice(0, cursorPos)
+    const afterCursor = input.slice(cursorPos)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+    if (slashMatch) {
+      const head = beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+      onInputChange(head + afterCursor)
+      requestAnimationFrame(() => composerRef.current?.setCaret(head.length))
+    }
+    closeSlashMenu()
+    fileInputRef.current?.click()
+  }
+
+  const menuSelect = (id: string) => {
+    if (menuPath.length === 0) {
+      // Slash root: skills, programs and attachments are the top level; there
+      // is no separate "experience" page on the slash popup.
+      if (id === 'attach') openSlashAttachmentPicker()
+      else if (id === 'skills') openSkillPicker()
+      else if (id === 'programs') openProgramPicker()
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath.length === 1) {
+      if (id === 'skills') openSkillPicker()
+      if (id === 'programs') openProgramPicker()
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 2) {
+      // Chose a workspace worker: move into its skill list.
+      setMenuPath(['experience', 'skills', id])
+      setMenuIndex(0)
+      // Keep the query only when it matches at least one of this worker's
+      // skills (e.g. "/review" lands filtered); a query that only matched the
+      // worker's own name would otherwise hide every skill.
+      setMenuQuery(q => {
+        const ql = q.trim().toLowerCase()
+        if (!ql) return ''
+        const entry = skillEntry(id)
+        return entry.status === 'ready' && entry.skills.some(s => skillMatches(s, ql)) ? q : ''
+      })
+      void prefetchWorkerSkills(id)
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 3) {
+      const workerId = menuPath[2]
+      const skill = skillEntry(workerId).skills.find(s => (s.path || s.name) === id)
+      if (skill) insertSkillReference(skill, workerId)
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2) {
+      if (!hasProgramGroups) {
+        // Flat list: the row is already a program (there is no group page).
+        const prog = programEntry().programs.find(p => p.name === id)
+        if (prog) insertProgramReference(prog)
+        return
+      }
+      // Chose a slash-name group: list the programs under it.
+      const prefix = programGroupPrefix(id)
+      setMenuPath(['experience', 'programs', id])
+      setMenuIndex(0)
+      setMenuQuery(q => {
+        const ql = q.trim().toLowerCase()
+        if (!ql) return ''
+        return programEntry().programs.some(p => programGroupOf(p.name) === prefix && programMatches(p, ql)) ? q : ''
+      })
+      void prefetchPrograms()
+      return
+    }
+    if (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3) {
+      const prefix = programGroupPrefix(menuPath[2])
+      const prog = programEntry().programs.find(p => p.name === id && programGroupOf(p.name) === prefix)
+      if (prog) insertProgramReference(prog)
+    }
+  }
+
   // Called by the composer before CodeMirror's own key handling. Returning
   // true means the composer consumes the key (and prevents the editor's
   // default), so Enter can send while Shift+Enter still reaches markdown's
@@ -703,6 +983,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // IME composition: keys (esp. Enter to confirm pinyin) must not trigger
     // send or mention navigation while composing.
     const composing = e.isComposing || e.keyCode === 229
+
+    if (menuOpen && !composing) {
+      if (handleSlashMenuKey(e, {
+        page: menuPage,
+        activeIndex: menuActiveIndex,
+        onActiveIndexChange: setMenuIndex,
+        onBack: menuCanGoBack ? menuBack : undefined,
+        onClose: closeSlashMenu,
+        backOnEmptyBackspace: menuQuery === '',
+        query: menuQuery,
+      })) return true
+    }
 
     if (pickerOpen && !composing) {
       // Use the same pickable set the dropdown renders (archived/suspended
@@ -761,7 +1053,16 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // Close the picker on a click outside.
   useEffect(() => {
-    const handler = () => { setPickerOpen(false); setModeOpen(false); setMoreOpen(false) }
+    const handler = () => {
+      setPickerOpen(false)
+      setModeOpen(false)
+      setMoreOpen(false)
+      setMenuOpen(false)
+      setMenuQuery('')
+      setMenuPath([])
+      setMenuIndex(0)
+      setSlashAnchor(null)
+    }
     window.addEventListener('click', handler)
     return () => window.removeEventListener('click', handler)
   }, [])
@@ -788,7 +1089,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const send = w.send ?? 0
     const more = w.more ?? 30
     const attach = w.attach ?? 0
-    const mode = w.mode ?? 0
+    const experience = w.experience ?? 0
     let need0: number
     let need1: number
     let need2: number
@@ -799,13 +1100,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       const pct = w.pct ?? 0
       // One 8px gap after the name; the model and the percentage are flush.
       const chipFull = name + model + pct + (model + pct > 0 ? 8 : 0)
-      need0 = chipFull + attach + stop + mode + send + 4 * GAP_FULL
+      // Tier 0: chip, attach, experience, stop, send (four gaps).
+      need0 = chipFull + attach + experience + stop + send + 4 * GAP_FULL
       need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
       need2 = name + more + stop + send + 3 * GAP_COMPACT
     } else {
       // The recipient chip is one framed control; it never hides more.
       const chip = w.chip ?? 0
-      need0 = chip + attach + stop + mode + send + 4 * GAP_FULL
+      need0 = chip + attach + experience + stop + send + 4 * GAP_FULL
       need1 = chip + more + stop + send + 3 * GAP_COMPACT
       need2 = need1
     }
@@ -899,6 +1201,242 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     ? Math.min(Math.max(mentionIndex, 0), pickerWorkers.length - 1)
     : -1
 
+  // ── Slash command menu data ──
+  // Workspace workers whose mounts hold skills. Archived/suspended/offline
+  // workers cannot answer the skills query, so they stay out of the picker.
+  const skillableWorkers = useMemo(
+    () => workers
+      .filter(w => w.type === 'workspace' && !archived.has(w.id) && w.state !== 'suspended' && w.state !== 'stopped' && w.online !== false)
+      .sort((a, b) => mentionName(a).localeCompare(mentionName(b))),
+    [workers, archived],
+  )
+
+  // Prefetch once per set of workspace workers, and the project's programs
+  // once on mount, so opening the menu has the lists ready. The polling
+  // refresh changes the worker array identity but not the ids; keying on the
+  // ids avoids re-running the effect on every poll.
+  const skillWorkerKey = skillableWorkers.map(w => w.id).join('\n')
+  useEffect(() => {
+    for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skillWorkerKey])
+  useEffect(() => {
+    void prefetchPrograms()
+  }, [])
+
+  // Keep the slash popup anchored if the window is resized while it is open.
+  useEffect(() => {
+    if (!menuOpen || menuSource !== 'slash') return
+    const reposition = () => {
+      const pos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, pos)
+      const m = before.match(/(^|\s)\/([^\s]*)$/)
+      if (!m) return
+      const r = composerRef.current?.getCaretRect((m.index ?? 0) + m[1].length)
+      if (r) setSlashAnchor(r)
+    }
+    window.addEventListener('resize', reposition)
+    return () => window.removeEventListener('resize', reposition)
+  }, [menuOpen, menuSource, input])
+
+  const menuQ = menuQuery.trim().toLowerCase()
+  // At the worker level a query keeps a worker when it matches the worker
+  // itself, any known skill, or while its skill list is still loading (cannot
+  // rule it out yet) — so typing "/review" narrows to workers exposing review.
+  const skillWorkerMatches = (w: WorkerInfo, q: string) => {
+    if (!q) return true
+    if (mentionName(w).toLowerCase().includes(q) || w.id.toLowerCase().includes(q) || (w.description || '').toLowerCase().includes(q)) return true
+    const entry = skillEntry(w.id)
+    if (entry.status !== 'ready') return true
+    return entry.skills.some(s => skillMatches(s, q))
+  }
+  const programsState = programEntry()
+  const allPrograms = programsState.programs
+  // Group programs by the first segment of their slash-name; flat names land
+  // in the trailing "other" group.
+  const programGroups = useMemo(() => {
+    const map = new Map<string, { key: string; prefix: string | null; programs: ProgramInfo[] }>()
+    for (const p of allPrograms) {
+      const prefix = programGroupOf(p.name)
+      const key = programGroupKey(prefix)
+      const g = map.get(key) ?? { key, prefix, programs: [] }
+      g.programs.push(p)
+      map.set(key, g)
+    }
+    const list = [...map.values()]
+    for (const g of list) g.programs.sort((a, b) => a.name.localeCompare(b.name))
+    list.sort((a, b) => {
+      if (a.prefix === null) return 1
+      if (b.prefix === null) return -1
+      return a.prefix.localeCompare(b.prefix)
+    })
+    return list
+  }, [allPrograms])
+  const programGroupLabel = (prefix: string | null) => prefix ?? t('picker.program.other')
+  // With no slash-prefixed program names at all there is no grouping level:
+  // the program list is shown flat, without a lone "other" bucket.
+  const hasProgramGroups = programGroups.some(g => g.prefix !== null)
+  const programDescendantMatches = (q: string) =>
+    programGroups.some(g =>
+      ((g.prefix !== null || hasProgramGroups) && programGroupLabel(g.prefix).toLowerCase().includes(q)) ||
+      g.programs.some(p => programMatches(p, q)))
+
+  const skillShownWorkers = skillableWorkers.filter(w => skillWorkerMatches(w, menuQ))
+  const menuWorkerId = menuPath[2] ?? ''
+  const menuWorker = workers.find(w => w.id === menuWorkerId)
+  const menuSkillEntry = skillEntry(menuWorkerId)
+  const menuSkillPage = menuPath[0] === 'experience' && menuPath[1] === 'skills' && menuPath.length === 3
+  const skillShownSkills = menuSkillPage ? menuSkillEntry.skills.filter(s => skillMatches(s, menuQ)) : []
+  const skillWorkerOptions: PickerOption[] = skillShownWorkers.map(w => ({
+    id: w.id,
+    label: mentionName(w),
+    sublabel: w.label ? w.id : undefined,
+    description: w.description,
+    hint: w.id,
+  }))
+  const skillOptions: PickerOption[] = skillShownSkills.map(s => ({
+    id: s.path || s.name,
+    label: s.name,
+    description: s.description,
+    hint: s.path,
+  }))
+
+  // Programs: group page, then the programs inside the selected group. When
+  // the project has no slash-prefixed names the group page is skipped and the
+  // flat list (no "other" group) is the programs page itself.
+  const menuProgramGroupPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2 && hasProgramGroups
+  const menuFlatProgramPage = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 2 && !hasProgramGroups
+  const menuProgramListPage = (menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3) || menuFlatProgramPage
+  const menuProgramGroupId = menuPath[0] === 'experience' && menuPath[1] === 'programs' && menuPath.length === 3 ? menuPath[2] : ''
+  const currentProgramGroup = programGroups.find(g => g.key === menuProgramGroupId)
+  const currentProgramGroupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
+  const shownProgramGroups = programGroups.filter(g =>
+    !menuQ ||
+    programGroupLabel(g.prefix).toLowerCase().includes(menuQ) ||
+    g.programs.some(p => programMatches(p, menuQ)))
+  const shownPrograms = menuFlatProgramPage
+    ? allPrograms.filter(p => programMatches(p, menuQ))
+    : menuProgramListPage
+      ? (currentProgramGroup?.programs ?? []).filter(p => programMatches(p, menuQ))
+      : []
+  const programGroupOptions: PickerOption[] = shownProgramGroups.map(g => ({
+    id: g.key,
+    label: programGroupLabel(g.prefix),
+    sublabel: t('picker.program.count', { n: g.programs.length }),
+    description: g.programs.map(p => p.name).join(', '),
+    hint: g.prefix ? `${g.prefix}/…` : t('picker.program.other'),
+  }))
+  const programOptions: PickerOption[] = shownPrograms.map(p => ({
+    id: p.name,
+    label: p.name,
+    description: p.description,
+    hint: p.name,
+  }))
+
+  // Skill and program entries shared by the slash root and the experience
+  // button's first page. A query keeps an entry when it matches the entry
+  // itself, or when anything below it matches, so typing "/review" or "/ptc"
+  // still surfaces the branch instead of hiding it as a non-match.
+  const experienceOptions: PickerOption[] = [
+    { id: 'skills', label: t('slash.skills'), description: t('slash.skills.desc'), hint: t('picker.skill.worker') },
+    { id: 'programs', label: t('slash.programs'), description: t('slash.programs.desc'), hint: t('picker.program.group') },
+  ].filter(o => {
+    if (!menuQ) return true
+    if (o.label.toLowerCase().includes(menuQ) || (o.description || '').toLowerCase().includes(menuQ)) return true
+    if (o.id === 'skills') return skillableWorkers.some(w => skillWorkerMatches(w, menuQ))
+    return programDescendantMatches(menuQ)
+  })
+
+  // The slash root adds an attachment entry beside skills and programs: both
+  // are ways to add a resource to the message. The Experience button's own
+  // menu keeps only skills/programs.
+  const attachOption: PickerOption = {
+    id: 'attach',
+    label: t('slash.attach'),
+    description: t('slash.attach.desc'),
+    hint: t('talk.attach.add'),
+  }
+  const attachMatches = !menuQ ||
+    attachOption.label.toLowerCase().includes(menuQ) ||
+    (attachOption.description ?? '').toLowerCase().includes(menuQ) ||
+    'attach'.includes(menuQ) || 'file'.includes(menuQ) || 'upload'.includes(menuQ)
+  const slashRootOptions: PickerOption[] = attachMatches ? [...experienceOptions, attachOption] : experienceOptions
+
+  const programEmptyMessage = (total: number) => {
+    if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
+    if (programsState.status === 'error') return t('talk.program.loadError')
+    return total === 0 ? t('talk.program.empty') : t('talk.skill.noMatch')
+  }
+
+  let menuPage: SlashMenuPage
+  if (menuPath.length === 0) {
+    menuPage = {
+      header: t('picker.slash.root'),
+      options: slashRootOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.slash.search'),
+      emptyMessage: t('slash.noMatch'),
+    }
+  } else if (menuPath.length === 1) {
+    menuPage = {
+      header: t('picker.experience'),
+      options: experienceOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.experience.search'),
+      emptyMessage: t('slash.noMatch'),
+    }
+  } else if (menuPath[1] === 'skills' && menuPath.length === 2) {
+    menuPage = {
+      header: t('picker.skill.worker'),
+      options: skillWorkerOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.skill.searchWorker'),
+      emptyMessage: skillableWorkers.length === 0 ? t('talk.skill.noWorkers') : t('talk.skill.noMatch'),
+    }
+  } else if (menuPath[1] === 'skills') {
+    menuPage = {
+      header: t('picker.skill.skills', { worker: menuWorker ? mentionName(menuWorker) : menuWorkerId }),
+      options: skillOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.skill.searchSkill'),
+      emptyMessage: menuSkillEntry.status === 'loading' || menuSkillEntry.status === 'idle'
+        ? t('talk.skill.loading')
+        : menuSkillEntry.status === 'error'
+          ? t('talk.skill.loadError')
+          : menuSkillEntry.skills.length === 0
+            ? t('talk.skill.empty')
+            : t('talk.skill.noMatch'),
+    }
+  } else if (menuProgramGroupPage) {
+    menuPage = {
+      header: t('picker.program.group'),
+      options: programGroupOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.program.searchGroup'),
+      emptyMessage: programEmptyMessage(allPrograms.length),
+    }
+  } else {
+    const groupPrefix = currentProgramGroup ? currentProgramGroup.prefix : programGroupPrefix(menuProgramGroupId)
+    menuPage = {
+      header: menuFlatProgramPage
+        ? t('picker.program.all')
+        : t('picker.program.programs', { group: programGroupLabel(groupPrefix) }),
+      options: programOptions,
+      onSelect: menuSelect,
+      searchPlaceholder: t('picker.program.searchProgram'),
+      emptyMessage: menuFlatProgramPage
+        ? programEmptyMessage(allPrograms.length)
+        : programEmptyMessage(currentProgramGroup?.programs.length ?? 0),
+    }
+  }
+  const menuOptionIds = menuPage.options.map(o => o.id)
+  const menuActiveIndex = menuOptionIds.length > 0
+    ? Math.min(Math.max(menuIndex, 0), menuOptionIds.length - 1)
+    : -1
+  // Slash root ([]) shows skills/programs directly; the next page is two deep
+  // (['experience', 'skills'|'programs']), so both sources allow back past 1.
+  const menuCanGoBack = menuPath.length > 1
+
   // Recipients: the target set plus whatever the draft @-mentions.
   const body = leadingMentions(input, partners).rest.trim()
   const canSend = recipients.length > 0 && (body !== '' || attachments.length > 0)
@@ -932,7 +1470,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     { id: 'append', label: t('mode.append'), description: t('mode.append.desc'), hint: t('mode.append.hint') },
     { id: 'schedule', label: t('mode.schedule'), description: t('mode.schedule.desc'), hint: t('mode.schedule.hint') },
   ]
-  const currentModeLabel = modeOptions.find(m => m.id === inputMode)?.label ?? inputMode
+  const currentModeHint = modeOptions.find(m => m.id === inputMode)?.hint
+  const sendModeKey = inputMode === 'interrupt'
+    ? 'talk.input.send.mode.interrupt'
+    : inputMode === 'schedule'
+      ? 'talk.input.send.mode.schedule'
+      : 'talk.input.send.mode.append'
+  const sendModeLabel = t(sendModeKey)
   // One size for the whole action cluster (attach/stop/mode/send) so they read
   // as one row; slightly larger on phones for a comfortable tap target.
   const actionFont = isMobile ? 15 : 13
@@ -1231,6 +1775,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             e.stopPropagation()
             // The chip shows the whole recipient set, so the picker edits that
             // set — the draft is only touched to drop a typed mention.
+            if (menuOpen) closeSlashMenu()
             setPickerFor('target')
             setPickerQuery('')
             setMentionIndex(0)
@@ -1472,6 +2017,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         maxHeight={editorMaxH}
         rightInset={isMobile ? 48 : 44}
         colors={colors}
+        t={t}
+        mentions={mentionSpellingList}
+        attachments={attachments}
       />
       {/* In a narrow pane the row never wraps: the chip (whose recipient group
           already clips) gives way instead, and the controls keep their one
@@ -1490,6 +2038,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {/* Attach: text button at the left edge of the right-aligned
             action cluster (stop / mode / send). In a narrow pane it lives in
             the More menu instead (see compactRow). */}
+        {/* Attach and Experience are the two "add a resource" actions; they
+            fold together into the More menu when the row is too narrow. */}
         {!compactRow && (
         <span
           data-w="attach"
@@ -1505,12 +2055,49 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {t('talk.attach.add')}
         </span>
         )}
-        {/* Narrow pane: everything that is not Stop/Send here. Attach and the
-            mode choice are still one press away, in one small menu. */}
+        {!compactRow && (
+        <div data-w="experience" style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
+          <span
+            onClick={(e) => {
+              e.stopPropagation()
+              if (menuOpen && menuSource === 'button') closeSlashMenu()
+              else openExperienceButtonMenu()
+            }}
+            title={t('talk.experience.tooltip')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen && menuSource === 'button'}
+            style={{
+              display: 'inline-flex', alignItems: 'center', fontSize: actionFont, lineHeight: '20px',
+              color: menuOpen && menuSource === 'button' ? colors.text : colors.textDim,
+              border: '1px solid ' + (menuOpen && menuSource === 'button' ? colors.accent : colors.border), borderRadius: 4,
+              padding: '4px 10px', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+            }}
+          >
+            {t('talk.experience')}
+          </span>
+          {menuOpen && menuSource === 'button' && (
+            <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+              <SlashMenu
+                page={menuPage}
+                query={menuQuery}
+                onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+                activeIndex={menuActiveIndex}
+                onActiveIndexChange={setMenuIndex}
+                onBack={menuCanGoBack ? menuBack : undefined}
+                backLabel={t('talk.skill.back')}
+                onClose={closeSlashMenu}
+                width={320}
+              />
+            </div>
+          )}
+        </div>
+        )}
+        {/* Narrow pane: everything that is not Stop/Send here. Attach is
+            still one press away, in one small menu. */}
         {compactRow && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
-              onClick={(e) => { e.stopPropagation(); setMoreOpen(v => !v) }}
+              onClick={(e) => { e.stopPropagation(); if (menuOpen) closeSlashMenu(); setMoreOpen(v => !v) }}
               title={t('talk.input.more')}
               aria-haspopup="menu"
               aria-expanded={moreOpen}
@@ -1524,7 +2111,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             >
               {'\u22EF'}
             </span>
-            {moreOpen && (
+            {moreOpen && !(menuOpen && menuSource === 'button') && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -1535,38 +2122,39 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 }}
               >
                 <div
-                  onClick={() => { setMoreOpen(false); fileInputRef.current?.click() }}
+                  onClick={(e) => { e.stopPropagation(); setMoreOpen(false); fileInputRef.current?.click() }}
                   className="btn-hover"
                   style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
                 >
                   {t('talk.attach.addFile')}
                 </div>
-                <div style={{ height: 1, background: colors.border, margin: '4px 0' }} />
-                <div style={{ padding: '2px 10px 4px', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                  {t('talk.input.mode')}
+                <div
+                  onClick={(e) => { e.stopPropagation(); openExperienceButtonMenu() }}
+                  className="btn-hover"
+                  style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
+                >
+                  {t('talk.experience')}
                 </div>
-                {modeOptions.map((o) => (
-                  <div
-                    key={o.id}
-                    onClick={() => { onModeChange(o.id); setMoreOpen(false) }}
-                    title={o.hint}
-                    className="btn-hover"
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm,
-                      color: o.id === inputMode ? colors.accent : colors.text,
-                    }}
-                  >
-                    <span style={{ flex: 1 }}>{o.label}</span>
-                    {o.id === inputMode && <span>{'\u2713'}</span>}
-                  </div>
-                ))}
+              </div>
+            )}
+            {menuOpen && menuSource === 'button' && (
+              <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+                <SlashMenu
+                  page={menuPage}
+                  query={menuQuery}
+                  onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+                  activeIndex={menuActiveIndex}
+                  onActiveIndexChange={setMenuIndex}
+                  onBack={menuCanGoBack ? menuBack : undefined}
+                  backLabel={t('talk.skill.back')}
+                  onClose={closeSlashMenu}
+                  width={320}
+                />
               </div>
             )}
           </div>
         )}
-        {/* Stop sits left of the mode selector, so the mode label — and the
-            dropdown anchored to it — stays next to Send on the right. */}
+        {/* Stop sits left of the split Send/mode control on the right. */}
         <button
           data-w="stop"
           onClick={onAbort}
@@ -1585,27 +2173,63 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.input.stop')}
         </button>
-        {!compactRow && (
-        <div data-w="mode" style={{ position: 'relative', display: 'inline-block' }}>
-          <span
-            onClick={(e) => { e.stopPropagation(); setModeOpen(v => !v) }}
-            title={modeOptions.find(m => m.id === inputMode)?.hint}
+        {/* Send and mode are one split control: the main button sends with the
+            current mode, and the arrow's small right-hand segment opens the
+            mode picker. Both halves read as one control on the action row. */}
+        <div data-w="send" style={{ position: 'relative', display: 'inline-flex', alignItems: 'stretch', flexShrink: 0 }}>
+          <button
+            onClick={() => {
+              setModeOpen(false)
+              if (recipients.length === 0) { flashNoTarget(); return }
+              if (!canSend) return
+              onSend()
+            }}
+            aria-disabled={!canSend}
+            title={recipients.length === 0 ? t('talk.input.send.blocked') : currentModeHint}
+            className={canSend ? 'btn-send btn-send-split-main' : 'btn-send-split-main'}
             style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: actionFont, lineHeight: '20px',
-              color: colors.textDim,
-              border: '1px solid ' + colors.border, borderRadius: 4, padding: '4px 10px',
-              cursor: 'pointer', userSelect: 'none',
+              background: 'none',
+              color: canSend ? colors.text : colors.textDimmed,
+              border: '1px solid ' + colors.border,
+              borderRight: 'none',
+              padding: '4px 10px',
+              cursor: canSend ? 'pointer' : 'default',
+              fontSize: actionFont,
+              lineHeight: '20px',
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
             }}
           >
-            {isMobile ? t('talk.input.mode') : (
-              <>
-                <span style={{ color: colors.textDim }}>{t('talk.input.mode')}:</span>
-                {/* Bright only while the picker is open: a permanently lit
-                    label pulled the eye away from the message being typed. */}
-                <span style={{ color: modeOpen ? colors.text : colors.textDim }}>{currentModeLabel}</span>
-              </>
-            )}
-          </span>
+            {sendModeLabel}
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              if (menuOpen) closeSlashMenu()
+              setMoreOpen(false)
+              setModeOpen(v => !v)
+            }}
+            title={currentModeHint || t('talk.input.mode.header')}
+            aria-haspopup="menu"
+            aria-expanded={modeOpen}
+            aria-label={t('talk.input.mode.header')}
+            className="btn-send-split-arrow"
+            style={{
+              background: modeOpen ? colors.bgLight : 'none',
+              color: modeOpen ? colors.text : colors.textDim,
+              border: '1px solid ' + colors.border,
+              padding: '0 7px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
           {modeOpen && (
             <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
               <PickerDropdown
@@ -1619,36 +2243,26 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           )}
         </div>
-        )}
-        {/* Send needs a recipient and some content. It stays clickable while
-            unready — pressing it explains what is missing (a dead button would
-            silently swallow the press), and the tooltip says so on hover. */}
-        <button
-          data-w="send"
-          onClick={() => {
-            if (recipients.length === 0) { flashNoTarget(); return }
-            if (!canSend) return
-            onSend()
-          }}
-          aria-disabled={!canSend}
-          title={canSend ? undefined : recipients.length === 0 ? t('talk.input.send.blocked') : undefined}
-          className={canSend ? 'btn-send' : undefined}
-          style={{
-            background: 'none',
-            color: canSend ? colors.text : colors.textDimmed,
-            border: '1px solid ' + colors.border,
-            padding: '4px 8px',
-            borderRadius: 4,
-            cursor: canSend ? 'pointer' : 'default',
-            fontSize: actionFont,
-            lineHeight: '20px',
-            flexShrink: 0,
-          }}
-        >
-          {t('talk.input.send')}
-        </button>
       </div>
       </div>
+      {/* Slash-triggered command menu: floats beside the slash character in
+          the composer. It starts at the generic command root; selecting a
+          command drills into its own pages (currently Experience → skill /
+          program). */}
+      {menuOpen && menuSource === 'slash' && (
+        <SlashMenu
+          page={menuPage}
+          query={menuQuery}
+          onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+          activeIndex={menuActiveIndex}
+          onActiveIndexChange={setMenuIndex}
+          onBack={menuCanGoBack ? menuBack : undefined}
+          backLabel={t('talk.skill.back')}
+          onClose={closeSlashMenu}
+          width={320}
+          anchor={slashAnchor}
+        />
+      )}
       {targetModalOpen && (
         // The sidebar's expanded picker, reused: same dialog, same search /
         // tag / online filters, and it toggles the same recipient set the

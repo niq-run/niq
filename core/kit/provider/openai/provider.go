@@ -15,6 +15,7 @@ import (
 
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/helper"
+	"github.com/niq-run/niq/core/kit/provider/internal/reqheaders"
 )
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,11 @@ type Config struct {
 	// Headers are extra HTTP headers sent on every request, applied after the
 	// built-in auth headers so they may override them.
 	Headers map[string]string
+
+	// DisableAutoHeaders turns off the automatic observability headers
+	// (User-Agent, traceparent, session/request ids). Configured Headers still
+	// apply. The zero value keeps automatic headers enabled.
+	DisableAutoHeaders bool
 
 	// EchoReasoningContent forces the reasoning_content field onto every
 	// assistant message, including when its value is empty. DeepSeek's
@@ -69,6 +75,7 @@ type Provider struct {
 	baseURL              string
 	model                string
 	headers              map[string]string
+	disableAutoHeaders   bool
 	echoReasoningContent bool
 	client               *http.Client
 }
@@ -81,6 +88,7 @@ func New(cfg Config) *Provider {
 		baseURL:              strings.TrimRight(cfg.BaseURL, "/"),
 		model:                cfg.Model,
 		headers:              cfg.Headers,
+		disableAutoHeaders:   cfg.DisableAutoHeaders,
 		echoReasoningContent: cfg.EchoReasoningContent,
 		client:               cfg.Client,
 	}
@@ -97,7 +105,7 @@ func (p *Provider) Complete(ctx context.Context, req *llm.CompletionRequest) (*l
 		return nil, err
 	}
 
-	resp, err := p.do(ctx, http.MethodPost, "/chat/completions", body)
+	resp, err := p.do(ctx, http.MethodPost, "/chat/completions", body, req.Meta)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +134,7 @@ func (p *Provider) CompleteStream(ctx context.Context, req *llm.CompletionReques
 	if err != nil {
 		return nil, fmt.Errorf("openai: create request: %w", err)
 	}
-	p.setHeaders(httpReq)
+	p.setHeaders(httpReq, req.Meta)
 
 	httpResp, err := p.client.Do(httpReq)
 	if err != nil {
@@ -145,7 +153,7 @@ func (p *Provider) CompleteStream(ctx context.Context, req *llm.CompletionReques
 
 // ListModels returns models visible through this provider.
 func (p *Provider) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
-	resp, err := p.do(ctx, http.MethodGet, "/models", nil)
+	resp, err := p.do(ctx, http.MethodGet, "/models", nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +185,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-func (p *Provider) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (p *Provider) do(ctx context.Context, method, path string, body []byte, meta *llm.RequestMeta) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)
@@ -187,19 +195,17 @@ func (p *Provider) do(ctx context.Context, method, path string, body []byte) (*h
 	if err != nil {
 		return nil, fmt.Errorf("openai: new request: %w", err)
 	}
-	p.setHeaders(req)
+	p.setHeaders(req, meta)
 
 	return p.client.Do(req)
 }
 
-func (p *Provider) setHeaders(req *http.Request) {
+func (p *Provider) setHeaders(req *http.Request, meta *llm.RequestMeta) {
 	req.Header.Set("Content-Type", "application/json")
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
-	for k, v := range p.headers {
-		req.Header.Set(k, v)
-	}
+	reqheaders.Apply(req.Header, meta, p.headers, !p.disableAutoHeaders)
 }
 
 // ---------------------------------------------------------------------------
@@ -262,14 +268,17 @@ type chatFnCall struct {
 }
 
 // openAIReasoningEffort maps niq's canonical effort to the OpenAI
-// reasoning_effort vocabulary. The two share spelling (minimal/low/medium/high),
-// so this is an identity mapping that also rejects anything outside the set —
-// an unknown value must not be forwarded verbatim and rejected upstream.
+// reasoning_effort vocabulary. The two share spelling
+// (none/minimal/low/medium/high/xhigh/max/ultra), so this is an identity mapping that also rejects
+// anything outside the set — an unknown value must not be forwarded verbatim
+// and rejected upstream.
 func openAIReasoningEffort(e llm.ReasoningEffort) (string, bool) {
-	if !e.Valid() {
+	// Parse normalizes legacy aliases (minimal→low) as well as whitespace/case.
+	parsed, ok := llm.ParseReasoningEffort(string(e))
+	if !ok {
 		return "", false
 	}
-	return string(e), true
+	return string(parsed), true
 }
 
 func (p *Provider) buildRequestBody(req *llm.CompletionRequest, stream bool) ([]byte, error) {

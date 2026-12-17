@@ -5,7 +5,7 @@ import TalkTitle from '../components/TalkTitle'
 import ApprovalPopover from '../components/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
-import { isToolResult } from '../components/talk-utils'
+import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import TalkRows from './talk/TalkRows'
@@ -48,6 +48,9 @@ interface TalkViewProps {
   workerTypes?: Record<string, string>
   // Declared display names (备注名): shown in place of a worker id when set.
   workerLabels?: Record<string, string>
+  // Workers currently working (the sidebar's "工作中" set). The jump-to-bottom
+  // button animates its activity ring while any worker in this pane is here.
+  workingWorkers?: Set<string>
   thinkingExpanded: boolean
   collapseEvents: boolean
   streamingMode: boolean
@@ -114,7 +117,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -147,6 +150,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     },
     [humanId, t, workerLabels],
   )
+  // Partner @-mention spellings for transcript chips: same labels/ids the
+  // composer and mentionsIn resolve.
+  const mentionSpellingList = useMemo(() => buildMentionSpellings(
+    Object.keys(workerTypes)
+      .filter((id) => isTalkPartnerType(workerTypes[id]))
+      .map((id) => ({ id, label: workerLabels?.[id] })),
+  ), [workerTypes, workerLabels])
   // Who an event went to. A REQUEST carries no target_worker_id — the bus
   // delivers it to whichever worker serves it — so its single recipient is the
   // address: a tool call, or the request.cancel that stops one. An ANSWER
@@ -300,9 +310,23 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
+  const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange, scopeSeq,
   })
+
+  // Live activity for this pane: same "工作中" predicate as the sidebar, scoped
+  // to the conversation's workers (all talk partners when nothing is selected).
+  const paneWorking = useMemo(() => {
+    if (!workingWorkers || workingWorkers.size === 0) return false
+    if (talkWorkers.size > 0) {
+      for (const id of talkWorkers) if (workingWorkers.has(id)) return true
+      return false
+    }
+    for (const id of workingWorkers) {
+      if (isTalkPartnerType(workerTypes[id])) return true
+    }
+    return false
+  }, [workingWorkers, talkWorkers, workerTypes])
 
   // A rebuilt timeline (switching the selected worker, changing the filter)
   // fades in rather than snapping. The scroller is not remounted, so its scroll
@@ -350,12 +374,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, viewShown: active,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
-    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, isReason, isPartner, isVisible, directionOf, addressee,
+    tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, active,
   ])
@@ -479,7 +503,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
-      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} onOpenDetail={onOpenDetail} />}
       after={approvalPill}
       // Loading older history lives in the header's middle (overlaid, no
       // height change): a folded run can load with no free space at the top of
@@ -663,8 +687,17 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}
+        {/* Following at the bottom means neither cue applies: the button is
+            hidden, and even if this list is reused for another pane the
+            breathing glow and unread dot stay gated on being scrolled away. */}
         {!atBottom && (
-          <ScrollToBottomButton onClick={scrollToBottom} title={t('app.scrollToBottom')} colors={colors} />
+          <ScrollToBottomButton
+            onClick={scrollToBottom}
+            title={unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')}
+            colors={colors}
+            active={paneWorking}
+            unread={unread}
+          />
         )}
       </div>
     </>

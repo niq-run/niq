@@ -21,7 +21,7 @@ import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAG
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
-import { useTheme, fontSizes } from './theme'
+import { useTheme, fontSizes, withAlphaColor } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -35,7 +35,7 @@ import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } fro
 import { isDesktopShell } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -375,7 +375,7 @@ interface ComposerState {
 const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
 
 export default function App() {
-  const { dark, colors } = useTheme()
+  const { dark, colors, background } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -418,6 +418,27 @@ export default function App() {
     // project's talk view.
     return panelFromLocation()
   })
+  // Markdown surfaces (code, tables, quotes) key off the active palette via
+  // CSS variables so every color scheme restyles them. These stay fully opaque;
+  // background transparency is applied to the image layer only.
+  useEffect(() => {
+    const vars: Record<string, string> = {
+      '--niq-md-text': colors.text,
+      '--niq-md-text-muted': colors.textMuted,
+      '--niq-md-text-dim': colors.textDim,
+      '--niq-md-code-bg': colors.bg,
+      '--niq-md-code-fg': colors.text,
+      '--niq-md-fullscreen-code-bg': colors.inputBg,
+      '--niq-md-thinking-code-bg': colors.bgLight,
+      '--niq-md-inline-code-bg': colors.bgLighter,
+      '--niq-md-inline-code-fg': colors.accent,
+      '--niq-md-border': colors.border,
+      '--niq-md-table-head-bg': colors.bgLight,
+      '--niq-md-table-even-bg': colors.detailBg,
+    }
+    for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value)
+  }, [colors])
+
   // Ask /api/context which surface the current URL is: the control plane's own
   // page answers "control", a project page (/p/<id>/) answers "project". The
   // base is read from the CURRENT pathname, so this also resolves after an
@@ -1824,6 +1845,14 @@ export default function App() {
     return map
   }, [workers])
 
+  // Workers currently doing work (the sidebar's "工作中" verdict). TalkView
+  // animates its jump-to-bottom button while any worker in that pane is here.
+  const workingWorkers = useMemo(() => {
+    const set = new Set<string>()
+    for (const w of workers) if (isWorkerWorking(w)) set.add(w.id)
+    return set
+  }, [workers])
+
   // Latest capability contract per worker: the payload of a request.completed
   // answering a directed worker.discover. The index answer ({event, desc}) is
   // thin by design; the schemas come from a follow-up discover with "cap". A
@@ -2003,6 +2032,14 @@ export default function App() {
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault()
+    // Double-click (the second mousedown carries detail === 2): reset to an
+    // even 50/50 split instead of starting another drag. Also handled in
+    // onDoubleClick for browsers that dispatch the event separately.
+    if (e.detail >= 2) {
+      setRatioMenu(null)
+      setSplitRatio(0.5)
+      return
+    }
     const row = e.currentTarget.parentElement
     if (!row) return
     const rect = row.getBoundingClientRect()
@@ -2217,6 +2254,7 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
+        workingWorkers={workingWorkers}
         thinkingExpanded={paneVS.thinkingExpanded}
         collapseEvents={paneVS.collapseEvents}
         streamingMode={paneVS.streamingMode}
@@ -2253,9 +2291,40 @@ export default function App() {
   }
 
   // ── Render ──
+  const bgUrl = (background.enabled !== false && background.image) ? `url("${background.image.replace(/"/g, '\\"')}")` : ''
+  const appBackground = !!bgUrl && background.scope === 'app'
+  // The talk-only scope paints behind the conversation column only, and is
+  // limited to the actual talk view (not management panels / other views).
+  const talkBackground = !!bgUrl && background.scope === 'talk' && view === 'talk' && !panel
+  const imageOpacity = Math.min(1, Math.max(0.05, background.imageOpacity))
+  const headerBg = withAlphaColor(colors.bg, appBackground ? background.sidebarOpacity : 1)
+  const bgLayerStyle: React.CSSProperties = {
+    position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
+    backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+    opacity: imageOpacity,
+  }
   return (
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
-    <div data-theme={dark ? 'dark' : 'light'} className="app-shell" style={{ display: 'flex', color: colors.text, background: colors.bg, ['--niq-accent' as string]: colors.accent } as React.CSSProperties}>
+    {appBackground && (
+      <div
+        data-niq-app-background=""
+        style={{
+          position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none',
+          backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+          opacity: imageOpacity,
+        }}
+      />
+    )}
+    <div
+      data-theme={dark ? 'dark' : 'light'}
+      className="app-shell"
+      style={{
+        display: 'flex', color: colors.text,
+        background: appBackground ? 'transparent' : colors.bg,
+        position: 'relative', zIndex: 1,
+        ['--niq-accent' as string]: colors.accent,
+      } as React.CSSProperties}
+    >
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         view={view}
@@ -2301,12 +2370,19 @@ export default function App() {
       ) : null}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+        {talkBackground && (
+          <div data-niq-talk-background="" style={bgLayerStyle} />
+        )}
+        <div style={{
+          position: 'relative', zIndex: 1, flex: 1, minWidth: 0, minHeight: 0,
+          display: 'flex', flexDirection: 'column',
+        }}>
         {/* Mobile top bar: hamburger opens the sidebar drawer, label shows the
             current view. Absent on desktop where the sidebar is always visible.
             Fixed border-box height keeps the detail overlay's top aligned to
             its bottom border. */}
         {isMobile && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + colors.border, flexShrink: 0, background: colors.bg, zIndex: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: mobileTopBarHeight, boxSizing: 'border-box', padding: '0 16px', paddingTop: 'env(safe-area-inset-top, 0px)', borderBottom: '1px solid ' + colors.border, flexShrink: 0, background: headerBg, zIndex: 10 }}>
             <button
               onClick={() => setSidebarOpen(true)}
               title={t('app.menu')}
@@ -2435,6 +2511,13 @@ export default function App() {
                       // nearly impossible to grab).
                       <div
                         onMouseDown={startSplitDrag}
+                        onDoubleClick={(e) => {
+                          // Double-click the divider to reset to an even 50/50 split.
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setRatioMenu(null)
+                          setSplitRatio(0.5)
+                        }}
                         // Right-click picks the share instead of dragging it.
                         onContextMenu={(e) => {
                           e.preventDefault()
@@ -2692,6 +2775,7 @@ export default function App() {
             </ResizablePanel>
           )
         )}
+        </div>
       </div>
 
       {/* In-place worker detail overlay (opened from talk via right-click), so

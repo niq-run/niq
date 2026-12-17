@@ -46,3 +46,13 @@ stream, err := p.CompleteStream(ctx, &llm.CompletionRequest{
     Context: &llm.Context{SystemPrompt: "…"},
 })
 ```
+
+## Observability headers
+
+When `CompletionRequest.Meta` is set, the adapter emits the conventional request
+headers (W3C `traceparent`, `x-session-id`, `x-niq-session-id`, `x-request-id`,
+`x-niq-trace-id`, `x-niq-request-kind`, `User-Agent: niq`) through the shared
+`internal/reqheaders` helper. `x-request-id` and the traceparent span id are fresh
+per HTTP request; session and trace stay stable across rounds. Configured
+`Headers` are applied last and may override automatic values or use request-scoped
+templates. `DisableAutoHeaders` suppresses the automatic set.

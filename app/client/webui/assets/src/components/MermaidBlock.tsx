@@ -56,9 +56,43 @@ async function renderMermaid(code: string, dark: boolean, colors: any): Promise<
     // and canvas would otherwise glare out of the page (and the dark theme's
     // own near-black clusters would not match it either).
     themeVariables: {
+      darkMode: dark,
       background: colors.bg,
-      clusterBkg: colors.bg,
+      mainBkg: colors.bgLight,
+      primaryColor: colors.bgLight,
+      primaryTextColor: colors.text,
+      primaryBorderColor: colors.accent,
+      secondaryColor: colors.bgLighter,
+      tertiaryColor: colors.inputBg,
+      lineColor: colors.textDimmed,
+      textColor: colors.text,
+      nodeBorder: colors.accent,
+      nodeTextColor: colors.text,
+      clusterBkg: colors.inputBg,
+      clusterBorder: colors.border,
+      titleColor: colors.text,
       edgeLabelBackground: colors.bg,
+      edgeLabelTextColor: colors.textMuted,
+      arrowheadColor: colors.textDimmed,
+      actorBkg: colors.bgLight,
+      actorBorder: colors.accent,
+      actorTextColor: colors.text,
+      actorLineColor: colors.border,
+      signalColor: colors.textMuted,
+      signalTextColor: colors.textMuted,
+      labelBoxBkgColor: colors.bgLight,
+      labelBoxBorderColor: colors.border,
+      labelTextColor: colors.text,
+      loopTextColor: colors.textMuted,
+      noteBkgColor: colors.bgLighter,
+      noteBorderColor: colors.border,
+      noteTextColor: colors.text,
+      activationBkgColor: colors.accentBg,
+      activationBorderColor: colors.accent,
+      classText: colors.text,
+      labelColor: colors.text,
+      attributeBackgroundColorOdd: colors.bg,
+      attributeBackgroundColorEven: colors.bgLight,
     },
     fontFamily: 'inherit',
   })
@@ -165,7 +199,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       .then(out => { if (alive) setSvg(out) })
       .catch(err => { if (alive) setError(String(err?.message ?? err)) })
     return () => { alive = false }
-  }, [code, dark])
+  }, [code, dark, colors])
 
   useEffect(() => {
     if (!full) return

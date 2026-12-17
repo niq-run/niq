@@ -47,6 +47,25 @@ placeholder, or the legacy `${env://VAR}` / `$VAR` form), then dispatches on `Ty
 An empty key falls back to `ANTHROPIC_API_KEY` on the claude branch, else
 `OPENAI_API_KEY`; custom headers are applied after the built-in auth headers.
 
+Model calls also carry automatic observability headers from `llm.RequestMeta`:
+`User-Agent: niq`, W3C `traceparent` (trace-id from the niq trace), `x-niq-trace-id`,
+`x-session-id` / `x-niq-session-id` (project-scoped worker session), `x-request-id`
+(per HTTP request) and `x-niq-request-kind`. Set `"auto_headers": false` on an entry
+to disable them. Custom header values may use request-scoped templates
+`${worker.id}`, `${session.id}`, `${trace.id}`, `${request.id}`, `${request.kind}`
+and are applied last, so they can override any automatic header.
+
+## Reasoning-effort capabilities
+
+The canonical effort vocabulary is `none, minimal, low, medium, high, xhigh, max,
+ultra`. A provider entry may declare a default allowed subset in
+`reasoning_efforts`; a non-empty per-model `reasoning_efforts` overrides that
+default, while an empty per-model list inherits it (both empty means every
+canonical level is allowed). `modelsFor` folds the effective subset into each
+model's `ModelInfo.ReasoningEfforts`: the worker clamps the stored preference to
+it and the UI offers only the allowed levels. `reasoning: false` on a provider
+or model disables thinking entirely.
+
 ## Catalog, bindings, and the startup gate
 
 `NewManager(load, resolve)` owns the global catalog: one parsed `provider.json`

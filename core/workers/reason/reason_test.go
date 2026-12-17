@@ -40,6 +40,15 @@ func TestPrepareReasoningBuildsRequest(t *testing.T) {
 	if len(req.Context.Messages) != 1 {
 		t.Fatalf("expected 1 message in request, got %d", len(req.Context.Messages))
 	}
+	if req.Meta == nil {
+		t.Fatal("expected request metadata on completion request")
+	}
+	if req.Meta.WorkerID != "r1" || req.Meta.TraceID != "trace1" || req.Meta.RequestKind != "reason" {
+		t.Fatalf("request meta = %+v", req.Meta)
+	}
+	if want := helper.SessionID("", "r1"); req.Meta.SessionID != want {
+		t.Fatalf("request meta session = %q, want %q", req.Meta.SessionID, want)
+	}
 	// Leftover tool should now be parked (not pending).
 	if !w.requestTracker.Resolved() {
 		t.Fatal("pending tool should be parked by prepareReasoning")

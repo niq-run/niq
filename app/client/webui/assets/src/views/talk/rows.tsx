@@ -14,7 +14,7 @@ import SystemReminderBlock from '../../components/SystemReminderBlock'
 import ImageLightbox from '../../components/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
-  formatTime, splitSystemReminder, inputContent, getRoundMeta, linkImageTokens,
+  formatTime, splitSystemReminder, inputContent, getRoundMeta,
   type UsageParts, type TurnUsage,
 } from '../../components/talk-utils'
 import UsageLabel from '../../components/UsageLabel'
@@ -22,6 +22,9 @@ import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
+import PlaceholderChip from '../../components/PlaceholderChip'
+import { referenceHoverContent, imageHoverContent } from '../../components/placeholderChipStyle'
+import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
 // Each talk event renders as one self-contained row component (below). They
@@ -78,6 +81,94 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 // Height of one thumbnail in a message's image strip (px).
 const THUMB_H = 140
 
+// The echoed user message carries the exact text that was sent: reference
+// sentences, mid-body @-mentions and pasted image tokens. Replace all of them
+// with the same placeholder chips the composer shows; plain messages keep the
+// markdown renderer.
+type TranscriptImage = { src: string; name?: string; size?: number }
+
+function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
+  content: string
+  dark: boolean
+  colors: RowCtx['colors']
+  t: RowCtx['t']
+  mentions: RowCtx['mentionSpellings']
+  imageByNo: Record<number, TranscriptImage>
+}) {
+  const md = makeMdComponents(dark, colors)
+  const parts = parsePlaceholders(content, mentions)
+  if (parts.length === 1 && parts[0].type === 'text') {
+    return <Markdown remarkPlugins={[remarkGfm]} components={md}>{content}</Markdown>
+  }
+  return (
+    // A block wrapper keeps the first chip on its own line below an optional
+    // system-reminder caption (which is inline-flex), matching Markdown's <p>.
+    // A roomier line-height (plus each chip's own vertical margin) leaves
+    // clear breathing room between wrapped lines that carry chips.
+    <div style={{ display: 'block', wordBreak: 'break-word', lineHeight: 1.85 }}>
+      {parts.map((p, i) => {
+        if (p.type === 'text') {
+          return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
+        }
+        if (p.type === 'mention') {
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel="@"
+              name={p.name}
+              dataKind="mention"
+              sentence={p.raw}
+              colors={colors}
+            />
+          )
+        }
+        if (p.type === 'image') {
+          const img = imageByNo[p.n]
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel={t('talk.image.kind')}
+              name={`#${p.n}`}
+              dataKind="image"
+              sentence={p.raw}
+              colors={colors}
+              hover={() => imageHoverContent({
+                noun: t('talk.image.kind'),
+                n: p.n,
+                raw: p.raw,
+                src: img?.src,
+                name: img?.name,
+                size: img?.size,
+              }, t)}
+            />
+          )
+        }
+        const kindLabel = p.kind === 'skill' ? t('talk.skill') : t('talk.program')
+        const info: ReferenceInfo = resolveReferenceInfo({
+          kind: p.kind,
+          kindLabel,
+          name: p.name,
+          meta: p.meta,
+          worker: p.worker,
+          sentence: p.sentence,
+        })
+        return (
+          <PlaceholderChip
+            key={i}
+            kindLabel={kindLabel}
+            name={p.name}
+            meta={p.meta}
+            dataKind={p.kind}
+            sentence={p.sentence}
+            colors={colors}
+            hover={() => referenceHoverContent(info, t)}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
@@ -97,7 +188,19 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // plain file chip.
   const images = parsed.attachments
     .filter((a) => a.kind === 'image')
-    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment' }))
+    .map((a) => ({ src: `data:${a.mime};base64,${a.data}`, alt: a.name || 'attachment', name: a.name, size: a.size }))
+  // Match each "[图片 #N]" token to its staged image. Images are staged in
+  // ascending #N order, so pairing sorted token numbers with attachment order
+  // stays correct even after a picture in the middle was removed.
+  const imageByNo: Record<number, TranscriptImage> = {}
+  const tokenNos: number[] = []
+  const tokenRe = /\[(?:图片|Image) #(\d+)\]/g
+  for (let m: RegExpExecArray | null; (m = tokenRe.exec(content)) !== null;) {
+    const n = Number(m[1])
+    if (!tokenNos.includes(n)) tokenNos.push(n)
+  }
+  tokenNos.sort((a, b) => a - b)
+  tokenNos.forEach((n, i) => { if (images[i]) imageByNo[n] = images[i] })
   const files = parsed.attachments
     .filter((a) => a.kind !== 'image')
     .map((a) => a.name || a.path)
@@ -160,7 +263,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(ctx.dark, colors)}>{linkImageTokens(content)}</Markdown> : null}
+          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} /> : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>
@@ -593,19 +696,22 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
     : { marginBottom: 12, ...rowBox(ctx, alignRight) }
+  // Tool cards carry the page's opaque canvas color as their own background,
+  // so they stay readable over a background image/pattern and never let it
+  // bleed through their content.
   const cardStyle: CSSProperties = segmented
     ? {
         textAlign: 'left', boxSizing: 'border-box', width: '100%',
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
-	        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+        background: colors.bg,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
         ...cardBox(ctx, alignRight),
         textAlign: 'left', boxSizing: 'border-box',
         border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: isExpanded ? (dark ? 'rgba(60,120,180,0.06)' : 'rgba(60,120,180,0.04)') : undefined,
+        background: colors.bg,
       }
   return (
     <div key={evt.id} style={outerStyle}>
@@ -617,29 +723,54 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
       >
         <div onClick={() => ctx.toggleTool(evt.id)} style={{ cursor: 'pointer', userSelect: 'none' }}>
           {isMobile ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' }}>
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
-                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
+                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{toolLabel} {summary}</span>
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
                 {elapsedBadge()}
                 <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{isExpanded ? '\u25BE' : '\u25B8'}</span>
               </span>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
-                <span style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
-              </span>
-              {contentLen > 0 && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('thinking.chars', { n: contentLen })}</span></>)}
-              {dir && (<>{segSep}<span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{dir}</span></>)}
-              {/* The round that dispatched this call, right before the time. */}
-              {usage && (<>{segSep}<UsageLabel usage={usage} isMobile={false} compact /></>)}
-              {elapsedBadge(segSep)}
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
-              <EventDetailLink evt={evt} ctx={ctx} />
+            <div className="tool-card-head">
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+                title={[`${toolLabel} ${summary}`, contentLen > 0 ? t('thinking.chars', { n: contentLen }) : '', dir, formatTime(evt.timestamp)].filter(Boolean).join(' · ')}
+              >
+                <span className="tool-head-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
+                  <span className="tool-head-label" style={{ color: colors.textDim, fontSize: ctx.tFontSize }}>{toolLabel} {summary}</span>
+                </span>
+                {contentLen > 0 && (
+                  <span className="tool-opt tool-opt-chars" style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                    {segSep}<span>{t('thinking.chars', { n: contentLen })}</span>
+                  </span>
+                )}
+                {dir && (
+                  <span className="tool-opt tool-opt-dir" style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                    {segSep}<span>{dir}</span>
+                  </span>
+                )}
+                {/* The round that dispatched this call, right before the time. */}
+                {usage && (
+                  <span className="tool-opt tool-opt-usage">
+                    {segSep}<UsageLabel usage={usage} isMobile={false} compact />
+                  </span>
+                )}
+                {!interrupted && !isToolResult(evt.type) && (
+                  <span className="tool-opt tool-opt-elapsed">
+                    {elapsedBadge(segSep)}
+                  </span>
+                )}
+                <span className="tool-head-right">
+                  <span className="tool-opt tool-opt-time" style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{formatTime(evt.timestamp)}</span>
+                  <span className="tool-opt tool-opt-detail">
+                    <EventDetailLink evt={evt} ctx={ctx} />
+                  </span>
+                </span>
+              </div>
             </div>
           )}
         </div>

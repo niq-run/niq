@@ -126,6 +126,17 @@ func OnboardingPath() string { return filepath.Join(Root(), "common", "onboardin
 // shared by every project, not a per-project file. One entry per name.
 func SecretsDir() string { return filepath.Join(Root(), "common", "vault") }
 
+// ThemeDir returns the local theme directory: <root>/common/theme, or the
+// NIQ_THEME_DIR override. Every theme configuration (theme.json) and uploaded
+// background image (backgrounds/) lives here so themes are portable files on
+// the user's machine rather than browser-local storage.
+func ThemeDir() string {
+	if p := os.Getenv("NIQ_THEME_DIR"); p != "" {
+		return filepath.Clean(expandHome(p))
+	}
+	return filepath.Join(Root(), "common", "theme")
+}
+
 // SanitizeID keeps ids path-safe; an id is a directory name, not a path. The
 // rule itself lives in helper.SafeName, the one implementation every id that
 // becomes a directory name shares.

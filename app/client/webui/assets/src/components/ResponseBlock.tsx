@@ -438,24 +438,39 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           >
             {copied ? t('response.copied') : t('response.copy')}
           </TextButton>
-          <TextButton
-            size="xs"
-            tone="dim"
-            onClick={() => setFull(true)}
-            title={t('response.fullscreen.tooltip')}
+          {/* Reading actions fade in while the pointer is over the reply,
+              keeping the resting footer to the copy link; the right-click
+              menu still offers both without a hover target. */}
+          <span
+            data-response-hover-actions=""
+            aria-hidden={!hovering}
+            style={{
+              display: 'inline-flex', alignItems: 'center',
+              opacity: hovering ? 1 : 0,
+              visibility: hovering ? 'visible' : 'hidden',
+              pointerEvents: hovering ? 'auto' : 'none',
+              transition: 'opacity 0.16s ease, visibility 0.16s ease',
+            }}
           >
-            {t('response.fullscreen')}
-          </TextButton>
-          {onScrollToTop && (
             <TextButton
               size="xs"
               tone="dim"
-              onClick={onScrollToTop}
-              title={t('response.top.tooltip')}
+              onClick={() => setFull(true)}
+              title={t('response.fullscreen.tooltip')}
             >
-              {t('response.top')}
+              {t('response.fullscreen')}
             </TextButton>
-          )}
+            {onScrollToTop && (
+              <TextButton
+                size="xs"
+                tone="dim"
+                onClick={onScrollToTop}
+                title={t('response.top.tooltip')}
+              >
+                {t('response.top')}
+              </TextButton>
+            )}
+          </span>
         </span>
         {timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
