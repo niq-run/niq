@@ -503,7 +503,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
-      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} />}
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} onOpenDetail={onOpenDetail} />}
       after={approvalPill}
       // Loading older history lives in the header's middle (overlaid, no
       // height change): a folded run can load with no free space at the top of

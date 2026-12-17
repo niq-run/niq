@@ -114,6 +114,7 @@ export const zh: Record<StringKey, string> = {
   'talk.viewSettings': '对话视图设置',
   'talk.title.all': '全部',
   'talk.title.workers': '这次对话的工作单元',
+  'talk.title.workerDetail': '查看工作单元详情',
   'talk.split.resize': '左右拖拽调整宽度',
   'talk.split': '分屏',
   'talk.unsplit': '关闭本分屏',

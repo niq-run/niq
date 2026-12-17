@@ -114,6 +114,7 @@ export const en = {
   'talk.viewSettings': 'Talk View Settings',
   'talk.title.all': 'all',
   'talk.title.workers': 'workers in this conversation',
+  'talk.title.workerDetail': 'View worker details',
   'talk.split.resize': 'drag to resize the panes',
   'talk.split': 'split view',
   'talk.unsplit': 'close this split',

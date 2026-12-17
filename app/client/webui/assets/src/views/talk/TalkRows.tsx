@@ -420,8 +420,11 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const callId = toolCallId(evt)
         const resultEvt = resultsForRows[callId]
         const partial = toolPartials[callId] || ''
-        // See stoppedAt: a dropped call has no reply coming.
-        const interrupted = !resultEvt && stoppedAt > i
+        // See stoppedAt: a dropped call has no reply coming. A human/UI
+        // change action (workspace.attach, program.attach, …) is one-shot too:
+        // with no reply in the timeline it must not show an elapsed badge that
+        // counts up forever.
+        const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
         return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
       }
     }
@@ -468,8 +471,14 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // terminal response yet): its chip elapsed counts up live. reason.start/end are
   // dropped from rowFacts and a terminal reply is a visible row, so a trailing
   // run means "in progress".
+  //
+  // Exception: runs owned by the human/UI are one-shot change actions (mounting
+  // a workspace, attaching a program, switching a provider, …), not a turn
+  // waiting for a reply. Their trailing run freezes at its own last event even
+  // when no reply follows, instead of counting up forever.
   const lastBlock = blocks[blocks.length - 1]
-  const tailRunKey = lastBlock && lastBlock.kind === 'run' ? lastBlock.key : null
+  const lastRun = lastBlock && lastBlock.kind === 'run' ? lastBlock.run : null
+  const tailRunKey = lastRun && lastRun.workerId !== ctx.humanId ? lastRun.key : null
   const [nowTick, setNowTick] = useState(() => Date.now())
   useEffect(() => {
     if (!tailRunKey) return
