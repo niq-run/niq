@@ -113,12 +113,22 @@ function clearHideTimer() {
   }
 }
 
-function hideHoverCardNow() {
+function hideHoverCardNow(immediate = false) {
   clearHideTimer()
   if (!hoverCard) return
-  hoverCard.style.visibility = 'hidden'
-  hoverCard.style.left = '-9999px'
-  hoverCard.style.top = '-9999px'
+  hoverCard.style.pointerEvents = 'none'
+  if (immediate) {
+    // Teardown/scroll/resize must not leave a fading card pinned to a moved
+    // anchor: skip the transition and vanish at once.
+    hoverCard.style.transition = 'none'
+    hoverCard.style.opacity = '0'
+    hoverCard.style.visibility = 'hidden'
+  } else {
+    // The stylesheet transition fades opacity over a few frames while
+    // visibility stays visible until the fade finishes.
+    hoverCard.style.opacity = '0'
+    hoverCard.style.visibility = 'hidden'
+  }
   hoverAnchor = null
 }
 
@@ -128,6 +138,16 @@ function ensureHoverCard(colors: Palette): HTMLDivElement {
   el.setAttribute('data-niq-hover-card', '')
   document.body.appendChild(el)
   hoverCard = el
+  // Fade in/out without sliding: the card stays positioned at its anchor and
+  // only its opacity transitions. Hidden cards are also out of hit-testing.
+  Object.assign(el.style, {
+    position: 'fixed',
+    zIndex: '500',
+    opacity: '0',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    transition: 'opacity 150ms ease, visibility 150ms ease',
+  })
   // Keep the palette in sync: the card is recreated without listeners and
   // restyled on every show, so only the base chrome lives here.
   void colors
@@ -144,21 +164,13 @@ function ensureHoverCard(colors: Palette): HTMLDivElement {
 
 function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: Palette) {
   Object.assign(el.style, {
-    position: 'fixed',
-    zIndex: '500',
     minWidth: '180px',
     maxWidth: '340px',
     padding: '12px',
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
-    // A soft sheen gives the floating card depth: a cool accent glow in the
-    // top-left corner fading into the panel surface, then the page tone at the
-    // bottom edge. It stays legible on both themes because every stop is drawn
-    // from the palette (the accent tint is already a low-opacity wash).
-    background:
-      `radial-gradient(130% 100% at 0% 0%, ${colors.accentBg} 0%, transparent 58%), ` +
-      `linear-gradient(160deg, ${colors.bgLight} 0%, ${colors.overlayBg} 48%, ${colors.bg} 100%)`,
+    background: colors.overlayBg,
     border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS + 'px',
     boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
@@ -166,9 +178,8 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
     fontSize: fontSizes.sm + 'px',
     lineHeight: 1.5,
     boxSizing: 'border-box',
-    // Interactive: the pointer can move onto the card to read/select details.
-    pointerEvents: 'auto',
     cursor: 'default',
+    // Interactive: the pointer can move onto the card to read/select details.
     overflow: 'visible',
   } as CSSProperties)
   el.replaceChildren()
@@ -256,12 +267,10 @@ function renderHoverCard(el: HTMLDivElement, content: HoverCardContent, colors: 
 
 export function showChipHover(anchor: HTMLElement, content: HoverCardContent, colors: Palette) {
   const el = ensureHoverCard(colors)
+  const wasVisible = el.style.visibility === 'visible' && el.style.opacity === '1'
   clearHideTimer()
   hoverAnchor = anchor
   renderHoverCard(el, content, colors)
-  el.style.visibility = 'hidden'
-  el.style.left = '0px'
-  el.style.top = '0px'
   const rect = anchor.getBoundingClientRect()
   const w = el.offsetWidth
   const h = el.offsetHeight
@@ -280,6 +289,19 @@ export function showChipHover(anchor: HTMLElement, content: HoverCardContent, co
   el.dataset.placement = placement
   el.style.left = Math.round(left) + 'px'
   el.style.top = Math.round(top) + 'px'
+  if (!wasVisible) {
+    // Commit the hidden frame, then restore the transition and let opacity
+    // ease up to 1. This runs on first reveal and when re-opening mid-fade.
+    el.style.transition = 'none'
+    el.style.opacity = '0'
+    el.style.visibility = 'visible'
+    el.style.pointerEvents = 'auto'
+    void el.offsetWidth
+    el.style.transition = 'opacity 150ms ease, visibility 150ms ease'
+  } else {
+    el.style.pointerEvents = 'auto'
+  }
+  el.style.opacity = '1'
   el.style.visibility = 'visible'
 }
 
@@ -291,7 +313,7 @@ export function hideChipHover(anchor?: HTMLElement, immediate = false) {
   if (anchor && hoverAnchor !== anchor) return
   clearHideTimer()
   if (immediate) {
-    hideHoverCardNow()
+    hideHoverCardNow(true)
     return
   }
   hideTimer = window.setTimeout(() => {
