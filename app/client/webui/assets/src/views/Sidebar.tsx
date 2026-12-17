@@ -669,6 +669,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  const [schemeQuery, setSchemeQuery] = useState('')
   const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' }>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
@@ -896,6 +897,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     if (footerMenuOpen || themeDrawer) return
     setSchemeMenuOpen(false)
+    setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
 
@@ -1556,6 +1558,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   }
   const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
+  const schemeSearch = schemeQuery.trim().toLowerCase()
+  const schemeGroupsShown = ([true, false] as const).map((groupDark) => {
+    const groupLabel = t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')
+    const items = schemes.filter((sc) => {
+      if (sc.dark !== groupDark) return false
+      if (!schemeSearch) return true
+      return schemeLabel(sc).toLowerCase().includes(schemeSearch) ||
+        sc.name.toLowerCase().includes(schemeSearch) ||
+        groupLabel.toLowerCase().includes(schemeSearch)
+    })
+    return { groupDark, groupLabel, items }
+  }).filter((g) => g.items.length > 0)
   const schemeSubmenuRow: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
@@ -2747,7 +2761,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   aria-expanded={schemeMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation()
-                    if (schemeMenuOpen) setPreviewScheme(null)
+                    if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
                     setSchemeMenuOpen(v => !v)
                   }}
                 >
@@ -2764,45 +2778,71 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     onMouseLeave={() => setPreviewScheme(null)}
                   >
                     <div style={{
-                      width: 236, background: colors.overlayBg, border: '1px solid ' + colors.border,
+                      width: 252, background: colors.overlayBg, border: '1px solid ' + colors.border,
                       borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
-                      padding: '6px 0',
+                      display: 'flex', flexDirection: 'column',
+                      maxHeight: 'min(520px, calc(100vh - 140px))',
+                      overflow: 'hidden',
                     }}>
-                      {([true, false] as const).map((groupDark, gi) => (
-                        <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 } : undefined}>
-                          <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                            {t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')}
+                      {/* Search across every scheme; the list scrolls inside
+                          the popup so many presets stay reachable. */}
+                      <div style={{ padding: '8px 10px 7px', flexShrink: 0, borderBottom: '1px solid ' + colors.border }}>
+                        <input
+                          value={schemeQuery}
+                          onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
+                          onClick={(e) => e.stopPropagation()}
+                          placeholder={t('theme.scheme.search')}
+                          aria-label={t('theme.scheme.search')}
+                          style={{
+                            width: '100%', boxSizing: 'border-box',
+                            background: colors.inputBg, color: colors.text,
+                            border: '1px solid ' + colors.border, borderRadius: 4,
+                            padding: '5px 8px', fontSize: fontSizes.sm, outline: 'none',
+                          }}
+                        />
+                      </div>
+                      <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
+                        {schemeGroupsShown.length === 0 ? (
+                          <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                            {t('theme.scheme.noMatch')}
                           </div>
-                          {schemes.filter((sc) => sc.dark === groupDark).map((sc) => {
-                            const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
-                            const previewing = previewScheme?.id === sc.id
-                            return (
-                              <div
-                                key={sc.id}
-                                className={previewing ? 'btn-hover is-active' : 'btn-hover'}
-                                onMouseEnter={() => setPreviewScheme(sc)}
-                                onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
-                                style={{ ...schemeSubmenuRow }}
-                              >
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
-                                </span>
-                                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ))}
-                      <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 }}>
+                        ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
+                          <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                              {groupLabel}
+                            </div>
+                            {items.map((sc) => {
+                              const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
+                              const previewing = previewScheme?.id === sc.id
+                              return (
+                                <div
+                                  key={sc.id}
+                                  className={previewing ? 'btn-hover is-active' : 'btn-hover'}
+                                  onMouseEnter={() => setPreviewScheme(sc)}
+                                  onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
+                                  style={{ ...schemeSubmenuRow }}
+                                >
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
+                                  </span>
+                                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                  {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}>
                         <div
                           className="btn-hover"
                           style={{ ...schemeSubmenuRow }}
                           onClick={(e) => {
                             e.stopPropagation()
                             setPreviewScheme(null)
+                            setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
                             setThemeDrawer({ kind: 'scheme' })
@@ -2816,6 +2856,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           onClick={(e) => {
                             e.stopPropagation()
                             setPreviewScheme(null)
+                            setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
                             setThemeDrawer({ kind: 'background' })

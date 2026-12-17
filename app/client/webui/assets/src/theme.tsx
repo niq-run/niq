@@ -256,7 +256,11 @@ type SurfaceTint = Pick<Palette,
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'solarized' | 'desert' | 'github'
+  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'ayu' | 'one' | 'gruvbox'
+  // Optional distinct labels for the dark / light members (e.g. One Dark and
+  // One Light share a family key but read as their own names).
+  darkLabelKey?: string
+  lightLabelKey?: string
   darkAccent: [number, number, number]
   lightAccent: [number, number, number]
   darkSurface: SurfaceTint
@@ -319,6 +323,113 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       text: '#586e75', textMuted: '#657b83', replyText: '#657b83', textDim: '#839496', textDimmed: '#93a1a1',
       onAccent: '#fdf6e3', toolRequested: '#b58900', toolCompleted: '#859900', toolFailed: '#dc322f', warn: '#b58900',
       detailLabel: '#93a1a1', detailValue: '#586e75',
+    },
+  },
+  {
+    // Monokai — the classic dark editor palette (#272822 + pink/green/yellow)
+    // with a warm light sibling for the light group.
+    key: 'monokai',
+    darkAccent: [249, 38, 114],
+    lightAccent: [204, 38, 95],
+    darkSurface: {
+      bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3a3930',
+      inputBg: '#2e2d27', panelBg: '#2e2d27', trackBg: '#23221d', selectedBg: '#272822', overlayBg: '#2e2d27',
+      border: '#5c5a4d', borderLight: '#49483e', eventRowBorder: '#3e3d32', detailBg: '#3e3d32', detailBorder: '#49483e',
+    },
+    lightSurface: {
+      bg: '#fafaf5', bgLight: '#e8e8df', bgLighter: '#deded3', bgChip: '#e4e4da',
+      inputBg: '#f0f0e8', panelBg: '#f0f0e8', trackBg: '#f2f2ec', selectedBg: '#fafaf5', overlayBg: '#f0f0e8',
+      border: '#c8c6b8', borderLight: '#d6d4c8', eventRowBorder: '#e8e8df', detailBg: '#eeeeE5', detailBorder: '#d0cec0',
+    },
+    darkExtra: {
+      text: '#f8f8f2', textMuted: '#cfcfc2', replyText: '#e8e8e0', textDim: '#a6a28c', textDimmed: '#75715e',
+      onAccent: '#f8f8f2', toolRequested: '#fd971f', toolCompleted: '#a6e22e', toolFailed: '#f92672', warn: '#e6db74',
+      detailLabel: '#a6a28c', detailValue: '#f8f8f2',
+    },
+    lightExtra: {
+      text: '#272822', textMuted: '#49483e', replyText: '#272822', textDim: '#75715e', textDimmed: '#a09c8a',
+      onAccent: '#ffffff', toolRequested: '#b36a00', toolCompleted: '#5c8a00', toolFailed: '#d92662', warn: '#8a7a00',
+      detailLabel: '#75715e', detailValue: '#49483e',
+    },
+  },
+  {
+    // Ayu — deep blue-black dark and airy light, signature orange accent.
+    key: 'ayu',
+    darkAccent: [255, 153, 64],
+    lightAccent: [250, 141, 62],
+    darkSurface: {
+      bg: '#0b0e14', bgLight: '#131721', bgLighter: '#1b202b', bgChip: '#151a23',
+      inputBg: '#131721', panelBg: '#131721', trackBg: '#0d1118', selectedBg: '#0b0e14', overlayBg: '#131721',
+      border: '#2a3140', borderLight: '#1e2532', eventRowBorder: '#131721', detailBg: '#131721', detailBorder: '#1e2532',
+    },
+    lightSurface: {
+      bg: '#fafafa', bgLight: '#f0f0f0', bgLighter: '#e5e6e7', bgChip: '#eaeaea',
+      inputBg: '#f3f4f5', panelBg: '#f3f4f5', trackBg: '#f2f3f4', selectedBg: '#fafafa', overlayBg: '#f3f4f5',
+      border: '#c8cccf', borderLight: '#d8dcde', eventRowBorder: '#eceeef', detailBg: '#f0f1f2', detailBorder: '#d8dcde',
+    },
+    darkExtra: {
+      text: '#bfbdb6', textMuted: '#a8a69f', replyText: '#bfbdb6', textDim: '#7a7e87', textDimmed: '#565b66',
+      onAccent: '#0b0e14', toolRequested: '#e6b450', toolCompleted: '#aad94c', toolFailed: '#f07178', warn: '#e6b450',
+      detailLabel: '#7a7e87', detailValue: '#bfbdb6',
+    },
+    lightExtra: {
+      text: '#5c6166', textMuted: '#6c737a', replyText: '#5c6166', textDim: '#8a9099', textDimmed: '#a6acb3',
+      onAccent: '#ffffff', toolRequested: '#f2ae49', toolCompleted: '#6f9500', toolFailed: '#e05a61', warn: '#b5811e',
+      detailLabel: '#8a9099', detailValue: '#6c737a',
+    },
+  },
+  {
+    // One Dark / One Light — Atom's iconic blue-gray pair.
+    key: 'one',
+    darkLabelKey: 'theme.scheme.oneDark',
+    lightLabelKey: 'theme.scheme.oneLight',
+    darkAccent: [97, 175, 239],
+    lightAccent: [64, 120, 242],
+    darkSurface: {
+      bg: '#282c34', bgLight: '#353b45', bgLighter: '#3e4451', bgChip: '#30353f',
+      inputBg: '#21252b', panelBg: '#21252b', trackBg: '#1e2227', selectedBg: '#282c34', overlayBg: '#21252b',
+      border: '#4b5263', borderLight: '#3e4451', eventRowBorder: '#353b45', detailBg: '#353b45', detailBorder: '#3e4451',
+    },
+    lightSurface: {
+      bg: '#fafafa', bgLight: '#eaeaeb', bgLighter: '#dbdbdc', bgChip: '#ededee',
+      inputBg: '#f0f0f1', panelBg: '#f0f0f1', trackBg: '#f5f5f5', selectedBg: '#fafafa', overlayBg: '#f0f0f1',
+      border: '#c9c9ca', borderLight: '#dcdcdd', eventRowBorder: '#e8e8e9', detailBg: '#f0f0f1', detailBorder: '#dcdcdd',
+    },
+    darkExtra: {
+      text: '#abb2bf', textMuted: '#9da5b4', replyText: '#abb2bf', textDim: '#828997', textDimmed: '#5c6370',
+      onAccent: '#ffffff', toolRequested: '#d19a66', toolCompleted: '#98c379', toolFailed: '#e06c75', warn: '#e5c07b',
+      detailLabel: '#828997', detailValue: '#9da5b4',
+    },
+    lightExtra: {
+      text: '#383a42', textMuted: '#4b4d57', replyText: '#383a42', textDim: '#696c77', textDimmed: '#a0a1a7',
+      onAccent: '#ffffff', toolRequested: '#c18401', toolCompleted: '#50a14f', toolFailed: '#e45649', warn: '#c18401',
+      detailLabel: '#696c77', detailValue: '#4b4d57',
+    },
+  },
+  {
+    // Gruvbox — retro warm earth tones, dark and light.
+    key: 'gruvbox',
+    darkAccent: [254, 128, 25],
+    lightAccent: [214, 93, 14],
+    darkSurface: {
+      bg: '#282828', bgLight: '#3c3836', bgLighter: '#504945', bgChip: '#3c3836',
+      inputBg: '#32302f', panelBg: '#32302f', trackBg: '#1d2021', selectedBg: '#282828', overlayBg: '#3c3836',
+      border: '#665c54', borderLight: '#504945', eventRowBorder: '#3c3836', detailBg: '#3c3836', detailBorder: '#504945',
+    },
+    lightSurface: {
+      bg: '#fbf1c7', bgLight: '#ebdbb2', bgLighter: '#d5c4a1', bgChip: '#ebdbb2',
+      inputBg: '#f2e5bc', panelBg: '#f2e5bc', trackBg: '#f6ecc8', selectedBg: '#fbf1c7', overlayBg: '#ebdbb2',
+      border: '#bdae93', borderLight: '#d5c4a1', eventRowBorder: '#ebdbb2', detailBg: '#f2e5bc', detailBorder: '#d5c4a1',
+    },
+    darkExtra: {
+      text: '#ebdbb2', textMuted: '#d5c4a1', replyText: '#ebdbb2', textDim: '#a89984', textDimmed: '#928374',
+      onAccent: '#282828', toolRequested: '#fabd2f', toolCompleted: '#b8bb26', toolFailed: '#fb4934', warn: '#fabd2f',
+      detailLabel: '#a89984', detailValue: '#d5c4a1',
+    },
+    lightExtra: {
+      text: '#3c3836', textMuted: '#504945', replyText: '#3c3836', textDim: '#7c6f64', textDimmed: '#928374',
+      onAccent: '#fbf1c7', toolRequested: '#b57614', toolCompleted: '#79740e', toolFailed: '#9d0006', warn: '#b57614',
+      detailLabel: '#7c6f64', detailValue: '#504945',
     },
   },
   {
@@ -392,10 +503,13 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const surface = dark ? variant.darkSurface : variant.lightSurface
   const extra = dark ? variant.darkExtra : variant.lightExtra
   const rgb = dark ? variant.darkAccent : variant.lightAccent
+  const labelKey = dark
+    ? (variant.darkLabelKey ?? 'theme.scheme.' + variant.key)
+    : (variant.lightLabelKey ?? 'theme.scheme.' + variant.key)
   return {
     id: `${dark ? 'dark' : 'light'}-${variant.key}`,
-    name: 'theme.scheme.' + variant.key,
-    labelKey: 'theme.scheme.' + variant.key,
+    name: labelKey,
+    labelKey,
     dark,
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
   }
