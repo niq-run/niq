@@ -1,12 +1,12 @@
 // Right-side drawer for creating a custom color scheme. Starts from the
 // default theme palette for the chosen group, previews every edit live across
 // the whole app, and saves the palette as a local custom theme scheme.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   useTheme, BUILTIN_SCHEMES, DEFAULT_DARK_SCHEME_ID, DEFAULT_LIGHT_SCHEME_ID,
-  DEFAULT_THEME_BACKGROUND, uploadThemeBackground, fontSizes, colorToHex, withAccentDerived,
-  type Palette, type ThemeBackground,
+  fontSizes, colorToHex, withAccentDerived,
+  type Palette,
 } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
@@ -66,28 +66,8 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
   const customCount = schemes.filter((s) => s.custom).length
   const [name, setName] = useState(() => t('theme.custom.defaultName') + (customCount ? ` ${customCount + 1}` : ''))
   const [saving, setSaving] = useState(false)
-  const [bg, setBg] = useState<ThemeBackground>(() => ({ ...DEFAULT_THEME_BACKGROUND }))
-  const [uploadingBg, setUploadingBg] = useState(false)
-  const [bgError, setBgError] = useState('')
-  const bgFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => pushEscape(onClose), [onClose])
-
-  const chooseBg = async (file: File | undefined) => {
-    if (!file || uploadingBg) return
-    setUploadingBg(true)
-    setBgError('')
-    try {
-      const url = await uploadThemeBackground(file)
-      setBg((prev) => ({ ...prev, image: url }))
-    } catch (e) {
-      setBgError((e as Error)?.message || t('theme.background.uploadFailed'))
-    } finally {
-      setUploadingBg(false)
-    }
-  }
-  const imageTransparency = Math.round((1 - bg.imageOpacity) * 100)
-  const sidebarTransparency = Math.round((1 - bg.sidebarOpacity) * 100)
 
   const switchGroup = (nextDark: boolean) => {
     if (nextDark === dark) return
@@ -106,10 +86,9 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
       dark,
       colors: withAccentDerived(draft, dark),
       custom: true,
-      background: bg,
     })
     return () => setPreviewScheme(null)
-  }, [dark, draft, name, bg, setPreviewScheme])
+  }, [dark, draft, name, setPreviewScheme])
 
   const setColor = (key: EditableColorKey, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -123,7 +102,7 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
   const confirm = () => {
     if (saving) return
     setSaving(true)
-    saveCustomScheme({ name, dark, colors: withAccentDerived(draft, dark), background: bg })
+    saveCustomScheme({ name, dark, colors: withAccentDerived(draft, dark) })
     onClose()
   }
 
@@ -219,130 +198,6 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
             </label>
           ))}
 
-          {/* Per-scheme background image + scope + content transparency: a newly
-              created scheme can configure its own background right here. */}
-          <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 10, fontSize: fontSizes.xs, color: colors.textDimmed }}>
-            {t('theme.background.title')}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: fontSizes.sm, color: colors.text }}>{t('theme.background.enabled')}</div>
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 2 }}>{t('theme.background.enabled.hint')}</div>
-            </div>
-            <span
-              role="switch"
-              aria-checked={bg.enabled !== false}
-              aria-label={t('theme.background.enabled')}
-              onClick={() => setBg((prev) => ({ ...prev, enabled: prev.enabled === false }))}
-              style={{
-                position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0, cursor: 'pointer',
-                background: bg.enabled !== false ? colors.accent : colors.border,
-                transition: 'background 0.15s ease',
-              }}
-            >
-              <span style={{
-                position: 'absolute', top: 3, left: bg.enabled !== false ? 17 : 3, width: 14, height: 14,
-                borderRadius: '50%', background: bg.enabled !== false ? colors.onAccent : colors.bg,
-                transition: 'left 0.15s ease',
-              }} />
-            </span>
-          </div>
-          {bg.image ? (
-            <div style={{ border: '1px solid ' + colors.border, borderRadius: 6, overflow: 'hidden', background: colors.bg }}>
-              <img src={bg.image} alt="" style={{ display: 'block', width: '100%', height: 110, objectFit: 'cover', opacity: bg.enabled !== false ? 1 : 0.45 }} />
-            </div>
-          ) : (
-            <div style={{
-              height: 72, borderRadius: 6, border: '1px dashed ' + colors.border,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: colors.textDimmed, fontSize: fontSizes.sm,
-            }}>
-              {t('theme.background.empty')}
-            </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
-              ref={bgFileRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void chooseBg(f) }}
-            />
-            <span
-              onClick={() => { if (!uploadingBg) bgFileRef.current?.click() }}
-              className="btn-hover"
-              role="button"
-              style={{
-                cursor: uploadingBg ? 'default' : 'pointer', padding: '5px 10px', borderRadius: 4,
-                border: '1px solid ' + colors.border, fontSize: fontSizes.sm, color: colors.text,
-                opacity: uploadingBg ? 0.6 : 1,
-              }}
-            >
-              {uploadingBg ? t('theme.background.uploading') : t('theme.background.choose')}
-            </span>
-            {bg.image && (
-              <span
-                onClick={() => setBg((prev) => ({ ...prev, image: '' }))}
-                className="btn-hover"
-                role="button"
-                style={{ cursor: 'pointer', padding: '5px 8px', borderRadius: 4, fontSize: fontSizes.sm, color: colors.textDim }}
-              >
-                {t('theme.background.remove')}
-              </span>
-            )}
-          </div>
-          {bgError && <div style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{bgError}</div>}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-            <span style={{ color: colors.textMuted, width: 84, flexShrink: 0 }}>{t('theme.background.scope')}</span>
-            <ChoicePills
-              value={bg.scope}
-              options={[
-                { value: 'talk', label: t('theme.background.scope.talk') },
-                { value: 'app', label: t('theme.background.scope.app') },
-              ]}
-              onChange={(v) => setBg((prev) => ({ ...prev, scope: v === 'talk' ? 'talk' : 'app' }))}
-            />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.transparency')}</span>
-              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{imageTransparency}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={90}
-              step={1}
-              value={imageTransparency}
-              onChange={(e) => {
-                const opacity = 1 - Number(e.target.value) / 100
-                setBg((prev) => ({ ...prev, imageOpacity: opacity }))
-              }}
-              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
-            />
-            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.transparency.hint')}</div>
-          </div>
-          {bg.scope === 'app' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.sidebarTransparency')}</span>
-              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{sidebarTransparency}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={90}
-              step={1}
-              value={sidebarTransparency}
-              onChange={(e) => {
-                const opacity = 1 - Number(e.target.value) / 100
-                setBg((prev) => ({ ...prev, sidebarOpacity: opacity }))
-              }}
-              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
-            />
-            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.sidebarTransparency.hint')}</div>
-          </div>
-          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>

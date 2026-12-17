@@ -249,9 +249,6 @@ export interface ColorScheme {
   dark: boolean
   colors: Palette
   custom?: boolean
-  // Transient preview background (used while creating a custom scheme in the
-  // drawer); persisted schemes keep their background in schemeBackgrounds.
-  background?: ThemeBackground
 }
 
 type SurfaceTint = Pick<Palette,
@@ -564,7 +561,7 @@ function parseBackground(raw: any): ThemeBackground {
   }
 }
 
-function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; backgrounds: Record<string, ThemeBackground> } {
+function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; background: ThemeBackground } {
   const custom: ColorScheme[] = []
   const rawCustom = parsed?.custom ?? parsed?.schemes?.custom
   if (Array.isArray(rawCustom)) {
@@ -590,15 +587,20 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
     ? selLight : DEFAULT_LIGHT_SCHEME_ID
   const rawMode = parsed?.mode
   const mode = rawMode === 'auto' || rawMode === 'dark' || rawMode === 'light' ? rawMode as ThemeMode : undefined
-  const rawBackgrounds = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
-  const backgrounds: Record<string, ThemeBackground> = {}
-  if (rawBackgrounds && typeof rawBackgrounds === 'object') {
-    for (const [id, raw] of Object.entries(rawBackgrounds)) {
-      if (typeof id !== 'string' || !id) continue
-      backgrounds[id] = parseBackground(raw)
+  // Global background config. Legacy builds stored per-scheme backgrounds in
+  // scheme_backgrounds; adopt the selected scheme's entry (or the first saved
+  // one) so an existing user configuration survives the unification.
+  let background = DEFAULT_THEME_BACKGROUND
+  if (parsed?.background && typeof parsed.background === 'object') {
+    background = parseBackground(parsed.background)
+  } else {
+    const legacy = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
+    if (legacy && typeof legacy === 'object') {
+      const pick = legacy[selectedDark] ?? legacy[selectedLight] ?? Object.values(legacy).find((v) => v && typeof v === 'object')
+      if (pick && typeof pick === 'object') background = parseBackground(pick)
     }
   }
-  return { mode, schemes: { selectedDark, selectedLight, custom }, backgrounds }
+  return { mode, schemes: { selectedDark, selectedLight, custom }, background }
 }
 
 // ── Conversation font scale ──
@@ -699,13 +701,12 @@ interface ThemeCtx {
   // current theme to that group's mode.
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
-  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }) => ColorScheme
-  // Active scheme's background image + scope + content opacity (persisted in
-  // theme.json); every scheme owns its own entry.
+  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette }) => ColorScheme
+  // Global background image configuration shared by every color scheme
+  // (persisted in theme.json at the top level).
   background: ThemeBackground
-  backgroundFor: (schemeId: string) => ThemeBackground
-  setBackgroundFor: (schemeId: string, patch: Partial<ThemeBackground>) => void
-  uploadBackgroundFor: (schemeId: string, file: File) => Promise<string>
+  setBackground: (patch: Partial<ThemeBackground>) => void
+  uploadBackground: (file: File) => Promise<string>
 }
 
 // Optional nested override: App wraps the content area (or the whole shell for
@@ -728,9 +729,8 @@ const ThemeContext = createContext<ThemeCtx>({
   confirmScheme: () => {},
   saveCustomScheme: () => fallbackScheme,
   background: DEFAULT_THEME_BACKGROUND,
-  backgroundFor: () => DEFAULT_THEME_BACKGROUND,
-  setBackgroundFor: () => {},
-  uploadBackgroundFor: async () => '',
+  setBackground: () => {},
+  uploadBackground: async () => '',
 })
 
 function systemIsDark(): boolean {
@@ -748,9 +748,8 @@ function getInitialMode(): ThemeMode {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(getInitialMode)
   const [schemeState, setSchemeState] = useState<StoredSchemes>(defaultStoredSchemes)
-  // Each color scheme owns its background (image / scope / content opacity):
-  // switching to another scheme swaps the background with it.
-  const [schemeBackgrounds, setSchemeBackgrounds] = useState<Record<string, ThemeBackground>>({})
+  // One global background configuration, shared by all color schemes.
+  const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
   // The OS preference is tracked separately from the choice: in 'auto' the
@@ -769,7 +768,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           const parsed = parseThemeConfig(raw)
           if (parsed.mode) setModeState(parsed.mode)
           setSchemeState(parsed.schemes)
-          setSchemeBackgrounds(parsed.backgrounds)
+          setBackgroundState(parsed.background)
         }
         setConfigLoaded(true)
       })
@@ -805,13 +804,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       selected_dark: schemeState.selectedDark,
       selected_light: schemeState.selectedLight,
       custom: schemeState.custom.map((s) => ({ id: s.id, name: s.name, dark: s.dark, colors: s.colors })),
-      scheme_backgrounds: Object.fromEntries(Object.entries(schemeBackgrounds).map(([id, bg]) => [id, {
-        enabled: bg.enabled !== false,
-        image: bg.image,
-        scope: bg.scope,
-        image_opacity: bg.imageOpacity,
-        sidebar_opacity: bg.sidebarOpacity,
-      }])),
+      background: {
+        enabled: background.enabled !== false,
+        image: background.image,
+        scope: background.scope,
+        image_opacity: background.imageOpacity,
+        sidebar_opacity: background.sidebarOpacity,
+      },
     })
     const timer = window.setTimeout(() => {
       fetch('/api/themes', {
@@ -821,7 +820,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }).catch(() => { /* theme directory unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [configLoaded, mode, schemeState, schemeBackgrounds])
+  }, [configLoaded, mode, schemeState, background])
 
   const schemes = useMemo(() => [...BUILTIN_SCHEMES, ...schemeState.custom], [schemeState.custom])
   const selectedByGroup = useMemo(
@@ -840,9 +839,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // globally instead of only swapping colors inside the dark CSS layer.
   const dark = previewScheme ? previewScheme.dark : modeDark
   const colors = activeScheme.colors
-  // The active scheme's own background rides with preview/selection; an
-  // unsaved drawer preview has no stored entry and falls back to empty.
-  const background: ThemeBackground = previewScheme?.background ?? schemeBackgrounds[activeScheme.id] ?? DEFAULT_THEME_BACKGROUND
+
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
     setPreviewSchemeState(scheme)
@@ -860,7 +857,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(scheme.dark ? 'dark' : 'light')
   }, [schemes, setMode])
 
-  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }): ColorScheme => {
+  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette }): ColorScheme => {
     const base = input.dark ? darkPalette : lightPalette
     const colors = withAccentDerived({ ...base, ...input.colors }, input.dark)
     const scheme: ColorScheme = {
@@ -869,10 +866,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark: input.dark,
       colors,
       custom: true,
-    }
-    if (input.background) {
-      const bg = normalizeBackground(input.background)
-      setSchemeBackgrounds((prev) => ({ ...prev, [scheme.id]: bg }))
     }
     setPreviewSchemeState(null)
     setSchemeState((prev) => ({
@@ -884,26 +877,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return scheme
   }, [setMode])
 
-  const backgroundFor = useCallback((schemeId: string): ThemeBackground => (
-    schemeBackgrounds[schemeId] ?? DEFAULT_THEME_BACKGROUND
-  ), [schemeBackgrounds])
-
-  const setBackgroundFor = useCallback((schemeId: string, patch: Partial<ThemeBackground>) => {
-    if (!schemeId) return
-    setSchemeBackgrounds((prev) => {
-      const current = prev[schemeId] ?? DEFAULT_THEME_BACKGROUND
-      const next = { ...current, ...patch }
+  const setBackground = useCallback((patch: Partial<ThemeBackground>) => {
+    setBackgroundState((prev) => {
+      const next = { ...prev, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
       next.enabled = next.enabled !== false
-      next.imageOpacity = clampOpacity(next.imageOpacity, current.imageOpacity)
-      next.sidebarOpacity = clampOpacity(next.sidebarOpacity, current.sidebarOpacity)
-      return { ...prev, [schemeId]: next }
+      next.imageOpacity = clampOpacity(next.imageOpacity, prev.imageOpacity)
+      next.sidebarOpacity = clampOpacity(next.sidebarOpacity, prev.sidebarOpacity)
+      return next
     })
   }, [])
 
-  const uploadBackgroundFor = useCallback(async (schemeId: string, file: File): Promise<string> => {
+  const uploadBackground = useCallback(async (file: File): Promise<string> => {
     const url = await uploadThemeBackground(file)
-    if (schemeId) setSchemeBackgrounds((prev) => ({ ...prev, [schemeId]: { ...(prev[schemeId] ?? DEFAULT_THEME_BACKGROUND), image: url } }))
+    setBackgroundState((prev) => ({ ...prev, image: url }))
     return url
   }, [])
 
@@ -912,7 +899,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark, mode, setMode, colors,
       schemes, selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, backgroundFor, setBackgroundFor, uploadBackgroundFor,
+      background, setBackground, uploadBackground,
     }}>
       {children}
     </ThemeContext.Provider>
