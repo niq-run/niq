@@ -9,28 +9,13 @@ import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import ChoicePills from './ChoicePills'
 
-export default function ThemeBackgroundDrawer({ schemeId, onClose }: { schemeId: string; onClose: () => void }) {
-  const {
-    colors, schemes, activeScheme, backgroundFor, setBackgroundFor, uploadBackgroundFor, setPreviewScheme,
-  } = useTheme()
+export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void }) {
+  const { colors, background, setBackground, uploadBackground } = useTheme()
   const { t } = useI18n()
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
-  const targetScheme = schemes.find((sc) => sc.id === schemeId) ?? activeScheme
-  const background = backgroundFor(schemeId)
   useEffect(() => pushEscape(onClose), [onClose])
-
-  // Preview this scheme globally while its background drawer is open, then
-  // restore the previously selected scheme on close.
-  useEffect(() => {
-    const sc = schemes.find((x) => x.id === schemeId)
-    if (sc) setPreviewScheme(sc)
-    return () => setPreviewScheme(null)
-  }, [schemeId, schemes, setPreviewScheme])
-
-  const setBackground = (patch: Partial<typeof background>) => setBackgroundFor(schemeId, patch)
-  const uploadBackground = (file: File) => uploadBackgroundFor(schemeId, file)
 
   const chooseFile = async (file: File | undefined) => {
     if (!file || uploading) return
@@ -70,12 +55,7 @@ export default function ThemeBackgroundDrawer({ schemeId, onClose }: { schemeId:
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <strong style={{ fontSize: fontSizes.md, flex: 1 }}>
-            {t('theme.background.title')}
-            <span style={{ fontWeight: 400, fontSize: fontSizes.xs, color: colors.textDimmed, marginLeft: 8 }}>
-              {targetScheme.labelKey ? t(targetScheme.labelKey as any) : targetScheme.name}
-            </span>
-          </strong>
+          <strong style={{ fontSize: fontSizes.md, flex: 1 }}>{t('theme.background.title')}</strong>
           <span
             onClick={onClose}
             className="btn-hover"
@@ -88,6 +68,13 @@ export default function ThemeBackgroundDrawer({ schemeId, onClose }: { schemeId:
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{
+            fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5,
+            background: colors.bgLight, border: '1px solid ' + colors.border,
+            borderRadius: 4, padding: '7px 9px',
+          }}>
+            {t('theme.background.globalHint')}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: fontSizes.sm, color: colors.text }}>{t('theme.background.enabled')}</div>

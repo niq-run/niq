@@ -231,7 +231,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
 export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
-    schemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background, backgroundFor,
+    schemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -669,7 +669,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
-  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background'; schemeId: string }>(null)
+  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' }>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
@@ -2790,29 +2790,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                   <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                                 </span>
                                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                <span
-                                  role="button"
-                                  title={t('theme.scheme.backgroundFor')}
-                                  className="btn-hover"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setPreviewScheme(null)
-                                    setSchemeMenuOpen(false)
-                                    setFooterMenuOpen(false)
-                                    setThemeDrawer({ kind: 'background', schemeId: sc.id })
-                                  }}
-                                  style={{
-                                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                    width: 20, height: 20, borderRadius: 4, flexShrink: 0, cursor: 'pointer',
-                                    color: backgroundFor(sc.id).image ? colors.accent : colors.textDimmed,
-                                  }}
-                                >
-                                  <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                                    <rect x="1.2" y="2.2" width="10.6" height="8.6" rx="1.2" stroke="currentColor" strokeWidth="1.1" />
-                                    <circle cx="4.2" cy="5.1" r="0.9" fill="currentColor" />
-                                    <path d="M1.8 9.4 4.9 6.5l1.9 1.6 2-1.9 2.4 3.1" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-                                  </svg>
-                                </span>
                                 {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
                               </div>
                             )
@@ -2831,7 +2808,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                             setThemeDrawer({ kind: 'scheme' })
                           }}
                         >
-                          <span style={{ color: colors.accent, flexShrink: 0 }}>+</span>
                           <span>{t('theme.scheme.add')}</span>
                         </div>
                         <div
@@ -2839,15 +2815,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           style={{ ...schemeSubmenuRow }}
                           onClick={(e) => {
                             e.stopPropagation()
-                            const target = previewScheme ?? activeScheme
                             setPreviewScheme(null)
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'background', schemeId: target.id })
+                            setThemeDrawer({ kind: 'background' })
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          {background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          {background.enabled !== false && background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
                         </div>
                       </div>
                     </div>
@@ -3042,10 +3017,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <ThemeSchemeDrawer initialDark={dark} onClose={() => { setPreviewScheme(null); setThemeDrawer(null) }} />
       )}
       {themeDrawer?.kind === 'background' && (
-        <ThemeBackgroundDrawer
-          schemeId={themeDrawer.schemeId}
-          onClose={() => { setPreviewScheme(null); setThemeDrawer(null) }}
-        />
+        <ThemeBackgroundDrawer onClose={() => setThemeDrawer(null)} />
       )}
     </>
   )
