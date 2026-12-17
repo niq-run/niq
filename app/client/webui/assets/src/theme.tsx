@@ -249,6 +249,9 @@ export interface ColorScheme {
   dark: boolean
   colors: Palette
   custom?: boolean
+  // Transient preview background (used while creating a custom scheme in the
+  // drawer); persisted schemes keep their background in schemeBackgrounds.
+  background?: ThemeBackground
 }
 
 type SurfaceTint = Pick<Palette,
@@ -439,6 +442,28 @@ const clampOpacity = (n: unknown, fallback = 0.85): number => {
   return Math.min(1, Math.max(0.05, v))
 }
 
+function normalizeBackground(bg: ThemeBackground): ThemeBackground {
+  const next = { ...DEFAULT_THEME_BACKGROUND, ...bg }
+  if (next.scope !== 'talk') next.scope = 'app'
+  next.image = typeof next.image === 'string' ? next.image : ''
+  next.contentOpacity = clampOpacity(next.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity)
+  return next
+}
+
+// Upload one background image into the local theme directory; returns the URL
+// to store in a scheme's background config. Shared by the per-scheme drawer and
+// the new-custom-scheme drawer's live preview.
+export async function uploadThemeBackground(file: File): Promise<string> {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await fetch('/api/themes/background', { method: 'POST', body: fd })
+  if (!res.ok) throw new Error((await res.text()).trim() || `background upload failed: ${res.status}`)
+  const data = await res.json().catch(() => null)
+  const url = typeof data?.url === 'string' ? data.url : ''
+  if (!url) throw new Error('background upload failed')
+  return url
+}
+
 export function parseColorRgb(color: string): [number, number, number] | null {
   const s = (color || '').trim()
   if (s.startsWith('#')) {
@@ -463,6 +488,23 @@ export function colorToHex(color: string): string {
 // withAccentDerived keeps the translucent accent surfaces in step with a
 // custom accent edit, so changing the accent color updates borders/background
 // highlights everywhere rather than leaving them on the previous hue.
+const SURFACE_KEYS = ['bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'trackBg', 'selectedBg', 'overlayBg', 'detailBg'] as const
+
+// withTranslucentSurfaces makes only background/surface colors translucent so
+// a background image shows through; text, borders and accents stay opaque.
+// Used for the per-scheme content transparency setting instead of fading the
+// whole UI with CSS opacity.
+export function withTranslucentSurfaces(colors: Palette, opacity: number): Palette {
+  const a = clampOpacity(opacity, 1)
+  if (a >= 0.999) return colors
+  const out: any = { ...colors }
+  for (const key of SURFACE_KEYS) {
+    const rgb = parseColorRgb((colors as any)[key])
+    if (rgb) out[key] = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`
+  }
+  return out as Palette
+}
+
 export function withAccentDerived(colors: Palette, dark: boolean): Palette {
   const rgb = parseColorRgb(colors.accent)
   if (!rgb) return colors
@@ -650,13 +692,22 @@ interface ThemeCtx {
   // current theme to that group's mode.
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
-  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette }) => ColorScheme
+  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }) => ColorScheme
   // Active scheme's background image + scope + content opacity (persisted in
   // theme.json); every scheme owns its own entry.
   background: ThemeBackground
   backgroundFor: (schemeId: string) => ThemeBackground
   setBackgroundFor: (schemeId: string, patch: Partial<ThemeBackground>) => void
   uploadBackgroundFor: (schemeId: string, file: File) => Promise<string>
+}
+
+// Optional nested override: App wraps the content area (or the whole shell for
+// app-wide backgrounds) so surface colors can be translucent there while the
+// sidebar / rest keeps its opaque palette.
+const PaletteOverrideContext = createContext<Palette | null>(null)
+
+export function ThemePaletteProvider({ colors, children }: { colors: Palette; children: ReactNode }) {
+  return <PaletteOverrideContext.Provider value={colors}>{children}</PaletteOverrideContext.Provider>
 }
 
 const fallbackScheme = BUILTIN_SCHEMES[0]
@@ -782,7 +833,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const colors = activeScheme.colors
   // The active scheme's own background rides with preview/selection; an
   // unsaved drawer preview has no stored entry and falls back to empty.
-  const background: ThemeBackground = schemeBackgrounds[activeScheme.id] ?? DEFAULT_THEME_BACKGROUND
+  const background: ThemeBackground = previewScheme?.background ?? schemeBackgrounds[activeScheme.id] ?? DEFAULT_THEME_BACKGROUND
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
     setPreviewSchemeState(scheme)
@@ -800,7 +851,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(scheme.dark ? 'dark' : 'light')
   }, [schemes, setMode])
 
-  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette }): ColorScheme => {
+  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }): ColorScheme => {
     const base = input.dark ? darkPalette : lightPalette
     const colors = withAccentDerived({ ...base, ...input.colors }, input.dark)
     const scheme: ColorScheme = {
@@ -809,6 +860,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark: input.dark,
       colors,
       custom: true,
+    }
+    if (input.background) {
+      const bg = normalizeBackground(input.background)
+      setSchemeBackgrounds((prev) => ({ ...prev, [scheme.id]: bg }))
     }
     setPreviewSchemeState(null)
     setSchemeState((prev) => ({
@@ -836,13 +891,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const uploadBackgroundFor = useCallback(async (schemeId: string, file: File): Promise<string> => {
-    const fd = new FormData()
-    fd.append('file', file)
-    const res = await fetch('/api/themes/background', { method: 'POST', body: fd })
-    if (!res.ok) throw new Error((await res.text()).trim() || `background upload failed: ${res.status}`)
-    const data = await res.json().catch(() => null)
-    const url = typeof data?.url === 'string' ? data.url : ''
-    if (!url) throw new Error('background upload failed')
+    const url = await uploadThemeBackground(file)
     if (schemeId) setSchemeBackgrounds((prev) => ({ ...prev, [schemeId]: { ...(prev[schemeId] ?? DEFAULT_THEME_BACKGROUND), image: url } }))
     return url
   }, [])
@@ -860,5 +909,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 export function useTheme(): ThemeCtx {
-  return useContext(ThemeContext)
+  const base = useContext(ThemeContext)
+  const override = useContext(PaletteOverrideContext)
+  return override ? { ...base, colors: override } : base
 }
