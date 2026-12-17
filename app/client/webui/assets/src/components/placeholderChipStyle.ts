@@ -52,6 +52,13 @@ export const chipNameStyle: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   lineHeight: 1.35,
+  // The name is the largest part of the chip, so when every line box is
+  // centred its baseline lands ~1px below the smaller kind/meta labels (the
+  // baseline offset from a centred line box scales with font size). A 1px
+  // optical lift lines all three baselines back up so the name no longer
+  // reads low inside the frame.
+  position: 'relative',
+  top: '-1px',
 }
 
 export function chipMetaStyle(colors: Palette): CSSProperties {
