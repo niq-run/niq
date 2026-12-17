@@ -207,6 +207,10 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	mux.HandleFunc("POST /api/workers/{id}/mounts/add", s.handleWorkerMountAdd)
 	mux.HandleFunc("POST /api/workers/{id}/mounts/remove", s.handleWorkerMountRemove)
 
+	// Skills: list the skills a workspace worker exposes in its mounts, same
+	// ask-reply pattern as mounts (the skills capability).
+	mux.HandleFunc("GET /api/workers/{id}/skills", s.handleWorkerSkills)
+
 	// Start / stop / restart an external (unmanaged) worker. Start also covers
 	// declared-but-absent managed workers: they are spawned via the host
 	// worker's spawn event.
@@ -1567,6 +1571,61 @@ func parseMountResult(reply event.Event, out *mountListResult) {
 	if out.Mounts == nil {
 		out.Mounts = []string{}
 	}
+}
+
+// skillListItem mirrors wsbackend.Skill as the UI consumes it: the skill's
+// frontmatter metadata and the directory it lives in.
+type skillListItem struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path"`
+	Mount       string `json:"mount,omitempty"`
+}
+
+// skillListResult is the skills answer, reshaped for the UI.
+type skillListResult struct {
+	Skills []skillListItem `json:"skills"`
+	Total  int             `json:"total"`
+}
+
+// handleWorkerSkills answers with the skills a workspace worker exposes by
+// asking the worker itself over the bus (skills). The request is transient
+// (like mount.list): enumerating skills is a read-only UI query and must not
+// land in durable event history.
+func (s *Server) handleWorkerSkills(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.requireFamily(w, id, "workspace") {
+		return
+	}
+
+	req := event.New(workspaceBase.TypeSkillList, projbuiltin.DefaultUserWorkerID, map[string]any{})
+	req.Transient = true // read-only query
+	reply, err := s.ask(r.Context(), id, req,
+		event.TypeRequestCompleted, event.TypeRequestFailed)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusGatewayTimeout)
+		return
+	}
+	if reply.Type == event.TypeRequestFailed {
+		http.Error(w, "skills rejected", http.StatusBadGateway)
+		return
+	}
+
+	out := skillListResult{Skills: []skillListItem{}}
+	if res := replyResultText(reply); res != "" {
+		var structured skillListResult
+		if err := json.Unmarshal([]byte(res), &structured); err == nil {
+			out = structured
+		}
+	}
+	if out.Skills == nil {
+		out.Skills = []skillListItem{}
+	}
+	if out.Total == 0 {
+		out.Total = len(out.Skills)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
 }
 
 // requireFamily gates a bus-ask endpoint on the worker being online and of

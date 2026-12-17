@@ -457,3 +457,18 @@ export interface ProjectStartResult {
 // coding workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
 export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
+
+// WorkerSkill is one skill a workspace worker exposes in its mounts: the
+// SKILL.md frontmatter metadata plus the directory to read for instructions.
+export interface WorkerSkill {
+  name: string
+  description?: string
+  path: string
+  mount?: string
+}
+
+// WorkerSkillListResult is what GET /api/workers/{id}/skills returns.
+export interface WorkerSkillListResult {
+  skills: WorkerSkill[]
+  total?: number
+}

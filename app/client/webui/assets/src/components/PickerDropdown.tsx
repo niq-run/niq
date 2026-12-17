@@ -32,6 +32,10 @@ interface PickerDropdownProps {
   searchValue?: string
   onSearchValueChange?: (v: string) => void
   searchPlaceholder?: string
+  // Optional key handling for the search box (arrow/Enter/Escape), so a
+  // caller whose search box replaces draft typing can still commit picks
+  // without moving focus back to the editor.
+  onSearchKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void
   // Optional "open the full dialog" affordance: the dropdown is a compact
   // list, and a worker set that has outgrown it needs the room of a centered
   // dialog (WorkerPickerModal). It sits beside the search box when there is
@@ -43,6 +47,9 @@ interface PickerDropdownProps {
   // their longest row. `width` then acts as the cap. Mobile ignores this: it
   // always becomes a centered dialog.
   fitContent?: boolean
+  // Dimmed line shown in the row area when options is empty (loading, no
+  // matches, error), so the panel never looks broken.
+  emptyMessage?: string
 }
 
 // Reusable option dropdown (used for the talk target picker, the @mention
@@ -62,9 +69,11 @@ export default function PickerDropdown({
   searchValue,
   onSearchValueChange,
   searchPlaceholder,
+  onSearchKeyDown,
   onExpand,
   expandLabel,
   fitContent,
+  emptyMessage,
 }: PickerDropdownProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
@@ -217,6 +226,7 @@ export default function PickerDropdown({
               ref={searchRef}
               value={searchValue}
               onChange={(e) => onSearchValueChange!(e.target.value)}
+              onKeyDown={onSearchKeyDown}
               placeholder={searchPlaceholder ?? ''}
               spellCheck={false}
               style={{
@@ -235,6 +245,18 @@ export default function PickerDropdown({
         </div>
       )}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      {options.length === 0 && emptyMessage && (
+        <div
+          style={{
+            padding: isMobile ? '12px' : '10px 12px',
+            color: colors.textDimmed,
+            fontSize: isMobile ? fontSizes.base : fontSizes.sm,
+            lineHeight: 1.5,
+          }}
+        >
+          {emptyMessage}
+        </div>
+      )}
       {options.map((opt, i) => {
         const selected = selectedIds ? selectedIds.includes(opt.id) : (selectedId !== undefined && selectedId === opt.id)
         const active = activeIndex === i

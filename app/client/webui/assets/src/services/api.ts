@@ -17,6 +17,7 @@ import type {
   PublishPattern,
   WorkerContextStatus,
   WorkerInfo,
+  WorkerSkillListResult,
 } from '../types'
 
 // Control-plane base: the control plane owns the origin for the whole product —
@@ -565,6 +566,15 @@ export interface MountMutateResult {
 export async function fetchWorkerMounts(id: string, signal?: AbortSignal): Promise<MountListResult> {
   const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/mounts`), { signal })
   if (!res.ok) throw new Error((await res.text()).trim() || 'mounts failed: ' + res.status)
+  return res.json()
+}
+
+// fetchWorkerSkills asks a workspace worker for the skills visible in its
+// mounted directories over the bus (skills), so the talk input can offer
+// skill references without a bespoke endpoint per skill.
+export async function fetchWorkerSkills(id: string, signal?: AbortSignal): Promise<WorkerSkillListResult> {
+  const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/skills`), { signal })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'skills failed: ' + res.status)
   return res.json()
 }
 
