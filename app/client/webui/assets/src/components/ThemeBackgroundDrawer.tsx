@@ -9,13 +9,28 @@ import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import ChoicePills from './ChoicePills'
 
-export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void }) {
-  const { colors, background, activeScheme, setBackground, uploadBackground } = useTheme()
+export default function ThemeBackgroundDrawer({ schemeId, onClose }: { schemeId: string; onClose: () => void }) {
+  const {
+    colors, schemes, activeScheme, backgroundFor, setBackgroundFor, uploadBackgroundFor, setPreviewScheme,
+  } = useTheme()
   const { t } = useI18n()
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const targetScheme = schemes.find((sc) => sc.id === schemeId) ?? activeScheme
+  const background = backgroundFor(schemeId)
   useEffect(() => pushEscape(onClose), [onClose])
+
+  // Preview this scheme globally while its background drawer is open, then
+  // restore the previously selected scheme on close.
+  useEffect(() => {
+    const sc = schemes.find((x) => x.id === schemeId)
+    if (sc) setPreviewScheme(sc)
+    return () => setPreviewScheme(null)
+  }, [schemeId, schemes, setPreviewScheme])
+
+  const setBackground = (patch: Partial<typeof background>) => setBackgroundFor(schemeId, patch)
+  const uploadBackground = (file: File) => uploadBackgroundFor(schemeId, file)
 
   const chooseFile = async (file: File | undefined) => {
     if (!file || uploading) return
@@ -58,7 +73,7 @@ export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void
           <strong style={{ fontSize: fontSizes.md, flex: 1 }}>
             {t('theme.background.title')}
             <span style={{ fontWeight: 400, fontSize: fontSizes.xs, color: colors.textDimmed, marginLeft: 8 }}>
-              {activeScheme.labelKey ? t(activeScheme.labelKey as any) : activeScheme.name}
+              {targetScheme.labelKey ? t(targetScheme.labelKey as any) : targetScheme.name}
             </span>
           </strong>
           <span

@@ -256,11 +256,13 @@ type SurfaceTint = Pick<Palette,
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'teal' | 'violet' | 'amber'
+  key: 'blue' | 'solarized' | 'desert' | 'github'
   darkAccent: [number, number, number]
   lightAccent: [number, number, number]
   darkSurface: SurfaceTint
   lightSurface: SurfaceTint
+  darkExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
+  lightExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
 }
 
 const DARK_BASE_SURFACE: SurfaceTint = {
@@ -278,9 +280,9 @@ const LIGHT_BASE_SURFACE: SurfaceTint = {
   eventRowBorder: lightPalette.eventRowBorder, detailBg: lightPalette.detailBg, detailBorder: lightPalette.detailBorder,
 }
 
-// Built-in color schemes vary both the accent and the neutral surfaces:
-// sidebar (inputBg), content canvas (bg), panels/overlays, borders and detail
-// cards all move together to give each scheme its own character.
+// Classic presets. Each scheme tunes both the accent and the neutral surfaces
+// (sidebar/inputBg, content canvas/bg, panels, borders, detail cards), with
+// light and dark members of the same family under their groups.
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     key: 'blue',
@@ -290,48 +292,81 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     lightSurface: LIGHT_BASE_SURFACE,
   },
   {
-    key: 'teal',
-    darkAccent: [52, 148, 136],
-    lightAccent: [32, 118, 108],
+    // Solarized Dark / Light — Ethan Schoonover's classic base03..base3 ramp.
+    key: 'solarized',
+    darkAccent: [38, 139, 210],
+    lightAccent: [38, 139, 210],
     darkSurface: {
-      bg: '#1b2221', bgLight: '#33403e', bgLighter: '#3b4a47', bgChip: '#2c3a38',
-      inputBg: '#22302e', panelBg: '#22302e', trackBg: '#1f2b29', selectedBg: '#1b2221', overlayBg: '#22302e',
-      border: '#4b5e5a', borderLight: '#3d504c', eventRowBorder: '#33403e', detailBg: '#33403e', detailBorder: '#3d504c',
+      bg: '#002b36', bgLight: '#0a3d49', bgLighter: '#104854', bgChip: '#073642',
+      inputBg: '#073642', panelBg: '#073642', trackBg: '#042f3a', selectedBg: '#002b36', overlayBg: '#073642',
+      border: '#3a5c66', borderLight: '#2a4a54', eventRowBorder: '#0a3d49', detailBg: '#073642', detailBorder: '#2a4a54',
     },
     lightSurface: {
-      bg: '#eef5f3', bgLight: '#d3e3de', bgLighter: '#c8dad5', bgChip: '#d9e8e3',
-      inputBg: '#e2efeb', panelBg: '#e2efeb', trackBg: '#e6f2ee', selectedBg: '#f2f8f6', overlayBg: '#e2efeb',
-      border: '#b4cec7', borderLight: '#c2d8d2', eventRowBorder: '#c7dad4', detailBg: '#d6e6e1', detailBorder: '#bdd2cc',
+      bg: '#fdf6e3', bgLight: '#eee8d5', bgLighter: '#e3dcc8', bgChip: '#e9e2cf',
+      inputBg: '#eee8d5', panelBg: '#eee8d5', trackBg: '#f5efdd', selectedBg: '#fdf6e3', overlayBg: '#eee8d5',
+      border: '#c9c1a9', borderLight: '#d8d0b9', eventRowBorder: '#e3dcc8', detailBg: '#eee8d5', detailBorder: '#cdc5ae',
+    },
+    darkExtra: {
+      text: '#eee8d5', textMuted: '#93a1a1', replyText: '#c5cbc3', textDim: '#839496', textDimmed: '#657b83',
+      onAccent: '#fdf6e3', toolRequested: '#b58900', toolCompleted: '#859900', toolFailed: '#dc322f', warn: '#b58900',
+      detailLabel: '#657b83', detailValue: '#93a1a1',
+    },
+    lightExtra: {
+      text: '#073642', textMuted: '#586e75', replyText: '#435c61', textDim: '#586e75', textDimmed: '#657b83',
+      onAccent: '#fdf6e3', toolRequested: '#b58900', toolCompleted: '#859900', toolFailed: '#dc322f', warn: '#b58900',
+      detailLabel: '#657b83', detailValue: '#586e75',
     },
   },
   {
-    key: 'violet',
-    darkAccent: [132, 104, 204],
-    lightAccent: [102, 76, 166],
+    // Desert — warm sand/ochre surfaces with the classic orange accent.
+    key: 'desert',
+    darkAccent: [230, 147, 60],
+    lightAccent: [168, 98, 28],
     darkSurface: {
-      bg: '#1e1c24', bgLight: '#36323f', bgLighter: '#403b4c', bgChip: '#302c3a',
-      inputBg: '#272432', panelBg: '#272432', trackBg: '#221f2b', selectedBg: '#1e1c24', overlayBg: '#272432',
-      border: '#544d66', borderLight: '#463f57', eventRowBorder: '#36323f', detailBg: '#36323f', detailBorder: '#463f57',
+      bg: '#2d2a24', bgLight: '#423d33', bgLighter: '#4c463a', bgChip: '#3d382e',
+      inputBg: '#38342b', panelBg: '#38342b', trackBg: '#302c25', selectedBg: '#2d2a24', overlayBg: '#38342b',
+      border: '#5c5444', borderLight: '#4a4438', eventRowBorder: '#423d33', detailBg: '#38342b', detailBorder: '#4a4438',
     },
     lightSurface: {
-      bg: '#f3f0f8', bgLight: '#ddd5ec', bgLighter: '#d0c6e5', bgChip: '#e4dcf2',
-      inputBg: '#ece6f7', panelBg: '#ece6f7', trackBg: '#f0ebf9', selectedBg: '#f7f4fc', overlayBg: '#ece6f7',
-      border: '#c0b3d8', borderLight: '#cfc4e2', eventRowBorder: '#d6cce8', detailBg: '#e0d8f0', detailBorder: '#c9bede',
+      bg: '#f5ecd8', bgLight: '#e2d3b6', bgLighter: '#d8c8a8', bgChip: '#eadfc8',
+      inputBg: '#e9dcc3', panelBg: '#e9dcc3', trackBg: '#f0e6d0', selectedBg: '#fbf4e5', overlayBg: '#efe3cc',
+      border: '#c9b28b', borderLight: '#d9c7a6', eventRowBorder: '#e2d3b6', detailBg: '#e9dcc3', detailBorder: '#d9c7a6',
+    },
+    darkExtra: {
+      text: '#f2e8d5', textMuted: '#e0d2b8', replyText: '#ddd0b6', textDim: '#b9a98c', textDimmed: '#93856d',
+      onAccent: '#1e1a14', toolRequested: '#e0b050', toolCompleted: '#9bb35a', toolFailed: '#c45a4a', warn: '#d6a64f',
+      detailLabel: '#b9a98c', detailValue: '#e0d2b8',
+    },
+    lightExtra: {
+      text: '#3a2f20', textMuted: '#4a3c29', replyText: '#403423', textDim: '#7d6a4e', textDimmed: '#9c8868',
+      onAccent: '#fbf5e8', toolRequested: '#9a6b1f', toolCompleted: '#5f7a34', toolFailed: '#b0422e', warn: '#9a6b1f',
+      detailLabel: '#7d6a4e', detailValue: '#4a3c29',
     },
   },
   {
-    key: 'amber',
-    darkAccent: [196, 140, 62],
-    lightAccent: [154, 96, 28],
+    // GitHub Primer Dark / Light — neutral gray canvas with its primary blue.
+    key: 'github',
+    darkAccent: [88, 166, 255],
+    lightAccent: [9, 105, 218],
     darkSurface: {
-      bg: '#221e18', bgLight: '#3b352b', bgLighter: '#463f33', bgChip: '#352f25',
-      inputBg: '#2c261d', panelBg: '#2c261d', trackBg: '#262019', selectedBg: '#221e18', overlayBg: '#2c261d',
-      border: '#5c5242', borderLight: '#4b4336', eventRowBorder: '#3b352b', detailBg: '#3b352b', detailBorder: '#4b4336',
+      bg: '#0d1117', bgLight: '#161b22', bgLighter: '#21262d', bgChip: '#21262d',
+      inputBg: '#161b22', panelBg: '#161b22', trackBg: '#0d1117', selectedBg: '#0d1117', overlayBg: '#161b22',
+      border: '#30363d', borderLight: '#21262d', eventRowBorder: '#21262d', detailBg: '#161b22', detailBorder: '#30363d',
     },
     lightSurface: {
-      bg: '#f7f2e8', bgLight: '#e6d8be', bgLighter: '#dccaa9', bgChip: '#eee1ca',
-      inputBg: '#f1e8d6', panelBg: '#f1e8d6', trackBg: '#f4ecdc', selectedBg: '#fbf7ee', overlayBg: '#f1e8d6',
-      border: '#cdbb99', borderLight: '#d9c9aa', eventRowBorder: '#dfd0b5', detailBg: '#e9dcc4', detailBorder: '#d1bf9f',
+      bg: '#ffffff', bgLight: '#f6f8fa', bgLighter: '#eaeef2', bgChip: '#eff1f3',
+      inputBg: '#f6f8fa', panelBg: '#ffffff', trackBg: '#f6f8fa', selectedBg: '#ffffff', overlayBg: '#ffffff',
+      border: '#d0d7de', borderLight: '#d8dee4', eventRowBorder: '#eaeef2', detailBg: '#f6f8fa', detailBorder: '#d0d7de',
+    },
+    darkExtra: {
+      text: '#e6edf3', textMuted: '#c9d1d9', replyText: '#c9d1d9', textDim: '#8b949e', textDimmed: '#6e7681',
+      onAccent: '#0d1117', toolRequested: '#d29922', toolCompleted: '#3fb950', toolFailed: '#f85149', warn: '#d29922',
+      detailLabel: '#8b949e', detailValue: '#c9d1d9',
+    },
+    lightExtra: {
+      text: '#1f2328', textMuted: '#24292f', replyText: '#1f2328', textDim: '#57606a', textDimmed: '#6e7781',
+      onAccent: '#ffffff', toolRequested: '#9a6700', toolCompleted: '#1a7f37', toolFailed: '#cf222e', warn: '#9a6700',
+      detailLabel: '#57606a', detailValue: '#24292f',
     },
   },
 ]
@@ -351,13 +386,14 @@ function accentPalette(base: Palette, rgb: [number, number, number], dark: boole
 function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const base = dark ? darkPalette : lightPalette
   const surface = dark ? variant.darkSurface : variant.lightSurface
+  const extra = dark ? variant.darkExtra : variant.lightExtra
   const rgb = dark ? variant.darkAccent : variant.lightAccent
   return {
     id: `${dark ? 'dark' : 'light'}-${variant.key}`,
     name: 'theme.scheme.' + variant.key,
     labelKey: 'theme.scheme.' + variant.key,
     dark,
-    colors: accentPalette({ ...base, ...surface }, rgb, dark),
+    colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
   }
 }
 
@@ -611,10 +647,12 @@ interface ThemeCtx {
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
   saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette }) => ColorScheme
-  // Background image + scope + content opacity (persisted in theme.json).
+  // Active scheme's background image + scope + content opacity (persisted in
+  // theme.json); every scheme owns its own entry.
   background: ThemeBackground
-  setBackground: (patch: Partial<ThemeBackground>) => void
-  uploadBackground: (file: File) => Promise<string>
+  backgroundFor: (schemeId: string) => ThemeBackground
+  setBackgroundFor: (schemeId: string, patch: Partial<ThemeBackground>) => void
+  uploadBackgroundFor: (schemeId: string, file: File) => Promise<string>
 }
 
 const fallbackScheme = BUILTIN_SCHEMES[0]
@@ -628,8 +666,9 @@ const ThemeContext = createContext<ThemeCtx>({
   confirmScheme: () => {},
   saveCustomScheme: () => fallbackScheme,
   background: DEFAULT_THEME_BACKGROUND,
-  setBackground: () => {},
-  uploadBackground: async () => '',
+  backgroundFor: () => DEFAULT_THEME_BACKGROUND,
+  setBackgroundFor: () => {},
+  uploadBackgroundFor: async () => '',
 })
 
 function systemIsDark(): boolean {
@@ -740,7 +779,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // The active scheme's own background rides with preview/selection; an
   // unsaved drawer preview has no stored entry and falls back to empty.
   const background: ThemeBackground = schemeBackgrounds[activeScheme.id] ?? DEFAULT_THEME_BACKGROUND
-  const backgroundTargetId = activeScheme.id
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
     setPreviewSchemeState(scheme)
@@ -778,19 +816,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return scheme
   }, [setMode])
 
-  const setBackground = useCallback((patch: Partial<ThemeBackground>) => {
-    const id = backgroundTargetId
-    if (!id) return
+  const backgroundFor = useCallback((schemeId: string): ThemeBackground => (
+    schemeBackgrounds[schemeId] ?? DEFAULT_THEME_BACKGROUND
+  ), [schemeBackgrounds])
+
+  const setBackgroundFor = useCallback((schemeId: string, patch: Partial<ThemeBackground>) => {
+    if (!schemeId) return
     setSchemeBackgrounds((prev) => {
-      const current = prev[id] ?? DEFAULT_THEME_BACKGROUND
+      const current = prev[schemeId] ?? DEFAULT_THEME_BACKGROUND
       const next = { ...current, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
       next.contentOpacity = clampOpacity(next.contentOpacity, current.contentOpacity)
-      return { ...prev, [id]: next }
+      return { ...prev, [schemeId]: next }
     })
-  }, [backgroundTargetId])
+  }, [])
 
-  const uploadBackground = useCallback(async (file: File): Promise<string> => {
+  const uploadBackgroundFor = useCallback(async (schemeId: string, file: File): Promise<string> => {
     const fd = new FormData()
     fd.append('file', file)
     const res = await fetch('/api/themes/background', { method: 'POST', body: fd })
@@ -798,17 +839,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const data = await res.json().catch(() => null)
     const url = typeof data?.url === 'string' ? data.url : ''
     if (!url) throw new Error('background upload failed')
-    const id = backgroundTargetId
-    if (id) setSchemeBackgrounds((prev) => ({ ...prev, [id]: { ...(prev[id] ?? DEFAULT_THEME_BACKGROUND), image: url } }))
+    if (schemeId) setSchemeBackgrounds((prev) => ({ ...prev, [schemeId]: { ...(prev[schemeId] ?? DEFAULT_THEME_BACKGROUND), image: url } }))
     return url
-  }, [backgroundTargetId])
+  }, [])
 
   return (
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
       schemes, selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, setBackground, uploadBackground,
+      background, backgroundFor, setBackgroundFor, uploadBackgroundFor,
     }}>
       {children}
     </ThemeContext.Provider>
