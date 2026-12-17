@@ -1,24 +1,20 @@
-// Right-side drawer for creating a custom color scheme. Starts from the
-// default theme palette for the chosen group, previews every edit live across
-// the whole app, and saves the palette as a local custom theme scheme.
+// Right-side drawer for creating a custom color scheme or editing an existing
+// built-in/custom scheme. It previews every edit live across the whole app and
+// saves either as a new custom scheme or as a palette override that can later
+// be restored from the theme manager. The most visible colors (accent + main
+// backgrounds) stay up front; the rest fold under "more colors".
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   useTheme, BUILTIN_SCHEMES, DEFAULT_DARK_SCHEME_ID, DEFAULT_LIGHT_SCHEME_ID,
   fontSizes, colorToHex, withAccentDerived,
-  type Palette,
+  type ColorScheme, type Palette, type SchemeEditKey,
 } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
 import ChoicePills from './ChoicePills'
 
-type EditableColorKey =
-  | 'accent' | 'bg' | 'bgLight' | 'bgLighter' | 'bgChip' | 'inputBg' | 'panelBg' | 'overlayBg'
-  | 'trackBg' | 'selectedBg'
-  | 'border' | 'borderLight' | 'text' | 'textMuted' | 'replyText'
-  | 'textDim' | 'textDimmed' | 'detailBg' | 'toolRequested' | 'toolCompleted' | 'toolFailed'
-
-const FIELDS: { key: EditableColorKey; labelKey: string }[] = [
+const FIELDS: { key: SchemeEditKey; labelKey: string }[] = [
   { key: 'accent', labelKey: 'theme.color.accent' },
   { key: 'bg', labelKey: 'theme.color.bg' },
   { key: 'bgLight', labelKey: 'theme.color.bgLight' },
@@ -42,30 +38,59 @@ const FIELDS: { key: EditableColorKey; labelKey: string }[] = [
   { key: 'toolFailed', labelKey: 'theme.color.toolFailed' },
 ]
 
+// Four main colors are shown first: the accent and the three main backgrounds.
+const KEY_FIELDS: SchemeEditKey[] = ['accent', 'bg', 'inputBg', 'panelBg']
+
+const MORE_GROUPS: { labelKey: string; keys: SchemeEditKey[] }[] = [
+  {
+    labelKey: 'theme.edit.group.surface',
+    keys: ['bgLight', 'bgLighter', 'bgChip', 'overlayBg', 'trackBg', 'selectedBg', 'detailBg', 'border', 'borderLight'],
+  },
+  {
+    labelKey: 'theme.edit.group.text',
+    keys: ['text', 'textMuted', 'replyText', 'textDim', 'textDimmed'],
+  },
+  {
+    labelKey: 'theme.edit.group.status',
+    keys: ['toolRequested', 'toolCompleted', 'toolFailed'],
+  },
+]
+
 function defaultPaletteFor(dark: boolean): Palette {
   const id = dark ? DEFAULT_DARK_SCHEME_ID : DEFAULT_LIGHT_SCHEME_ID
   return BUILTIN_SCHEMES.find((s) => s.id === id)!.colors
 }
 
-function hexMap(colors: Palette): Record<EditableColorKey, string> {
-  const out = {} as Record<EditableColorKey, string>
+function hexMap(colors: Palette): Record<SchemeEditKey, string> {
+  const out = {} as Record<SchemeEditKey, string>
   for (const f of FIELDS) out[f.key] = colorToHex((colors as any)[f.key])
   return out
 }
 
-export default function ThemeSchemeDrawer({ initialDark, onClose }: {
-  initialDark: boolean
+export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme: editScheme, onClose }: {
+  initialDark?: boolean
+  // When present, the drawer edits this existing scheme's palette; otherwise it
+  // creates a new custom scheme.
+  scheme?: ColorScheme
   onClose: () => void
 }) {
-  const { colors, schemes, saveCustomScheme, setPreviewScheme } = useTheme()
+  const isEdit = !!editScheme
+  const initialDark = editScheme ? editScheme.dark : (initialDarkProp ?? true)
+  const { colors, schemes, saveCustomScheme, saveSchemeEdit, setPreviewScheme } = useTheme()
   const { t } = useI18n()
-  const initial = useMemo(() => defaultPaletteFor(initialDark), [initialDark])
+  const initial = useMemo(
+    () => (editScheme ? editScheme.colors : defaultPaletteFor(initialDark)),
+    [editScheme, initialDark],
+  )
   const [dark, setDark] = useState(initialDark)
   const [draft, setDraft] = useState<Palette>(() => initial)
-  const [hexes, setHexes] = useState<Record<EditableColorKey, string>>(() => hexMap(initial))
+  const [hexes, setHexes] = useState<Record<SchemeEditKey, string>>(() => hexMap(initial))
   const customCount = schemes.filter((s) => s.custom).length
   const [name, setName] = useState(() => t('theme.custom.defaultName') + (customCount ? ` ${customCount + 1}` : ''))
+  const [moreOpen, setMoreOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const editName = editScheme ? (editScheme.labelKey ? t(editScheme.labelKey as any) : editScheme.name) : ''
+  const title = isEdit ? `${t('theme.edit.title')} · ${editName}` : t('theme.custom.title')
 
   useEffect(() => pushEscape(onClose), [onClose])
 
@@ -82,19 +107,19 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
   useEffect(() => {
     setPreviewScheme({
       id: '__theme-drawer-preview__',
-      name,
+      name: isEdit ? editName : name,
       dark,
       colors: withAccentDerived(draft, dark),
       custom: true,
     })
     return () => setPreviewScheme(null)
-  }, [dark, draft, name, setPreviewScheme])
+  }, [dark, draft, name, editName, isEdit, setPreviewScheme])
 
-  const setColor = (key: EditableColorKey, value: string) => {
+  const setColor = (key: SchemeEditKey, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
   }
 
-  const onText = (key: EditableColorKey, raw: string) => {
+  const onText = (key: SchemeEditKey, raw: string) => {
     setHexes((prev) => ({ ...prev, [key]: raw }))
     if (/^#[0-9a-fA-F]{6}$/.test(raw)) setColor(key, raw)
   }
@@ -102,8 +127,45 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
   const confirm = () => {
     if (saving) return
     setSaving(true)
-    saveCustomScheme({ name, dark, colors: withAccentDerived(draft, dark) })
+    const applied = withAccentDerived(draft, dark)
+    if (editScheme) saveSchemeEdit(editScheme.id, applied)
+    else saveCustomScheme({ name, dark, colors: applied })
     onClose()
+  }
+
+  const renderField = (key: SchemeEditKey) => {
+    const f = FIELDS.find((x) => x.key === key)!
+    return (
+      <label key={f.key} data-color-key={f.key} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+        <span style={{ color: colors.textMuted, flex: 1, minWidth: 0 }}>
+          {t(f.labelKey as any)}
+        </span>
+        <input
+          type="color"
+          value={hexes[f.key]}
+          onChange={(e) => {
+            const v = e.target.value
+            setHexes((prev) => ({ ...prev, [f.key]: v }))
+            setColor(f.key, v)
+          }}
+          style={{
+            width: 30, height: 24, padding: 0, border: '1px solid ' + colors.border,
+            background: 'transparent', cursor: 'pointer', borderRadius: 4,
+          }}
+        />
+        <input
+          value={hexes[f.key]}
+          onChange={(e) => onText(f.key, e.target.value)}
+          maxLength={7}
+          spellCheck={false}
+          style={{
+            width: 82, background: colors.inputBg, color: colors.text,
+            border: '1px solid ' + colors.border, padding: '3px 6px',
+            fontSize: fontSizes.xs, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          }}
+        />
+      </label>
+    )
   }
 
   return createPortal(
@@ -116,7 +178,7 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
         className="niq-drawer-panel"
         role="dialog"
         aria-modal="true"
-        aria-label={t('theme.custom.title')}
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
         style={{
           position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(400px, 100vw)',
@@ -127,77 +189,90 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <strong style={{ fontSize: fontSizes.md, flex: 1 }}>{t('theme.custom.title')}</strong>
+          <strong style={{ fontSize: fontSizes.md, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</strong>
           <span
             onClick={onClose}
             className="btn-hover"
             role="button"
             aria-label={t('theme.custom.cancel')}
-            style={{ cursor: 'pointer', padding: '2px 6px', borderRadius: 4, color: colors.textDim }}
+            style={{ cursor: 'pointer', padding: '2px 6px', borderRadius: 4, color: colors.textDim, flexShrink: 0 }}
           >
             {'\u2715'}
           </span>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-            <span style={{ color: colors.textMuted, width: 72, flexShrink: 0 }}>{t('theme.custom.name')}</span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              style={{
-                flex: 1, minWidth: 0, background: colors.inputBg, color: colors.text,
-                border: '1px solid ' + colors.border, padding: '5px 8px', fontSize: fontSizes.sm,
-              }}
-            />
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-            <span style={{ color: colors.textMuted, width: 72, flexShrink: 0 }}>{t('theme.custom.group')}</span>
-            <ChoicePills
-              value={dark ? 'dark' : 'light'}
-              options={[
-                { value: 'dark', label: t('theme.scheme.darkGroup') },
-                { value: 'light', label: t('theme.scheme.lightGroup') },
-              ]}
-              onChange={(v) => switchGroup(v === 'dark')}
-            />
-          </div>
+          {isEdit ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: fontSizes.sm, color: colors.textMuted }}>
+              <span style={{ color: colors.text }}>{editName}</span>
+              <span>·</span>
+              <span>{t(dark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')}</span>
+            </div>
+          ) : (
+            <>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+                <span style={{ color: colors.textMuted, width: 72, flexShrink: 0 }}>{t('theme.custom.name')}</span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  style={{
+                    flex: 1, minWidth: 0, background: colors.inputBg, color: colors.text,
+                    border: '1px solid ' + colors.border, padding: '5px 8px', fontSize: fontSizes.sm,
+                  }}
+                />
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+                <span style={{ color: colors.textMuted, width: 72, flexShrink: 0 }}>{t('theme.custom.group')}</span>
+                <ChoicePills
+                  value={dark ? 'dark' : 'light'}
+                  options={[
+                    { value: 'dark', label: t('theme.scheme.darkGroup') },
+                    { value: 'light', label: t('theme.scheme.lightGroup') },
+                  ]}
+                  onChange={(v) => switchGroup(v === 'dark')}
+                />
+              </div>
+            </>
+          )}
 
           <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 10, fontSize: fontSizes.xs, color: colors.textDimmed }}>
-            {t('theme.custom.colors')}
+            {t('theme.edit.keyColors')}
           </div>
-          {FIELDS.map((f) => (
-            <label key={f.key} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
-              <span style={{ color: colors.textMuted, flex: 1, minWidth: 0 }}>
-                {t(f.labelKey as any)}
-              </span>
-              <input
-                type="color"
-                value={hexes[f.key]}
-                onChange={(e) => {
-                  const v = e.target.value
-                  setHexes((prev) => ({ ...prev, [f.key]: v }))
-                  setColor(f.key, v)
-                }}
-                style={{
-                  width: 30, height: 24, padding: 0, border: '1px solid ' + colors.border,
-                  background: 'transparent', cursor: 'pointer', borderRadius: 4,
-                }}
-              />
-              <input
-                value={hexes[f.key]}
-                onChange={(e) => onText(f.key, e.target.value)}
-                maxLength={7}
-                spellCheck={false}
-                style={{
-                  width: 82, background: colors.inputBg, color: colors.text,
-                  border: '1px solid ' + colors.border, padding: '3px 6px',
-                  fontSize: fontSizes.xs, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                }}
-              />
-            </label>
-          ))}
+          <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.45, marginTop: -4 }}>
+            {t('theme.edit.keyHint')}
+          </div>
+          {KEY_FIELDS.map(renderField)}
 
+          <span
+            className="btn-hover"
+            role="button"
+            aria-expanded={moreOpen}
+            data-action="toggle-more"
+            onClick={() => setMoreOpen((v) => !v)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8, padding: '7px 9px', marginTop: 2,
+              border: '1px solid ' + colors.border, borderRadius: 4, cursor: 'pointer',
+              fontSize: fontSizes.sm, color: colors.text, userSelect: 'none',
+            }}
+          >
+            <span style={{ color: colors.textDimmed, width: 10, flexShrink: 0 }}>{moreOpen ? '▾' : '▸'}</span>
+            <span style={{ flex: 1 }}>{t('theme.edit.more')}</span>
+            <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.edit.moreHint')}</span>
+          </span>
+
+          {moreOpen && MORE_GROUPS.map((group, gi) => (
+            <div
+              key={group.labelKey}
+              style={{
+                display: 'flex', flexDirection: 'column', gap: 9,
+                borderTop: gi === 0 ? '1px solid ' + colors.border : undefined,
+                paddingTop: gi === 0 ? 10 : 0,
+              }}
+            >
+              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t(group.labelKey as any)}</div>
+              {group.keys.map(renderField)}
+            </div>
+          ))}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>
@@ -213,12 +288,13 @@ export default function ThemeSchemeDrawer({ initialDark, onClose }: {
             onClick={confirm}
             className="btn-hover"
             role="button"
+            data-action="save-scheme"
             style={{
               cursor: 'pointer', padding: '6px 14px', borderRadius: 4, fontSize: fontSizes.sm,
               color: colors.onAccent, background: colors.accent,
             }}
           >
-            {t('theme.custom.save')}
+            {isEdit ? t('theme.edit.save') : t('theme.custom.save')}
           </span>
         </div>
       </div>
