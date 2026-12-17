@@ -897,11 +897,28 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     void prefetchPrograms()
   }
 
+  // Attachment picked from the slash menu: the "/query" token disappears
+  // like it does for a reference, and the file picker opens in its place.
+  const openSlashAttachmentPicker = () => {
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
+    const beforeCursor = input.slice(0, cursorPos)
+    const afterCursor = input.slice(cursorPos)
+    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
+    if (slashMatch) {
+      const head = beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+      onInputChange(head + afterCursor)
+      requestAnimationFrame(() => composerRef.current?.setCaret(head.length))
+    }
+    closeSlashMenu()
+    fileInputRef.current?.click()
+  }
+
   const menuSelect = (id: string) => {
     if (menuPath.length === 0) {
-      // Slash root: skills and programs are the top level; there is no
-      // separate "experience" page on the slash popup.
-      if (id === 'skills') openSkillPicker()
+      // Slash root: skills, programs and attachments are the top level; there
+      // is no separate "experience" page on the slash popup.
+      if (id === 'attach') openSlashAttachmentPicker()
+      else if (id === 'skills') openSkillPicker()
       else if (id === 'programs') openProgramPicker()
       return
     }
@@ -1072,6 +1089,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const send = w.send ?? 0
     const more = w.more ?? 30
     const attach = w.attach ?? 0
+    const experience = w.experience ?? 0
     let need0: number
     let need1: number
     let need2: number
@@ -1082,13 +1100,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       const pct = w.pct ?? 0
       // One 8px gap after the name; the model and the percentage are flush.
       const chipFull = name + model + pct + (model + pct > 0 ? 8 : 0)
-      need0 = chipFull + attach + stop + send + 3 * GAP_FULL
+      // Tier 0: chip, attach, experience, stop, send (four gaps).
+      need0 = chipFull + attach + experience + stop + send + 4 * GAP_FULL
       need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
       need2 = name + more + stop + send + 3 * GAP_COMPACT
     } else {
       // The recipient chip is one framed control; it never hides more.
       const chip = w.chip ?? 0
-      need0 = chip + attach + stop + send + 3 * GAP_FULL
+      need0 = chip + attach + experience + stop + send + 4 * GAP_FULL
       need1 = chip + more + stop + send + 3 * GAP_COMPACT
       need2 = need1
     }
@@ -1328,6 +1347,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return programDescendantMatches(menuQ)
   })
 
+  // The slash root adds an attachment entry beside skills and programs: both
+  // are ways to add a resource to the message. The Experience button's own
+  // menu keeps only skills/programs.
+  const attachOption: PickerOption = {
+    id: 'attach',
+    label: t('slash.attach'),
+    description: t('slash.attach.desc'),
+    hint: t('talk.attach.add'),
+  }
+  const attachMatches = !menuQ ||
+    attachOption.label.toLowerCase().includes(menuQ) ||
+    (attachOption.description ?? '').toLowerCase().includes(menuQ) ||
+    'attach'.includes(menuQ) || 'file'.includes(menuQ) || 'upload'.includes(menuQ)
+  const slashRootOptions: PickerOption[] = attachMatches ? [...experienceOptions, attachOption] : experienceOptions
+
   const programEmptyMessage = (total: number) => {
     if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
     if (programsState.status === 'error') return t('talk.program.loadError')
@@ -1338,7 +1372,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   if (menuPath.length === 0) {
     menuPage = {
       header: t('picker.slash.root'),
-      options: experienceOptions,
+      options: slashRootOptions,
       onSelect: menuSelect,
       searchPlaceholder: t('picker.slash.search'),
       emptyMessage: t('slash.noMatch'),
@@ -2004,6 +2038,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {/* Attach: text button at the left edge of the right-aligned
             action cluster (stop / mode / send). In a narrow pane it lives in
             the More menu instead (see compactRow). */}
+        {/* Attach and Experience are the two "add a resource" actions; they
+            fold together into the More menu when the row is too narrow. */}
         {!compactRow && (
         <span
           data-w="attach"
@@ -2019,10 +2055,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {t('talk.attach.add')}
         </span>
         )}
-        {/* Experience reference: opens the multi-level menu at its first
-            level (skill / program) with an empty query. Stays on the row even
-            when Attach folds into the More menu, because referencing a skill
-            or program is a first-class way to address a worker's knowledge. */}
+        {!compactRow && (
         <div data-w="experience" style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
           <span
             onClick={(e) => {
@@ -2058,6 +2091,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           )}
         </div>
+        )}
         {/* Narrow pane: everything that is not Stop/Send here. Attach is
             still one press away, in one small menu. */}
         {compactRow && (
@@ -2077,7 +2111,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             >
               {'\u22EF'}
             </span>
-            {moreOpen && (
+            {moreOpen && !(menuOpen && menuSource === 'button') && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -2088,12 +2122,34 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 }}
               >
                 <div
-                  onClick={() => { setMoreOpen(false); fileInputRef.current?.click() }}
+                  onClick={(e) => { e.stopPropagation(); setMoreOpen(false); fileInputRef.current?.click() }}
                   className="btn-hover"
                   style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
                 >
                   {t('talk.attach.addFile')}
                 </div>
+                <div
+                  onClick={(e) => { e.stopPropagation(); openExperienceButtonMenu() }}
+                  className="btn-hover"
+                  style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
+                >
+                  {t('talk.experience')}
+                </div>
+              </div>
+            )}
+            {menuOpen && menuSource === 'button' && (
+              <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+                <SlashMenu
+                  page={menuPage}
+                  query={menuQuery}
+                  onQueryChange={(v) => { setMenuQuery(v); setMenuIndex(0) }}
+                  activeIndex={menuActiveIndex}
+                  onActiveIndexChange={setMenuIndex}
+                  onBack={menuCanGoBack ? menuBack : undefined}
+                  backLabel={t('talk.skill.back')}
+                  onClose={closeSlashMenu}
+                  width={320}
+                />
               </div>
             )}
           </div>

@@ -549,6 +549,8 @@ export const en = {
   'slash.skills.desc': 'Reference a skill exposed by a workspace worker',
   'slash.programs': 'Programs',
   'slash.programs.desc': 'Reference a program available to this project',
+  'slash.attach': 'Attachment',
+  'slash.attach.desc': 'Add images or files to the message',
   'slash.noMatch': 'no matching command',
   'picker.skill.worker': 'skill · pick a workspace worker',
   'picker.skill.skills': 'skill · {worker}',

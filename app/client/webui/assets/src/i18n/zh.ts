@@ -539,6 +539,8 @@ export const zh: Record<StringKey, string> = {
   'slash.skills.desc': '引用工作区 worker 提供的技能',
   'slash.programs': '程序',
   'slash.programs.desc': '引用项目提供的程序',
+  'slash.attach': '附件',
+  'slash.attach.desc': '添加图片或文件到输入框',
   'slash.noMatch': '没有匹配的命令',
   'picker.skill.worker': '技能 · 选择工作区 worker',
   'picker.skill.skills': '技能 · {worker}',
