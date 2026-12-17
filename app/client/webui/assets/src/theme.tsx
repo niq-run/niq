@@ -267,7 +267,7 @@ type SurfaceTint = Pick<Palette,
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox'
+  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -501,6 +501,119 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       text: '#1f2328', textMuted: '#24292f', replyText: '#1f2328', textDim: '#57606a', textDimmed: '#6e7781',
       onAccent: '#ffffff', toolRequested: '#9a6700', toolCompleted: '#1a7f37', toolFailed: '#cf222e', warn: '#9a6700',
       detailLabel: '#57606a', detailValue: '#24292f',
+    },
+  },
+  {
+    // Dracula — Zeno Rocha's classic dark palette (dark only): #282a36 canvas,
+    // #44475a selection/current line, #21222c darker chrome, #6272a4 comment,
+    // purple #bd93f9 accent, with its official pink/cyan/green/orange/yellow/red.
+    key: 'dracula',
+    darkOnly: true,
+    darkAccent: [189, 147, 249], // #bd93f9
+    darkSurface: {
+      bg: '#282a36', bgLight: '#44475a', bgLighter: '#44475a', bgChip: '#44475a',
+      inputBg: '#21222c', panelBg: '#21222c', trackBg: '#21222c', selectedBg: '#282a36', overlayBg: '#21222c',
+      border: '#6272a4', borderLight: '#44475a', eventRowBorder: '#44475a', detailBg: '#21222c', detailBorder: '#44475a',
+    },
+    darkExtra: {
+      text: '#f8f8f2', textMuted: '#f8f8f2', replyText: '#f8f8f2', textDim: '#f8f8f2', textDimmed: '#6272a4',
+      onAccent: '#282a36', toolRequested: '#ffb86c', toolCompleted: '#50fa7b', toolFailed: '#ff5555', warn: '#f1fa8c',
+      detailLabel: '#8be9fd', detailValue: '#f8f8f2',
+    },
+  },
+  {
+    // Nord — Arctic Ice Studio's Nord palette (dark only): nord0 #2e3440,
+    // nord1 #3b4252, nord2 #434c5e, nord3 #4c566a, nord4-6 #d8dee9/#e5e9f0/
+    // #eceff4, nord8 frost accent #88c0d0, and the official aurora accents.
+    key: 'nord',
+    darkOnly: true,
+    darkAccent: [136, 192, 208], // #88c0d0 (nord8)
+    darkSurface: {
+      bg: '#2e3440', bgLight: '#3b4252', bgLighter: '#434c5e', bgChip: '#3b4252',
+      inputBg: '#3b4252', panelBg: '#3b4252', trackBg: '#3b4252', selectedBg: '#2e3440', overlayBg: '#3b4252',
+      border: '#4c566a', borderLight: '#434c5e', eventRowBorder: '#3b4252', detailBg: '#3b4252', detailBorder: '#4c566a',
+    },
+    darkExtra: {
+      text: '#eceff4', textMuted: '#e5e9f0', replyText: '#d8dee9', textDim: '#d8dee9', textDimmed: '#81a1c1',
+      onAccent: '#2e3440', toolRequested: '#ebcb8b', toolCompleted: '#a3be8c', toolFailed: '#bf616a', warn: '#ebcb8b',
+      detailLabel: '#88c0d0', detailValue: '#e5e9f0',
+    },
+  },
+  {
+    // Tokyo Night — Enkia/folke's Night variant (dark only): #1a1b26 canvas,
+    // #16161e sidebar/panels, #292e42 highlight, #414868 terminal black,
+    // #c0caf5 text, #7aa2f7 blue accent, and its official neon syntax colors.
+    key: 'tokyoNight',
+    darkOnly: true,
+    darkAccent: [122, 162, 247], // #7aa2f7
+    darkSurface: {
+      bg: '#1a1b26', bgLight: '#292e42', bgLighter: '#414868', bgChip: '#24283b',
+      inputBg: '#16161e', panelBg: '#16161e', trackBg: '#16161e', selectedBg: '#1a1b26', overlayBg: '#16161e',
+      border: '#3b4261', borderLight: '#292e42', eventRowBorder: '#292e42', detailBg: '#16161e', detailBorder: '#3b4261',
+    },
+    darkExtra: {
+      text: '#c0caf5', textMuted: '#a9b1d6', replyText: '#c0caf5', textDim: '#9aa5ce', textDimmed: '#565f89',
+      onAccent: '#1a1b26', toolRequested: '#ff9e64', toolCompleted: '#9ece6a', toolFailed: '#f7768e', warn: '#e0af68',
+      detailLabel: '#7dcfff', detailValue: '#c0caf5',
+    },
+  },
+  {
+    // Catppuccin — official Mocha (dark) and Latte (light) flavors, using
+    // their exact base/mantle/crust/surface ramp, text tiers and mauve accent.
+    key: 'catppuccin',
+    darkLabelKey: 'theme.scheme.catppuccinDark',
+    lightLabelKey: 'theme.scheme.catppuccinLight',
+    darkAccent: [203, 166, 247], // #cba6f7 (Mocha mauve)
+    lightAccent: [136, 57, 239], // #8839ef (Latte mauve)
+    darkSurface: {
+      bg: '#1e1e2e', bgLight: '#313244', bgLighter: '#45475a', bgChip: '#313244',
+      inputBg: '#181825', panelBg: '#181825', trackBg: '#11111b', selectedBg: '#1e1e2e', overlayBg: '#181825',
+      border: '#585b70', borderLight: '#45475a', eventRowBorder: '#313244', detailBg: '#181825', detailBorder: '#45475a',
+    },
+    lightSurface: {
+      bg: '#eff1f5', bgLight: '#ccd0da', bgLighter: '#bcc0cc', bgChip: '#e6e9ef',
+      inputBg: '#e6e9ef', panelBg: '#e6e9ef', trackBg: '#dce0e8', selectedBg: '#eff1f5', overlayBg: '#e6e9ef',
+      border: '#bcc0cc', borderLight: '#ccd0da', eventRowBorder: '#ccd0da', detailBg: '#e6e9ef', detailBorder: '#bcc0cc',
+    },
+    darkExtra: {
+      text: '#cdd6f4', textMuted: '#bac2de', replyText: '#cdd6f4', textDim: '#a6adc8', textDimmed: '#7f849c',
+      onAccent: '#1e1e2e', toolRequested: '#fab387', toolCompleted: '#a6e3a1', toolFailed: '#f38ba8', warn: '#f9e2af',
+      detailLabel: '#94e2d5', detailValue: '#cdd6f4',
+    },
+    lightExtra: {
+      text: '#4c4f69', textMuted: '#5c5f77', replyText: '#4c4f69', textDim: '#6c6f85', textDimmed: '#8c8fa1',
+      onAccent: '#ffffff', toolRequested: '#fe640b', toolCompleted: '#40a02b', toolFailed: '#d20f39', warn: '#df8e1d',
+      detailLabel: '#179299', detailValue: '#5c5f77',
+    },
+  },
+  {
+    // Rosé Pine — official main (dark) and Dawn (light) palettes: base/
+    // surface/overlay/highlight ramp, text tiers, love accent and gold/pine/
+    // foam/iris secondaries.
+    key: 'rosepine',
+    darkLabelKey: 'theme.scheme.rosePine',
+    lightLabelKey: 'theme.scheme.rosePineDawn',
+    darkAccent: [235, 111, 146], // #eb6f92 (love)
+    lightAccent: [180, 99, 122], // #b4637a (love)
+    darkSurface: {
+      bg: '#191724', bgLight: '#26233a', bgLighter: '#403d52', bgChip: '#21202e',
+      inputBg: '#1f1d2e', panelBg: '#1f1d2e', trackBg: '#26233a', selectedBg: '#191724', overlayBg: '#1f1d2e',
+      border: '#403d52', borderLight: '#26233a', eventRowBorder: '#26233a', detailBg: '#1f1d2e', detailBorder: '#403d52',
+    },
+    lightSurface: {
+      bg: '#faf4ed', bgLight: '#f2e9e1', bgLighter: '#dfdad9', bgChip: '#f4ede8',
+      inputBg: '#fffaf3', panelBg: '#fffaf3', trackBg: '#f4ede8', selectedBg: '#faf4ed', overlayBg: '#fffaf3',
+      border: '#cecacd', borderLight: '#dfdad9', eventRowBorder: '#f2e9e1', detailBg: '#fffaf3', detailBorder: '#dfdad9',
+    },
+    darkExtra: {
+      text: '#e0def4', textMuted: '#e0def4', replyText: '#e0def4', textDim: '#908caa', textDimmed: '#6e6a86',
+      onAccent: '#191724', toolRequested: '#f6c177', toolCompleted: '#31748f', toolFailed: '#eb6f92', warn: '#f6c177',
+      detailLabel: '#c4a7e7', detailValue: '#e0def4',
+    },
+    lightExtra: {
+      text: '#575279', textMuted: '#575279', replyText: '#575279', textDim: '#797593', textDimmed: '#9893a5',
+      onAccent: '#fffaf3', toolRequested: '#ea9d34', toolCompleted: '#286983', toolFailed: '#b4637a', warn: '#ea9d34',
+      detailLabel: '#907aa9', detailValue: '#575279',
     },
   },
 ]
