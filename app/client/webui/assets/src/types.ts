@@ -144,6 +144,16 @@ export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
 }
 
+// isWorkerWorking is the sidebar's "工作中" verdict: any activity fact that
+// says there is work in flight or queued. Offline or silent workers are idle.
+// Shared with the talk jump-to-bottom button's live-activity animation so both
+// surfaces agree on what "working" means.
+export function isWorkerWorking(w: WorkerInfo): boolean {
+  const a = w.activity
+  if (!a || w.online === false) return false
+  return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0
+}
+
 // isTalkVisibleType reports whether a worker can be selected in the talk view's
 // worker picker: partners plus read-only observers (agent bridges).
 export function isTalkVisibleType(type: string): boolean {

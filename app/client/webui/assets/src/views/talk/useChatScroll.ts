@@ -42,13 +42,14 @@ export const AT_BOTTOM_PX = 48
 // (they anchor a folded row against it). One definition, no string drift.
 export const TALK_SCROLL_CLASS = 'talk-scroll'
 
-export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, onFollowChange }: {
+export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, onFollowChange, scopeSeq = 0 }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
   onLoadMore?: () => void | Promise<boolean>
   hasOlder?: boolean
   scrollToBottomSignal?: number
   onFollowChange?: (following: boolean) => void
+  scopeSeq?: number
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
@@ -83,11 +84,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const onFollowChangeRef = useRef(onFollowChange)
   onFollowChangeRef.current = onFollowChange
   const [atBottom, setAtBottom] = useState(true)
+  // Unread marker for the jump-to-bottom button: set when a new timeline tail
+  // lands while the reader is scrolled up, cleared the moment they return to
+  // the bottom (following again). A boolean is enough — the button only needs
+  // to say "new messages below", not how many.
+  const [unread, setUnread] = useState(false)
   // One writer for the switch. The owner is told every time (cheap, and it
   // keeps App's trim gate in sync across view switches); the ref/state only
   // move when the value actually changes, so scrolling stays render-free.
   const setFollow = useCallback((v: boolean) => {
     onFollowChangeRef.current?.(v)
+    if (v) setUnread(false)
     if (atBottomRef.current === v) return
     atBottomRef.current = v
     setAtBottom(v)
@@ -149,10 +156,29 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // try to read. The anchor keeps a prepend in place; the tail id tells the two
   // apart.
   const pinnedTailRef = useRef<string | undefined>(undefined)
+  // Which timeline tail we last saw, independent of the pin bookkeeping: a
+  // change while the reader is scrolled up is a new activity/message below.
+  const prevRelevantTailRef = useRef<string | undefined>(undefined)
+  const scrollScopeRef = useRef(scopeSeq)
+  // Switching conversations resets the unread marker and forgets the old tail,
+  // so the first event of the newly scoped timeline is never read as unread.
+  useLayoutEffect(() => {
+    if (scrollScopeRef.current === scopeSeq) return
+    scrollScopeRef.current = scopeSeq
+    prevRelevantTailRef.current = undefined
+    setUnread(false)
+  }, [scopeSeq])
   useLayoutEffect(() => {
     const tail = relevantEvents[relevantEvents.length - 1]?.id
+    const prevTail = prevRelevantTailRef.current
+    prevRelevantTailRef.current = tail
     const appended = tail !== pinnedTailRef.current
     pinnedTailRef.current = tail
+    // A new tail (not the first snapshot of a scope) while the reader is away
+    // from the bottom means something new arrived below.
+    if (tail !== undefined && prevTail !== undefined && tail !== prevTail && !atBottomRef.current) {
+      setUnread(true)
+    }
     if (appended || !userMovedRef.current) pinIfFollowing()
     // Still re-read the distance either way, which keeps the jump-to-bottom
     // button honest when a block grew after the scroll settled.
@@ -397,6 +423,6 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     setHasBlocks((prev) => (prev === any ? prev : any))
   })
 
-  return { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
+  return { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }
 

@@ -48,6 +48,9 @@ interface TalkViewProps {
   workerTypes?: Record<string, string>
   // Declared display names (备注名): shown in place of a worker id when set.
   workerLabels?: Record<string, string>
+  // Workers currently working (the sidebar's "工作中" set). The jump-to-bottom
+  // button animates its activity ring while any worker in this pane is here.
+  workingWorkers?: Set<string>
   thinkingExpanded: boolean
   collapseEvents: boolean
   streamingMode: boolean
@@ -114,7 +117,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   // The conversation column's cap, shared with the header and the composer.
@@ -307,9 +310,23 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
 
-  const { scrollRef, atBottom, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange,
+  const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange, scopeSeq,
   })
+
+  // Live activity for this pane: same "工作中" predicate as the sidebar, scoped
+  // to the conversation's workers (all talk partners when nothing is selected).
+  const paneWorking = useMemo(() => {
+    if (!workingWorkers || workingWorkers.size === 0) return false
+    if (talkWorkers.size > 0) {
+      for (const id of talkWorkers) if (workingWorkers.has(id)) return true
+      return false
+    }
+    for (const id of workingWorkers) {
+      if (isTalkPartnerType(workerTypes[id])) return true
+    }
+    return false
+  }, [workingWorkers, talkWorkers, workerTypes])
 
   // A rebuilt timeline (switching the selected worker, changing the filter)
   // fades in rather than snapping. The scroller is not remounted, so its scroll
@@ -671,7 +688,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
             to the bottom. Clicking re-pins so live updates follow again. */}
         {!atBottom && (
-          <ScrollToBottomButton onClick={scrollToBottom} title={t('app.scrollToBottom')} colors={colors} />
+          <ScrollToBottomButton
+            onClick={scrollToBottom}
+            title={unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')}
+            colors={colors}
+            active={paneWorking}
+            unread={unread}
+          />
         )}
       </div>
     </>

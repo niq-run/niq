@@ -312,6 +312,8 @@ export const en = {
   'app.menu': 'menu',
   'app.clear': 'Clear',
   'app.scrollToBottom': 'Scroll to bottom',
+  'app.scrollToBottom.unread': 'Unread messages — scroll to bottom',
+  'app.scrollToBottom.active': 'New activity below — scroll to bottom',
   'dropdown.search': 'Search…',
   'dropdown.noMatch': 'No matches',
   'events.role.sent': 'Sent',

@@ -35,7 +35,7 @@ import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } fro
 import { isDesktopShell } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -1824,6 +1824,14 @@ export default function App() {
     return map
   }, [workers])
 
+  // Workers currently doing work (the sidebar's "工作中" verdict). TalkView
+  // animates its jump-to-bottom button while any worker in that pane is here.
+  const workingWorkers = useMemo(() => {
+    const set = new Set<string>()
+    for (const w of workers) if (isWorkerWorking(w)) set.add(w.id)
+    return set
+  }, [workers])
+
   // Latest capability contract per worker: the payload of a request.completed
   // answering a directed worker.discover. The index answer ({event, desc}) is
   // thin by design; the schemas come from a follow-up discover with "cap". A
@@ -2217,6 +2225,7 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
+        workingWorkers={workingWorkers}
         thinkingExpanded={paneVS.thinkingExpanded}
         collapseEvents={paneVS.collapseEvents}
         streamingMode={paneVS.streamingMode}

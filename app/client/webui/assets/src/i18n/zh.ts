@@ -311,6 +311,8 @@ export const zh: Record<StringKey, string> = {
   'app.menu': '菜单',
   'app.clear': '清除',
   'app.scrollToBottom': '滚动到底部',
+  'app.scrollToBottom.unread': '有未读消息，滚动到底部',
+  'app.scrollToBottom.active': '下方有新活动，滚动到底部',
   'dropdown.search': '搜索…',
   'dropdown.noMatch': '没有匹配项',
   'events.role.sent': '发送',

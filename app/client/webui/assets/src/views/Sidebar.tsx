@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, POPUP_RADIUS } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerPickerModal from '../components/WorkerPickerModal'
 import WorkerViewMenu from '../components/WorkerViewMenu'
 import WorkerRowMenu from '../components/WorkerRowMenu'
@@ -553,7 +553,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const workerActivityLabel = (w: WorkerInfo) => {
     const a = w.activity
     if (!a || w.online === false) return ''
-    const working = a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0
+    const working = isWorkerWorking(w)
     const parts: string[] = []
     if (a.rate_limit_pending) parts.push(t('worker.activity.label.rateLimit'))
     if (a.compacting) parts.push(t('worker.activity.label.compacting'))

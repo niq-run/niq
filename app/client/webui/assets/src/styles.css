@@ -475,3 +475,56 @@ input[type='checkbox']:disabled {
 }
 [data-niq-hover-card][data-placement='top']::before { bottom: -12px; }
 [data-niq-hover-card][data-placement='bottom']::before { top: -12px; }
+
+/* ── Talk jump-to-bottom activity / unread cues ──
+   The button is only shown while the reader is scrolled away from the tail, so
+   these animations run only when there is something to draw attention to.
+   - is-active: a worker in the conversation is working (sidebar "工作中").
+   - is-unread: new timeline content arrived while scrolled up (cleared on
+     returning to the bottom). */
+.scroll-bottom-btn .scroll-bottom-arrow { display: block; transform-origin: 50% 50%; }
+.scroll-bottom-btn.is-active::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--niq-accent, rgb(60, 120, 180));
+  pointer-events: none;
+  animation: niq-scroll-activity 1.7s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+@keyframes niq-scroll-activity {
+  0% { transform: scale(0.94); opacity: 0.8; }
+  70% { transform: scale(1.32); opacity: 0; }
+  100% { transform: scale(1.32); opacity: 0; }
+}
+.scroll-bottom-unread {
+  position: absolute;
+  /* 6px dot centred on the 36px circle's 1px border line at the upper-right
+     diagonal: border-line radius is 17.5px, so its centre sits at outer
+     (18 + 12.4, 18 - 12.4). Absolute offsets are measured from the padding
+     box (1px inside the border), so 2.6px outer origin becomes 1.6px here. */
+  top: 1.6px;
+  right: 1.6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--niq-accent, rgb(60, 120, 180));
+  box-shadow: 0 0 0 2px var(--niq-scroll-bg, transparent);
+  pointer-events: none;
+  animation: niq-scroll-unread 1.35s ease-in-out infinite;
+}
+@keyframes niq-scroll-unread {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.4); opacity: 0.55; }
+}
+.scroll-bottom-btn.is-unread .scroll-bottom-arrow {
+  animation: niq-scroll-bob 1.2s ease-in-out infinite;
+}
+@keyframes niq-scroll-bob {
+  0%, 100% { transform: translateY(-1px); }
+  50% { transform: translateY(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.5; transform: scale(1.05); }
+  .scroll-bottom-unread, .scroll-bottom-btn.is-unread .scroll-bottom-arrow { animation: none; }
+}
