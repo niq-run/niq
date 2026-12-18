@@ -528,6 +528,7 @@ export const en = {
   'talk.usage.cacheHit': 'cache {n} ({pct}%)',
   'talk.usage.cacheRate': 'cache hit {pct}%',
   'talk.usage.cacheWrite': 'write {n}',
+  'talk.usage.cache': 'cache hit',
   'talk.usage.more': 'more info',
   'talk.usage.title': 'Context usage',
   'talk.usage.close': 'Close',
