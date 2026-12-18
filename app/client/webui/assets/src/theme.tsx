@@ -310,15 +310,14 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     lightSurface: LIGHT_BASE_SURFACE,
   },
   {
-    // Classic Dark / Light — the high-contrast pair: near-black canvas with
-    // pure white text in dark mode, pure white canvas with black text in light
-    // mode (the VS Code dark-modern / high-contrast feel, without the tint).
-    // Stronger borders and body-text tiers keep every surface sharply legible.
+    // Classic — the high-contrast pair (dark + light): near-black canvas with
+    // pure white text / white accent in dark mode, pure white canvas with black
+    // text / black accent in light mode (the VS Code high-contrast feel, with
+    // monochrome highlights). Stronger borders and text tiers keep every
+    // surface sharply legible.
     key: 'classic',
-    darkLabelKey: 'theme.scheme.classicDark',
-    lightLabelKey: 'theme.scheme.classicLight',
-    darkAccent: [0, 122, 204], // #007acc
-    lightAccent: [0, 122, 204], // #007acc
+    darkAccent: [255, 255, 255], // #ffffff
+    lightAccent: [0, 0, 0], // #000000
     darkSurface: {
       bg: '#0a0a0a', bgLight: '#1a1a1a', bgLighter: '#282828', bgChip: '#1c1c1c',
       inputBg: '#121212', panelBg: '#121212', trackBg: '#161616', selectedBg: '#0a0a0a', overlayBg: '#141414',
@@ -331,13 +330,13 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
     darkExtra: {
       text: '#ffffff', textMuted: '#e6e6e6', replyText: '#f2f2f2', textDim: '#b3b3b3', textDimmed: '#8a8a8a',
-      onAccent: '#ffffff', toolRequested: '#e2b85a', toolCompleted: '#4ec9b0', toolFailed: '#f14c4c', warn: '#e2b85a',
-      detailLabel: '#9cdcfe', detailValue: '#ffffff',
+      onAccent: '#000000', toolRequested: '#e2b85a', toolCompleted: '#4ec9b0', toolFailed: '#f14c4c', warn: '#e2b85a',
+      detailLabel: '#b3b3b3', detailValue: '#ffffff',
     },
     lightExtra: {
       text: '#000000', textMuted: '#111111', replyText: '#000000', textDim: '#3d3d3d', textDimmed: '#5c5c5c',
       onAccent: '#ffffff', toolRequested: '#8a5a00', toolCompleted: '#147a3d', toolFailed: '#c62828', warn: '#8a5a00',
-      detailLabel: '#005fb8', detailValue: '#111111',
+      detailLabel: '#3d3d3d', detailValue: '#111111',
     },
   },
   {
