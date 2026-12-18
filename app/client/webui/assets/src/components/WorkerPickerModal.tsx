@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
@@ -86,6 +86,12 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
   // sidebar's view rows do.
   const [hoverKey, setHoverKey] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // The search box takes focus as soon as the dialog opens (mobile too), so
+  // typing filters the list immediately without an extra click.
+  useEffect(() => {
+    const id = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0)
+    return () => window.clearTimeout(id)
+  }, [])
   // Bump-to-redraw for the persisted pin/sleep sets (read fresh from storage).
   const [prefTick, setPrefTick] = useState(0)
   const pinnedIds = getPinnedWorkers()
@@ -290,7 +296,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input
               ref={inputRef}
-              autoFocus={!isMobile}
+              autoFocus
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder={t('workerPicker.search')}

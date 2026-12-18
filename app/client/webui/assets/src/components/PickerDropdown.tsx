@@ -81,6 +81,23 @@ export default function PickerDropdown({
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
+  // A searchable picker owns the keyboard as soon as it becomes active:
+  // focus its search box automatically (including on mobile and when the
+  // picker was opened from typing in the composer), so the user can keep
+  // typing immediately without clicking the field first.
+  useEffect(() => {
+    if (!searchable) return
+    const input = searchRef.current
+    if (!input) return
+    input.focus({ preventScroll: true })
+    const raf = requestAnimationFrame(() => {
+      if (searchRef.current && document.activeElement !== searchRef.current) {
+        searchRef.current.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [searchable])
+
   // Keeps the keyboard-highlighted row visible while navigating with
   // arrow / Ctrl+n/p: when the active row moves outside the panel's scroll
   // viewport, bring it into view (nearest edge), so a long option list doesn't
@@ -208,6 +225,7 @@ export default function PickerDropdown({
           <span
             role="button"
             className="btn-hover"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onExpand}
             style={expandStyle}
           >
@@ -238,7 +256,7 @@ export default function PickerDropdown({
             />
           </div>
           {onExpand && (
-            <span role="button" className="btn-hover" onClick={onExpand} style={expandStyle}>
+            <span role="button" className="btn-hover" onMouseDown={(e) => e.preventDefault()} onClick={onExpand} style={expandStyle}>
               {expandLabel}
             </span>
           )}

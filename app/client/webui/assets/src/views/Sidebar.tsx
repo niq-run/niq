@@ -671,6 +671,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
   const [schemeQuery, setSchemeQuery] = useState('')
+  const schemeSearchRef = useRef<HTMLInputElement>(null)
   const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
   // Expanded picker modal for the worker selector (open from the view menu).
   const [showWorkerPicker, setShowWorkerPicker] = useState(false)
@@ -901,6 +902,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
+  // Opening the scheme picker focuses its search box so typing immediately
+  // filters the list instead of going nowhere.
+  useEffect(() => {
+    if (!schemeMenuOpen) return
+    const id = window.setTimeout(() => schemeSearchRef.current?.focus({ preventScroll: true }), 0)
+    return () => window.clearTimeout(id)
+  }, [schemeMenuOpen])
 
   // The footer menu is right-aligned to its "⋯" trigger, which sits near the
   // window's left edge whenever the sidebar is narrow. Any menu wider than the
@@ -2793,6 +2801,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           the popup so many presets stay reachable. */}
                       <div style={{ padding: '8px 10px 7px', flexShrink: 0, borderBottom: '1px solid ' + colors.border }}>
                         <input
+                          ref={schemeSearchRef}
+                          autoFocus
                           value={schemeQuery}
                           onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
                           onClick={(e) => e.stopPropagation()}
@@ -2823,6 +2833,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                 <div
                                   key={sc.id}
                                   className={previewing ? 'btn-hover is-active' : 'btn-hover'}
+                                  onMouseDown={(e) => e.preventDefault()}
                                   onMouseEnter={() => setPreviewScheme(sc)}
                                   onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
                                   style={{ ...schemeSubmenuRow }}

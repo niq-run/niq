@@ -332,6 +332,8 @@ export const en = {
   'theme.scheme.darkGroup': 'Dark',
   'theme.scheme.lightGroup': 'Light',
   'theme.scheme.blue': 'niq',
+  'theme.scheme.classicDark': 'Classic Dark',
+  'theme.scheme.classicLight': 'Classic Light',
   'theme.scheme.solarized': 'Solarized',
   'theme.scheme.desert': 'DesertEx',
   'theme.scheme.github': 'GitHub',
