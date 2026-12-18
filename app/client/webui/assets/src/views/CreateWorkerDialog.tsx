@@ -34,7 +34,7 @@ interface CreateWorkerDialogProps {
 // assembly owns — creating them from the UI is not a thing. timer, directory
 // and history are built-in singletons (one per project), so a second one is
 // never wanted. niq is a worker whose backend is another niq instance.
-const MANAGED_TYPES = ['reason', 'coding', 'workspace', 'program', 'niq', 'mcp'] as const
+const MANAGED_TYPES = ['reason', 'workspace', 'program', 'niq', 'mcp'] as const
 
 // The form opens on a managed reason worker; its permission drafts start from
 // that type's backend defaults (see allowDefaults.ts).
@@ -76,9 +76,6 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // lands as the transcript's first message (working material).
   const [goal, setGoal] = useState('')
   const [brief, setBrief] = useState('')
-  // Coding-only: the tool-list policy. "ptc" keeps only the program +
-  // directory workers' tools and drives work through script programs.
-  const [toolMode, setToolMode] = useState('normal')
   const [rootDir, setRootDir] = useState('')
   const [command, setCommand] = useState('')
   const [cwd, setCwd] = useState('')
@@ -183,7 +180,6 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         if (goal.trim()) params.goal = goal.trim()
         if (brief.trim()) params.brief = brief.trim()
         if (readme.trim()) params.readme = readme.trim()
-        if (effType === 'coding') params.tool_mode = toolMode
       }
       if ((effType === 'workspace' || effType === 'program') && rootDir.trim()) {
         params.mounts = [rootDir.trim()]
@@ -487,22 +483,6 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               <label style={label}>{t('workers.create.brief')}</label>
               <textarea style={{ ...input, resize: 'vertical', minHeight: 48 }} value={brief} onChange={e => setBrief(e.target.value)} placeholder={t('workers.create.briefPlaceholder')} />
             </div>
-
-            {effType === 'coding' && (
-              <>
-                <div style={field}>
-                  <label style={label}>{t('workers.create.toolMode')}</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {(['normal', 'ptc'] as const).map(m => (
-                      <span key={m} style={pill(toolMode === m)} onClick={() => setToolMode(m)}>{m}</span>
-                    ))}
-                  </div>
-                  <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                    {toolMode === 'ptc' ? t('workers.create.toolMode.ptcHint') : t('workers.create.toolMode.normalHint')}
-                  </div>
-                </div>
-              </>
-            )}
           </>
         )}
         {isManaged && (effType === 'workspace' || effType === 'program') && (

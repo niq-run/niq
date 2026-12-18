@@ -5,14 +5,11 @@ import { useI18n } from '../i18n'
 import { createWorker, fetchProgramDetail, fetchPrograms, fetchWorkerMounts } from '../services/api'
 import type { CreateWorkerResult, ProgramInfo, WorkerInfo } from '../types'
 import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
-import ChoicePills from '../components/ChoicePills'
 import ProgramPicker from '../components/ProgramPicker'
 import WorkspacePicker from '../components/WorkspacePicker'
 import Modal from '../components/Modal'
 import TagInput from '../components/TagInput'
 import { isValidWorkerId } from '../ids'
-
-type UnitType = 'reason' | 'coding'
 
 interface CreateUnitDialogProps {
   open: boolean
@@ -21,24 +18,21 @@ interface CreateUnitDialogProps {
   // Current worker list: the workspace choices are its `workspace` workers.
   workers: WorkerInfo[]
   archived?: Set<string>
-  // Opened from a menu that already knows the shape: the type switch lands on
-  // it, and a workspace group hands over its own worker so the pairing is
-  // pre-ticked (the group's dots entry).
-  initialType?: UnitType
+  // Opened from a menu that already knows the shape: a workspace group hands
+  // over its own worker so the pairing is pre-ticked (the group's dots entry).
   initialWorkspaceId?: string
 }
 
 // CreateUnitDialog is the sidebar's "+" form: a narrow, task-shaped creator for
-// the two reason-family unit types. The general CreateWorkerDialog stays the
-// full-form escape hatch; this one only asks what the sidebar list needs
-// (type, workspace pairing, name) and tucks the rest into 高级选项.
-export default function CreateUnitDialog({ open, onClose, onCreated, workers, archived, initialType, initialWorkspaceId }: CreateUnitDialogProps) {
+// reason workers. The general CreateWorkerDialog stays the full-form escape
+// hatch; this one only asks what the sidebar list needs (workspace pairing,
+// name) and tucks the rest into 高级选项.
+export default function CreateUnitDialog({ open, onClose, onCreated, workers, archived, initialWorkspaceId }: CreateUnitDialogProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const fs = formStyles(colors)
   const btn = buttonStyles(colors)
 
-  const [type, setType] = useState<UnitType>('coding')
   const [id, setId] = useState('')
   const [workspaceIds, setWorkspaceIds] = useState<Set<string>>(new Set())
   const [displayName, setDisplayName] = useState('')
@@ -63,7 +57,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
   // scoped to the open window so a slow reply cannot overwrite a newer one.
   useEffect(() => {
     if (!open) return
-    setType(initialType ?? 'coding')
     setId('')
     setWorkspaceIds(initialWorkspaceId ? new Set([initialWorkspaceId]) : new Set())
     setDisplayName('')
@@ -109,15 +102,10 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
   if (!open) return null
 
   const workspaceWorkers = workers.filter((w) => w.type === 'workspace' && !archived?.has(w.id))
-  // Workspace pairing is a coding construct: it seeds both the workspace
-  // capability and the working directory. A reason unit takes no workspace
-  // param, so the whole field is hidden for that type.
-  const workspaceEnabled = type === 'coding'
 
   // The worker's mount list: live when the bus answered, the declaration's
   // params.mounts otherwise. The first (or the primary) mount is the cwd.
   const toggleWorkspace = (wid: string) => {
-    if (!workspaceEnabled) return
     setWorkspaceIds((prev) => {
       const next = new Set(prev)
       if (next.has(wid)) next.delete(wid)
@@ -145,8 +133,8 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
     }
     setBusy(true)
     try {
-      const params: Record<string, unknown> = {}
-      if (type === 'coding' && workspaceIds.size > 0) {
+      const params: Record<string, unknown> = { allow_label_update: true }
+      if (workspaceIds.size > 0) {
         params.workspaces = Array.from(workspaceIds)
       }
 
@@ -167,7 +155,7 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
       }
 
       const body: Record<string, unknown> = {
-        type,
+        type: 'reason',
         id: id.trim(),
         placement: 'in-process',
       }
@@ -209,24 +197,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
         </div>
       )}
     >
-          {/* Type: the two reason-family shapes this sidebar creates. The
-              shared control runs at its large size here — this is the first
-              decision in the form and should read as one. */}
-          <Field
-            label={t('unit.create.type')}
-            hint={type === 'coding' ? t('unit.create.type.codingHint') : t('unit.create.type.reasonHint')}
-          >
-            <ChoicePills
-              size="lg"
-              value={type}
-              onChange={setType}
-              options={[
-                { value: 'reason', label: t('unit.create.type.reason') },
-                { value: 'coding', label: t('unit.create.type.coding') },
-              ]}
-            />
-          </Field>
-
           {/* Name: the worker id. Display metadata lives in the advanced fold. */}
           <Field label={t('unit.create.name')}>
             <TextInput
@@ -237,20 +207,18 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
             />
           </Field>
 
-          {/* Workspace pairing: coding only. reason units take no workspace
-              param, so the field is not rendered for them at all. */}
-          {workspaceEnabled && (
-            <Field label={t('unit.create.workspace')}>
-              <WorkspacePicker
-                workspaces={workspaceWorkers}
-                selected={workspaceIds}
-                onToggle={toggleWorkspace}
-                liveMounts={mounts}
-                height={232}
-                emptyText={t('unit.create.workspace.empty')}
-              />
-            </Field>
-          )}
+          {/* Workspace pairing: the reason worker binds the selected workspace
+              workers and seeds their guides at the transcript head. */}
+          <Field label={t('unit.create.workspace')}>
+            <WorkspacePicker
+              workspaces={workspaceWorkers}
+              selected={workspaceIds}
+              onToggle={toggleWorkspace}
+              liveMounts={mounts}
+              height={232}
+              emptyText={t('unit.create.workspace.empty')}
+            />
+          </Field>
 
           {/* Advanced fold: label, program seeding, tags. */}
           <div
@@ -259,6 +227,9 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
             onMouseLeave={() => setAdvancedHover(false)}
             style={{
               cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center',
+              // Only the fold button is centred; its expanded fields keep the
+              // form's normal left-aligned layout.
+              justifyContent: 'center',
               color: advancedHover ? colors.accent : colors.textDim,
               fontSize: fontSizes.sm, padding: '2px 0', marginBottom: advanced ? 10 : 0,
               transition: 'color 0.12s',

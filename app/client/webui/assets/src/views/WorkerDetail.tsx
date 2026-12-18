@@ -81,8 +81,8 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // A workspace's mounted directories are its read/write boundary, so they get
   // their own tab right after Info instead of living under Events.
   const isWorkspace = worker.type === 'workspace'
-  // Coding workers bind workspace workers and can mount/unmount them live.
-  const isCoding = worker.type === 'coding'
+  // Reason workers bind workspace workers and can mount/unmount them live.
+  const canMountWorkspaces = reasonFamily
   // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
   // input/output history gets a tab of its own.
   const isAgentBridge = isAgentBridgeType(worker.type)
@@ -94,7 +94,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
-    ...(isCoding ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
+    ...(canMountWorkspaces ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -108,7 +108,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
     ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
     (k === 'mounts' && !isWorkspace) ||
-    (k === 'workspaces' && !isCoding) ||
+    (k === 'workspaces' && !canMountWorkspaces) ||
     (k === 'io' && !isAgentBridge)
       ? 'info'
       : (k ?? 'info')
@@ -786,9 +786,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 						</div>
 					)}
 
-					{/* Workspaces mounted on a coding worker (declared in its
+					{/* Workspaces mounted on a reason worker (declared in its
 							 params), with runtime attach/detach over the bus. */}
-					{isCoding && visitedRef.current.has('workspaces') && (
+					{canMountWorkspaces && visitedRef.current.has('workspaces') && (
 						<div style={{ display: tab === 'workspaces' ? undefined : 'none' }}>
 							<WorkspacesSection
 								key={worker.id + '-workspaces'}

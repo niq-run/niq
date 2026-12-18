@@ -36,8 +36,7 @@ niq/
 │   │   ├── workerctl/            #   live instances: build/spawn/snapshot/suspend/resume/restart/destroy
 │   │   └── busctl/               #   bus identity control plane (Store injected; the adapter lives in the form)
 │   ├── workers/                  # products: each one is a worker that does work
-│   │   ├── reason/               #   the reasoning engine + the generic reason worker (transcript/, requesttracker/)
-│   │   ├── coding/               #   a reason-family variant (reuses the engine and the default toolkit)
+│   │   ├── reason/               #   the reasoning engine + the reason worker (transcript/, requesttracker/)
 │   │   ├── workspace/            #   files / commands / images
 │   │   ├── program/              #   script programs (quickjsexec/, pgbackend/)
 │   │   ├── directory/            #   the roster observer (listens to the bus only)

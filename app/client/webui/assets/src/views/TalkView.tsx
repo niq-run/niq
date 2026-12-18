@@ -128,25 +128,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const columnMax = talkColumnMax(viewSettings)
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
-  // A reason-FAMILY check: the generic reason worker and the coding reason
-  // worker (and any future reason-family worker) all produce the reason.*
-  // stream and left-side bubbles. Comparing to 'reason' exactly would drop the
-  // others' avatars, so their replies would inherit the previous speaker's.
+  // A reason-FAMILY check: the reason worker (and any future reason-family
+  // worker) produces the reason.* stream and left-side bubbles. Comparing to
+  // 'reason' exactly would drop the others' avatars, so their replies would
+  // inherit the previous speaker's.
   const isReason = useCallback((wid: string) => isReasonFamilyType(workerTypes[wid]), [workerTypes])
   // A talk-partner check (reason / niq) gates single-click avatar
   // mention: any partner's badge can be clicked to @mention it into the input.
   const isPartner = useCallback((wid: string) => isTalkPartnerType(workerTypes[wid]), [workerTypes])
   // Everyone whose traffic this view can show: partners plus agent bridges.
   const isVisible = useCallback((wid: string) => isTalkVisibleType(workerTypes[wid]), [workerTypes])
-  // Convert the human worker's id into a friendlier "you" for display. The
-  // [webui] channel marker stays untranslated (it is a transport name): the
-  // same human also speaks through other transports (lark bridge, ...), each
-  // with its own worker id, so marking the channel tells the reader which
-  // door the message came through.
+  // The human's own worker displays as a plain role word (用户 / User): the id
+  // and transport behind it are noise in the conversation.
   const displayName = useCallback(
     (wid?: string) => {
       if (!wid) return ''
-      if (wid === humanId) return `${t('talk.you')}[webui]`
+      if (wid === humanId) return t('talk.user')
       return workerLabels?.[wid] || wid
     },
     [humanId, t, workerLabels],

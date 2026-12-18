@@ -38,7 +38,7 @@ export interface RowCtx {
   // composer so transcript @-mentions resolve to the same chips.
   mentionSpellings: MentionSpelling[]
   isReason: (id: string) => boolean
-  // isPartner reports whether a worker is a talk partner (reason / coding / niq) — the gate for ⌘-click avatar mention.
+  // isPartner reports whether a worker is a talk partner (reason / niq) — the gate for ⌘-click avatar mention.
   isPartner: (id: string) => boolean
   directionOf: (evt: EventPayload, alignRight?: boolean) => string
   // Who an event was aimed at: the explicit target, else — for a tool call,

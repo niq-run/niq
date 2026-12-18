@@ -1,6 +1,6 @@
 // WorkspacePicker: the project's workspace workers as a checkable list.
-// Shared by the create-unit dialog (choosing the workspaces a new coding worker
-// starts bound to) and the coding worker detail's Workspaces tab (mounting /
+// Shared by the create-unit dialog (choosing the workspaces a new reason worker
+// starts bound to) and the reason worker detail's Workspaces tab (mounting /
 // unmounting live workspaces), so both render the same rows, mounts and primary
 // marker.
 import { useTheme, fontSizes } from '../theme'

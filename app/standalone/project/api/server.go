@@ -1360,14 +1360,9 @@ func (s *Server) workerOnline(id string) (online bool, wtype string) {
 }
 
 // isReasonFamilyType reports whether a worker runs on the shared reasoning
-// mechanism and therefore exposes provider.* management: the generic reason
-// worker and the coding reason worker.
+// mechanism and therefore exposes provider.* management: the reason worker.
 func isReasonFamilyType(workerType string) bool {
-	switch workerType {
-	case "reason", "coding":
-		return true
-	}
-	return false
+	return workerType == "reason"
 }
 
 // providerListResult is the worker.query provider.list answer, reshaped for the

@@ -166,7 +166,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         onMouseLeave={() => setMoreHover(false)}
         style={{
           cursor: 'pointer', userSelect: 'none',
-          display: 'flex', alignItems: 'center', gap: 6,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
           padding: '2px 0', fontSize: fontSizes.sm,
           color: moreHover ? colors.accent : colors.textDim,
           transition: 'color 0.12s',

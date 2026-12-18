@@ -204,7 +204,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	}
 	partners := talkPartners(workers)
 	if len(partners) == 0 {
-		return fmt.Errorf("project %s has no talk partner (a reason, coding or niq worker)", projectID)
+		return fmt.Errorf("project %s has no talk partner (a reason or niq worker)", projectID)
 	}
 
 	state, err := term.MakeRaw(fd)
@@ -691,7 +691,7 @@ func orStr(s, fallback string) string {
 // talkPartnerTypes are the worker types a terminal can converse with — the ones
 // that consume worker.input and answer in the conversation. This mirrors the
 // WebUI's TALK_PARTNER_TYPES so both interfaces agree on who is addressable.
-var talkPartnerTypes = map[string]bool{"reason": true, "coding": true, "niq": true}
+var talkPartnerTypes = map[string]bool{"reason": true, "niq": true}
 
 // talkPartners keeps the workers a message can be addressed to, in listing order.
 func talkPartners(workers []contract.Worker) []contract.Worker {

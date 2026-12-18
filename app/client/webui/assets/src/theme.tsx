@@ -92,13 +92,11 @@ export interface Palette {
     other: string
   }
   // Worker-type tag colours: one shared by every built-in worker, one for
-  // reason workers, one for coding workers, and one shared by every external
-  // (third-party) worker. The tag text names the type; colour only separates
-  // these groups.
+  // reason workers, and one shared by every external (third-party) worker. The
+  // tag text names the type; colour only separates these groups.
   typeTag: {
     builtin: string
     reason: string
-    coding: string
     external: string
   }
   // Event table
@@ -161,7 +159,6 @@ const darkPalette: Palette = {
   typeTag: {
     builtin: '#8fa9d1',
     reason: '#c896d4',
-    coding: '#67b953',
     external: '#c4a26e',
   },
   eventRowBorder: '#383838',
@@ -216,7 +213,6 @@ const lightPalette: Palette = {
   typeTag: {
     builtin: '#375c92',
     reason: '#863a99',
-    coding: '#336627',
     external: '#73562b',
   },
   eventRowBorder: '#d0d0d0',

@@ -992,10 +992,11 @@ func TestEnsureTemplatesMarkerSkipsWork(t *testing.T) {
 	}
 }
 
-// TestMigrateCodingWorkspaces: the retired single params.workspace folds into
-// the ordered params.workspaces list, and the retired cwd / workspace_cwds
-// fields are dropped (mounts/cwd belong to the workspace workers).
-func TestMigrateCodingWorkspaces(t *testing.T) {
+// TestMigrateCodingWorkers: the retired coding type becomes reason, the
+// legacy single params.workspace folds into the ordered params.workspaces
+// list, the retired cwd / workspace_cwds fields are dropped (mounts/cwd belong
+// to the workspace workers), and allow_label_update is carried over true.
+func TestMigrateCodingWorkers(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
 	write(t, filepath.Join(dir, "workers.json"), map[string]any{
@@ -1011,27 +1012,50 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 			map[string]any{"id": "c3", "type": "coding", "params": map[string]any{
 				"workspaces": []any{"ws-x"},
 			}},
+			map[string]any{"id": "c4", "type": "coding"},
 			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{
 				"cwd": "/keep", "whoami": "x",
+			}},
+		},
+	})
+	write(t, filepath.Join(dir, "workers.archived.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "old-c", "type": "coding", "params": map[string]any{
+				"workspace": "ws-old",
 			}},
 		},
 	})
 	if err := EnsureProject(dir); err != nil {
 		t.Fatalf("EnsureProject: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
-	if err != nil {
-		t.Fatal(err)
+	workersByID := func(path string) map[string]map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var set struct {
+			Workers []map[string]any `json:"workers"`
+		}
+		if err := json.Unmarshal(raw, &set); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, w := range set.Workers {
+			out[w["id"].(string)] = w
+		}
+		return out
 	}
-	var set struct {
-		Workers []map[string]any `json:"workers"`
-	}
-	if err := json.Unmarshal(raw, &set); err != nil {
-		t.Fatal(err)
+	active := workersByID(filepath.Join(dir, "workers.json"))
+	for _, id := range []string{"c1", "c2", "c3", "c4"} {
+		if got := active[id]["type"]; got != "reason" {
+			t.Fatalf("%s type = %v, want reason", id, got)
+		}
 	}
 	params := map[string]map[string]any{}
-	for _, w := range set.Workers {
-		params[w["id"].(string)], _ = w["params"].(map[string]any)
+	for id, w := range active {
+		params[id], _ = w["params"].(map[string]any)
 	}
 	c1 := params["c1"]
 	if ws, _ := c1["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-a" {
@@ -1045,6 +1069,9 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 	if c1["provider"] != "openai" {
 		t.Fatalf("c1 lost unrelated params: %#v", c1)
 	}
+	if c1["allow_label_update"] != true {
+		t.Fatalf("c1 allow_label_update = %v, want true", c1["allow_label_update"])
+	}
 	c2 := params["c2"]
 	if ws, _ := c2["workspaces"].([]any); len(ws) != 2 || ws[0] != "ws-b" || ws[1] != "ws-c" {
 		t.Fatalf("c2 workspaces = %#v, want [ws-b ws-c]", c2["workspaces"])
@@ -1054,10 +1081,70 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 			t.Fatalf("c2 still carries %q: %#v", retired, c2)
 		}
 	}
-	if c3 := params["c3"]; len(c3) != 1 {
-		t.Fatalf("c3 should stay untouched: %#v", c3)
+	if c2["allow_label_update"] != true {
+		t.Fatalf("c2 allow_label_update = %v, want true", c2["allow_label_update"])
 	}
-	if got := params["r1"]["cwd"]; got != "/keep" {
-		t.Fatalf("reason worker cwd must stay untouched: %#v", params["r1"])
+	c3 := params["c3"]
+	if ws, _ := c3["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-x" {
+		t.Fatalf("c3 workspaces = %#v, want [ws-x]", c3["workspaces"])
+	}
+	if c3["allow_label_update"] != true || len(c3) != 2 {
+		t.Fatalf("c3 params = %#v, want workspaces + allow_label_update", c3)
+	}
+	if c4 := params["c4"]; c4["allow_label_update"] != true {
+		t.Fatalf("c4 params = %#v, want allow_label_update true", c4)
+	}
+	r1 := params["r1"]
+	if r1["cwd"] != "/keep" || r1["whoami"] != "x" || len(r1) != 2 {
+		t.Fatalf("reason worker must stay untouched: %#v", r1)
+	}
+
+	archived := workersByID(filepath.Join(dir, "workers.archived.json"))
+	oldC := archived["old-c"]
+	if oldC["type"] != "reason" {
+		t.Fatalf("archived type = %v, want reason", oldC["type"])
+	}
+	oldParams, _ := oldC["params"].(map[string]any)
+	if ws, _ := oldParams["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-old" {
+		t.Fatalf("archived workspaces = %#v, want [ws-old]", oldParams["workspaces"])
+	}
+	if oldParams["allow_label_update"] != true {
+		t.Fatalf("archived allow_label_update = %v, want true", oldParams["allow_label_update"])
+	}
+}
+
+// TestMigrateCodingWorkersTemplate verifies template.json declarations get
+// the same coding → reason rewrite as project workers.
+func TestMigrateCodingWorkersTemplate(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "t1", "template.json")
+	write(t, tmplPath, map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "c1", "type": "coding", "params": map[string]any{
+				"workspaces": []any{"ws-a"},
+			}},
+			map[string]any{"id": "r1", "type": "reason"},
+		},
+	})
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates: %v", err)
+	}
+	tmpl := readMap(t, tmplPath)
+	workers := tmpl["workers"].([]any)
+	c1 := workers[0].(map[string]any)
+	if c1["type"] != "reason" {
+		t.Fatalf("template coding type = %v, want reason", c1["type"])
+	}
+	params, _ := c1["params"].(map[string]any)
+	if params["allow_label_update"] != true {
+		t.Fatalf("template allow_label_update = %v, want true", params["allow_label_update"])
+	}
+	if ws, _ := params["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-a" {
+		t.Fatalf("template workspaces = %#v, want [ws-a]", params["workspaces"])
+	}
+	r1 := workers[1].(map[string]any)
+	if r1["type"] != "reason" || r1["params"] != nil {
+		t.Fatalf("template reason worker changed: %#v", r1)
 	}
 }

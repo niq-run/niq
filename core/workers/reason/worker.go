@@ -34,5 +34,9 @@ func NewWorker(cfg Config) *Worker {
 	}
 	base := NewBaseReasonWorker(cfg)
 	registerDefaultExtensions(base, cfg.CompactDirective)
+	// Workspace attach/detach is a base reason-worker capability: any reason
+	// worker may mount workspace workers at runtime (and is seeded with its
+	// bound workspaces through Config.WorkspaceGuides).
+	registerWorkspaceExtensions(base)
 	return &Worker{BaseReasonWorker: base}
 }

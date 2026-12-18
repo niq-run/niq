@@ -16,10 +16,9 @@ import (
 
 // ── reason family: resolved inputs ──
 
-// reasonFamilyIn is the computed construction input shared by every
-// reason-family worker (the generic reason worker and the coding worker). It
-// keeps the two builders on one code path: same param parsing, provider
-// resolution, program seeding, budget knobs and durable-checkpoint hook.
+// reasonFamilyIn is the computed construction input for the reason worker. It
+// keeps param parsing, provider resolution, program seeding, budget knobs and
+// durable-checkpoint hook in one place.
 type reasonFamilyIn struct {
 	id               string
 	sessionID        string

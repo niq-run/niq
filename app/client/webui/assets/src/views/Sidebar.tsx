@@ -698,10 +698,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // which then also offers that workspace's detail and pre-binds the new unit
   // to it.
   const [unitMenu, setUnitMenu] = useState<{ x: number; y: number; workspace?: string } | null>(null)
-  // The narrow creator (type / workspace / name, advanced folded away). Its
-  // preset is what the unit menu handed over: type and, for a workspace group,
-  // the group's own worker.
-  const [createUnit, setCreateUnit] = useState<{ type: 'reason' | 'coding'; workspace?: string } | null>(null)
+  // The narrow creator (workspace / name, advanced folded away). Its preset
+  // is what the unit menu handed over: for a workspace group, the group's own
+  // worker.
+  const [createUnit, setCreateUnit] = useState<{ workspace?: string } | null>(null)
   // The general creator, opened on the workspace kind from the "+" menu.
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
@@ -2077,7 +2077,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             onClick={(e) => {
               e.stopPropagation()
               setUnitMenu(null)
-              setCreateUnit({ type: 'reason', workspace: g.id })
+              setCreateUnit({ workspace: g.id })
             }}
             title={t('sidebar.createMenu.unit')}
             aria-label={t('sidebar.createMenu.unit')}
@@ -2408,7 +2408,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   // directly; the menu only exists where there is a choice.
                   if ((workerFilter.groupBy ?? 'none') === 'none') {
                     setUnitMenu(null)
-                    setCreateUnit({ type: 'reason' })
+                    setCreateUnit({})
                     return
                   }
                   const r = e.currentTarget.getBoundingClientRect()
@@ -2977,9 +2977,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
             {
               label: t('sidebar.createMenu.unit'),
-              // A unit binds a workspace only as a coding unit, so that is the
-              // shape the dialog opens on — with the group's workspace ticked.
-              onSelect: () => setCreateUnit({ type: 'coding', workspace: unitMenu.workspace }),
+              // The dialog opens with this workspace group's worker ticked.
+              onSelect: () => setCreateUnit({ workspace: unitMenu.workspace }),
             },
             {
               // Fold everything else away, keeping this group open: the list
@@ -3004,18 +3003,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               : []),
             {
               label: t('sidebar.createMenu.unit'),
-              onSelect: () => setCreateUnit({ type: 'reason' }),
+              onSelect: () => setCreateUnit({}),
             },
           ]}
           onClose={() => setUnitMenu(null)}
         />
       )}
 
-      {/* Sidebar "+": the narrow creator for reason / coding units, opened on
-          the type the menu picked and, from a workspace group, pre-bound. */}
+      {/* Sidebar "+": the narrow creator for reason units, opened from a
+          workspace group with that workspace pre-bound. */}
       <CreateUnitDialog
         open={createUnit !== null}
-        initialType={createUnit?.type}
         initialWorkspaceId={createUnit?.workspace}
         onClose={() => setCreateUnit(null)}
         onCreated={() => {

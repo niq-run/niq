@@ -44,7 +44,7 @@ const schemaVersion = 2
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 2
+const CompatibilityVersion = 3
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -203,9 +203,11 @@ func ensureProjectLocked(dir string) (bool, error) {
 			if err := stripRetiredParams(dir); err != nil {
 				return false, err
 			}
-			// Coding bindings use params.workspaces now: fold the legacy
-			// single params.workspace into it and drop the retired cwd fields.
-			if err := migrateCodingWorkspaces(dir); err != nil {
+			// The retired coding worker is the reason worker now: rewrite its
+			// type and normalize its workspace binding (params.workspace folds
+			// into params.workspaces; the retired cwd fields are dropped), and
+			// carry its label-update behavior over explicitly.
+			if err := migrateCodingWorkers(dir); err != nil {
 				return false, err
 			}
 			// A reason worker's provider selection used to ride its state
@@ -332,6 +334,9 @@ func ensureProjectLocked(dir string) (bool, error) {
 		return false, fmt.Errorf("migrate: write identities: %w", err)
 	}
 	complete := true
+	if err := migrateCodingWorkers(dir); err != nil {
+		return false, err
+	}
 	ok, err := migrateProviderSelection(dir)
 	if err != nil {
 		return false, err
@@ -443,7 +448,11 @@ func ensureTemplatesLocked(dir string) error {
 			log.Printf("[migrate] template %s: parse: %v", path, err)
 			continue
 		}
-		if stripMCPModesSet(tmpl) {
+		changed := stripMCPModesSet(tmpl)
+		if migrateCodingWorkersSet(tmpl) {
+			changed = true
+		}
+		if changed {
 			if err := writeJSON(path, tmpl); err != nil {
 				return err
 			}
@@ -1168,7 +1177,7 @@ func migrateProviderSelection(dir string) (bool, error) {
 				continue
 			}
 			typ, _ := w["type"].(string)
-			if typ != "reason" && typ != "coding" {
+			if typ != "reason" {
 				continue
 			}
 			id, _ := w["id"].(string)
@@ -1271,56 +1280,63 @@ func stripStateSelection(path string) error {
 	return writeJSON(path, file)
 }
 
-// migrateCodingWorkspaces normalizes a coding worker's workspace binding:
-// the retired single params.workspace becomes params.workspaces, and the
-// retired cwd / workspace_cwds fields are removed (mounts and their working
-// directories belong to the workspace workers themselves). Idempotent.
-func migrateCodingWorkspaces(dir string) error {
+// migrateCodingWorkers retires the standalone coding worker type: every
+// "coding" declaration becomes a "reason" worker. The workspace binding is
+// normalized on the way (the retired single params.workspace folds into
+// params.workspaces, and the retired cwd / workspace_cwds fields are removed —
+// mounts and their working directories belong to the workspace workers
+// themselves). The old coding worker always allowed label updates, so
+// allow_label_update is written explicitly to keep that behavior. Idempotent.
+func migrateCodingWorkers(dir string) error {
+	changed := false
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
 		if err != nil || set == nil {
 			continue
 		}
-		workers, _ := set["workers"].([]any)
-		changed := false
-		for _, raw := range workers {
-			w, ok := raw.(map[string]any)
-			if !ok || w["type"] != "coding" {
-				continue
-			}
-			params, _ := w["params"].(map[string]any)
-			if params == nil {
-				continue
-			}
-			before, _ := json.Marshal(params)
-			legacy, _ := params["workspace"].(string)
-			delete(params, "workspace")
-			delete(params, "cwd")
-			delete(params, "workspace_cwds")
-			existing := migrateStrings(params, "workspaces")
-			if len(existing) == 0 && strings.TrimSpace(legacy) != "" {
-				params["workspaces"] = []any{strings.TrimSpace(legacy)}
-			}
-			after, _ := json.Marshal(params)
-			if string(before) == string(after) {
-				continue
-			}
-			if len(params) == 0 {
-				delete(w, "params")
-			} else {
-				w["params"] = params
-			}
-			changed = true
+		if !migrateCodingWorkersSet(set) {
+			continue
 		}
-		if changed {
-			if err := writeJSON(path, set); err != nil {
-				return err
-			}
-			log.Printf("[migrate] %s: coding workspace params normalized", dir)
+		if err := writeJSON(path, set); err != nil {
+			return err
 		}
+		changed = true
+	}
+	if changed {
+		log.Printf("[migrate] %s: coding workers converted to reason workers", dir)
 	}
 	return nil
+}
+
+// migrateCodingWorkersSet rewrites every coding worker declaration in a
+// worker set (workers.json, workers.archived.json or a template.json) and
+// reports whether anything changed.
+func migrateCodingWorkersSet(set map[string]any) bool {
+	workers, _ := set["workers"].([]any)
+	changed := false
+	for _, raw := range workers {
+		w, ok := raw.(map[string]any)
+		if !ok || w["type"] != "coding" {
+			continue
+		}
+		w["type"] = "reason"
+		params, _ := w["params"].(map[string]any)
+		if params == nil {
+			params = map[string]any{}
+		}
+		legacy, _ := params["workspace"].(string)
+		delete(params, "workspace")
+		delete(params, "cwd")
+		delete(params, "workspace_cwds")
+		if existing := migrateStrings(params, "workspaces"); len(existing) == 0 && strings.TrimSpace(legacy) != "" {
+			params["workspaces"] = []any{strings.TrimSpace(legacy)}
+		}
+		params["allow_label_update"] = true
+		w["params"] = params
+		changed = true
+	}
+	return changed
 }
 
 // migrateStrings reads an optional string list param from a worker
@@ -1366,7 +1382,7 @@ func migratePrograms(dir string) (bool, error) {
 				continue
 			}
 			typ, _ := w["type"].(string)
-			if typ != "reason" && typ != "coding" {
+			if typ != "reason" {
 				continue
 			}
 			id, _ := w["id"].(string)

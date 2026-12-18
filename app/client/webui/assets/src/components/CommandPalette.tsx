@@ -1,8 +1,8 @@
 // CommandPalette: the WebUI's quick command panel (⌘P / Ctrl+P).
 //
 // It opens centred over the page, filters as you type and commits on Enter.
-// Today the only command source is the worker list: rows are reason-family
-// workers (reason / coding) matched by their worker ID, and Enter switches the
+// Today the only command source is the worker list: rows are reason workers
+// matched by their worker ID, and Enter switches the
 // active conversation to the highlighted one. New command kinds can be added
 // as extra item groups without changing the shell.
 import { useEffect, useMemo, useRef, useState } from 'react'

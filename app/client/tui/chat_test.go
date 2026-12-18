@@ -275,7 +275,6 @@ func TestTalkPartners(t *testing.T) {
 		{ID: "user", Type: "user"},
 		{ID: "reason", Type: "reason"},
 		{ID: "ws", Type: "workspace"},
-		{ID: "code", Type: "coding"},
 		{ID: "link", Type: "niq"},
 	}
 	got := talkPartners(workers)
@@ -283,7 +282,7 @@ func TestTalkPartners(t *testing.T) {
 	for _, w := range got {
 		ids = append(ids, w.ID)
 	}
-	if strings.Join(ids, ",") != "reason,code,link" {
+	if strings.Join(ids, ",") != "reason,link" {
 		t.Fatalf("partners = %v", ids)
 	}
 }

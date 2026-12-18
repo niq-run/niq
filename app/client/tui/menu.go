@@ -50,7 +50,7 @@ type menuItem struct {
 }
 
 // buildTargets is the target picker's rows: every talk partner. The set matches
-// the WebUI's talk scope (reason, coding, niq), so a message can only be aimed at
+// the WebUI's talk scope (reason, niq), so a message can only be aimed at
 // a worker that would answer it.
 func buildTargets(workers []contract.Worker) []menuItem {
 	var out []menuItem

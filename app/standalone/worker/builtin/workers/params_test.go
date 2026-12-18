@@ -22,10 +22,7 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 			"budget_soft":   0.85, "budget_hard": 0.97,
 			"tail_tokens":       10_000,
 			"compact_directive": "summarize tersely",
-		},
-		"coding": {
-			"workspaces": []any{"ws", "ws2"},
-			"provider":   "openai",
+			"workspaces":        []any{"ws", "ws2"},
 		},
 		"workspace": {
 			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "user",

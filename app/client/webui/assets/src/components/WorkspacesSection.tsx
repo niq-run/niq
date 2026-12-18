@@ -1,4 +1,4 @@
-// WorkspacesSection: the workspace workers mounted on a coding worker. It is
+// WorkspacesSection: the workspace workers mounted on a reason worker. It is
 // the same checklist component as the create-unit dialog; Save diffs the
 // checked set against the declaration and sends workspace.attach /
 // workspace.detach for the changes.

@@ -119,12 +119,12 @@ what it cannot, the assembly injects.**
 
 | backend | source | why |
 |---|---|---|
-| `reason`, `coding`, `workspace`, `program`, `mcp`, `timer`, `history`, `directory` | builder, from `params` (goal, mounts, roots, servers, …) | derivable from the manifest |
+| `reason`, `workspace`, `program`, `mcp`, `timer`, `history`, `directory` | builder, from `params` (goal, mounts, roots, servers, …) | derivable from the manifest |
 | `host` (lifecycle), `niq` (far-side link) | builder, from `params` + ambient services (`WorkerBackend`, `Manager`) | params are the input; the rest is process infrastructure |
 | user worker (`user`, type `user`) | **assembly**, through `user.New` | it is a process-local worker holding the app as its surface, which no manifest can express |
 
-Those ten are exactly what `workers.Register` registers. `type: interface` is the
-eleventh label: no builder, not spawnable.
+Those nine are exactly what `workers.Register` registers. `type: interface` is the
+tenth label: no builder, not spawnable.
 
 ## Flow
 

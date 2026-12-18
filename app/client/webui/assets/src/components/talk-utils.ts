@@ -434,10 +434,10 @@ export function summaryText(evt: EventPayload): string {
 
 // ── Worker type → color (for the worker-type tag) ──
 //
-// Four groups, not a colour per type: every built-in worker shares one tone,
-// reason and coding each get their own, and every external (third-party) worker
-// shares one. The tag's text already names the type, so colour only has to
-// separate the groups — which keeps the palette calm.
+// Three groups, not a colour per type: every built-in worker shares one tone,
+// reason gets its own, and every external (third-party) worker shares one. The
+// tag's text already names the type, so colour only has to separate the
+// groups — which keeps the palette calm.
 
 const BUILTIN_TYPES = new Set([
   'host',
@@ -453,7 +453,6 @@ const BUILTIN_TYPES = new Set([
 
 export function getWorkerTypeColor(type: string, colors: import('../theme').Palette): string {
   if (type === 'reason') return colors.typeTag.reason
-  if (type === 'coding') return colors.typeTag.coding
   if (BUILTIN_TYPES.has(type)) return colors.typeTag.builtin
   return colors.typeTag.external
 }

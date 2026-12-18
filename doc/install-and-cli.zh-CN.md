@@ -433,7 +433,7 @@ Kitty 键盘协议）、`⌃J` 或 `⌥enter` 换行，`enter` 发送。大段�
 | 两种模式通用 | 动作 |
 |---|---|
 | `⌃X` | 输入模式选择弹窗：default / append / interrupt / schedule |
-| `⌃T` / `⌃V` | target / view 选择，范围与 WebUI 一致（reason/coding/niq）（`↑`/`↓`、`j`/`k`、`⌃P`/`⌃N`、`enter`、`esc`；过长会自动翻页） |
+| `⌃T` / `⌃V` | target / view 选择，范围与 WebUI 一致（reason/niq）（`↑`/`↓`、`j`/`k`、`⌃P`/`⌃N`、`enter`、`esc`；过长会自动翻页） |
 | 鼠标滚轮 | 每次滚动一行 |
 | 鼠标拖拽 | 选中文本，松开即复制 |
 | `⌃C`、`⌃Q` | 退出对话 |

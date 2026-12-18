@@ -48,13 +48,14 @@ work only when it helps.
 | a distinct focus that needs reasoning | `reason` |
 | a focused one-off task | temporary `reason` worker |
 | an ongoing domain | resident `reason` worker |
-| change a repo/directory: feature, bugfix, refactor | `coding` |
+| change a repo/directory: feature, bugfix, refactor | a `reason` worker bound to a `workspace` worker |
 | files, time, programs, history, roster, mcp, another niq | capability worker |
 | an ability or event source the system lacks | custom worker (SDK) |
 
-`coding` binds a workspace, seeds its guide + `AGENT.md`, and keeps the edited-file
-set through compaction. Use it for workspace-bound engineering, not open-ended
-thinking.
+Binding a workspace to a `reason` worker (its `workspaces` param) seeds the
+workspace guide at the front of the transcript and preloads that workspace's
+contract. Use a workspace-bound reason worker for repo/directory engineering,
+not open-ended thinking.
 
 ## Lifespan
 
@@ -84,7 +85,7 @@ thinking.
 | several independent focuses | coordinator + task executors → `using-niq/COORDINATION.md` |
 | a focused one-off task | temporary worker, retired when done |
 | a durable user domain | propose a resident worker, wire its trigger and reporting |
-| one workspace-bound task | spawn a `coding` worker, bind its workspace |
+| one workspace-bound task | spawn a `reason` worker, bind its workspace |
 | a repeated external need or new event source | add a capability worker → `using-niq/EXTENDING.md` |
 | a quick lookup or action | call the existing capability worker directly |
 

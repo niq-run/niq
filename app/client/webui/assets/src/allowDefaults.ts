@@ -15,17 +15,13 @@ export type WorkerCreateMode = 'managed' | 'external' | 'remote'
 // niq/app/project/build.go (specConnect's publish list +
 // subAllowFromParams's defaults). Keep this table in sync with those builders:
 //
-//   reason / coding  resolveReasonFamily       publish *  / allow.ready-gone-discover-abort-input
+//   reason            resolveReasonFamily       publish *  / allow.ready-gone-discover-abort-input
 //   workspace        buildWorkspaceSpec        request.*, worker.ready, approval.request / worker.discover
 //   program          buildProgramSpec          request.*, worker.ready, *  / worker.discover
 //   niq              buildNIQSpec              worker.input, request.*, worker.ready / worker.input, worker.discover
 //   mcp              buildMCPSpec              request.*, worker.ready / worker.discover, worker.ready, worker.gone
 const MANAGED_DEFAULTS: Record<string, { publish: string[]; subscribe: string[] }> = {
   reason: {
-    publish: ['*'],
-    subscribe: ['worker.ready', 'worker.gone', 'worker.discover', 'worker.abort', 'worker.input'],
-  },
-  coding: {
     publish: ['*'],
     subscribe: ['worker.ready', 'worker.gone', 'worker.discover', 'worker.abort', 'worker.input'],
   },

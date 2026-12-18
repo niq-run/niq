@@ -109,7 +109,7 @@ var toolSpecs = map[string]toolSpec{
 }
 
 // SchemaDump renders the declared tool schemas as discover's detail entries:
-// {event, desc, parameters, response}. A coding worker bound to this workspace
+// {event, desc, parameters, response}. A reason worker bound to this workspace
 // seeds it into the transcript so it starts with the full contract, not just
 // the prose guide.
 func SchemaDump() []map[string]any {
@@ -131,7 +131,7 @@ func SchemaDump() []map[string]any {
 		out = append(out, entry)
 	}
 	// Skills is a discovery extension (skills.go), not a file tool, so it is not
-	// in toolSpecs; include it here so a coding worker seeding this contract also
+	// in toolSpecs; include it here so a reason worker seeding this contract also
 	// learns it exists.
 	out = append(out, skillSchemaEntry())
 	return out
