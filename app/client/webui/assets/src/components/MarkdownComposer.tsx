@@ -121,6 +121,10 @@ class PlaceholderWidget extends WidgetType {
       rt.colors, this.parts, cls,
       this.kind === 'ref' ? chipNameLiftStyle : chipNameStyle,
     )
+    // The composer's line box is 1.5em tall. Top-aligning the chip lets it span
+    // that line exactly; `middle` sat 1.8px low and stretched the line to
+    // 25.8px, which lifted the caret off-centre from the glyphs beside it.
+    chip.style.verticalAlign = 'top'
     chip.dataset.refKind = this.kind
     chip.setAttribute('aria-label', this.sentence)
 

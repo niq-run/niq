@@ -241,6 +241,17 @@ button.btn-round { border-radius: 50% !important; }
 .text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
 .text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
 
+/* A scheme's own effect layer (see ColorScheme.css): a fixed, inert box over
+   the app that a scheme may paint. It sits under the scanline overlay and is
+   composited, so a scheme can move it with a transform. */
+[data-scheme-layer] {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  will-change: transform;
+}
+
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
 .niq-spinner {

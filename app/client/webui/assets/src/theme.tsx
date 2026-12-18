@@ -245,6 +245,12 @@ export interface ColorScheme {
   dark: boolean
   colors: Palette
   custom?: boolean
+  // Extra CSS injected only while this scheme is active. It is the scheme's
+  // own presentation layer beyond colours (the terminal scheme's CRT
+  // scanlines, for instance), so a distinctive scheme does not have to add a
+  // selector keyed by its id to the global stylesheet. Edited per scheme and
+  // stored in theme.json (custom schemes carry it, overrides in scheme_css).
+  css?: string
 }
 
 // Palette fields the scheme editor exposes. The first few are surfaced as the
@@ -262,8 +268,17 @@ type SurfaceTint = Pick<Palette,
   'bg' | 'bgLight' | 'bgLighter' | 'bgChip' | 'inputBg' | 'panelBg' | 'trackBg' |
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
+// Palette fields a scheme may override on top of its base palette. The
+// structured ones (eventType / typeTag / usage) replace the whole object, so a
+// scheme that sets one must supply every key.
+type SchemeExtraKey =
+  | 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent'
+  | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn'
+  | 'detailLabel' | 'detailValue'
+  | 'eventType' | 'typeTag' | 'usage'
+
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -275,8 +290,10 @@ type SchemeVariant = {
   lightAccent?: [number, number, number]
   darkSurface: SurfaceTint
   lightSurface?: SurfaceTint
-  darkExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
-  lightExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
+  darkExtra?: Partial<Pick<Palette, SchemeExtraKey>>
+  lightExtra?: Partial<Pick<Palette, SchemeExtraKey>>
+  // Extra CSS injected while this scheme is active (see ColorScheme.css).
+  css?: string
 }
 
 const DARK_BASE_SURFACE: SurfaceTint = {
@@ -674,6 +691,82 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       detailLabel: '#907aa9', detailValue: '#575279',
     },
   },
+  {
+    // Terminal - the green-on-black screen of an old CRT workstation, tuned
+    // for reading: the surfaces are neutral grey-black (a green-tinted page
+    // reads as "everything is green" and glares), the text is a soft phosphor
+    // green rather than a saturated neon, and the accent is one calmer green.
+    // The tags and the usage hues stay in the same green family, brighter for
+    // the things that matter more, with red kept only for failures. Dark only;
+    // the WebUI paints faint scanlines over it (see styles.css [data-scheme]).
+    key: 'terminal',
+    darkOnly: true,
+    darkAccent: [51, 255, 51], // #33ff33
+    darkSurface: {
+      bg: '#0a0a0a', bgLight: '#141414', bgLighter: '#1e1e1e', bgChip: '#161616',
+      inputBg: '#101010', panelBg: '#101010', trackBg: '#080808', selectedBg: '#0a0a0a', overlayBg: '#141414',
+      border: '#2a2a2a', borderLight: '#1c1c1c', eventRowBorder: '#181818', detailBg: '#101010', detailBorder: '#2a2a2a',
+    },
+    darkExtra: {
+      text: '#4dff66', textMuted: '#3ee05a', replyText: '#46f763', textDim: '#2fae4a', textDimmed: '#237d36',
+      onAccent: '#04140a',
+      toolRequested: '#d4c25a', toolCompleted: '#33ff33', toolFailed: '#ff6b5e', warn: '#e0b34c',
+      detailLabel: '#35c452', detailValue: '#4dff66',
+      eventType: {
+        completed: '#33ff33', failed: '#ff6b5e', reason: '#a6ff66', request: '#c9d96a', other: '#5f9f5f',
+      },
+      typeTag: { builtin: '#66ff80', reason: '#b4ff66', external: '#8fffb0' },
+      usage: {
+        system: '#5f9f6f', program: '#7fb85a', tools: '#a9cf6f',
+        messages: '#4f8f5f', toolCalls: '#6fae7f', thinking: '#8fbf9f', output: '#9a9a9a',
+      },
+    },
+    // The CRT layer: a phosphor glow on the characters and one fixed overlay
+    // carrying scanlines, a soft green bloom and a vignette. Injected only
+    // while this scheme is active (see ColorScheme.css), so it is scoped
+    // without a scheme-id selector.
+    css: `
+.app-shell { text-shadow: 0 0 8px rgba(51, 255, 51, 0.22); }
+/* The tube itself: scanlines, a wide bloom anchored on the reply being read
+   (--niq-glow-x/y, set by the app) and a vignette that darkens the edges. The
+   bloom is a background wash, deliberately not a glow on the characters: it
+   may be large enough to reach a little into the sidebar without hurting
+   legibility. */
+.app-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.22) 0px,
+      rgba(0, 0, 0, 0.22) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
+  opacity: 0.9;
+}
+/* The bloom rides its own layer and is moved with a transform: changing a
+   background-position (or a gradient's centre) repaints the whole screen on
+   every scroll frame, which made the glow lag behind the scroll and catch up
+   only once it stopped. A transform is composited, so it tracks the reply
+   smoothly. --niq-glow-dx/dy are set by the app from the reply block nearest
+   the viewport middle. */
+[data-scheme-layer] {
+  background: radial-gradient(
+    ellipse 150vw 95vh at 50% 50%,
+    rgba(51, 255, 51, 0.08) 0%,
+    rgba(51, 255, 51, 0.045) 35%,
+    rgba(51, 255, 51, 0.018) 60%,
+    transparent 85%
+  );
+  transform: translate(var(--niq-glow-dx, 0px), var(--niq-glow-dy, 0px));
+}
+`,
+  },
 ]
 
 function accentPalette(base: Palette, rgb: [number, number, number], dark: boolean): Palette {
@@ -702,6 +795,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
     labelKey,
     dark,
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
+    ...(variant.css ? { css: variant.css } : null),
   }
 }
 
@@ -723,6 +817,9 @@ interface StoredSchemes {
   // Per-scheme palette edits layered over the shipped/custom base palette.
   // Removing an entry restores that scheme's original colors.
   overrides: SchemeEdits
+  // Per-scheme CSS edits layered over the scheme's own css (a built-in's CRT
+  // layer, a custom scheme's text). An empty string deliberately removes it.
+  cssOverrides: Record<string, string>
 }
 
 export type BackgroundScope = 'app' | 'talk'
@@ -856,6 +953,7 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   custom: [],
   hidden: [],
   overrides: {},
+  cssOverrides: {},
 })
 
 // parseThemeConfig reads the JSON written by PUT /api/themes (server disk
@@ -920,6 +1018,7 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
         dark: raw.dark,
         colors: mergeStoredPalette(raw.colors, raw.dark),
         custom: true,
+        ...(typeof raw.css === 'string' && raw.css.trim() ? { css: raw.css } : null),
       })
     }
   }
@@ -929,6 +1028,14 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
   const hidden = Array.isArray(rawHidden)
     ? Array.from(new Set(rawHidden.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))))
     : []
+  const cssOverrides: Record<string, string> = {}
+  const rawCss = parsed?.scheme_css ?? parsed?.schemeCss
+  if (rawCss && typeof rawCss === 'object' && !Array.isArray(rawCss)) {
+    for (const [id, value] of Object.entries(rawCss)) {
+      if (!knownIds.has(id) || typeof value !== 'string') continue
+      cssOverrides[id] = value
+    }
+  }
   const overrides: SchemeEdits = {}
   const rawOverrides = parsed?.scheme_overrides ?? parsed?.schemeOverrides
   if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
@@ -959,7 +1066,7 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
       if (pick && typeof pick === 'object') background = parseBackground(pick)
     }
   }
-  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides }, background }
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides }, background }
 }
 
 // ── Conversation font scale ──
@@ -1059,6 +1166,9 @@ interface ThemeCtx {
   // Save/reset palette edits for an existing scheme (built-in or custom).
   saveSchemeEdit: (id: string, colors: Palette) => void
   resetSchemeEdit: (id: string) => void
+  // Save the scheme's extra CSS (see ColorScheme.css). An empty string removes
+  // it; saving the scheme's own css again clears the override.
+  saveSchemeCss: (id: string, css: string) => void
   // The confirmed scheme per group, so dark and light each keep one active.
   selectedByGroup: { dark: string; light: string }
   activeScheme: ColorScheme
@@ -1069,7 +1179,7 @@ interface ThemeCtx {
   // current theme to that group's mode.
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
-  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette }) => ColorScheme
+  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; css?: string }) => ColorScheme
   // Global background image configuration shared by every color scheme
   // (persisted in theme.json at the top level).
   background: ThemeBackground
@@ -1095,6 +1205,7 @@ const ThemeContext = createContext<ThemeCtx>({
   editedSchemes: [],
   saveSchemeEdit: () => {},
   resetSchemeEdit: () => {},
+  saveSchemeCss: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
   previewScheme: null,
@@ -1205,9 +1316,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       mode,
       selected_dark: schemeState.selectedDark,
       selected_light: schemeState.selectedLight,
-      custom: schemeState.custom.map((s) => ({ id: s.id, name: s.name, dark: s.dark, colors: s.colors })),
+      custom: schemeState.custom.map((s) => ({
+        id: s.id, name: s.name, dark: s.dark, colors: s.colors,
+        ...(s.css ? { css: s.css } : null),
+      })),
       hidden_schemes: schemeState.hidden,
       scheme_overrides: schemeState.overrides,
+      scheme_css: schemeState.cssOverrides,
       background: {
         enabled: background.enabled !== false,
         image: background.image,
@@ -1236,12 +1351,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const schemes = useMemo(() => {
     const all = [...BUILTIN_SCHEMES, ...schemeState.custom]
-    if (Object.keys(schemeState.overrides).length === 0) return all
     return all.map((sc) => {
+      let out = sc
       const edit = schemeState.overrides[sc.id]
-      return edit ? { ...sc, colors: applySchemeEdit(sc.colors, edit, sc.dark) } : sc
+      if (edit) out = { ...out, colors: applySchemeEdit(out.colors, edit, sc.dark) }
+      if (sc.id in schemeState.cssOverrides) {
+        const css = schemeState.cssOverrides[sc.id]
+        out = css ? { ...out, css } : { ...out, css: undefined }
+      }
+      return out
     })
-  }, [schemeState.custom, schemeState.overrides])
+  }, [schemeState.custom, schemeState.overrides, schemeState.cssOverrides])
   const editedSchemes = useMemo(() => Object.keys(schemeState.overrides), [schemeState.overrides])
   const selectedByGroup = useMemo(
     () => ({ dark: schemeState.selectedDark, light: schemeState.selectedLight }),
@@ -1297,6 +1417,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const saveSchemeCss = useCallback((id: string, css: string) => {
+    setSchemeState((prev) => {
+      const base = BUILTIN_SCHEMES.find((s) => s.id === id) ?? prev.custom.find((s) => s.id === id)
+      const next = { ...prev.cssOverrides }
+      if ((base?.css ?? '') === css) delete next[id]
+      else next[id] = css
+      return { ...prev, cssOverrides: next }
+    })
+  }, [])
+
   const confirmScheme = useCallback((id: string) => {
     const scheme = schemes.find((sc) => sc.id === id)
     if (!scheme) return
@@ -1309,7 +1439,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(scheme.dark ? 'dark' : 'light')
   }, [schemes, setMode])
 
-  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette }): ColorScheme => {
+  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette; css?: string }): ColorScheme => {
     const base = input.dark ? darkPalette : lightPalette
     const colors = withAccentDerived({ ...base, ...input.colors }, input.dark)
     const scheme: ColorScheme = {
@@ -1318,6 +1448,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark: input.dark,
       colors,
       custom: true,
+      ...(input.css && input.css.trim() ? { css: input.css } : null),
     }
     setPreviewSchemeState(null)
     setSchemeState((prev) => ({
@@ -1350,11 +1481,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
       schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
-      editedSchemes, saveSchemeEdit, resetSchemeEdit,
+      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
       background, setBackground, uploadBackground,
     }}>
+      {/* A scheme's own extra CSS, only while it is in force (a hover preview
+          swaps it too). One style element, keyed by content so React replaces
+          rather than appends. */}
+      {activeScheme.css ? <style data-scheme-css="" dangerouslySetInnerHTML={{ __html: activeScheme.css }} /> : null}
       {children}
     </ThemeContext.Provider>
   )

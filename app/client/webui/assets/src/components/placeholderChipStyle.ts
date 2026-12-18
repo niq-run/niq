@@ -27,17 +27,20 @@ export function chipStyle(colors: Palette): CSSProperties {
     verticalAlign: 'middle',
     maxWidth: '100%',
     padding: '0 6px',
-    // A little vertical breathing room keeps two wrapped lines of chips from
-    // colliding: inline-flex boxes are taller than the text's line box, so
-    // each chip carries its own tiny top/bottom margin.
-    margin: '2px 1px',
+    // Pin the frame to the editor's own line (1.5em at its 16px body size): a
+    // chip that grew taller than the line dragged the caret with it, so the
+    // caret no longer looked centred on the text beside it.
+    height: '1.5em',
+    // Horizontal breathing room only: a chip already stands as tall as the
+    // text line, and vertical margins pushed the line box taller than the
+    // caret, leaving the caret visibly off-centre from the text beside it.
+    margin: '0 1px',
     borderRadius: '4px',
     border: '1px solid ' + colors.accentBorder,
     backgroundColor: colors.accentBg,
     color: colors.accent,
     lineHeight: 1.35,
     whiteSpace: 'nowrap',
-    boxSizing: 'border-box',
   }
 }
 

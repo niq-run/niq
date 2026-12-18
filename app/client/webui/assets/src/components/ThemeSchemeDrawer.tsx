@@ -77,7 +77,7 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
 }) {
   const isEdit = !!editScheme
   const initialDark = editScheme ? editScheme.dark : (initialDarkProp ?? true)
-  const { colors, schemes, saveCustomScheme, saveSchemeEdit, setPreviewScheme } = useTheme()
+  const { colors, schemes, saveCustomScheme, saveSchemeEdit, saveSchemeCss, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const initial = useMemo(
     () => (editScheme ? editScheme.colors : defaultPaletteFor(initialDark)),
@@ -89,6 +89,9 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
   const customCount = schemes.filter((s) => s.custom).length
   const [name, setName] = useState(() => t('theme.custom.defaultName') + (customCount ? ` ${customCount + 1}` : ''))
   const [moreOpen, setMoreOpen] = useState(false)
+  // The scheme's extra CSS (see ColorScheme.css): shown as a plain textarea,
+  // injected live through the preview so its effect is visible while editing.
+  const [css, setCss] = useState(() => (editScheme ? (editScheme.css ?? '') : ''))
   const [saving, setSaving] = useState(false)
   const editName = editScheme ? (editScheme.labelKey ? t(editScheme.labelKey as any) : editScheme.name) : ''
   const title = isEdit ? `${t('theme.edit.title')} · ${editName}` : t('theme.custom.title')
@@ -112,9 +115,10 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
       dark,
       colors: withAccentDerived(draft, dark),
       custom: true,
+      ...(css.trim() ? { css } : null),
     })
     return () => setPreviewScheme(null)
-  }, [dark, draft, name, editName, isEdit, setPreviewScheme])
+  }, [dark, draft, name, editName, isEdit, css, setPreviewScheme])
 
   const setColor = (key: SchemeEditKey, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -129,8 +133,12 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
     if (saving) return
     setSaving(true)
     const applied = withAccentDerived(draft, dark)
-    if (editScheme) saveSchemeEdit(editScheme.id, applied)
-    else saveCustomScheme({ name, dark, colors: applied })
+    if (editScheme) {
+      saveSchemeEdit(editScheme.id, applied)
+      saveSchemeCss(editScheme.id, css)
+    } else {
+      saveCustomScheme({ name, dark, colors: applied, css })
+    }
     onClose()
   }
 
@@ -274,6 +282,29 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
               {group.keys.map(renderField)}
             </div>
           ))}
+
+          {/* Extra CSS: the scheme's presentation layer beyond colours. Only
+              this scheme's is injected, while it is active. */}
+          <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.custom.css')}</div>
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.45 }}>
+              {t('theme.custom.cssHint')}
+            </div>
+            <textarea
+              value={css}
+              onChange={(e) => setCss(e.target.value)}
+              rows={5}
+              spellCheck={false}
+              placeholder={t('theme.custom.cssPlaceholder')}
+              style={{
+                width: '100%', boxSizing: 'border-box', resize: 'vertical',
+                background: colors.inputBg, color: colors.text,
+                border: '1px solid ' + colors.border, borderRadius: 4,
+                padding: '6px 8px', fontSize: fontSizes.xs, lineHeight: 1.5,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              }}
+            />
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 16px', borderTop: '1px solid ' + colors.border, flexShrink: 0 }}>

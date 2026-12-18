@@ -1910,25 +1910,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           </span>
         )}
 
-        {pickerOpen && (
-          <div style={{ position: 'absolute', left: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
-            <PickerDropdown
-              header={pickerFor === 'target' ? '' : t('picker.mention')}
-              options={pickList}
-              selectedIds={checkedTargets}
-              activeIndex={activeOptionIndex}
-              onSelect={commitPicker}
-              width={isMobile ? 480 : 280}
-              onActivate={setMentionIndex}
-              onExpand={pickerFor === 'target' ? () => { setPickerOpen(false); setTargetModalOpen(true) } : undefined}
-              expandLabel={t('sidebar.workerSelector.expandShort')}
-              searchValue={pickerQuery}
-              onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
-              onSearchKeyDown={(e) => { if (handlePickerKey(e)) e.preventDefault() }}
-              searchPlaceholder={t('workerPicker.search')}
-            />
-          </div>
-        )}
     </div>
   )
 
@@ -2094,8 +2075,30 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       {/* In a narrow pane the row never wraps: the chip (whose recipient group
           already clips) gives way instead, and the controls keep their one
           line. Everywhere else the row is allowed to wrap. */}
-      <div ref={rowRef} style={{ display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (hideModel ? 4 : compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <div ref={rowRef} style={{ position: 'relative', display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (hideModel ? 4 : compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
         {targetChip}
+        {/* The @-mention picker lives on the row, not inside the target chip:
+            single-select mode replaces the chip with the model readout, and
+            the picker must still open when an @ is typed there. */}
+        {pickerOpen && (
+          <div style={{ position: 'absolute', left: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+            <PickerDropdown
+              header={pickerFor === 'target' ? '' : t('picker.mention')}
+              options={pickList}
+              selectedIds={checkedTargets}
+              activeIndex={activeOptionIndex}
+              onSelect={commitPicker}
+              width={isMobile ? 480 : 280}
+              onActivate={setMentionIndex}
+              onExpand={pickerFor === 'target' ? () => { setPickerOpen(false); setTargetModalOpen(true) } : undefined}
+              expandLabel={t('sidebar.workerSelector.expandShort')}
+              searchValue={pickerQuery}
+              onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
+              onSearchKeyDown={(e) => { if (handlePickerKey(e)) e.preventDefault() }}
+              searchPlaceholder={t('workerPicker.search')}
+            />
+          </div>
+        )}
         {/* File picker: non-image files upload to the project's upload dir
             and enter the input as path references. */}
         <input
