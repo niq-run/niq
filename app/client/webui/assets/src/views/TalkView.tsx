@@ -8,6 +8,7 @@ import { useI18n } from '../i18n'
 import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk-utils'
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
+import { isEditableTarget } from '../shortcuts'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
@@ -468,6 +469,92 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const jumpToResponse = useCallback((dir: -1 | 1) => {
     void jumpToMarked('[data-response-row]', dir)
   }, [jumpToMarked])
+
+  // g's jump to the oldest end is the one pager move the prepend anchor would
+  // undo: a history page landing above keeps the reader's row in place, which
+  // from the top reads as being pulled back down by exactly one page. While a
+  // jump is fresh, hold the top; a wheel or click hands control back at once.
+  const holdTopRef = useRef(0)
+  useEffect(() => {
+    const sc = scrollRef.current
+    if (!sc) return
+    const onScroll = () => {
+      if (Date.now() > holdTopRef.current) return
+      if (sc.scrollTop > 0) sc.scrollTop = 0
+    }
+    const cancel = () => { holdTopRef.current = 0 }
+    sc.addEventListener('scroll', onScroll)
+    sc.addEventListener('wheel', cancel, { passive: true })
+    sc.addEventListener('pointerdown', cancel)
+    return () => {
+      sc.removeEventListener('scroll', onScroll)
+      sc.removeEventListener('wheel', cancel)
+      sc.removeEventListener('pointerdown', cancel)
+    }
+  }, [scrollRef])
+
+  // The conversation's pager keys, the WebUI half of the TUI's normal-mode set.
+  // They only act while this pane is the active one, no dialog owns the
+  // keyboard and the focus is not in a field (single letters like j/k would
+  // otherwise eat typing):
+  //
+  //	pageup / pagedown, ctrl+u / ctrl+d   page up / down
+  //	ctrl+y / ctrl+e, k / j               line up / down
+  //	g / G                               oldest / newest
+  //	p / n                               previous / next message of mine
+  //
+  // markManual tells the scroll owner this is a reader gesture, so a history
+  // page landing mid-scroll does not pin the view back to the bottom.
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey) return
+      if (isEditableTarget(e.target)) return
+      if (document.querySelector('[role="dialog"]')) return
+      const sc = scrollRef.current
+      if (!sc) return
+      const key = e.key
+      const lower = key.toLowerCase()
+      const ctrl = e.ctrlKey && !e.metaKey
+      const page = Math.max(120, sc.clientHeight - 64)
+      const line = 48
+      let handled = true
+      if (key === 'PageDown' || (ctrl && lower === 'd')) {
+        markManual(); sc.scrollBy({ top: page, behavior: 'smooth' })
+      } else if (key === 'PageUp' || (ctrl && lower === 'u')) {
+        markManual(); sc.scrollBy({ top: -page, behavior: 'smooth' })
+      } else if (ctrl && lower === 'e') {
+        markManual(); sc.scrollBy({ top: line, behavior: 'smooth' })
+      } else if (ctrl && lower === 'y') {
+        markManual(); sc.scrollBy({ top: -line, behavior: 'smooth' })
+      } else if (!ctrl && !e.shiftKey && lower === 'j') {
+        markManual(); sc.scrollBy({ top: line, behavior: 'smooth' })
+      } else if (!ctrl && !e.shiftKey && lower === 'k') {
+        markManual(); sc.scrollBy({ top: -line, behavior: 'smooth' })
+      } else if (!ctrl && lower === 'g') {
+        // Top / bottom of what is loaded. Paging history in here would fight
+        // the jump: a prepend anchors the reader to their old content, so the
+        // view drifts back down by the page it just added.
+        markManual()
+        if (key === 'G') {
+          holdTopRef.current = 0
+          scrollToBottom()
+        } else {
+          holdTopRef.current = Date.now() + 2500
+          sc.scrollTop = 0
+        }
+      } else if (!ctrl && !e.shiftKey && lower === 'n') {
+        jumpToInput(1)
+      } else if (!ctrl && !e.shiftKey && lower === 'p') {
+        jumpToInput(-1)
+      } else {
+        handled = false
+      }
+      if (handled) e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, markManual, scrollRef, scrollToBottom, jumpToInput])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the

@@ -17,6 +17,9 @@ import { SidebarRevealContext } from './components/SidebarReveal'
 import ViewSettingsControl from './components/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
+import CommandPalette from './components/CommandPalette'
+import ShortcutHelp from './components/ShortcutHelp'
+import { isEditableTarget, isMacPlatform } from './shortcuts'
 import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
@@ -2028,6 +2031,41 @@ export default function App() {
     setPanel(null)
     pushLocation(null, 'talk')
   }, [split, openWorkerInSplit])
+  // ── Global shortcuts ──
+  // ⌘/Ctrl+P opens the command palette (worker switcher) and "?" the key list,
+  // the WebUI's counterpart of the TUI's popups and help page. Browsers map
+  // ⌘P/Ctrl+P to Print: preventDefault suppresses that where the browser allows
+  // it, and where it does not the print dialog simply opens as well.
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        return
+      }
+      // "?" is a plain character: never steal it from a field, and never from
+      // a dialog that owns the keyboard.
+      if (!mod && !e.altKey && e.key === '?' && !isEditableTarget(e.target) &&
+        !document.querySelector('[role="dialog"]')) {
+        e.preventDefault()
+        setShortcutsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  // Enter in the palette: make the chosen worker the active conversation.
+  const switchToWorker = useCallback((id: string) => {
+    clearWorkerUnread(id)
+    selectOnlyWorker(id)
+    setView('talk')
+    pushLocation(null, 'talk')
+    setPaletteOpen(false)
+    setSidebarOpen(false)
+  }, [clearWorkerUnread, selectOnlyWorker])
   // Drag the mid divider: it sets the share of the row the left pane takes,
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -2815,6 +2853,16 @@ export default function App() {
           </Modal>
         )
       })()}
+
+      {/* Quick switcher (⌘P) and the key list (?) — both portal to the body. */}
+      <CommandPalette
+        open={paletteOpen}
+        workers={workers}
+        selected={talkWorkers}
+        onClose={() => setPaletteOpen(false)}
+        onPick={switchToWorker}
+      />
+      <ShortcutHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
     </SidebarRevealContext.Provider>
   )
