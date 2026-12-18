@@ -727,11 +727,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // without a scheme-id selector.
     css: `
 .app-shell { text-shadow: 0 0 8px rgba(51, 255, 51, 0.22); }
-/* The tube itself: scanlines, a wide bloom anchored on the reply being read
-   (--niq-glow-x/y, set by the app) and a vignette that darkens the edges. The
-   bloom is a background wash, deliberately not a glow on the characters: it
-   may be large enough to reach a little into the sidebar without hurting
-   legibility. */
+/* The tube itself: scanlines and a vignette that darkens the edges. */
 .app-shell::after {
   content: '';
   position: fixed;
@@ -749,21 +745,21 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
   opacity: 0.9;
 }
-/* The bloom rides its own layer and is moved with a transform: changing a
-   background-position (or a gradient's centre) repaints the whole screen on
-   every scroll frame, which made the glow lag behind the scroll and catch up
-   only once it stopped. A transform is composited, so it tracks the reply
-   smoothly. --niq-glow-dx/dy are set by the app from the reply block nearest
-   the viewport middle. */
-[data-scheme-layer] {
+/* The bloom stays inside each reply, on the reply's own surface: the light is
+   the block's, not the page's, so it does not spill into the conversation
+   around it. Purely CSS on the existing card container. */
+[data-response-card] { position: relative; }
+[data-response-card]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   background: radial-gradient(
-    ellipse 150vw 95vh at 50% 50%,
-    rgba(51, 255, 51, 0.08) 0%,
-    rgba(51, 255, 51, 0.045) 35%,
-    rgba(51, 255, 51, 0.018) 60%,
-    transparent 85%
+    ellipse at 50% 50%,
+    rgba(51, 255, 51, 0.07) 0%,
+    rgba(51, 255, 51, 0.035) 45%,
+    transparent 75%
   );
-  transform: translate(var(--niq-glow-dx, 0px), var(--niq-glow-dy, 0px));
 }
 `,
   },

@@ -724,56 +724,6 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [sidebarHidden, sidebarClosing])
-  // The conversation's glow anchor: scheme CSS can paint [data-scheme-layer]
-  // and move it with var(--niq-glow-dx) / var(--niq-glow-dy). The values track
-  // the reply block nearest the middle of the viewport, so the light follows
-  // what is being read as the list scrolls (the terminal scheme uses it for its
-  // CRT bloom).
-  useEffect(() => {
-    let raf = 0
-    const update = () => {
-      raf = 0
-      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-response-card]'))
-      const mid = window.innerHeight / 2
-      let best: HTMLElement | undefined
-      let bestDist = Infinity
-      for (const card of cards) {
-        const r = card.getBoundingClientRect()
-        // Only the on-screen part counts: anchoring a tall reply whose middle
-        // is scrolled out of view puts the gradient's centre off-screen, and
-        // the remaining sliver reads as a flat square wash instead of a halo.
-        const top = Math.max(r.top, 0)
-        const bottom = Math.min(r.bottom, window.innerHeight)
-        if (bottom <= top) continue
-        const d = Math.abs((top + bottom) / 2 - mid)
-        if (d < bestDist) { bestDist = d; best = card }
-      }
-      if (!best) return
-      const r = best.getBoundingClientRect()
-      const cx = (Math.max(r.left, 0) + Math.min(r.right, window.innerWidth)) / 2
-      const cy = (Math.max(r.top, 0) + Math.min(r.bottom, window.innerHeight)) / 2
-      const root = document.documentElement
-      // Offset from the viewport centre: the bloom layer is centred and only
-      // translated, so the browser can composite the move without a repaint.
-      root.style.setProperty('--niq-glow-dx', Math.round(cx - window.innerWidth / 2) + 'px')
-      root.style.setProperty('--niq-glow-dy', Math.round(cy - window.innerHeight / 2) + 'px')
-    }
-    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update) }
-    update()
-    // Capture: the scrolling element is the conversation list, not document.
-    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
-    window.addEventListener('resize', onScroll)
-    // Rows arrive after the first run (history, streaming), so re-anchor when
-    // the timeline changes; the rAF keeps a burst of mutations to one pass.
-    const observer = new MutationObserver(onScroll)
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      observer.disconnect()
-      document.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onScroll)
-    }
-  }, [])
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions. One copy per pane:
   // the two conversations of a split do not share a font size or a column
@@ -2912,9 +2862,6 @@ export default function App() {
         )
       })()}
 
-      {/* A scheme's effect layer: its CSS paints this box (the terminal
-          scheme's CRT bloom, moved by --niq-glow-dx/dy). Inert otherwise. */}
-      <div data-scheme-layer="" aria-hidden="true" />
       {/* Quick switcher (⌘P) and the key list (?) — both portal to the body. */}
       <CommandPalette
         open={paletteOpen}
