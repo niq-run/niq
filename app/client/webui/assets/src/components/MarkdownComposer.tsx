@@ -234,6 +234,11 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
   function MarkdownComposer({ value, onChange, onKeyDown, onPaste, onFocus, placeholder, height, fontSize, minHeight, maxHeight, rightInset = 0, colors, mentions = [], attachments = [], t }, ref) {
     const hostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
+    // Set while the parent's draft rewrite is being applied to the editor.
+    // That dispatch is not user typing, so it must not round-trip through
+    // onChange (which would re-detect a just-inserted @ or / token and reopen
+    // the picker that the commit just closed).
+    const syncingRef = useRef(false)
     // Latest callbacks without rebuilding the editor (which would drop undo
     // history and the caret): the state is created once.
     const onChangeRef = useRef(onChange)
@@ -312,7 +317,7 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             placeholderSlot.of(placeholderExtensions(runtimeRef)),
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
-              if (update.docChanged) {
+              if (update.docChanged && !syncingRef.current) {
                 onChangeRef.current(
                   update.state.doc.toString(),
                   update.state.selection.main.head,
@@ -355,10 +360,15 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
       if (!view) return
       if (view.state.doc.toString() === value) return
       const head = Math.min(view.state.selection.main.head, value.length)
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
-        selection: { anchor: head },
-      })
+      syncingRef.current = true
+      try {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: value },
+          selection: { anchor: head },
+        })
+      } finally {
+        syncingRef.current = false
+      }
     }, [value])
 
     useEffect(() => {

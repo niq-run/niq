@@ -96,6 +96,9 @@ interface SlashMenuProps {
   onBack?: () => void
   backLabel?: string
   onClose: () => void
+  // Backspace on an empty query at a root page (no onBack) dismisses the menu
+  // and cleans up the composer token that opened it.
+  onEmptyBackspace?: () => void
   width?: number
   // Caret anchor for the slash-triggered popup. Omitted for button menus,
   // where the caller's relative wrapper positions the panel.
@@ -111,6 +114,7 @@ export default function SlashMenu({
   onBack,
   backLabel,
   onClose,
+  onEmptyBackspace,
   width = 320,
   anchor,
 }: SlashMenuProps) {
@@ -130,7 +134,7 @@ export default function SlashMenu({
       onSearchValueChange={onQueryChange}
       searchPlaceholder={page.searchPlaceholder}
       onSearchKeyDown={(e) => {
-        handleSlashMenuKey(e, {
+        const handled = handleSlashMenuKey(e, {
           page,
           activeIndex,
           onActiveIndexChange,
@@ -139,6 +143,10 @@ export default function SlashMenu({
           backOnEmptyBackspace: query === '',
           query,
         })
+        if (!handled && !onBack && onEmptyBackspace && e.key === 'Backspace' && query === '') {
+          e.preventDefault()
+          onEmptyBackspace()
+        }
       }}
       emptyMessage={page.emptyMessage}
     />

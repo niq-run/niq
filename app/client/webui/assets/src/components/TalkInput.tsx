@@ -773,6 +773,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     setPickerOpen(false)
     setPickerQuery('')
+    setMentionIndex(0)
+    requestAnimationFrame(() => composerRef.current?.focus())
   }
 
   // Toggle one recipient in place, without closing anything: the expanded
@@ -808,6 +810,34 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setMenuPath([])
     setMenuIndex(0)
     setSlashAnchor(null)
+  }
+  // Escape inside the search box closes the menu and hands the keyboard back
+  // to the composer, so typing continues where the user left off.
+  const closeSlashMenuAndFocus = () => {
+    closeSlashMenu()
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
+  // Empty Backspace at the root of a slash-triggered menu cancels the menu and
+  // removes the "/" token from the composer (a button-triggered menu has no
+  // token to remove, so it only closes and returns to the editor).
+  const dismissSlashMenuOnEmptyBackspace = () => {
+    if (menuSource === 'slash') {
+      const cursorPos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, cursorPos)
+      const after = input.slice(cursorPos)
+      const m = before.match(/(^|\s)\/([^\s]*)$/)
+      if (m) {
+        const head = before.slice(0, (m.index ?? 0) + m[1].length)
+        onInputChange(head + after)
+        closeSlashMenu()
+        requestAnimationFrame(() => {
+          composerRef.current?.focus()
+          composerRef.current?.setCaret(head.length)
+        })
+        return
+      }
+    }
+    closeSlashMenuAndFocus()
   }
 
   // Walk back one level of the command tree (never past its root). The slash
@@ -975,6 +1005,70 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
   }
 
+  // Keyboard contract for the mention/target picker's search box. The box owns
+  // the keyboard while the picker is open, so arrows/Enter/Tab/Escape/empty
+  // Backspace work here just as they did in the composer before focus moved
+  // into the search field.
+  const handlePickerKey = (e: { key: string; ctrlKey: boolean; isComposing?: boolean; keyCode?: number }): boolean => {
+    if (e.isComposing || e.keyCode === 229) return false
+    // Use the same pickable set the dropdown renders (archived/suspended
+    // reason workers excluded), so Enter commits exactly the highlighted row.
+    const list = pickerWorkers
+    // Arrow/ctrl+n/p cycle through the options (wrapping at both ends).
+    if (list.length > 0) {
+      const n = list.length
+      if ((e.ctrlKey && e.key.toLowerCase() === 'n') || e.key === 'ArrowDown') {
+        setMentionIndex(i => (i + 1) % n)
+        return true
+      }
+      if ((e.ctrlKey && e.key.toLowerCase() === 'p') || e.key === 'ArrowUp') {
+        setMentionIndex(i => (i - 1 + n) % n)
+        return true
+      }
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (list.length > 0) {
+        // Commit the highlighted row, clamped into the list: the options
+        // narrow as the query grows, and a highlight left over from a longer
+        // list must still land on a real row.
+        const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
+        commitPicker(list[idx].id, false)
+        return true
+      }
+      return false
+    }
+    if (e.key === 'Escape') {
+      setPickerOpen(false)
+      setPickerQuery('')
+      setMentionIndex(0)
+      requestAnimationFrame(() => composerRef.current?.focus())
+      return true
+    }
+    if (e.key === 'Backspace' && pickerQuery === '') {
+      setPickerOpen(false)
+      setPickerQuery('')
+      setMentionIndex(0)
+      if (pickerFor === 'text') {
+        const cursorPos = composerRef.current?.getCaret() ?? input.length
+        const before = input.slice(0, cursorPos)
+        const after = input.slice(cursorPos)
+        const m = before.match(/@[^\s@]*$/)
+        if (m) {
+          const head = before.slice(0, (m.index ?? 0))
+          onInputChange(head + after)
+          requestAnimationFrame(() => {
+            composerRef.current?.focus()
+            composerRef.current?.setCaret(head.length)
+          })
+          return true
+        }
+      }
+      requestAnimationFrame(() => composerRef.current?.focus())
+      return true
+    }
+    return false
+  }
+
   // Called by the composer before CodeMirror's own key handling. Returning
   // true means the composer consumes the key (and prevents the editor's
   // default), so Enter can send while Shift+Enter still reaches markdown's
@@ -997,36 +1091,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
 
     if (pickerOpen && !composing) {
-      // Use the same pickable set the dropdown renders (archived/suspended
-      // reason workers excluded), so Enter commits exactly the highlighted row.
-      const list = pickerWorkers
-      // Arrow/ctrl+n/p cycle through the options (wrapping at both ends).
-      if (list.length > 0) {
-        const n = list.length
-        if ((e.ctrlKey && e.key.toLowerCase() === 'n') || e.key === 'ArrowDown') {
-          setMentionIndex(i => (i + 1) % n)
-          return true
-        }
-        if ((e.ctrlKey && e.key.toLowerCase() === 'p') || e.key === 'ArrowUp') {
-          setMentionIndex(i => (i - 1 + n) % n)
-          return true
-        }
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        if (list.length > 0) {
-          // Commit the highlighted row, clamped into the list: the options
-          // narrow as the query grows, and a highlight left over from a longer
-          // list must still land on a real row (that is why Enter used to look
-          // like it did nothing).
-          const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
-          commitPicker(list[idx].id, false)
-          return true
-        }
-      }
-      if (e.key === 'Escape') {
-        setPickerOpen(false)
-        return true
-      }
+      if (handlePickerKey(e)) return true
     }
     // Backspace on an empty draft walks up into the staged attachments: the
     // chips sit above the editor, so once there is no text left the key goes on
@@ -1854,7 +1919,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               onExpand={pickerFor === 'target' ? () => { setPickerOpen(false); setTargetModalOpen(true) } : undefined}
               expandLabel={t('sidebar.workerSelector.expandShort')}
               searchValue={pickerQuery}
-              onSearchValueChange={setPickerQuery}
+              onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
+              onSearchKeyDown={(e) => { if (handlePickerKey(e)) e.preventDefault() }}
               searchPlaceholder={t('workerPicker.search')}
             />
           </div>
@@ -2085,7 +2151,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 onActiveIndexChange={setMenuIndex}
                 onBack={menuCanGoBack ? menuBack : undefined}
                 backLabel={t('talk.skill.back')}
-                onClose={closeSlashMenu}
+                onClose={closeSlashMenuAndFocus}
+                onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
                 width={320}
               />
             </div>
@@ -2147,7 +2214,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                   onActiveIndexChange={setMenuIndex}
                   onBack={menuCanGoBack ? menuBack : undefined}
                   backLabel={t('talk.skill.back')}
-                  onClose={closeSlashMenu}
+                  onClose={closeSlashMenuAndFocus}
+                  onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
                   width={320}
                 />
               </div>
@@ -2258,7 +2326,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onActiveIndexChange={setMenuIndex}
           onBack={menuCanGoBack ? menuBack : undefined}
           backLabel={t('talk.skill.back')}
-          onClose={closeSlashMenu}
+          onClose={closeSlashMenuAndFocus}
+          onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
           width={320}
           anchor={slashAnchor}
         />

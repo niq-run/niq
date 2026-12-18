@@ -267,7 +267,7 @@ type SurfaceTint = Pick<Palette,
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
+  key: 'blue' | 'classic' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -308,6 +308,37 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     lightAccent: [60, 120, 180],
     darkSurface: DARK_BASE_SURFACE,
     lightSurface: LIGHT_BASE_SURFACE,
+  },
+  {
+    // Classic Dark / Light — the high-contrast pair: near-black canvas with
+    // pure white text in dark mode, pure white canvas with black text in light
+    // mode (the VS Code dark-modern / high-contrast feel, without the tint).
+    // Stronger borders and body-text tiers keep every surface sharply legible.
+    key: 'classic',
+    darkLabelKey: 'theme.scheme.classicDark',
+    lightLabelKey: 'theme.scheme.classicLight',
+    darkAccent: [0, 122, 204], // #007acc
+    lightAccent: [0, 122, 204], // #007acc
+    darkSurface: {
+      bg: '#0a0a0a', bgLight: '#1a1a1a', bgLighter: '#282828', bgChip: '#1c1c1c',
+      inputBg: '#121212', panelBg: '#121212', trackBg: '#161616', selectedBg: '#0a0a0a', overlayBg: '#141414',
+      border: '#3a3a3a', borderLight: '#2a2a2a', eventRowBorder: '#202020', detailBg: '#121212', detailBorder: '#333333',
+    },
+    lightSurface: {
+      bg: '#ffffff', bgLight: '#eeeeee', bgLighter: '#e0e0e0', bgChip: '#f2f2f2',
+      inputBg: '#f3f3f3', panelBg: '#f3f3f3', trackBg: '#e9e9e9', selectedBg: '#ffffff', overlayBg: '#ffffff',
+      border: '#b3b3b3', borderLight: '#d4d4d4', eventRowBorder: '#e5e5e5', detailBg: '#f7f7f7', detailBorder: '#d0d0d0',
+    },
+    darkExtra: {
+      text: '#ffffff', textMuted: '#e6e6e6', replyText: '#f2f2f2', textDim: '#b3b3b3', textDimmed: '#8a8a8a',
+      onAccent: '#ffffff', toolRequested: '#e2b85a', toolCompleted: '#4ec9b0', toolFailed: '#f14c4c', warn: '#e2b85a',
+      detailLabel: '#9cdcfe', detailValue: '#ffffff',
+    },
+    lightExtra: {
+      text: '#000000', textMuted: '#111111', replyText: '#000000', textDim: '#3d3d3d', textDimmed: '#5c5c5c',
+      onAccent: '#ffffff', toolRequested: '#8a5a00', toolCompleted: '#147a3d', toolFailed: '#c62828', warn: '#8a5a00',
+      detailLabel: '#005fb8', detailValue: '#111111',
+    },
   },
   {
     // Solarized Dark / Light — Ethan Schoonover's classic base03..base3 ramp.
@@ -360,16 +391,18 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
   },
   {
     // Cobalt2 — Wes Bos's official Cobalt2 theme (dark only): deep cobalt
-    // editor #193549, darker sidebar #15232d and borders #0d3a58, white text,
-    // signature yellow #ffc600 accent (black text on it), plus its official
-    // orange #ff9d00, green #3ad900, blush #ff628c, aqua #9effff and #0088ff.
+    // editor #193549, darker sidebar #15232d, white text, signature yellow
+    // #ffc600 accent (black text on it), plus its official orange #ff9d00,
+    // green #3ad900, blush #ff628c, aqua #9effff and #0088ff. Borders use the
+    // official scrollbar colors (#437da3 hover / #406179) instead of the
+    // near-invisible #0d3a58, so tool cards keep a visible frame on #193549.
     key: 'cobalt2',
     darkOnly: true,
     darkAccent: [255, 198, 0], // #ffc600
     darkSurface: {
       bg: '#193549', bgLight: '#1f4662', bgLighter: '#234e6d', bgChip: '#15232d',
       inputBg: '#15232d', panelBg: '#15232d', trackBg: '#122738', selectedBg: '#193549', overlayBg: '#122738',
-      border: '#0d3a58', borderLight: '#1f4662', eventRowBorder: '#1f4662', detailBg: '#15232d', detailBorder: '#0d3a58',
+      border: '#437da3', borderLight: '#406179', eventRowBorder: '#1f4662', detailBg: '#15232d', detailBorder: '#406179',
     },
     darkExtra: {
       text: '#ffffff', textMuted: '#ffffff', replyText: '#ffffff', textDim: '#aaaaaa', textDimmed: '#808080',

@@ -222,6 +222,14 @@ export default function Dropdown<T extends string = string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
+  // A searchable panel also takes keyboard focus on open (the input already
+  // carries autoFocus; this re-asserts it after the portal has positioned).
+  useEffect(() => {
+    if (!open || !searchable) return
+    const id = window.setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 0)
+    return () => window.clearTimeout(id)
+  }, [open, searchable])
+
   // While open, the trigger can move under a scrolling dialog or a resize; the
   // fixed panel must follow it. Scroll is captured so an inner container is
   // seen too.
