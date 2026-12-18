@@ -136,8 +136,8 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                           style={{ width: 15, height: 15, margin: 0, flexShrink: 0, accentColor: colors.accent, cursor: 'pointer' }}
                         />
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                          <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
                           <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                          <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
                           <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                         </span>
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
