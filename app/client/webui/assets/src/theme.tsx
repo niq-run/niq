@@ -267,7 +267,7 @@ type SurfaceTint = Pick<Palette,
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -337,6 +337,36 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       text: '#000000', textMuted: '#111111', replyText: '#000000', textDim: '#3d3d3d', textDimmed: '#5c5c5c',
       onAccent: '#ffffff', toolRequested: '#8a5a00', toolCompleted: '#147a3d', toolFailed: '#c62828', warn: '#8a5a00',
       detailLabel: '#3d3d3d', detailValue: '#111111',
+    },
+  },
+  {
+    // Carbon — IBM's Carbon Design System pair: Gray 100 dark theme (#161616
+    // canvas, Gray 90 #262626 panels, Gray 80 #393939 elevation, Gray 10
+    // #f4f4f4 text, Blue 40 #78a9ff interactive accent) and White light theme
+    // (#ffffff canvas, Gray 10 #f4f4f4 panels, Gray 100 #161616 text, IBM
+    // Blue 60 #0f62fe accent), with Carbon's official status colours.
+    key: 'carbon',
+    darkAccent: [120, 169, 255], // #78a9ff (Blue 40)
+    lightAccent: [15, 98, 254], // #0f62fe (Blue 60)
+    darkSurface: {
+      bg: '#161616', bgLight: '#262626', bgLighter: '#393939', bgChip: '#262626',
+      inputBg: '#262626', panelBg: '#262626', trackBg: '#262626', selectedBg: '#161616', overlayBg: '#262626',
+      border: '#525252', borderLight: '#393939', eventRowBorder: '#262626', detailBg: '#262626', detailBorder: '#393939',
+    },
+    lightSurface: {
+      bg: '#ffffff', bgLight: '#f4f4f4', bgLighter: '#e0e0e0', bgChip: '#f4f4f4',
+      inputBg: '#f4f4f4', panelBg: '#f4f4f4', trackBg: '#f4f4f4', selectedBg: '#ffffff', overlayBg: '#ffffff',
+      border: '#8d8d8d', borderLight: '#c6c6c6', eventRowBorder: '#e0e0e0', detailBg: '#f4f4f4', detailBorder: '#c6c6c6',
+    },
+    darkExtra: {
+      text: '#f4f4f4', textMuted: '#c6c6c6', replyText: '#e0e0e0', textDim: '#a8a8a8', textDimmed: '#8d8d8d',
+      onAccent: '#161616', toolRequested: '#f1c21b', toolCompleted: '#42be65', toolFailed: '#fa4d56', warn: '#f1c21b',
+      detailLabel: '#78a9ff', detailValue: '#f4f4f4',
+    },
+    lightExtra: {
+      text: '#161616', textMuted: '#262626', replyText: '#161616', textDim: '#525252', textDimmed: '#6f6f6f',
+      onAccent: '#ffffff', toolRequested: '#8e6a00', toolCompleted: '#198038', toolFailed: '#da1e28', warn: '#8e6a00',
+      detailLabel: '#0043ce', detailValue: '#262626',
     },
   },
   {
