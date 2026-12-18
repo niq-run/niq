@@ -241,6 +241,15 @@ button.btn-round { border-radius: 50% !important; }
 .text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
 .text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
 
+/* The entry animation when the conversation is rebuilt (another worker
+   selected, the filter changed). A scheme may override it for the same class
+   -- the Terminal scheme plays a CRT power-on instead of this fade. */
+.talk-scope-enter { animation: talk-scope-fade 220ms ease-out; }
+@keyframes talk-scope-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
 .niq-spinner {

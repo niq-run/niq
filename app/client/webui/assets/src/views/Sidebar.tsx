@@ -2398,32 +2398,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 400 }}
             >
-              {/* A drawn plus, not a text glyph: the glyph's baseline never
-                  centres in the line box. No idle frame either — same as the
-                  view control; hover paints the shared band. */}
-              <span
-                onClick={(e) => {
-                  e.stopPropagation()
-                  // Resident mode has one thing to create, so the plus acts
-                  // directly; the menu only exists where there is a choice.
-                  if ((workerFilter.groupBy ?? 'none') === 'none') {
-                    setUnitMenu(null)
-                    setCreateUnit({})
-                    return
-                  }
-                  const r = e.currentTarget.getBoundingClientRect()
-                  setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
-                }}
-                title={t('sidebar.workerSelector.create')}
-                className={unitMenu && !unitMenu.workspace ? 'btn-hover is-active' : 'btn-hover'}
-                style={{
-                  flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
-                  display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-                }}
-              >
-                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
-                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
-              </span>
               {/* Search: opens a one-line filter under the title, where the
                   list can grow with it. Not a popover control. */}
               <span
@@ -2451,6 +2425,32 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   <circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
                   <path d="M9.3 9.3 12.4 12.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
+              </span>
+              {/* A drawn plus, not a text glyph: the glyph's baseline never
+                  centres in the line box. No idle frame either — same as the
+                  view control; hover paints the shared band. */}
+              <span
+                onClick={(e) => {
+                  e.stopPropagation()
+                  // Resident mode has one thing to create, so the plus acts
+                  // directly; the menu only exists where there is a choice.
+                  if ((workerFilter.groupBy ?? 'none') === 'none') {
+                    setUnitMenu(null)
+                    setCreateUnit({})
+                    return
+                  }
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
+                }}
+                title={t('sidebar.workerSelector.create')}
+                className={unitMenu && !unitMenu.workspace ? 'btn-hover is-active' : 'btn-hover'}
+                style={{
+                  flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+                  display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                }}
+              >
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
               </span>
               {/* Rightmost, and flush to the content edge so its right side
                   lines up with the pin mark at the right of the rows below. */}

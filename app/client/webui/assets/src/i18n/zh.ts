@@ -347,6 +347,7 @@ export const zh: Record<StringKey, string> = {
   'theme.scheme.rosePine': 'Rosé Pine',
   'theme.scheme.rosePineDawn': 'Rosé Pine Dawn',
   'theme.scheme.terminal': '终端',
+  'theme.scheme.niqcrt': 'niq CRT',
   'theme.scheme.ayu': 'Ayu',
   'theme.scheme.oneDark': 'One Dark',
   'theme.scheme.oneLight': 'One Light',

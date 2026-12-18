@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/niq-run/niq/app/client/tui/term"
 	"github.com/niq-run/niq/app/client/tui/ui"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
@@ -24,6 +25,7 @@ const (
 	menuView
 	menuMode
 	menuModel
+	menuTheme
 )
 
 // title is the card caption.
@@ -37,6 +39,8 @@ func (k menuKind) title() string {
 		return "input mode"
 	case menuModel:
 		return "model"
+	case menuTheme:
+		return "theme"
 	}
 	return "menu"
 }
@@ -95,8 +99,25 @@ func (c *chat) itemsFor(k menuKind) []menuItem {
 		return modeMenuItems()
 	case menuModel:
 		return c.modelItems()
+	case menuTheme:
+		return themeItems()
 	}
 	return nil
+}
+
+// themeItems is the theme picker's rows: every theme term exposes, current marked.
+func themeItems() []menuItem {
+	active := term.ActiveTheme()
+	themes := term.Themes()
+	out := make([]menuItem, 0, len(themes))
+	for _, th := range themes {
+		note := th.Description
+		if th.ID == active {
+			note += " · current"
+		}
+		out = append(out, menuItem{label: th.Label, value: th.ID, note: note})
+	}
+	return out
 }
 
 // modelItems is the model picker's rows: every model of every provider the
@@ -152,6 +173,12 @@ func (c *chat) menuIndex(k menuKind) int {
 		want := cur.Provider + "\x1f" + cur.Model
 		for i, it := range c.modelItems() {
 			if it.value == want {
+				return i
+			}
+		}
+	case menuTheme:
+		for i, it := range themeItems() {
+			if it.value == term.ActiveTheme() {
 				return i
 			}
 		}
@@ -223,6 +250,13 @@ func (c *chat) applyChoice(ctx context.Context, k menuKind, it menuItem) {
 		if parts := strings.SplitN(it.value, "\x1f", 2); len(parts) == 2 && c.modelWorker != "" {
 			c.status = "switching model…"
 			c.startSwitch(ctx, c.modelWorker, parts[0], parts[1], c.provResults)
+		}
+	case menuTheme:
+		if applyThemeChoice(it.value) {
+			// The transcript caches rendered ANSI lines; rebuild them in the
+			// new theme. The dock and chrome style themselves on every render.
+			c.linesDirty = true
+			c.flash("theme: " + it.label)
 		}
 	}
 }

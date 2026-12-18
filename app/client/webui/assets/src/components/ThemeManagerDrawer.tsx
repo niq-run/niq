@@ -3,11 +3,16 @@
 // first-level 配色 picker, unchecked ones are hidden from it without being
 // removed. Each existing scheme can also be edited or restored to its original
 // palette from this list.
-import { useEffect, useMemo } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, type ColorScheme } from '../theme'
 import { useI18n } from '../i18n'
 import { pushEscape } from './escapeStack'
+
+// A preloaded transparent pixel: the rows are reordered live under the
+// pointer, so the browser's own drag snapshot would just cover the list.
+const BLANK_DRAG_IMAGE = new Image()
+BLANK_DRAG_IMAGE.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
 export default function ThemeManagerDrawer({ onClose, onEdit }: {
   onClose: () => void
@@ -15,11 +20,121 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
 }) {
   const {
     colors, schemes, activeScheme, hiddenSchemes, setSchemeHidden,
-    editedSchemes, resetSchemeEdit,
+    editedSchemes, resetSchemeEdit, moveSchemeTo,
   } = useTheme()
   const { t } = useI18n()
   useEffect(() => pushEscape(onClose), [onClose])
 
+  // Drag state, following the sidebar's worker list: the dragged row tracks the
+  // pointer with a transform, the rows it displaces animate out of the way with
+  // FLIP, and the saved order is updated live.
+  const [dragId, setDragId] = useState<string | null>(null)
+  const flipRef = useRef<Map<string, number> | null>(null)
+  const grabRef = useRef<{ offsetY: number } | null>(null)
+  const pointerYRef = useRef(0)
+  const savedStyleRef = useRef<{ el: HTMLElement; transition: string; transform: string; zIndex: string; position: string } | null>(null)
+  const rowEl = (id: string) => document.querySelector(`[data-scheme-id="${CSS.escape(id)}"]`) as HTMLElement | null
+  // Viewport top of a row's LAYOUT position, ignoring the transform applied
+  // while it follows the pointer. The rect alone would chase the animation.
+  const layoutTopOf = (el: HTMLElement) => {
+    let top = el.getBoundingClientRect().top
+    const tr = getComputedStyle(el).transform
+    if (tr && tr !== 'none') {
+      try { top -= new DOMMatrixReadOnly(tr).m42 } catch { /* keep the rect */ }
+    }
+    return top
+  }
+  const captureTops = () => {
+    const tops = new Map<string, number>()
+    document.querySelectorAll('[data-scheme-id]').forEach((el) => {
+      const id = el.getAttribute('data-scheme-id')
+      if (id) tops.set(id, el.getBoundingClientRect().top)
+    })
+    flipRef.current = tops
+  }
+  const followDragged = (pointerY: number) => {
+    if (!dragId) return
+    const row = rowEl(dragId)
+    const grab = grabRef.current
+    if (!row || !grab) return
+    if (!savedStyleRef.current || savedStyleRef.current.el !== row) {
+      savedStyleRef.current = {
+        el: row, transition: row.style.transition, transform: row.style.transform,
+        zIndex: row.style.zIndex, position: row.style.position,
+      }
+    }
+    const layoutTop = layoutTopOf(row)
+    const desired = pointerY - grab.offsetY
+    row.style.position = 'relative'
+    row.style.transition = 'none'
+    row.style.transform = `translateY(${desired - layoutTop}px)`
+    row.style.zIndex = '3'
+  }
+  const endDrag = () => {
+    const saved = savedStyleRef.current
+    if (saved) {
+      saved.el.style.transition = saved.transition
+      saved.el.style.transform = saved.transform
+      saved.el.style.zIndex = saved.zIndex
+      saved.el.style.position = saved.position
+    }
+    savedStyleRef.current = null
+    grabRef.current = null
+    flipRef.current = null
+    setDragId(null)
+  }
+  // FLIP: after a reorder render, put each displaced row back at its old spot
+  // and play it home; the dragged row keeps tracking the pointer instead.
+  useLayoutEffect(() => {
+    const prev = flipRef.current
+    if (!prev) return
+    flipRef.current = null
+    document.querySelectorAll('[data-scheme-id]').forEach((el) => {
+      const id = el.getAttribute('data-scheme-id')
+      const row = el as HTMLElement
+      if (!id) return
+      if (id === dragId) { followDragged(pointerYRef.current); return }
+      const before = prev.get(id)
+      if (before === undefined) return
+      const dy = before - row.getBoundingClientRect().top
+      if (Math.abs(dy) < 1) return
+      row.style.transition = 'none'
+      row.style.transform = `translateY(${dy}px)`
+      void row.offsetHeight
+      requestAnimationFrame(() => {
+        row.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)'
+        row.style.transform = ''
+        row.addEventListener('transitionend', () => {
+          row.style.transition = ''
+          row.style.transform = ''
+        }, { once: true })
+      })
+    })
+  })
+  // One dragover step: follow the pointer, then swap the dragged row with the
+  // neighbour whose midpoint it passed (same group only).
+  const dragAt = (y: number) => {
+    if (!dragId) return
+    pointerYRef.current = y
+    followDragged(y)
+    const source = rowEl(dragId)
+    if (!source) return
+    const rows = [...document.querySelectorAll('[data-scheme-id]')] as HTMLElement[]
+    const sameGroup = rows.filter((r) => r.parentElement === source.parentElement && r !== source)
+    let target: HTMLElement | undefined
+    let before = false
+    for (const n of sameGroup) {
+      const mid = layoutTopOf(n) + n.offsetHeight / 2
+      if (y < mid) { target = n; before = true; break }
+      target = n
+      before = false
+    }
+    if (!target) return
+    const targetId = target.getAttribute('data-scheme-id')
+    if (!targetId) return
+    captureTops()
+    moveSchemeTo(dragId, targetId, before)
+  }
   const hiddenSet = useMemo(() => new Set(hiddenSchemes), [hiddenSchemes])
   const editedSet = useMemo(() => new Set(editedSchemes), [editedSchemes])
   const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
@@ -117,11 +232,31 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                     <div
                       key={sc.id}
                       data-scheme-id={sc.id}
+                      draggable
+                      onDragStart={(e) => {
+                        const el = e.currentTarget as HTMLElement
+                        grabRef.current = { offsetY: e.clientY - el.getBoundingClientRect().top }
+                        pointerYRef.current = e.clientY
+                        setDragId(sc.id)
+                        e.dataTransfer.effectAllowed = 'move'
+                        e.dataTransfer.dropEffect = 'move'
+                        try { e.dataTransfer.setDragImage(BLANK_DRAG_IMAGE, 0, 0) } catch { /* noop */ }
+                        try { e.dataTransfer.setData('text/plain', sc.id) } catch { /* noop */ }
+                      }}
+                      onDragEnd={endDrag}
+                      onDragOver={(e) => {
+                        if (!dragId) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        dragAt(e.clientY)
+                      }}
+                      onDrop={(e) => { e.preventDefault(); endDrag() }}
                       className="theme-manager-row btn-hover"
                       style={{
                         display: 'flex', alignItems: 'center', gap: 6,
                         padding: '5px 6px 5px 8px', fontSize: fontSizes.sm, color: colors.text,
                         lineHeight: 1.4,
+                        opacity: dragId === sc.id ? 0.45 : 1,
                       }}
                     >
                       <label style={{

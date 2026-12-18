@@ -213,6 +213,8 @@ func RunChat(cl *contract.Client, projectID string) error {
 	}
 	defer term.Restore(fd, state)
 
+	loadThemePreference()
+
 	scr := screen.NewScreen(os.Stdout, fd)
 	scr.Start()
 	defer scr.Stop()

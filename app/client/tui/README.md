@@ -61,6 +61,18 @@ bottom of that frame: a blank spacer, the status/rule border, the composer rows,
 divider rule under the composer, and the context/model line at the very bottom
 (below that divider). The composer has no surface of its own; the rules frame it.
 
+## Themes
+
+`/theme` opens the inline theme picker. The built-in themes are `default`, which
+follows the terminal's own light/dark background, and `terminal`, the green
+phosphor CRT scheme (near-black screen, green ink, amber/red kept for warnings
+and failures). A theme changes every semantic colour in `term` — brand accents,
+selection chips, bands, tool-card tones, syntax highlighting and warning text —
+and an opaque theme also paints every frame row with its own background and
+default ink (`term.ScreenStyle` + `term.PaintRow`). The chosen theme is saved to
+`~/.niq/common/tui.json` (`NIQ_HOME` relocates it) and restored on the next
+chat view.
+
 ## Context usage and model
 
 A `reason.response` carries the round's token accounting in `payload.meta.usage`

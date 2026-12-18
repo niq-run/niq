@@ -34,6 +34,7 @@ func commandItems() []menuItem {
 		{label: "/view", value: "view", note: "filter the conversation by worker"},
 		{label: "/mode", value: "mode", note: "input delivery mode"},
 		{label: "/model", value: "model", note: "switch the worker's model"},
+		{label: "/theme", value: "theme", note: "switch the terminal colour theme"},
 		{label: "/usage", value: "usage", note: "context usage detail"},
 		{label: "/help", value: "help", note: "keybindings"},
 		{label: "/vim", value: "vim", note: "toggle insert / normal"},
@@ -454,6 +455,8 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 			c.openPalette(ctx, menuMode)
 		case "model":
 			c.openPalette(ctx, menuModel)
+		case "theme":
+			c.openPalette(ctx, menuTheme)
 		case "help":
 			c.help = true
 		case "usage":

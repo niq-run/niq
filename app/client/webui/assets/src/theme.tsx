@@ -278,7 +278,7 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -314,6 +314,79 @@ const LIGHT_BASE_SURFACE: SurfaceTint = {
 // Classic presets. Each scheme tunes both the accent and the neutral surfaces
 // (sidebar/inputBg, content canvas/bg, panels, borders, detail cards), with
 // light and dark members of the same family under their groups.
+// crtCss is the shared CRT treatment (Terminal and niq CRT): a phosphor glow
+// on the characters, scanlines plus a vignette over the whole app, an in-reply
+// bloom and the power-on entry animation. Only the glow takes the scheme's own
+// accent, so the same tube can wear green phosphor or the niq blue.
+function crtCss(r: number, g: number, b: number): string {
+  const glow = (a: number) => `rgba(${r}, ${g}, ${b}, ${a})`
+  return `
+.app-shell { text-shadow: 0 0 8px ${glow(0.22)}; }
+/* The tube itself: scanlines and a vignette that darkens the edges. It hangs
+   on body rather than .app-shell: .app-shell is a stacking context
+   (position: relative; z-index: 1), while menus/modals/pickers portal to
+   document.body -- an ::after inside .app-shell would paint underneath them. */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.22) 0px,
+      rgba(0, 0, 0, 0.22) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
+  opacity: 0.9;
+}
+/* Switching conversations: instead of the default fade, the picture comes
+   back like a CRT warming up -- a bright line in the middle that opens into
+   the full frame. Quick, and bright from the first frame. */
+.talk-scope-enter { animation: crt-power-on 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes crt-power-on {
+  0% {
+    clip-path: inset(49.8% 0 49.8% 0);
+    opacity: 0.5;
+    filter: brightness(3);
+  }
+  30% {
+    clip-path: inset(48% 0 48% 0);
+    opacity: 1;
+    filter: brightness(2.4);
+  }
+  65% {
+    clip-path: inset(12% 0 12% 0);
+    filter: brightness(1.5);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+    filter: brightness(1);
+  }
+}
+/* The bloom stays inside each reply, on the reply's own surface: the light is
+   the block's, not the page's, so it does not spill into the conversation
+   around it. Purely CSS on the existing card container. */
+[data-response-card] { position: relative; }
+[data-response-card]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    ${glow(0.08)} 0%,
+    ${glow(0.05)} 40%,
+    ${glow(0.025)} 65%,
+    transparent 95%
+  );
+}
+`
+}
+
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     key: 'blue',
@@ -698,7 +771,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // green rather than a saturated neon, and the accent is one calmer green.
     // The tags and the usage hues stay in the same green family, brighter for
     // the things that matter more, with red kept only for failures. Dark only;
-    // the WebUI paints faint scanlines over it (see styles.css [data-scheme]).
+    // the WebUI paints faint scanlines over it (see this scheme's css below).
     key: 'terminal',
     darkOnly: true,
     darkAccent: [51, 255, 51], // #33ff33
@@ -725,44 +798,17 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // carrying scanlines, a soft green bloom and a vignette. Injected only
     // while this scheme is active (see ColorScheme.css), so it is scoped
     // without a scheme-id selector.
-    css: `
-.app-shell { text-shadow: 0 0 8px rgba(51, 255, 51, 0.22); }
-/* The tube itself: scanlines and a vignette that darkens the edges. */
-.app-shell::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9999;
-  background:
-    repeating-linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0.22) 0px,
-      rgba(0, 0, 0, 0.22) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
-  opacity: 0.9;
-}
-/* The bloom stays inside each reply, on the reply's own surface: the light is
-   the block's, not the page's, so it does not spill into the conversation
-   around it. Purely CSS on the existing card container. */
-[data-response-card] { position: relative; }
-[data-response-card]::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse at 50% 50%,
-    rgba(51, 255, 51, 0.08) 0%,
-    rgba(51, 255, 51, 0.05) 40%,
-    rgba(51, 255, 51, 0.025) 65%,
-    transparent 95%
-  );
-}
-`,
+    css: crtCss(51, 255, 51),
+  },
+  {
+    // niq CRT - the brand palette (the "niq" blue scheme) wearing the Terminal
+    // scheme's tube: the same colours as niq, plus scanlines, the vignette, the
+    // in-reply bloom and the power-on entry, all glowing in the niq blue.
+    key: 'niqcrt',
+    darkOnly: true,
+    darkAccent: [60, 120, 180],
+    darkSurface: DARK_BASE_SURFACE,
+    css: crtCss(60, 120, 180),
   },
 ]
 
@@ -817,6 +863,9 @@ interface StoredSchemes {
   // Per-scheme CSS edits layered over the scheme's own css (a built-in's CRT
   // layer, a custom scheme's text). An empty string deliberately removes it.
   cssOverrides: Record<string, string>
+  // The user's display order for schemes (ids, flat but only meaningful inside
+  // each dark/light group). Ids missing from it keep their shipped order.
+  order: string[]
 }
 
 export type BackgroundScope = 'app' | 'talk'
@@ -951,7 +1000,26 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   hidden: [],
   overrides: {},
   cssOverrides: {},
+  order: [],
 })
+
+// orderSchemes puts the ids named in `order` first, in that order, and keeps
+// everything else in its shipped order after them. Unknown ids in the saved
+// order are ignored, so a removed custom scheme cannot leave a hole.
+function orderSchemes<T extends { id: string }>(items: T[], order: string[]): T[] {
+  if (order.length === 0) return items
+  const byId = new Map(items.map((it) => [it.id, it]))
+  const out: T[] = []
+  const seen = new Set<string>()
+  for (const id of order) {
+    const it = byId.get(id)
+    if (!it || seen.has(id)) continue
+    seen.add(id)
+    out.push(it)
+  }
+  for (const it of items) if (!seen.has(it.id)) out.push(it)
+  return out
+}
 
 // parseThemeConfig reads the JSON written by PUT /api/themes (server disk
 // shape uses snake_case; older copies may use camelCase) into the runtime
@@ -1063,7 +1131,11 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
       if (pick && typeof pick === 'object') background = parseBackground(pick)
     }
   }
-  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides }, background }
+  const rawOrder = parsed?.scheme_order ?? parsed?.schemeOrder
+  const order = Array.isArray(rawOrder)
+    ? rawOrder.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))
+    : []
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, order }, background }
 }
 
 // ── Conversation font scale ──
@@ -1166,6 +1238,9 @@ interface ThemeCtx {
   // Save the scheme's extra CSS (see ColorScheme.css). An empty string removes
   // it; saving the scheme's own css again clears the override.
   saveSchemeCss: (id: string, css: string) => void
+  // Move a scheme next to another one inside its dark/light group (the order
+  // the picker and the manager list it in). before places it above targetId.
+  moveSchemeTo: (id: string, targetId: string, before: boolean) => void
   // The confirmed scheme per group, so dark and light each keep one active.
   selectedByGroup: { dark: string; light: string }
   activeScheme: ColorScheme
@@ -1203,6 +1278,7 @@ const ThemeContext = createContext<ThemeCtx>({
   saveSchemeEdit: () => {},
   resetSchemeEdit: () => {},
   saveSchemeCss: () => {},
+  moveSchemeTo: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
   previewScheme: null,
@@ -1320,6 +1396,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       hidden_schemes: schemeState.hidden,
       scheme_overrides: schemeState.overrides,
       scheme_css: schemeState.cssOverrides,
+      scheme_order: schemeState.order,
       background: {
         enabled: background.enabled !== false,
         image: background.image,
@@ -1347,7 +1424,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [configLoaded, mode, schemeState, background])
 
   const schemes = useMemo(() => {
-    const all = [...BUILTIN_SCHEMES, ...schemeState.custom]
+    const all = orderSchemes([...BUILTIN_SCHEMES, ...schemeState.custom], schemeState.order)
     return all.map((sc) => {
       let out = sc
       const edit = schemeState.overrides[sc.id]
@@ -1358,7 +1435,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }
       return out
     })
-  }, [schemeState.custom, schemeState.overrides, schemeState.cssOverrides])
+  }, [schemeState.custom, schemeState.overrides, schemeState.cssOverrides, schemeState.order])
   const editedSchemes = useMemo(() => Object.keys(schemeState.overrides), [schemeState.overrides])
   const selectedByGroup = useMemo(
     () => ({ dark: schemeState.selectedDark, light: schemeState.selectedLight }),
@@ -1424,6 +1501,26 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const moveSchemeTo = useCallback((id: string, targetId: string, before: boolean) => {
+    setSchemeState((prev) => {
+      const all = [...BUILTIN_SCHEMES, ...prev.custom]
+      const scheme = all.find((s) => s.id === id)
+      if (!scheme || id === targetId) return prev
+      const ordered = orderSchemes(all, prev.order)
+      const group = ordered.filter((s) => s.dark === scheme.dark)
+      if (!group.some((s) => s.id === targetId)) return prev
+      const rest = group.filter((s) => s.id !== id)
+      const ti = rest.findIndex((s) => s.id === targetId)
+      rest.splice(before ? ti : ti + 1, 0, scheme)
+      // Replace only this group's slots, so the other group's order is kept.
+      const next: string[] = []
+      let k = 0
+      for (const s of ordered) next.push(s.dark === scheme.dark ? rest[k++].id : s.id)
+      if (next.every((x, i) => x === ordered[i].id)) return prev
+      return { ...prev, order: next }
+    })
+  }, [])
+
   const confirmScheme = useCallback((id: string) => {
     const scheme = schemes.find((sc) => sc.id === id)
     if (!scheme) return
@@ -1478,7 +1575,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
       schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
-      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss,
+      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
       background, setBackground, uploadBackground,

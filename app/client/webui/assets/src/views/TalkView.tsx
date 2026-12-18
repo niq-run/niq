@@ -327,16 +327,39 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   }, [workingWorkers, talkWorkers, workerTypes])
 
   // A rebuilt timeline (switching the selected worker, changing the filter)
-  // fades in rather than snapping. The scroller is not remounted, so its scroll
-  // position and the rows' own state survive; the animation is just opacity.
+  // enters with an animation rather than snapping. The scroller is not
+  // remounted, so its scroll position and the rows' own state survive.
+  //
+  // The animation is CSS, not a hard-coded fade: styles.css defines the
+  // default, and a scheme's own CSS may replace it for the same class (the
+  // Terminal scheme plays a CRT power-on). The class is removed and re-added
+  // with a forced reflow so a second switch restarts it.
   // The first value is adopted quietly: the initial load has its own dots.
+  // The animation goes on the wrapper, not on the scroller: the scroller also
+  // carries the mount fade-in, and swapping its `animation` property for ours
+  // (then back) restarts that fade -- a visible blink right after the entry.
+  const scopeBoxRef = useRef<HTMLDivElement>(null)
   const lastScopeSeqRef = useRef(scopeSeq)
   useEffect(() => {
     if (scopeSeq === lastScopeSeqRef.current) return
     lastScopeSeqRef.current = scopeSeq
-    const el = scrollRef.current
-    if (!el || typeof el.animate !== 'function') return
-    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+    const el = scopeBoxRef.current
+    if (!el) return
+    el.classList.remove('talk-scope-enter')
+    void el.offsetWidth
+    el.classList.add('talk-scope-enter')
+    let timer = 0
+    const done = () => {
+      el.classList.remove('talk-scope-enter')
+      el.removeEventListener('animationend', onEnd)
+      window.clearTimeout(timer)
+    }
+    // A descendant's animation must not end the entry early.
+    const onEnd = (e: AnimationEvent) => { if (e.target === el) done() }
+    el.addEventListener('animationend', onEnd)
+    // Fallback: no animation defined (or animations disabled).
+    timer = window.setTimeout(done, 800)
+    return done
   }, [scopeSeq, scrollRef])
 
   // Shared box metrics for tool-style blocks (also read by the row components).
@@ -662,7 +685,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       {header}
       {/* Relative wrapper hosts the floating scroll-to-bottom button just
           above the input box (the input is the next sibling in App's column). */}
-      <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
+      <div ref={scopeBoxRef} style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
         {/* Phone gutters shrink to 12px (desktop keeps 24px) so the full-width
             bubbles really span the screen instead of losing width twice. */}
         {/* The list alone fades in when the view remounts on a conversation
