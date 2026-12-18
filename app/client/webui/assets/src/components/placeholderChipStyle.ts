@@ -31,7 +31,6 @@ export function chipStyle(colors: Palette): CSSProperties {
     // chip that grew taller than the line dragged the caret with it, so the
     // caret no longer looked centred on the text beside it.
     height: '1.5em',
-    boxSizing: 'border-box',
     // Horizontal breathing room only: a chip already stands as tall as the
     // text line, and vertical margins pushed the line box taller than the
     // caret, leaving the caret visibly off-centre from the text beside it.
@@ -42,7 +41,6 @@ export function chipStyle(colors: Palette): CSSProperties {
     color: colors.accent,
     lineHeight: 1.35,
     whiteSpace: 'nowrap',
-    boxSizing: 'border-box',
   }
 }
 
