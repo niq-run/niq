@@ -233,10 +233,13 @@ button.btn-round { border-radius: 50% !important; }
   .digit-out { display: none; }
 }
 
-/* Plain-text action inside a row hint (the split side choice): no frame, the
-   accent on hover is the only affordance. */
-.hint-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
-.hint-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+/* The text-action convention: a word that acts, with no frame and no hover
+   band -- the accent on hover is the only affordance. Used by row hints (the
+   split side choice) and by expand/collapse or footer links inside menus, so
+   every borderless action reads the same. A real push button keeps
+   buttonStyles(); this is the quiet tier below it. */
+.text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
+.text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }

@@ -227,9 +227,6 @@ export default function CreateUnitDialog({ open, onClose, onCreated, workers, ar
             onMouseLeave={() => setAdvancedHover(false)}
             style={{
               cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center',
-              // Only the fold button is centred; its expanded fields keep the
-              // form's normal left-aligned layout.
-              justifyContent: 'center',
               color: advancedHover ? colors.accent : colors.textDim,
               fontSize: fontSizes.sm, padding: '2px 0', marginBottom: advanced ? 10 : 0,
               transition: 'color 0.12s',

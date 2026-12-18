@@ -1957,7 +1957,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             <span
               key={pi}
               role="button"
-              className="hint-action"
+              className="text-action"
               title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
               onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
               style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
@@ -1966,9 +1966,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             </span>
           ))
         ) : hint === 'split' ? (
-          <span className="hint-action">{t('sidebar.openSplitHint')}</span>
+          <span className="text-action">{t('sidebar.openSplitHint')}</span>
         ) : hint === 'detail' ? (
-          <span className="hint-action">{t('badge.menu.detail')}</span>
+          <span className="text-action">{t('badge.menu.detail')}</span>
         ) : null}
       </span>
     </span>

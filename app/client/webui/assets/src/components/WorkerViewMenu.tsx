@@ -166,7 +166,7 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         onMouseLeave={() => setMoreHover(false)}
         style={{
           cursor: 'pointer', userSelect: 'none',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+          display: 'flex', alignItems: 'center', gap: 6,
           padding: '2px 0', fontSize: fontSizes.sm,
           color: moreHover ? colors.accent : colors.textDim,
           transition: 'color 0.12s',
@@ -282,8 +282,8 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
             {onOpenPicker && (
               <span
                 onClick={onOpenPicker}
-                className="btn-hover"
-                style={{ cursor: 'pointer', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
+                className="text-action"
+                style={{ color: colors.accent, fontSize: fontSizes.sm }}
               >
                 {t('sidebar.workerSelector.view.openPicker')}
               </span>
@@ -291,8 +291,8 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
             <span style={{ flex: 1 }} />
             <span
               onClick={() => onFilterChange({ ...filter, query: '', tags: [], online: 'online' })}
-              className="btn-hover"
-              style={{ cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none' }}
+              className="text-action"
+              style={{ color: colors.textDim, fontSize: fontSizes.sm }}
             >
               {t('sidebar.workerSelector.view.reset')}
             </span>
