@@ -32,6 +32,7 @@ const FIELDS: { key: SchemeEditKey; labelKey: string }[] = [
   { key: 'replyText', labelKey: 'theme.color.replyText' },
   { key: 'textDim', labelKey: 'theme.color.textDim' },
   { key: 'textDimmed', labelKey: 'theme.color.textDimmed' },
+  { key: 'onAccent', labelKey: 'theme.color.onAccent' },
   { key: 'detailBg', labelKey: 'theme.color.detailBg' },
   { key: 'toolRequested', labelKey: 'theme.color.toolRequested' },
   { key: 'toolCompleted', labelKey: 'theme.color.toolCompleted' },
@@ -48,7 +49,7 @@ const MORE_GROUPS: { labelKey: string; keys: SchemeEditKey[] }[] = [
   },
   {
     labelKey: 'theme.edit.group.text',
-    keys: ['text', 'textMuted', 'replyText', 'textDim', 'textDimmed'],
+    keys: ['text', 'textMuted', 'replyText', 'textDim', 'textDimmed', 'onAccent'],
   },
   {
     labelKey: 'theme.edit.group.status',

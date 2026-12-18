@@ -185,7 +185,7 @@ export default function Onboarding({ onFinish, embedded = false }: {
       style={{
         cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
         padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
-        background: disabled ? colors.bgChip : colors.accent, color: disabled ? colors.textDimmed : '#fff',
+        background: disabled ? colors.bgChip : colors.accent, color: disabled ? colors.textDimmed : colors.onAccent,
       }}
     >
       {label}
@@ -282,11 +282,11 @@ export default function Onboarding({ onFinish, embedded = false }: {
                     display: 'inline-flex', alignItems: 'center', gap: 8,
                     padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
                     background: (!endpoint.trim() || !apiKey.trim()) ? colors.bgChip : colors.accent,
-                    color: (!endpoint.trim() || !apiKey.trim()) ? colors.textDimmed : '#fff',
+                    color: (!endpoint.trim() || !apiKey.trim()) ? colors.textDimmed : colors.onAccent,
                     opacity: saving ? 0.85 : 1,
                   }}
                 >
-                  {saving && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: '#fff', borderTopColor: 'transparent' }} />}
+                  {saving && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.onAccent, borderTopColor: 'transparent' }} />}
                   {saving ? t('onboarding.provider.saving') : saved ? t('onboarding.provider.resave') : t('onboarding.provider.save')}
                 </span>
                 {!providerErr && saved && (

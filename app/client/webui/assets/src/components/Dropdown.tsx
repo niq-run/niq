@@ -403,7 +403,7 @@ export default function Dropdown<T extends string = string>({
                   alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                   border: '1px solid ' + (on ? colors.accent : colors.border),
                   background: on ? colors.accent : 'transparent',
-                  color: '#fff', fontSize: 10, lineHeight: 1,
+                  color: colors.onAccent, fontSize: 10, lineHeight: 1,
                 }}
               >
                 {on ? '\u2713' : ''}

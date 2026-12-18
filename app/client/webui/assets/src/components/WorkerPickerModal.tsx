@@ -335,7 +335,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   width: 12, height: 12, flexShrink: 0, display: 'inline-flex',
                   alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                   border: '1px solid ' + (groupByTag ? colors.accent : colors.border),
-                  background: groupByTag ? colors.accent : 'transparent', color: '#fff', fontSize: 9, lineHeight: 1,
+                  background: groupByTag ? colors.accent : 'transparent', color: colors.onAccent, fontSize: 9, lineHeight: 1,
                 }}
               >
                 {groupByTag ? '✓' : ''}
@@ -478,7 +478,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                     borderRadius: 4,
                     border: '1px solid ' + (isActive ? colors.accent : colors.border),
                     background: isActive ? colors.accent : 'transparent',
-                    color: '#fff',
+                    color: colors.onAccent,
                     fontSize: 10,
                     lineHeight: 1,
                   }}

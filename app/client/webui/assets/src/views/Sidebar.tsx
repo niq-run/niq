@@ -3128,6 +3128,10 @@ function LogoWordmark() {
 // and clicking opens that worker's readme directly (the same destination as the
 // row menu's Readme entry).
 function CheckBox({ active, accent, border, size = 13, style }: { active: boolean; accent: string; border: string; size?: number; style?: CSSProperties }) {
+  // The tick is drawn on the accent fill, so it takes the palette's on-accent
+  // colour (dark on a light accent like DesertEx's yellow) instead of a fixed
+  // white that disappears there.
+  const { colors } = useTheme()
   return (
     <span
       style={{
@@ -3154,7 +3158,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
             // separately (not via the `border` shorthand) so the width
             // cannot be reset by the shorthand's own default.
             borderStyle: 'solid',
-            borderColor: '#fff',
+            borderColor: colors.onAccent,
             borderWidth: '0 2px 2px 0',
             transform: 'rotate(45deg)',
             marginTop: -2,

@@ -232,7 +232,7 @@ export function controlButtonStyles(colors: Palette): { base: CSSProperties; acc
     // (a light plate in dark mode).
     base: { ...box, background: 'var(--btn-bg, transparent)', color: colors.textDim },
     // The row's primary action.
-    accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: '#fff' },
+    accent: { ...box, background: colors.accent, border: '1px solid ' + colors.accent, color: colors.onAccent },
   }
 }
 

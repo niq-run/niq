@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode, useRef } from 'react'
 
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
@@ -252,7 +252,7 @@ export interface ColorScheme {
 export const SCHEME_EDIT_KEYS = [
   'accent', 'bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'overlayBg',
   'trackBg', 'selectedBg', 'border', 'borderLight', 'text', 'textMuted', 'replyText',
-  'textDim', 'textDimmed', 'detailBg', 'toolRequested', 'toolCompleted', 'toolFailed',
+  'textDim', 'textDimmed', 'onAccent', 'detailBg', 'toolRequested', 'toolCompleted', 'toolFailed',
 ] as const
 export type SchemeEditKey = typeof SCHEME_EDIT_KEYS[number]
 type SchemeEdit = Partial<Record<SchemeEditKey, string>>
@@ -1125,28 +1125,53 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
+  // Whether this deployment serves the theme API at all. A project WebUI on its
+  // own port does not (the gateway owns /api/themes), so it keeps the in-memory
+  // defaults instead of retrying forever.
+  const themeApiRef = useRef(true)
+  // The last payload known to be on disk. The persist effect only writes a
+  // CHANGE, so a tab that merely loaded the config can never overwrite another
+  // tab's or the user's saved theme with what it happens to hold.
+  const savedThemeRef = useRef<string | null>(null)
+  const firstSaveRef = useRef(true)
   // The OS preference is tracked separately from the choice: in 'auto' the
   // palette follows this, and the two pinned modes simply ignore it.
   const [osDark, setOsDark] = useState(systemIsDark)
 
   // Theme configuration is stored in the local theme directory on the host
   // (<niq root>/common/theme/theme.json) behind GET/PUT /api/themes.
+  //
+  // A failed read is retried, never treated as "no theme": falling back to the
+  // defaults and then persisting them is what made a remembered theme revert
+  // when the page loaded while the gateway was restarting. A 404 means this
+  // deployment has no theme API at all (a project WebUI on its own port), so
+  // there is nothing to retry and nothing to save.
   useEffect(() => {
     let cancelled = false
-    fetch('/api/themes')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((raw) => {
+    let timer = 0
+    const load = async () => {
+      try {
+        const res = await fetch('/api/themes')
         if (cancelled) return
-        if (raw && typeof raw === 'object') {
-          const parsed = parseThemeConfig(raw)
-          if (parsed.mode) setModeState(parsed.mode)
-          setSchemeState(parsed.schemes)
-          setBackgroundState(parsed.background)
+        if (res.status === 404) {
+          themeApiRef.current = false
+          setConfigLoaded(true)
+          return
         }
+        if (!res.ok) throw new Error('themes: ' + res.status)
+        const raw = await res.json().catch(() => ({}))
+        if (cancelled) return
+        const parsed = parseThemeConfig(raw && typeof raw === 'object' ? raw : {})
+        if (parsed.mode) setModeState(parsed.mode)
+        setSchemeState(parsed.schemes)
+        setBackgroundState(parsed.background)
         setConfigLoaded(true)
-      })
-      .catch(() => { if (!cancelled) setConfigLoaded(true) })
-    return () => { cancelled = true }
+      } catch {
+        if (!cancelled) timer = window.setTimeout(load, 1500)
+      }
+    }
+    load()
+    return () => { cancelled = true; window.clearTimeout(timer) }
   }, [])
 
   useEffect(() => {
@@ -1169,8 +1194,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // Persist the whole theme configuration (mode, selected schemes, custom
   // palettes, background settings) to the local theme directory. Debounced so
   // dragging the opacity slider or typing a hex value does not flood the API.
+  //
+  // Only a change is written: the first run after loading adopts the loaded
+  // payload as the on-disk one, and a failed PUT leaves the last known payload
+  // in place so the next change retries instead of silently claiming success.
   useEffect(() => {
-    if (!configLoaded) return
+    if (!configLoaded || !themeApiRef.current) return
     const payload = JSON.stringify({
       schema_version: 1,
       mode,
@@ -1187,12 +1216,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         sidebar_opacity: background.sidebarOpacity,
       },
     })
+    if (firstSaveRef.current) {
+      firstSaveRef.current = false
+      savedThemeRef.current = payload
+      return
+    }
+    if (payload === savedThemeRef.current) return
     const timer = window.setTimeout(() => {
       fetch('/api/themes', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
-      }).catch(() => { /* theme directory unavailable: keep in-memory config */ })
+      })
+        .then((res) => { if (res.ok) savedThemeRef.current = payload })
+        .catch(() => { /* theme directory unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
   }, [configLoaded, mode, schemeState, background])

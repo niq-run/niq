@@ -679,7 +679,7 @@ export default function ProvidersView() {
                                             alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                                             border: '1px solid ' + (reasoningOff ? colors.border : colors.accent),
                                             background: reasoningOff ? 'transparent' : colors.accent,
-                                            color: '#fff', fontSize: 10, lineHeight: 1,
+                                            color: colors.onAccent, fontSize: 10, lineHeight: 1,
                                           }}
                                         >
                                           {reasoningOff ? '' : '✓'}
@@ -730,7 +730,7 @@ export default function ProvidersView() {
                                                     alignItems: 'center', justifyContent: 'center', borderRadius: 4,
                                                     border: '1px solid ' + (on ? colors.accent : colors.border),
                                                     background: on ? colors.accent : 'transparent',
-                                                    color: '#fff', fontSize: 10, lineHeight: 1,
+                                                    color: colors.onAccent, fontSize: 10, lineHeight: 1,
                                                   }}
                                                 >
                                                   {on ? '✓' : ''}

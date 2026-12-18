@@ -12,6 +12,7 @@ import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import TextButton from './TextButton'
+import PopupMenu from './PopupMenu'
 import type { ProviderSelection, WorkerDetailTab } from '../types'
 import { fetchWorkerProviders } from '../services/api'
 
@@ -26,6 +27,11 @@ interface UsageLabelProps {
   // tap away in the panel); the compact form is a single short link either way.
   isMobile: boolean
   compact?: boolean
+  // The room this label may take in its row. When the model + occupancy text
+  // does not fit, the whole line folds into one "…" button that opens the same
+  // information as a small menu (model, context usage, cache hits). Omit it
+  // where the label is not in a squeezed row (a tool header's compact form).
+  availableWidth?: number
   // The worker this round belongs to, and the detail opener. Both are needed for
   // the panel's jump into the worker's context tab; a label rendered outside a
   // conversation (a tool header) simply omits them.
@@ -33,7 +39,22 @@ interface UsageLabelProps {
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
 }
 
-export default function UsageLabel({ usage, compact = false, workerId, onOpenDetail }: UsageLabelProps) {
+// measureTextWidth is the canvas estimate behind the fold decision: the label's
+// own text at the palette's fonts, so a long model name folds earlier than a
+// short one instead of at a fixed breakpoint.
+function measureTextWidth(text: string, size: number): number {
+  if (!text) return 0
+  if (typeof document === 'undefined') return text.length * size * 0.6
+  const canvas = measureCanvas ?? (measureCanvas = document.createElement('canvas'))
+  const ctx2d = canvas.getContext('2d')
+  if (!ctx2d) return text.length * size * 0.6
+  const family = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif'
+  ctx2d.font = `${size}px ${family}`
+  return ctx2d.measureText(text).width
+}
+let measureCanvas: HTMLCanvasElement | null = null
+
+export default function UsageLabel({ usage, compact = false, availableWidth, workerId, onOpenDetail }: UsageLabelProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const meta = usage.meta
@@ -100,6 +121,125 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
 
   const ctxText = meta && meta.contextWindow > 0 ? formatPercent(meta.contextPercent) + '%' : ''
   const cacheText = meta?.cacheReported ? t('talk.usage.cacheRate', { pct: formatPercent(meta.cacheHitPercent) }) : ''
+  const ctxAction = [ctxText ? t('talk.usage.title') + ' ' + ctxText : '', cacheText].filter(Boolean).join(' \u00b7 ')
+
+  // Fold the trailing metadata one item at a time as the row narrows, in
+  // order of how little each earns its space: the cache figure first, then the
+  // occupancy link, and the model name last. Whatever is folded moves into the
+  // dots menu -- it never stays on the line -- and hovering the dots reveals
+  // the folded values again (clicking pins the menu so the context row can be
+  // opened).
+  const dotsWidth = 28
+  const modelWidth = meta?.model ? measureTextWidth(meta.model, fontSizes.sm) + 16 : 0
+  const ctxFullWidth = ctxAction ? measureTextWidth(ctxAction, fontSizes.sm) + 16 : 0
+  const partialAction = ctxText ? t('talk.usage.title') + ' ' + ctxText : ''
+  const ctxPartialWidth = partialAction ? measureTextWidth(partialAction, fontSizes.sm) + 16 : 0
+  // Fold order: only items that exist take a stage.
+  const foldOrder: ('cache' | 'ctx' | 'model')[] = [
+    ...(cacheText ? ['cache' as const] : []),
+    ...(ctxAction ? ['ctx' as const] : []),
+    ...(meta?.model ? ['model' as const] : []),
+  ]
+  const layoutFor = (k: number) => {
+    const foldedKeys = foldOrder.slice(0, k)
+    const modelShown = !!meta?.model && !foldedKeys.includes('model')
+    const ctxShown = !!ctxAction && !foldedKeys.includes('ctx')
+    const cacheShown = !!cacheText && !foldedKeys.includes('cache')
+    const ctxLabel = ctxShown ? (cacheShown ? ctxAction : partialAction) : ''
+    const pieces: number[] = []
+    if (modelShown) pieces.push(modelWidth)
+    if (ctxShown && ctxLabel) pieces.push(measureTextWidth(ctxLabel, fontSizes.sm) + 16)
+    if (k > 0) pieces.push(dotsWidth)
+    const width = pieces.reduce((a, b) => a + b, 0) + Math.max(0, pieces.length - 1) * 8 + 6
+    return { foldedKeys, modelShown, ctxShown, cacheShown, ctxLabel, width }
+  }
+  let foldCount = 0
+  if (!compact && availableWidth !== undefined && foldOrder.length > 0) {
+    foldCount = foldOrder.length
+    for (let k = 0; k <= foldOrder.length; k++) {
+      if (availableWidth >= layoutFor(k).width) { foldCount = k; break }
+    }
+  }
+  const layout = layoutFor(foldCount)
+  const foldedKeys = layout.foldedKeys
+  const foldedAnything = foldCount > 0
+  // Hover reveals the menu; a click pins it. A short grace delay lets the
+  // pointer travel from the dots into the menu itself.
+  const [dotsAt, setDotsAt] = useState<UsageAnchor | null>(null)
+  const [dotsHover, setDotsHover] = useState(false)
+  const [dotsPinned, setDotsPinned] = useState(false)
+  const dotsTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(dotsTimer.current), [])
+  const openDots = (el: HTMLElement) => {
+    window.clearTimeout(dotsTimer.current)
+    const r = el.getBoundingClientRect()
+    setDotsAt({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+    setDotsHover(true)
+  }
+  const scheduleCloseDots = () => {
+    window.clearTimeout(dotsTimer.current)
+    dotsTimer.current = window.setTimeout(() => { setDotsHover(false); setDotsPinned(false) }, 260)
+  }
+  const dotsMenuShown = !!dotsAt && (dotsHover || dotsPinned)
+
+  const moreButton = (
+    <span
+      data-usage-label=""
+      data-usage-more=""
+      onMouseEnter={(e) => openDots(e.currentTarget)}
+      onMouseLeave={scheduleCloseDots}
+      style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'center', lineHeight: 1, minWidth: 0, flexShrink: 0 }}
+    >
+      <TextButton
+        band
+        title={t('talk.usage.more')}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (dotsPinned) { setDotsPinned(false); setDotsHover(false); return }
+          openDots(e.currentTarget)
+          setDotsPinned(true)
+        }}
+      >
+        {/* Three drawn dots instead of the "…" glyph: the glyph sits on the
+            text baseline and reads low, while these centre optically in the
+            24px band. */}
+        <span data-dots="" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          {[0, 1, 2].map((i) => (
+            <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+          ))}
+        </span>
+      </TextButton>
+    </span>
+  )
+  const foldedHasModel = foldedKeys.includes('model') && !!meta?.model
+  const foldedHasCtx = foldedKeys.includes('ctx') && !!ctxAction
+  const foldedHasCache = foldedKeys.includes('cache') && !!cacheText
+  const moreMenu = dotsMenuShown && dotsAt && meta ? (
+    <PopupMenu
+      x={(dotsAt.left + dotsAt.right) / 2}
+      y={dotsAt.bottom}
+      onClose={() => { setDotsPinned(false); setDotsHover(false) }}
+      onMouseEnter={() => window.clearTimeout(dotsTimer.current)}
+      onMouseLeave={scheduleCloseDots}
+      items={[
+        ...(foldedHasModel
+          ? [{ label: t('wd.model'), value: meta.model, disabled: true }]
+          : []),
+        ...(foldedHasCtx
+          ? [{
+              label: t('talk.usage.title'),
+              value: ctxText || '\u2014',
+              disabled: !canOpen,
+              title: canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain'),
+              onSelect: () => setAnchor(dotsAt),
+            }]
+          : []),
+        ...(foldedHasCache
+          ? [{ label: t('talk.usage.cache'), value: formatPercent(meta.cacheHitPercent) + '%', disabled: true }]
+          : []),
+      ]}
+    />
+  ) : null
 
   return (
     <>
@@ -120,7 +260,7 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
           <span style={{ whiteSpace: 'nowrap' }}>{compactText}</span>
         ) : (
           <>
-            {meta?.model && (
+            {layout.modelShown && (
               // Same footprint as the TextButton bands around it, but inert:
               // this name is what the round ran on, not a switch. Hovering it
               // opens a small tip underneath with the provider, the model and
@@ -145,11 +285,11 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
                 }}
               >
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {meta.model}
+                  {meta!.model}
                 </span>
               </span>
             )}
-            {(ctxText || cacheText) && (
+            {layout.ctxShown && layout.ctxLabel && (
               <TextButton
                 band
                 disabled={!canOpen}
@@ -157,12 +297,14 @@ export default function UsageLabel({ usage, compact = false, workerId, onOpenDet
                 title={canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain')}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
-                {[ctxText ? t('talk.usage.title') + ' ' + ctxText : '', cacheText].filter(Boolean).join(' \u00b7 ')}
+                {layout.ctxLabel}
               </TextButton>
             )}
+            {foldedAnything && moreButton}
           </>
         )}
       </span>
+      {moreMenu}
       {/* Portalled and pinned to the viewport: the tip must clear the composer
           and every other surface the card lives under, and a card low in the
           scroller would otherwise clip it. Values it does not have yet are
