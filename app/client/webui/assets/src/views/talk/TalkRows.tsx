@@ -86,21 +86,43 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // affordances as the top badge.
 function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
   const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
+  // The usage label shares this row with the badge. Measure what is left for
+  // it (row width minus badge minus the row gap) so a narrow pane folds it
+  // into the "…" menu instead of letting it wrap or squeeze the badge.
+  const rowRef = useRef<HTMLDivElement>(null)
+  const badgeRef = useRef<HTMLSpanElement>(null)
+  const [available, setAvailable] = useState<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    if (!row) return
+    const measure = () => {
+      const badgeWidth = badgeRef.current?.offsetWidth ?? 0
+      setAvailable(Math.max(0, row.clientWidth - badgeWidth - 8))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(row)
+    if (badgeRef.current) ro.observe(badgeRef.current)
+    return () => ro.disconnect()
+  }, [usage, isMobile])
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
-      {usage && <UsageLabel usage={usage} isMobile={isMobile} workerId={workerId} onOpenDetail={onOpenDetail} />}
-      <WorkerBadge
-        id={workerId}
-        show={true}
-        small
-        humanId={humanId}
-        isReason={isReason}
-        isPartner={isPartner}
-        onMention={onMention}
-        onOpenDetail={onOpenDetail}
-        onFocusWorker={onFocusWorker}
-        displayName={displayName}
-      />
+    <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
+      {usage && <UsageLabel usage={usage} isMobile={isMobile} availableWidth={available} workerId={workerId} onOpenDetail={onOpenDetail} />}
+      <span ref={badgeRef} style={{ display: 'inline-flex', flexShrink: 0 }}>
+        <WorkerBadge
+          id={workerId}
+          show={true}
+          small
+          humanId={humanId}
+          isReason={isReason}
+          isPartner={isPartner}
+          onMention={onMention}
+          onOpenDetail={onOpenDetail}
+          onFocusWorker={onFocusWorker}
+          displayName={displayName}
+        />
+      </span>
     </div>
   )
 }

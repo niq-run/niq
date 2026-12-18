@@ -524,6 +524,7 @@ export const zh: Record<StringKey, string> = {
   'talk.usage.cacheHit': '缓存 {n} ({pct}%)',
   'talk.usage.cacheRate': '缓存命中 {pct}%',
   'talk.usage.cacheWrite': '写入 {n}',
+  'talk.usage.more': '更多信息',
   'talk.usage.title': '上下文用量',
   'talk.usage.close': '关闭',
   'talk.usage.viewDetail': '查看详情',
