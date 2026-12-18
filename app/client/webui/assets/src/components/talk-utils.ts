@@ -113,6 +113,29 @@ export function leadingMentions(text: string, workers: MentionTarget[]): { ids: 
   return { ids, rest }
 }
 
+// mentionPlaceholders rewrites every resolved @mention into an explicit worker
+// reference: the display name plus the worker's concrete id, bracketed so the
+// model reads it as an entity rather than prose. It is the in-message half of
+// addressing -- @ still routes the message (outside single-select mode), but the
+// text the model receives names the worker and its id. Unresolved @tokens
+// (prose, an email like a@b.c) are left exactly as typed.
+export function mentionPlaceholders(text: string, workers: MentionTarget[]): string {
+  const names = mentionNames(workers)
+  if (names.length === 0) return text
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '@') { out += text[i]; continue }
+    const prev = text[i - 1]
+    if (prev && /[\w.-]/.test(prev)) { out += '@'; continue }
+    const hit = matchAt(text, i + 1, names)
+    if (!hit) { out += '@'; continue }
+    const w = workers.find(x => x.id === hit.id)
+    out += `[worker: ${w ? mentionName(w) : hit.id} (${hit.id})]`
+    i += hit.length
+  }
+  return out
+}
+
 // ── Content extraction ──
 
 /**

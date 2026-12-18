@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
 import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from './WorkerPickerModal'
+import PopupMenu from './PopupMenu'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './ChevronButton'
 import SelectDropdown from './SelectDropdown'
 import TextButton from './TextButton'
@@ -276,6 +277,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // on screen (a folded piece keeps its last measured width).
   const rowWidthsRef = useRef<Record<string, number>>({})
   const [moreOpen, setMoreOpen] = useState(false)
+  // The More button's viewport rect: its menu is portalled (the sidebar would
+  // otherwise cover the menu's left edge) and grows upward from it.
+  const [moreAt, setMoreAt] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   // The expanded recipient picker: the chip's dropdown is compact, so a long
   // fleet gets the same centered dialog shape as the sidebar's selector. Both
@@ -2164,7 +2168,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {compactRow && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
-              onClick={(e) => { e.stopPropagation(); if (menuOpen) closeSlashMenu(); setMoreOpen(v => !v) }}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (menuOpen) closeSlashMenu()
+                const r = e.currentTarget.getBoundingClientRect()
+                setMoreAt({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+                setMoreOpen(v => !v)
+              }}
               title={t('talk.input.more')}
               aria-haspopup="menu"
               aria-expanded={moreOpen}
@@ -2178,31 +2188,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             >
               {'\u22EF'}
             </span>
-            {moreOpen && !(menuOpen && menuSource === 'button') && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                  position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100,
-                  minWidth: 180, padding: '4px 0',
-                  background: colors.overlayBg, border: '1px solid ' + colors.border,
-                  borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)',
-                }}
-              >
-                <div
-                  onClick={(e) => { e.stopPropagation(); setMoreOpen(false); fileInputRef.current?.click() }}
-                  className="btn-hover"
-                  style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
-                >
-                  {t('talk.attach.addFile')}
-                </div>
-                <div
-                  onClick={(e) => { e.stopPropagation(); openExperienceButtonMenu() }}
-                  className="btn-hover"
-                  style={{ padding: '5px 10px', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.text }}
-                >
-                  {t('talk.experience')}
-                </div>
-              </div>
+            {moreOpen && moreAt && !(menuOpen && menuSource === 'button') && (
+              <PopupMenu
+                x={(moreAt.left + moreAt.right) / 2}
+                y={moreAt.top}
+                direction="up"
+                onClose={() => setMoreOpen(false)}
+                items={[
+                  { label: t('talk.attach.addFile'), onSelect: () => fileInputRef.current?.click() },
+                  {
+                    label: t('talk.experience'),
+                    onSelect: () => {
+                      openExperienceButtonMenu()
+                      setSlashAnchor({ left: moreAt.left, top: moreAt.top, bottom: moreAt.bottom })
+                    },
+                  },
+                ]}
+              />
             )}
             {menuOpen && menuSource === 'button' && (
               <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>

@@ -12,6 +12,7 @@ import { useI18n } from '../i18n'
 import { formatCompact, formatPercent, type UsageParts } from './talk-utils'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import TextButton from './TextButton'
+import PopupMenu from './PopupMenu'
 import type { ProviderSelection, WorkerDetailTab } from '../types'
 import { fetchWorkerProviders } from '../services/api'
 
@@ -59,7 +60,6 @@ export default function UsageLabel({ usage, compact = false, availableWidth, wor
   const meta = usage.meta
   const canOpen = !!meta?.breakdown?.length
   const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
-  const moreRef = useRef<HTMLSpanElement>(null)
   // The model line's hover tip: where it is pinned (the name's bottom-left)
   // and what the worker answered. A round records only its model, so the
   // provider and thinking effort are asked of the worker; the tip opens with
@@ -181,33 +181,9 @@ export default function UsageLabel({ usage, compact = false, availableWidth, wor
     dotsTimer.current = window.setTimeout(() => { setDotsHover(false); setDotsPinned(false) }, 260)
   }
   const dotsMenuShown = !!dotsAt && (dotsHover || dotsPinned)
-  // Outside click / Escape / page movement dismisses the pinned menu too.
-  useEffect(() => {
-    if (!dotsMenuShown) return
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element | null
-      if (target?.closest?.('[data-usage-label]')) return
-      setDotsPinned(false); setDotsHover(false)
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setDotsPinned(false); setDotsHover(false) } }
-    const onMove = () => { setDotsPinned(false); setDotsHover(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    window.addEventListener('wheel', onMove, { passive: true })
-    window.addEventListener('scroll', onMove, true)
-    window.addEventListener('resize', onMove)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('wheel', onMove)
-      window.removeEventListener('scroll', onMove, true)
-      window.removeEventListener('resize', onMove)
-    }
-  }, [dotsMenuShown])
 
   const moreButton = (
     <span
-      ref={moreRef}
       data-usage-label=""
       data-usage-more=""
       onMouseEnter={(e) => openDots(e.currentTarget)}
@@ -238,53 +214,32 @@ export default function UsageLabel({ usage, compact = false, availableWidth, wor
   const foldedHasModel = foldedKeys.includes('model') && !!meta?.model
   const foldedHasCtx = foldedKeys.includes('ctx') && !!ctxAction
   const foldedHasCache = foldedKeys.includes('cache') && !!cacheText
-  const moreMenu = dotsMenuShown && dotsAt && meta && createPortal(
-    <div
-      data-usage-more-menu=""
+  const moreMenu = dotsMenuShown && dotsAt && meta ? (
+    <PopupMenu
+      x={(dotsAt.left + dotsAt.right) / 2}
+      y={dotsAt.bottom}
+      onClose={() => { setDotsPinned(false); setDotsHover(false) }}
       onMouseEnter={() => window.clearTimeout(dotsTimer.current)}
       onMouseLeave={scheduleCloseDots}
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        right: Math.max(8, window.innerWidth - dotsAt.right),
-        top: dotsAt.bottom + 4,
-        zIndex: 500, minWidth: 180, maxWidth: 320,
-        background: colors.overlayBg, border: '1px solid ' + colors.border,
-        borderRadius: 4, boxShadow: 'var(--niq-popup-shadow)',
-        padding: '6px 0', fontSize: fontSizes.sm, color: colors.text,
-      }}
-    >
-      {foldedHasModel && (
-        <div style={{ display: 'flex', gap: 10, padding: '5px 12px', alignItems: 'baseline' }}>
-          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{t('wd.model')}</span>
-          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{meta.model}</span>
-        </div>
-      )}
-      {foldedHasCtx && (
-        <div
-          className={canOpen ? 'btn-hover' : undefined}
-          style={{ display: 'flex', gap: 10, padding: '5px 12px', alignItems: 'baseline', cursor: canOpen ? 'pointer' : 'default' }}
-          onClick={(e) => {
-            if (!canOpen) return
-            e.stopPropagation()
-            const r = e.currentTarget.getBoundingClientRect()
-            setDotsPinned(false); setDotsHover(false)
-            setAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
-          }}
-        >
-          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{t('talk.usage.title')}</span>
-          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{ctxText || '\u2014'}</span>
-        </div>
-      )}
-      {foldedHasCache && (
-        <div style={{ display: 'flex', gap: 10, padding: '5px 12px', alignItems: 'baseline' }}>
-          <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{t('talk.usage.cache')}</span>
-          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatPercent(meta.cacheHitPercent)}%</span>
-        </div>
-      )}
-    </div>,
-    document.body,
-  )
+      items={[
+        ...(foldedHasModel
+          ? [{ label: t('wd.model'), value: meta.model, disabled: true }]
+          : []),
+        ...(foldedHasCtx
+          ? [{
+              label: t('talk.usage.title'),
+              value: ctxText || '\u2014',
+              disabled: !canOpen,
+              title: canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain'),
+              onSelect: () => setAnchor(dotsAt),
+            }]
+          : []),
+        ...(foldedHasCache
+          ? [{ label: t('talk.usage.cache'), value: formatPercent(meta.cacheHitPercent) + '%', disabled: true }]
+          : []),
+      ]}
+    />
+  ) : null
 
   return (
     <>

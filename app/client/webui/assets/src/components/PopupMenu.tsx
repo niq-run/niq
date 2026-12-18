@@ -4,9 +4,16 @@ import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 
 export interface PopupMenuItem {
   label: string
-  onSelect: () => void
+  onSelect?: () => void
   // Painted in accent: the menu's forward action, as opposed to a view jump.
   accent?: boolean
+  // Optional right-aligned secondary value (a model name, a percentage): the
+  // row reads "label   value" with the value dimmed.
+  value?: string
+  // Tooltip for the row.
+  title?: string
+  // An inert read-out row: no hover band, no click.
+  disabled?: boolean
 }
 
 interface PopupMenuProps {
@@ -16,6 +23,15 @@ interface PopupMenuProps {
   y: number
   items: PopupMenuItem[]
   onClose: () => void
+  // Optional pointer hooks on the panel itself: a menu opened by hovering its
+  // trigger stays open while the pointer is inside it.
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+  // Which way the panel grows from the trigger. 'down' (the default) hangs it
+  // under the control and flips above only when there is no room; 'up' is for
+  // triggers that sit on the window's bottom edge (the composer's action
+  // row), where y is the trigger's TOP edge and the panel always grows up.
+  direction?: 'down' | 'up'
 }
 
 // A short one-shot menu hanging under the control that opened it — the
@@ -24,7 +40,7 @@ interface PopupMenuProps {
 // overflow, sizes itself to its widest label (never a fixed width with dead
 // space), and clamps into the viewport, flipping above the trigger when there is
 // no room below. Closes on outside click and Escape.
-export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
+export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down' }: PopupMenuProps) {
   const { colors } = useTheme()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
@@ -47,11 +63,13 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
       if (Math.abs(left + width - divider) < 6) left = divider - width - margin
     }
     const below = y + 4
-    const top = below + height + margin > window.innerHeight
+    const top = direction === 'up'
       ? Math.max(margin, y - height - 4)
-      : below
+      : below + height + margin > window.innerHeight
+        ? Math.max(margin, y - height - 4)
+        : below
     setPos({ left, top })
-  }, [x, y, items.length])
+  }, [x, y, items.length, direction])
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -70,6 +88,8 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
     <div
       ref={ref}
       onClick={(e) => e.stopPropagation()}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       style={{
         position: 'fixed',
         left: pos?.left ?? 0,
@@ -94,15 +114,22 @@ export default function PopupMenu({ x, y, items, onClose }: PopupMenuProps) {
       {items.map((item) => (
         <div
           key={item.label}
-          className="btn-hover"
-          onClick={() => { item.onSelect(); onClose() }}
+          className={item.disabled ? undefined : 'btn-hover'}
+          title={item.title}
+          onClick={item.disabled ? undefined : () => { item.onSelect?.(); onClose() }}
           style={{
-            padding: '6px 14px', cursor: 'pointer', fontSize: fontSizes.sm,
+            display: 'flex', alignItems: 'baseline', gap: 14,
+            padding: '6px 14px', cursor: item.disabled ? 'default' : 'pointer', fontSize: fontSizes.sm,
             color: item.accent ? colors.accent : colors.text,
             whiteSpace: 'nowrap', userSelect: 'none',
           }}
         >
-          {item.label}
+          <span>{item.label}</span>
+          {item.value && (
+            <span style={{ marginLeft: 'auto', color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
+              {item.value}
+            </span>
+          )}
         </div>
       ))}
     </div>,
