@@ -20,7 +20,7 @@ import Onboarding from './components/Onboarding'
 import CommandPalette from './components/CommandPalette'
 import ShortcutHelp from './components/ShortcutHelp'
 import { isEditableTarget, isMacPlatform } from './shortcuts'
-import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
+import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/TalkInput'
 import ResizablePanel from './components/ResizablePanel'
@@ -1411,8 +1411,14 @@ export default function App() {
     // resolves to nobody is refused: with no addressee there is nowhere for it
     // to go (no broadcast path).
     const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
-    const msgTargets = mergeTargets(targets, mentionsIn(input, reasonWorkers))
-    const msgText = leadingMentions(input, reasonWorkers).rest.trim()
+    // Single-select locks the addressee: an @ there names a worker inside the
+    // message (turned into a placeholder below) but never redirects the send.
+    const single = workerSelectMode === 'single'
+    const msgTargets = single ? targets : mergeTargets(targets, mentionsIn(input, reasonWorkers))
+    // Every @mention becomes an explicit "[worker: name (id)]" marker in the
+    // text the model reads -- the same in both modes, so the model always knows
+    // which worker the prose refers to.
+    const msgText = mentionPlaceholders(input, reasonWorkers).trim()
     if (msgTargets.length === 0 || (!msgText && attachments.length === 0)) return
     setSending(true)
     // Returning to the live bottom: bump the signal TalkView listens for.
@@ -1435,7 +1441,7 @@ export default function App() {
     }).catch(() => {
       setSending(false)
     })
-  }, [input, currentInputMode, sending, workers, attachments, targets])
+  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode])
 
   // A one-off message from the full-screen reader's corner input. Same
   // recipients and wire shape as a composer send, but for the pane the reader
@@ -1452,8 +1458,9 @@ export default function App() {
     const base = composers[pi].targets.length
       ? composers[pi].targets
       : [...paneWorkers].filter(id => reasonWorkers.some(w => w.id === id))
-    const msgTargets = mergeTargets(base, mentionsIn(text, reasonWorkers))
-    const msgText = leadingMentions(text, reasonWorkers).rest.trim()
+    const single = workerSelectMode === 'single'
+    const msgTargets = single ? base : mergeTargets(base, mentionsIn(text, reasonWorkers))
+    const msgText = mentionPlaceholders(text, reasonWorkers).trim()
     if (msgTargets.length === 0 || !msgText) return false
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {
