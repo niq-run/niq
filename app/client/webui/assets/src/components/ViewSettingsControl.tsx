@@ -9,14 +9,20 @@ import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../views/talk/
 import type { ViewSettings, ViewSettingKey } from '../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
-function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
+function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm }: {
   label: string
   on: boolean
   onToggle: () => void
   colors: Palette
-  dark: boolean
   size?: number
 }) {
+  // On uses the theme accent as a filled track with the on-accent knob; off
+  // uses the neutral border as a dark/light track with a text-dim knob. Tying
+  // the two states to different palette roles keeps them clearly distinct even
+  // in monochrome themes like Classic (white on / grey off in dark mode, black
+  // on / grey off in light mode).
+  const track = on ? colors.accent : colors.border
+  const knob = on ? colors.onAccent : colors.textDim
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
       <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
@@ -24,16 +30,14 @@ function ToggleRow({ label, on, onToggle, colors, dark, size = fontSizes.sm }: {
         onClick={onToggle}
         style={{
           width: 32, height: 18, borderRadius: 9,
-          background: on ? colors.accent : colors.textDim,
+          background: track,
           cursor: 'pointer', position: 'relative', transition: 'background 0.15s', flexShrink: 0,
         }}
       >
         <div
           style={{
             width: 14, height: 14, borderRadius: 7,
-            // Knob: soft off-white in light mode (not harsh pure white) and a
-            // dark grey in dark mode so it sits on the track instead of glaring.
-            background: dark ? '#3a3a3a' : '#ececec',
+            background: knob,
             position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.15s',
           }}
         />
@@ -51,7 +55,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   onFontScale: (n: number) => void
   onWidth: (n: number) => void
 }) {
-  const { dark, colors } = useTheme()
+  const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -143,7 +147,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
           boxShadow: 'var(--niq-popup-shadow)',
         }}>
           {rows.map(r => (
-            <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} dark={dark} />
+            <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} />
           ))}
           {/* Text size: a choice, not a switch — four steps, the active one
               filled. It scales message bodies only (a reply, and what someone
