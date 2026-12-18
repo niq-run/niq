@@ -2828,8 +2828,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                   style={{ ...schemeSubmenuRow }}
                                 >
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
                                     <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
                                     <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                                   </span>
                                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
