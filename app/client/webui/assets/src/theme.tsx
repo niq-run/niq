@@ -756,9 +756,10 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
   pointer-events: none;
   background: radial-gradient(
     ellipse at 50% 50%,
-    rgba(51, 255, 51, 0.07) 0%,
-    rgba(51, 255, 51, 0.035) 45%,
-    transparent 75%
+    rgba(51, 255, 51, 0.08) 0%,
+    rgba(51, 255, 51, 0.05) 40%,
+    rgba(51, 255, 51, 0.025) 65%,
+    transparent 95%
   );
 }
 `,

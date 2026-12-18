@@ -214,11 +214,11 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           // bubble takes the row's column width and the row's textAlign places it.
           ...cardBox(ctx, alignRight),
           textAlign: 'left',
-          // One surface for every message; a bubble addressed to a worker is
-          // marked by a theme-blue border instead, which also separates the sides
-          // in centred layout where the position no longer does.
+          // One surface for every message, and one neutral border for both
+          // sides: the accent outline on the human's own bubbles made them read
+          // as highlighted, not just as messages.
           background: colors.inputBg,
-          border: '1px solid ' + (alignRight ? colors.accent : colors.border),
+          border: '1px solid ' + colors.border,
           padding: alignRight ? '10px 14px' : '6px 10px',
           // A message body is reading text, so it follows the view's text size;
           // everything else in the row (badges, time, trace link) stays fixed.
