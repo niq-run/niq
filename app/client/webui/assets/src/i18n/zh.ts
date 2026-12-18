@@ -333,6 +333,7 @@ export const zh: Record<StringKey, string> = {
   'theme.scheme.lightGroup': '浅色',
   'theme.scheme.blue': 'niq',
   'theme.scheme.classic': 'Classic',
+  'theme.scheme.carbon': 'Carbon',
   'theme.scheme.solarized': 'Solarized',
   'theme.scheme.desert': 'DesertEx',
   'theme.scheme.github': 'GitHub',

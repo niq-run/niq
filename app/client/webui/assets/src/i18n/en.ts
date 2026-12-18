@@ -333,6 +333,7 @@ export const en = {
   'theme.scheme.lightGroup': 'Light',
   'theme.scheme.blue': 'niq',
   'theme.scheme.classic': 'Classic',
+  'theme.scheme.carbon': 'Carbon',
   'theme.scheme.solarized': 'Solarized',
   'theme.scheme.desert': 'DesertEx',
   'theme.scheme.github': 'GitHub',
