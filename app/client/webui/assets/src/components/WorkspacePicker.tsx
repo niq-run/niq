@@ -1,8 +1,14 @@
 // WorkspacePicker: the project's workspace workers as a checkable list.
-// Shared by the create-unit dialog (choosing the workspaces a new coding worker
-// starts bound to) and the coding worker detail's Workspaces tab (mounting /
+// Shared by the create-unit dialog (choosing the workspaces a new reason worker
+// starts bound to) and the reason worker detail's Workspaces tab (mounting /
 // unmounting live workspaces), so both render the same rows, mounts and primary
 // marker.
+//
+// The box sizes itself to its content between a floor and a ceiling: one row
+// (or the empty line) at the minimum, growing with each workspace up to the
+// cap, and past the cap it scrolls. Its bottom edge stays user-resizable, so a
+// long list can be pulled taller than the cap when needed.
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import type { WorkerInfo } from '../types'
@@ -21,8 +27,13 @@ interface WorkspacePickerProps {
   // Live mount lists requested from the workers (the declaration's
   // params.mounts is the fallback).
   liveMounts?: Record<string, WorkspaceMounts>
-  // Height of the scrolling list box (resizable by its bottom edge).
+  // Preferred (maximum) height of the list box. The box hugs its content up
+  // to this cap and scrolls beyond it; the user can still drag it taller.
   height?: number
+  // Minimum height kept even when empty or holding a single row.
+  minHeight?: number
+  // Hard ceiling for the manual resize, above the preferred height.
+  maxHeight?: number
   emptyText?: string
 }
 
@@ -37,26 +48,73 @@ export default function WorkspacePicker({
   onToggle,
   liveMounts,
   height = 232,
+  minHeight = 48,
+  maxHeight = 480,
   emptyText,
 }: WorkspacePickerProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const hint = { color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.5 }
-  if (workspaces.length === 0) {
-    return <div style={hint}>{emptyText || t('unit.create.workspace.empty')}</div>
+  // The rows' natural height, measured from the rendered list, so the box
+  // grows row by row instead of jumping straight to the cap.
+  const listRef = useRef<HTMLDivElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [contentHeight, setContentHeight] = useState(0)
+  // Once the user drags the box taller than the fitted height, that manual
+  // height wins: the auto-fit must not snap it back on the next re-render.
+  const [manualHeight, setManualHeight] = useState<number | null>(null)
+  const empty = workspaces.length === 0
+  useLayoutEffect(() => {
+    if (empty) { setContentHeight(0); return }
+    const el = listRef.current
+    if (!el) return
+    const measure = () => setContentHeight(el.scrollHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    // Row heights reflow with a narrow pane or the text size, so re-measure
+    // when the inner list changes size rather than only when it mounts.
+    const ro = new ResizeObserver(measure)
+    for (const child of Array.from(el.children)) ro.observe(child)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [empty, workspaces])
+  // Between the floor and the ceiling the box is exactly as tall as its
+  // content (plus the borders); past the cap it stops growing and scrolls.
+  const cap = Math.max(height, minHeight)
+  const fitted = empty ? minHeight : contentHeight + 2
+  const fittedHeight = Math.min(cap, Math.max(minHeight, fitted))
+  const boxHeight = manualHeight ?? fittedHeight
+  // The bottom edge is resizable; on release keep whatever height the drag
+  // left, if it differs from the fitted one.
+  const onResizeEnd = () => {
+    const h = boxRef.current?.offsetHeight
+    if (h && Math.abs(h - fittedHeight) > 2) setManualHeight(h)
+    else setManualHeight(null)
   }
+  const hint = { color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.5 }
   return (
     <div
+      ref={boxRef}
+      role="group"
+      aria-label={t('unit.create.workspace')}
+      data-workspace-picker=""
+      onMouseUp={onResizeEnd}
       style={{
         border: '1px solid ' + colors.border,
         borderRadius: 4,
-        height,
-        minHeight: 140,
-        maxHeight: 480,
+        height: boxHeight,
+        minHeight,
+        maxHeight: Math.max(cap, maxHeight),
         overflowY: 'auto',
         resize: 'vertical',
+        boxSizing: 'border-box',
       }}
     >
+      {empty && (
+        <div style={{ ...hint, padding: '12px 10px' }}>
+          {emptyText || t('unit.create.workspace.empty')}
+        </div>
+      )}
+      <div ref={listRef}>
       {workspaces.map((w) => {
         const on = selected.has(w.id)
         const live = liveMounts?.[w.id]
@@ -142,6 +200,7 @@ export default function WorkspacePicker({
           </div>
         )
       })}
+      </div>
     </div>
   )
 }
