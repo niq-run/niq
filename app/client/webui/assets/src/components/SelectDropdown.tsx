@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import Dropdown, { type DropdownSize } from './Dropdown'
 
 interface SelectDropdownProps {
@@ -24,6 +25,8 @@ interface SelectDropdownProps {
   searchPlaceholder?: string
   /** Preferred panel height; it still shrinks to the room on its side. */
   maxHeight?: number
+  /** Trigger metrics, for a row that sizes its controls together. */
+  style?: CSSProperties
 }
 
 // SelectDropdown is the compact single-select used by the worker filters and
@@ -44,6 +47,7 @@ export default function SelectDropdown({
   searchable,
   searchPlaceholder,
   maxHeight,
+  style,
 }: SelectDropdownProps) {
   return (
     <Dropdown
@@ -60,6 +64,7 @@ export default function SelectDropdown({
       searchable={searchable}
       searchPlaceholder={searchPlaceholder}
       maxHeight={maxHeight}
+      style={style}
     />
   )
 }

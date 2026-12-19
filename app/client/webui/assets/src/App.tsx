@@ -950,7 +950,7 @@ export default function App() {
     return () => { alive = false }
   }, [mode])
   const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
-  const finishOnboarding = async (viewMode: 'resident' | 'task') => {
+  const finishOnboarding = async (viewMode: 'resident' | 'task', projectId?: string) => {
     try {
       const raw = localStorage.getItem('niq-sidebar-worker-filter')
       const f = raw ? JSON.parse(raw) : {}
@@ -959,6 +959,9 @@ export default function App() {
     const next: OnboardingState = { done: true, skipped: false }
     setOnboarding(next)
     try { await updateOnboarding(next) } catch { /* the guide is local until told otherwise */ }
+    // Land in the project the guide just created (it is started by the create
+    // call). Without one, reload back to the projects page as before.
+    if (projectId) { openProject(projectId); return }
     window.location.reload()
   }
 
@@ -2515,7 +2518,7 @@ export default function App() {
           // live (its project/provider panels are what the steps point at).
           <Onboarding embedded onFinish={finishOnboarding} />
         ) : mode !== 'project' ? (
-          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} onOpenProviders={() => selectPanel('providers')} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
         ) : panel === 'onboarding' ? (
           <Onboarding embedded onFinish={finishOnboarding} />
         ) : panel === 'templates' ? (

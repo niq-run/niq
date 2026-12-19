@@ -69,7 +69,10 @@ export async function discoverModels(entry: {
   api_key?: string
   headers?: Record<string, string>
 }): Promise<{ models: { name: string; context_window?: number; max_output?: number }[] }> {
-  const res = await fetch(p('/api/providers/models'), {
+  // The control plane owns the provider catalog, so this endpoint is at the
+  // origin root like fetchProviders/updateProviders -- not under /p/<id>/,
+  // where the project API (which has no provider routes) would answer 404.
+  const res = await fetch(CONTROL + '/api/providers/models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(entry),

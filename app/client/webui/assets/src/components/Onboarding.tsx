@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useI18n, type StringKey } from '../i18n'
@@ -37,12 +37,22 @@ const PROVIDER_TYPES = [
 
 export type OnboardingViewMode = 'resident' | 'task'
 
+// One height for every control in the onboarding forms: text field, select,
+// segmented row and primary button. The font grew, so the default control
+// height no longer matched across them.
+const FIELD_H = 40
+
 // Onboarding is the first-run guide: a full-screen three-step dialog over the
 // control plane. It is shown only while the gateway reports neither "done" nor
 // "skipped"; finishing applies the chosen default view and records the state,
 // skipping records the dismissal.
-export default function Onboarding({ onFinish, embedded = false }: {
-  onFinish: (mode: OnboardingViewMode) => void
+export default function Onboarding({ onFinish, embedded = false, onOpenProviders }: {
+  // projectId is the project created during this session, if any: finishing
+  // should land in it rather than wherever the URL happens to point.
+  onFinish: (mode: OnboardingViewMode, projectId?: string) => void
+  // Jump to the full provider configuration page. The list below already
+  // refreshes itself; this replaces a refresh button with a way out.
+  onOpenProviders?: () => void
   // Embedded: render as a page inside the main area (opened from the resource
   // list) instead of a full-window overlay. The dismiss then just closes it:
   // browsing the guide again must not rewrite the gateway's flags.
@@ -64,6 +74,76 @@ export default function Onboarding({ onFinish, embedded = false }: {
   const [providerErr, setProviderErr] = useState('')
   const [modelCount, setModelCount] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
+
+  // ── Already configured providers ──
+  // The catalog is global and may be filled in outside this dialog (the
+  // onboarding prompt sends the user to another agent). Listing it here both
+  // shows what exists and lets a just-made configuration be verified without
+  // leaving the page: re-read on focus and on a slow tick, verify per entry.
+  const [configured, setConfigured] = useState<any[]>([])
+  const [activeProvider, setActiveProvider] = useState('')
+  const [configuredErr, setConfiguredErr] = useState('')
+  // name → 'busy' | 'ok:<n>' | the failure text
+  const [checks, setChecks] = useState<Record<string, string>>({})
+  const loadConfigured = async () => {
+    try {
+      const cfg: any = await fetchProviders()
+      setConfigured(Array.isArray(cfg?.providers) ? cfg.providers : [])
+      setActiveProvider(typeof cfg?.active === 'string' ? cfg.active : '')
+      setConfiguredErr('')
+    } catch (e) {
+      setConfiguredErr(String((e as Error)?.message || e))
+    }
+  }
+  useEffect(() => {
+    void loadConfigured()
+    const onFocus = () => { void loadConfigured() }
+    window.addEventListener('focus', onFocus)
+    // A user may configure the catalog from a terminal beside this window,
+    // where no focus change happens: a slow re-read keeps the list honest.
+    const timer = window.setInterval(() => { void loadConfigured() }, 5000)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.clearInterval(timer)
+    }
+  }, [])
+  const verifyProvider = async (prov: any) => {
+    setChecks((prev) => ({ ...prev, [prov.name]: 'busy' }))
+    try {
+      const found = await discoverModels({
+        name: prov.name, type: prov.type, base_url: prov.base_url,
+        api_key: prov.api_key, headers: prov.headers,
+      })
+      setChecks((prev) => ({ ...prev, [prov.name]: 'ok:' + (found.models?.length ?? 0) }))
+    } catch (e) {
+      setChecks((prev) => ({ ...prev, [prov.name]: String((e as Error)?.message || e) }))
+    }
+  }
+  // Probe every configured provider once, without waiting for a click: a
+  // provider that already has a key is checked as soon as it is listed (and
+  // again only if it disappears and comes back). The ref keeps the 5s re-read
+  // from launching the same probe twice.
+  const probingRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    for (const prov of configured) {
+      if (!prov.api_key || checks[prov.name] !== undefined || probingRef.current.has(prov.name)) continue
+      probingRef.current.add(prov.name)
+      void verifyProvider(prov).finally(() => probingRef.current.delete(prov.name))
+    }
+    // checks is read as a guard, not as a trigger: a finished probe re-renders
+    // with a result and the loop simply skips it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configured])
+  // A provider that answered its model list is usable: the quick presets below
+  // are then just noise, so the row folds away while one is available.
+  const anyAvailable = configured.some((prov) => checks[prov.name]?.startsWith('ok:'))
+  // With a usable provider the form folds away; this lets the user open it
+  // again on purpose (to add or change one).
+  const [formOpen, setFormOpen] = useState(false)
+  // The two ways to reach the same goal -- a provider entry in the catalog:
+  // type it in here, or hand the migration note to another agent.
+  const [configTab, setConfigTab] = useState<'manual' | 'agent'>('manual')
+
   const pickPreset = (p: typeof PROVIDER_PRESETS[number]) => {
     setPreset(p)
     setProviderType(p.type)
@@ -121,6 +201,7 @@ export default function Onboarding({ onFinish, embedded = false }: {
       await updateProviders(cfg)
       setSaved(true)
       setApiKey('')
+      void loadConfigured()
     } catch (e) {
       setProviderErr(String((e as Error)?.message || e))
     }
@@ -168,8 +249,21 @@ export default function Onboarding({ onFinish, embedded = false }: {
     background: surface, border: '1px solid ' + colors.border,
     borderRadius: POPUP_RADIUS, padding: 20,
   }
+  // Every step in the footer is a real target: the guide is browsable, not a
+  // gate -- nobody should feel they must finish step 1 to look at step 2.
   const stepLabel = (i: number, key: StringKey) => (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: i === step ? colors.text : colors.textDimmed, fontSize: fontSizes.lg }}>
+    <span
+      role="button"
+      aria-current={i === step ? 'step' : undefined}
+      title={t('onboarding.step.jump')}
+      onClick={() => setStep(i as 0 | 1 | 2)}
+      className="btn-hover"
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 8,
+        color: i === step ? colors.text : colors.textDimmed, fontSize: fontSizes.lg,
+        cursor: 'pointer', userSelect: 'none', padding: '2px 6px', borderRadius: 6,
+      }}
+    >
       <span style={{
         width: 26, height: 26, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         border: '1px solid ' + (i === step ? colors.accent : colors.border),
@@ -184,7 +278,8 @@ export default function Onboarding({ onFinish, embedded = false }: {
       className={disabled ? undefined : 'btn-hover'}
       style={{
         cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
-        padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
+        height: FIELD_H, boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center',
+        padding: '0 24px', borderRadius: 6, fontSize: fontSizes.lg,
         background: disabled ? colors.bgChip : colors.accent, color: disabled ? colors.textDimmed : colors.onAccent,
       }}
     >
@@ -231,24 +326,172 @@ export default function Onboarding({ onFinish, embedded = false }: {
       {/* Body: the content sits in the middle of the free space (and simply
           scrolls when it is taller than the pane). */}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: embedded ? '28px 32px 36px' : '36px 40px 48px' }}>
-        <div style={{ width: '100%', maxWidth: 900, margin: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{ width: '100%', maxWidth: 900, margin: 'auto', display: 'flex', flexDirection: 'column', gap: 22 }}>
 
           {step === 0 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.provider.title')}</div>
+              <div style={{ fontSize: fontSizes.h2, fontWeight: 600, letterSpacing: -0.3 }}>{t('onboarding.provider.title')}</div>
               <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.provider.desc')}</div>
             </div>
-            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* What is already configured, read from provider.json -- the
+                same catalog the form below writes. Read-only: it is here to
+                confirm (and verify) an existing setup, not to edit it. */}
+            {/* Roomy under the title, tight at the bottom: the rows carry
+                their own vertical padding, so a card bottom padding on top of
+                it only adds dead space. */}
+            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 0, padding: '20px 20px 8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                <span style={{ fontSize: fontSizes.lg, fontWeight: 600 }}>{t('onboarding.configured.title')}</span>
+                <span style={{ flex: 1 }} />
+                {onOpenProviders && (
+                  <TextButton size="sm" onClick={onOpenProviders}>{t('onboarding.configured.openProviders')}</TextButton>
+                )}
+              </div>
+              {configuredErr && (
+                <div style={{ color: colors.toolFailed, fontSize: fontSizes.base }}>{t('onboarding.configured.loadFailed', { err: configuredErr })}</div>
+              )}
+              {!configuredErr && configured.length === 0 && (
+                <div style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.configured.empty')}</div>
+              )}
+              {configured.map((prov) => {
+                const check = checks[prov.name]
+                const ok = check?.startsWith('ok:')
+                const models = Array.isArray(prov.models) ? prov.models.length : (prov.model ? 1 : 0)
+                return (
+                  <div key={prov.name} style={{
+                    display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                    padding: '10px 2px', borderTop: '1px solid ' + colors.borderLight,
+                    fontSize: fontSizes.md, lineHeight: 1.7,
+                  }}>
+                    <span style={{ color: colors.text, fontWeight: 600 }}>{prov.name}</span>
+                    {prov.name === activeProvider && (
+                      <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('onboarding.configured.active')}</span>
+                    )}
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, border: '1px solid ' + colors.border, borderRadius: 4, padding: '0 6px', lineHeight: '18px' }}>{prov.type || 'openai-compatible'}</span>
+                    {/* The URL is the one elastic field: it truncates (with the
+                        full value in its tooltip) instead of wrapping the row. */}
+                    <span title={prov.base_url || undefined} style={{
+                      color: colors.textDim, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      fontSize: fontSizes.sm, flex: '1 1 140px', minWidth: 0,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>{prov.base_url || '—'}</span>
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>{t('onboarding.configured.models', { n: models })}</span>
+                    {!prov.api_key && <span style={{ color: colors.warn, fontSize: fontSizes.sm, flexShrink: 0 }}>{t('onboarding.configured.noKey')}</span>}
+                    {check === 'busy' ? (
+                      <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>{t('onboarding.configured.verifying')}</span>
+                    ) : ok || check ? (
+                      // Availability is the row's last mark: a green dot when
+                      // the provider answered its model list, a red one when it
+                      // failed (click either to check again).
+                      <span
+                        role="button"
+                        title={(ok ? t('onboarding.configured.ok', { n: check.slice(3) }) : check) + ' · ' + t('onboarding.configured.recheck')}
+                        className="btn-hover"
+                        onClick={() => { void verifyProvider(prov) }}
+                        style={{ display: 'inline-flex', alignItems: 'center', padding: '0 5px', cursor: 'pointer', borderRadius: 4, userSelect: 'none' }}
+                      >
+                        <span style={{
+                          width: 8, height: 8, borderRadius: 4,
+                          background: ok ? colors.toolCompleted : colors.toolFailed,
+                        }} />
+                      </span>
+                    ) : (
+                      <TextButton size="sm" onClick={() => { void verifyProvider(prov) }}>
+                        {t('onboarding.configured.verify')}
+                      </TextButton>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {anyAvailable && !formOpen ? (
+              // Everything below is already done: one prominent line the same
+              // width as the list above, pointing at the next step instead of
+              // offering a second way to configure what is configured.
+              <div style={{ ...card, border: '1px solid ' + colors.toolCompleted, display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ color: colors.toolCompleted, fontSize: 20, lineHeight: 1, flexShrink: 0 }}>{'\u2713'}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: fontSizes.md, fontWeight: 600 }}>{t('onboarding.configured.ready')}</div>
+                  <div style={{ color: colors.textDim, fontSize: fontSizes.sm, marginTop: 3, lineHeight: 1.5 }}>{t('onboarding.configured.readyHint')}</div>
+                </div>
+                <span
+                  onClick={() => setStep(1)}
+                  className="btn-hover"
+                  style={{
+                    flexShrink: 0, cursor: 'pointer', userSelect: 'none',
+                    padding: '6px 16px', borderRadius: 6, fontSize: fontSizes.sm,
+                    background: colors.accent, color: colors.onAccent,
+                  }}
+                >
+                  {t('onboarding.configured.continue')}
+                </span>
+              </div>
+            ) : (
+            <>
+            {/* The two ways are one goal, so they get one section: a proper
+                second-level heading, the same big choice cards as the final
+                step, and the chosen way's panel under them. */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                <div style={{ fontSize: fontSizes.xl, fontWeight: 600 }}>{t('onboarding.provider.ways')}</div>
+                <span style={{ flex: 1 }} />
+                {anyAvailable && (
+                  <TextButton size="xs" onClick={() => setFormOpen(false)}>{t('onboarding.configured.hideForm')}</TextButton>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8 }}>
+                {([
+                  ['manual', 'onboarding.provider.tab.manual', 'onboarding.provider.tab.manualHint'],
+                  ['agent', 'onboarding.provider.tab.agent', 'onboarding.provider.tab.agentHint'],
+                ] as const).map(([tab, label, hint]) => (
+                  <div
+                    key={tab}
+                    onClick={() => setConfigTab(tab)}
+                    className="btn-hover"
+                    style={{
+                      ...card, flex: '1 1 260px', padding: '16px 18px', cursor: 'pointer',
+                      position: 'relative', display: 'flex', flexDirection: 'column', gap: 4,
+                      border: '1px solid ' + (configTab === tab ? colors.accent : colors.border),
+                      background: configTab === tab ? colors.selectedBg : surface,
+                    }}
+                  >
+                    <span style={{
+                      position: 'absolute', right: 14, top: 14,
+                      width: 12, height: 12, borderRadius: '50%', boxSizing: 'border-box',
+                      border: '1.5px solid ' + (configTab === tab ? colors.accent : colors.border),
+                      background: configTab === tab ? colors.accent : 'transparent',
+                    }} />
+                    <strong style={{ fontSize: fontSizes.lg, fontWeight: 600 }}>{t(label)}</strong>
+                    <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.6 }}>{t(hint)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div style={{ ...card, padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {configTab === 'agent' ? (
+                <>
+                  <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.6 }}>{t('onboarding.agentGuide.desc')}</div>
+                  <div style={{
+                    background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 6,
+                    padding: '12px 14px', fontSize: fontSizes.sm, lineHeight: 1.7, color: colors.textMuted,
+                    whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text',
+                  }}>{guideText}</div>
+                  <div>
+                    <TextButton size="xs" onClick={copyGuide}>{copied ? t('onboarding.agentGuide.copied') : t('onboarding.agentGuide.copy')}</TextButton>
+                  </div>
+                </>
+              ) : (
+              <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.preset')}</span>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.provider.preset')}</span>
                 {PROVIDER_PRESETS.map((p) => (
                   <span
                     key={p.name}
                     onClick={() => pickPreset(p)}
                     className="btn-hover"
                     style={{
-                      cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.sm,
-                      padding: '3px 10px', borderRadius: 999,
+                      cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.base,
+                      padding: '4px 12px', borderRadius: 999,
                       border: '1px solid ' + (preset.name === p.name ? colors.accent : colors.border),
                       color: preset.name === p.name ? colors.accent : colors.textMuted,
                     }}
@@ -256,22 +499,25 @@ export default function Onboarding({ onFinish, embedded = false }: {
                 ))}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.type')}</span>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.provider.type')}</span>
                 <SegmentedControl
                   ariaLabel={t('onboarding.provider.type')}
                   value={providerType}
                   onChange={(v) => { setProviderType(v); setSaved(false); setProviderErr('') }}
-                  size="md"
+                  size="lg"
+                  style={{ height: FIELD_H }}
                   options={PROVIDER_TYPES.map((o) => ({ value: o.value, label: o.label }))}
                 />
               </div>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.endpoint')}</span>
-                <TextInput value={endpoint} onChange={(e) => { setEndpoint(e.target.value); setSaved(false) }} placeholder="https://api.deepseek.com/v1" />
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.provider.endpoint')}</span>
+                <TextInput value={endpoint} onChange={(e) => { setEndpoint(e.target.value); setSaved(false) }} placeholder="https://api.deepseek.com/v1"
+                  style={{ height: FIELD_H, boxSizing: 'border-box', fontSize: fontSizes.lg, padding: '0 12px' }} />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.provider.key')}</span>
-                <TextInput type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setSaved(false) }} placeholder="sk-…" />
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.provider.key')}</span>
+                <TextInput type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setSaved(false) }} placeholder="sk-…"
+                  style={{ height: FIELD_H, boxSizing: 'border-box', fontSize: fontSizes.lg, padding: '0 12px' }} />
               </label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <span
@@ -280,7 +526,7 @@ export default function Onboarding({ onFinish, embedded = false }: {
                   style={{
                     cursor: saving ? 'default' : 'pointer', userSelect: 'none',
                     display: 'inline-flex', alignItems: 'center', gap: 8,
-                    padding: '8px 20px', borderRadius: 6, fontSize: fontSizes.base,
+                    height: FIELD_H, boxSizing: 'border-box', padding: '0 24px', borderRadius: 6, fontSize: fontSizes.lg,
                     background: (!endpoint.trim() || !apiKey.trim()) ? colors.bgChip : colors.accent,
                     color: (!endpoint.trim() || !apiKey.trim()) ? colors.textDimmed : colors.onAccent,
                     opacity: saving ? 0.85 : 1,
@@ -290,53 +536,53 @@ export default function Onboarding({ onFinish, embedded = false }: {
                   {saving ? t('onboarding.provider.saving') : saved ? t('onboarding.provider.resave') : t('onboarding.provider.save')}
                 </span>
                 {!providerErr && saved && (
-                  <span style={{ color: colors.toolCompleted, fontSize: fontSizes.sm }}>
+                  <span style={{ color: colors.toolCompleted, fontSize: fontSizes.base }}>
                     {t('onboarding.provider.savedWith', { name: preset.name, count: modelCount ?? 0 })}
                   </span>
                 )}
-                {providerErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{providerErr}</span>}
+                {providerErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.base }}>{providerErr}</span>}
               </div>
+              </>
+              )}
             </div>
-            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: fontSizes.md, fontWeight: 600 }}>{t('onboarding.agentGuide.title')}</div>
-              <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.6 }}>{t('onboarding.agentGuide.desc')}</div>
-              <div style={{
-                background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 6,
-                padding: '12px 14px', fontSize: fontSizes.sm, lineHeight: 1.7, color: colors.textMuted,
-                whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text',
-              }}>{guideText}</div>
-              <div>
-                <TextButton size="xs" onClick={copyGuide}>{copied ? t('onboarding.agentGuide.copied') : t('onboarding.agentGuide.copy')}</TextButton>
+            </>
+            )}
+
+            {anyAvailable && !formOpen && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: -8 }}>
+                <TextButton size="xs" onClick={() => setFormOpen(true)}>{t('onboarding.configured.expand')}</TextButton>
               </div>
-            </div>
+            )}
           </>)}
 
           {step === 1 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.project.title')}</div>
+              <div style={{ fontSize: fontSizes.h2, fontWeight: 600, letterSpacing: -0.3 }}>{t('onboarding.project.title')}</div>
               <div style={{ color: colors.textDim, fontSize: fontSizes.base, marginTop: 6, lineHeight: 1.7 }}>{t('onboarding.project.desc')}</div>
             </div>
-            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.project.name')}</span>
-                <TextInput value={projectName} onChange={(e) => { setProjectName(e.target.value); setCreated(null) }} placeholder="my-project" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.project.name')}</span>
+                <TextInput value={projectName} onChange={(e) => { setProjectName(e.target.value); setCreated(null) }} placeholder="my-project"
+                  style={{ height: FIELD_H, boxSizing: 'border-box', fontSize: fontSizes.lg, padding: '0 12px' }} />
               </label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('onboarding.project.template')}</span>
-                <SelectDropdown value={template} options={templates} placeholder="default" onChange={setTemplate} allowClear={false} size="field" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.base }}>{t('onboarding.project.template')}</span>
+                <SelectDropdown value={template} options={templates} placeholder="default" onChange={setTemplate} allowClear={false} size="field"
+                  style={{ height: FIELD_H, boxSizing: 'border-box', fontSize: fontSizes.lg, padding: '0 12px' }} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 {primary(creating ? t('onboarding.project.creating') : t('onboarding.project.create'), create, creating || !projectName.trim())}
-                {created && <span style={{ color: colors.toolCompleted, fontSize: fontSizes.xs }}>{t('onboarding.project.created', { name: created })}</span>}
-                {projectErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{projectErr}</span>}
+                {created && <span style={{ color: colors.toolCompleted, fontSize: fontSizes.base }}>{t('onboarding.project.created', { name: created })}</span>}
+                {projectErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.base }}>{projectErr}</span>}
               </div>
             </div>
-            <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: 1.6 }}>{t('onboarding.project.note')}</div>
+            <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, lineHeight: 1.7 }}>{t('onboarding.project.note')}</div>
           </>)}
 
           {step === 2 && (<>
             <div>
-              <div style={{ fontSize: fontSizes.xxl, fontWeight: 600 }}>{t('onboarding.view.title')}</div>
+              <div style={{ fontSize: fontSizes.h2, fontWeight: 600, letterSpacing: -0.3 }}>{t('onboarding.view.title')}</div>
             </div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               {([
@@ -390,7 +636,7 @@ export default function Onboarding({ onFinish, embedded = false }: {
           {step > 0 && <TextButton size="sm" onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>{t('onboarding.back')}</TextButton>}
           {step < 2
             ? primary(t('onboarding.next'), () => setStep((s) => (s + 1) as 0 | 1 | 2))
-            : primary(t('onboarding.finish'), () => onFinish(mode))}
+            : primary(t('onboarding.finish'), () => onFinish(mode, created ?? undefined))}
         </div>
       </div>
     </div>
