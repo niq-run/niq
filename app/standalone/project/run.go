@@ -32,6 +32,7 @@ import (
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	"github.com/niq-run/niq/core/runtime/transport/httptrans"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
+	"github.com/niq-run/niq/core/workers/credential"
 	"github.com/niq-run/niq/core/workers/user"
 )
 
@@ -68,6 +69,9 @@ func RunProject(opts ProjectRunOptions) error {
 	// One-time conversion of legacy project files; the runtime below reads
 	// schema 2 only.
 	if err := migrate.EnsureProject(store.ProjectDir(opts.ProjectID)); err != nil {
+		return err
+	}
+	if err := migrate.EnsureSecrets(store.SecretsDir()); err != nil {
 		return err
 	}
 	p, err := LoadProject(opts.ProjectID)
@@ -318,7 +322,7 @@ func runAssembly(opts assemblyOptions) error {
 	// The worker control plane: ONE owner of every placement and of the
 	// manifest. The host worker drives it over the bus; this assembly only
 	// injects the providers and starts/stops it.
-	protected := []string{hostWorkerID}
+	protected := []string{hostWorkerID, projbuiltin.DefaultCredentialWorkerID}
 	if opts.WebUIAddr != "" {
 		protected = append(protected, projbuiltin.DefaultUserWorkerID)
 	}
@@ -347,6 +351,12 @@ func runAssembly(opts assemblyOptions) error {
 		Secrets:    creds,
 	})
 
+	credWorker, err := joinCredentialWorker(ctx, creds, listener, busControl)
+	if err != nil {
+		return fmt.Errorf("project: join credential worker: %w", err)
+	}
+	defer func() { _ = credWorker.Stop() }()
+
 	buildCtx := projbuiltin.BuildContext{
 		ProjectID:          opts.ContextInfo.Project,
 		Bus:                busControl,
@@ -357,6 +367,7 @@ func runAssembly(opts assemblyOptions) error {
 		NewProviderBinding: providers.NewBinding,
 		ProgramsRoot:       opts.ProgramsRoot,
 		Credentials:        creds,
+		Secrets:            creds,
 		TypeNames:          cp.TypeNames,
 		TypeSpecs:          cp.TypeSpecs,
 		// A worker's "last active" stamp is a tiny index write, not a checkpoint:
@@ -418,6 +429,7 @@ func runAssembly(opts assemblyOptions) error {
 		app.SetContext(opts.ContextInfo)
 		app.SetProjectDir(opts.ProjDir)
 		app.SetBusControl(busControl)
+		app.SetSecrets(creds)
 		// Order the worker list by the stamp each worker persists when it
 		// receives an event. Activity is not runtime state, so it is its own
 		// store sharing the workers/ root.
@@ -539,6 +551,46 @@ func loadOrCreateRootSecret(dir string) ([]byte, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// joinCredentialWorker brings the app-hosted credential broker onto the bus.
+// It is a built-in service identity like the user worker: no declaration, no
+// builder, grants declared in code. It needs the shared secret store's write
+// capability; consumers reach it over the bus and read secret entries through
+// their own read-only views.
+func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *inprocess.InProcListener, bus corebus.Control) (*credential.Worker, error) {
+	id := projbuiltin.DefaultCredentialWorkerID
+	identity := corebus.Identity{
+		WorkerID: id,
+		Type:     projbuiltin.TypeCredential,
+		PublishAllow: []event.PublishPattern{
+			event.NewPublishPattern("request.*"),
+			event.NewPublishPattern("worker.ready"),
+		},
+		SubscribeAllow: []event.EventPattern{event.NewPattern("worker.health")},
+	}
+	if _, ok := bus.Lookup(id); ok {
+		if err := bus.UpdateACL(id, identity.PublishAllow, identity.SubscribeAllow); err != nil {
+			return nil, fmt.Errorf("refresh identity: %w", err)
+		}
+	} else if err := bus.Register(identity); err != nil {
+		return nil, fmt.Errorf("register identity: %w", err)
+	}
+	ch := inprocess.NewWorkerSide(id, listener)
+	if err := ch.Connect(ctx, "inproc://credential"); err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	w := credential.New(credential.Config{
+		ID:           id,
+		Bus:          ch,
+		Secrets:      creds,
+		Resolve:      creds.Resolve,
+		UserWorkerID: projbuiltin.DefaultUserWorkerID,
+	})
+	if err := w.Start(ctx); err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
 // joinWebUIWorker brings the app-hosted interface worker onto the bus.

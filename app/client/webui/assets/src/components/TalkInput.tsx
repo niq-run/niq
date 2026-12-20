@@ -15,7 +15,7 @@ import { prefetchWorkerSkills, skillEntry, useSkillsVersion } from '../services/
 import { prefetchPrograms, programEntry, useProgramsVersion } from '../services/programs'
 import { registerReference, type ReferenceInfo } from '../services/references'
 import { isDesktopShell, readDesktopPaste } from '../services/desktop'
-import { isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
 
@@ -216,9 +216,18 @@ interface TalkInputProps {
   // Opens a worker's detail overlay: the fixed target's name links there, and
   // the context popover's "View details" jumps into its context tab.
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
+  // A send was refused because the message has no target: open the target
+  // picker with a short explanation instead of dropping the draft.
+  promptTarget?: boolean
+  // The prompt's answer: the picked worker (already added to the target set),
+  // or null when it was dismissed.
+  onTargetPrompt?: (picked: string | null) => void
+  // When the prompt opens the target picker, narrow it to these workers (the
+  // ones in the current view). Empty means the view is "all": keep everyone.
+  promptChoices?: string[]
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -234,9 +243,25 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   //              draft alone, so choosing who to address never puts text in the
   //              box.
   const [pickerFor, setPickerFor] = useState<'text' | 'target'>('text')
+  // The no-target prompt: the target picker, opened by the send that found
+  // nothing to address, with a one-line explanation and an opt-out.
+  const [targetPrompt, setTargetPrompt] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   // Live query for the worker picker's search box (seeded from the @token being
   // typed); used to filter the dropdown.
+  useEffect(() => {
+    if (!promptTarget) return
+    setTargetPrompt(true)
+    setPickerFor('target')
+    setPickerOpen(true)
+  }, [promptTarget])
+  // Dismissed (Escape, outside click) without picking: hand the answer back so
+  // the parent can stop asking, then drop the prompt.
+  useEffect(() => {
+    if (!targetPrompt || pickerOpen) return
+    setTargetPrompt(false)
+    onTargetPrompt?.(null)
+  }, [targetPrompt, pickerOpen, onTargetPrompt])
   const [pickerQuery, setPickerQuery] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
   // ── Slash command menu (generic multi-level dropdown) ──
@@ -345,7 +370,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
   // input.
   const partners = useMemo(() => workers.filter(w => isTalkPartnerType(w.type)), [workers])
-  const mentionSpellingList = useMemo(() => mentionSpellings(partners), [partners])
+  // Everyone the @ picker may mention: every worker is a potential resource,
+  // not only the reason partners a message can be addressed to. A mention of a
+  // non-partner is text the reason worker reads (it may then call that worker);
+  // it never becomes a send target (see `mentioned` below).
+  const mentionableWorkers = useMemo(() => workers.filter(w => !archived.has(w.id)), [workers, archived])
+  const mentionSpellingList = useMemo(() => mentionSpellings(mentionableWorkers), [mentionableWorkers])
 
   // ── Attachments ──
   const stage = (a: StagedAttachment) => {
@@ -499,32 +529,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // punctuation), and only the pick's own name list can tell how much of it is
     // the name.
     const beforeCursor = val.slice(0, cursorPos)
-    // A "/" at the start of the draft or after whitespace opens the slash
-    // command menu beside the slash. A slash inside a path/URL does not start
-    // the menu; once open, the query may itself contain slashes so a program's
-    // slash-name (e.g. "ptc/hello") can be typed through.
+    // Typed "/" is just a character in the composer: the slash command line is
+    // an ex command (":" or "/") opened from normal mode, outside the input.
+    // The @ picker is the composer's one reference menu.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
-    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
-    if (slashMatch && !atMatch) {
-      setPickerOpen(false)
-      if (!menuOpen || menuSource !== 'slash') {
-        // Fresh slash token: always start at the command root.
-        setMenuPath([])
-        // Warm any worker/program list whose prefetch has not landed yet.
-        for (const w of skillableWorkers) void prefetchWorkerSkills(w.id)
-        void prefetchPrograms()
-      }
-      setMenuSource('slash')
-      setMenuOpen(true)
-      setMenuQuery(slashMatch[2].toLowerCase())
-      setMenuIndex(0)
-      // Anchor the popup beside the slash character itself, not the action row.
-      const slashPos = (slashMatch.index ?? 0) + slashMatch[1].length
-      const anchor = composerRef.current?.getCaretRect(slashPos) ?? composerRef.current?.getCaretRect(cursorPos)
-      if (anchor) setSlashAnchor(anchor)
-    } else if (menuOpen && menuSource === 'slash') {
-      closeSlashMenu()
-    }
     if (atMatch) {
       if (menuOpen) closeSlashMenu()
       setPickerFor('text')
@@ -540,15 +548,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // first-appearance order. They are the message's recipients, so the chip can
   // show exactly who will receive it and the picker can check them off.
   const mentioned = useMemo(() => mentionsIn(input, partners), [input, partners])
+  // Every mention in the draft, partners included: the picker's checkmarks and
+  // its toggle-off path work for a mentioned resource too.
+  const mentionedAny = useMemo(() => mentionsIn(input, mentionableWorkers), [input, mentionableWorkers])
 
-  // Recipients: the target set plus whatever the draft @-mentions. Typing an @
-  // appends to the set (de-duplicated) instead of replacing it, so the chip
-  // always shows the full set the message will go to.
-  const typedTargets = mentioned
-  const recipients = mergeTargets(targets, typedTargets)
+  // Recipients are the TARGET set, nothing else. A mention is a reference in
+  // the prose (it may name a worker or a resource), not an addressee: the two
+  // are deliberately separate, so @-ing a worker does not silently send it the
+  // message. The reason worker reads the mention and decides whether to call it.
+  const recipients = targets
   // What the picker's checkmarks reflect: a typed mention being completed, or
   // the recipient set the chip edits (target set plus typed mentions).
-  const checkedTargets = pickerFor === 'target' ? recipients : typedTargets
+  const checkedTargets = pickerFor === 'target' ? recipients : mentionedAny
+  const typedTargets = mentioned
 
   // ── Single-target model settings ──
   // In single-selection mode there is exactly one fixed target, so its chip can
@@ -717,7 +729,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // already-complete token) it simply inserts at the caret, so picks accumulate
   // into a multi-mention.
   const insertMention = (id: string) => {
-    const w = partners.find(p => p.id === id)
+    const w = mentionableWorkers.find(p => p.id === id)
     const name = w ? mentionName(w) : id
     const cursorPos = composerRef.current?.getCaret() ?? input.length
     const beforeCursor = input.slice(0, cursorPos)
@@ -736,7 +748,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // spelling is removed. A mention ends at whitespace or at sentence
   // punctuation — "@ops." is ops followed by a period.
   const removeMention = (id: string) => {
-    const w = partners.find(p => p.id === id)
+    const w = mentionableWorkers.find(p => p.id === id)
     const spellings = new Set([w ? mentionName(w) : id, id])
     let next = input
     for (const sp of spellings) {
@@ -764,15 +776,42 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // picking a recipient edits the target set instead. Enter commits without
   // toggling, a click toggles.
   const commitPicker = (id: string, toggle = true) => {
+    // Resource rows are references only (they never address a message).
+    if (pickerFor === 'text' && id === 'attach:file') {
+      openAttachmentPicker()
+      return
+    }
+    if (pickerFor === 'text' && (id.startsWith('skill:') || id.startsWith('program:'))) {
+      if (id.startsWith('skill:')) {
+        const rest = id.slice('skill:'.length)
+        const sep = rest.indexOf(':')
+        const workerId = sep > 0 ? rest.slice(0, sep) : ''
+        const key = sep > 0 ? rest.slice(sep + 1) : rest
+        const sk = skillEntry(workerId).skills.find(x => (x.path || x.name) === key)
+        if (sk) insertSkillReference(sk, workerId)
+      } else {
+        const prog = programEntry().programs.find(x => x.name === id.slice('program:'.length))
+        if (prog) insertProgramReference(prog)
+      }
+      setPickerOpen(false)
+      setPickerQuery('')
+      setMentionIndex(0)
+      requestAnimationFrame(() => composerRef.current?.focus())
+      return
+    }
     if (pickerFor === 'target') {
       if (checkedTargets.includes(id)) {
         if (toggle) removeTarget(id)
       } else {
         addTarget(id)
+        if (targetPrompt) {
+          setTargetPrompt(false)
+          onTargetPrompt?.(id)
+        }
       }
-    } else if (toggle && mentioned.includes(id)) {
+    } else if (toggle && mentionedAny.includes(id)) {
       removeMention(id)
-    } else if (!mentioned.includes(id)) {
+    } else if (!mentionedAny.includes(id)) {
       insertMention(id)
     }
     setPickerOpen(false)
@@ -864,9 +903,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const cursorPos = composerRef.current?.getCaret() ?? input.length
     const beforeCursor = input.slice(0, cursorPos)
     const afterCursor = input.slice(cursorPos)
-    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
-    const head = slashMatch
-      ? beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+    // The reference may be picked from the "/" menu or from the @ picker:
+    // either token is consumed by the pick (the chip sentence replaces it).
+    const tokenMatch = beforeCursor.match(/(^|\s)[\/@]([^\s@]*)$/)
+    const head = tokenMatch
+      ? beforeCursor.slice(0, (tokenMatch.index ?? 0) + tokenMatch[1].length)
       : beforeCursor
     const sep = head && !/\s$/.test(head) ? ' ' : ''
     const prefix = head + sep + info.sentence + ' '
@@ -931,19 +972,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     void prefetchPrograms()
   }
 
-  // Attachment picked from the slash menu: the "/query" token disappears
-  // like it does for a reference, and the file picker opens in its place.
-  const openSlashAttachmentPicker = () => {
+  // Attachment picked from the "/" menu or the @ picker: the "/query" or
+  // "@query" token disappears like it does for a reference, and the file
+  // picker opens in its place.
+  const openAttachmentPicker = () => {
     const cursorPos = composerRef.current?.getCaret() ?? input.length
     const beforeCursor = input.slice(0, cursorPos)
     const afterCursor = input.slice(cursorPos)
-    const slashMatch = beforeCursor.match(/(^|\s)\/([^\s]*)$/)
-    if (slashMatch) {
-      const head = beforeCursor.slice(0, (slashMatch.index ?? 0) + slashMatch[1].length)
+    const tokenMatch = beforeCursor.match(/(^|\s)[\/@]([^\s@]*)$/)
+    if (tokenMatch) {
+      const head = beforeCursor.slice(0, (tokenMatch.index ?? 0) + tokenMatch[1].length)
       onInputChange(head + afterCursor)
       requestAnimationFrame(() => composerRef.current?.setCaret(head.length))
     }
     closeSlashMenu()
+    setPickerOpen(false)
+    setPickerQuery('')
+    setMentionIndex(0)
     fileInputRef.current?.click()
   }
 
@@ -951,7 +996,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (menuPath.length === 0) {
       // Slash root: skills, programs and attachments are the top level; there
       // is no separate "experience" page on the slash popup.
-      if (id === 'attach') openSlashAttachmentPicker()
+      if (id === 'attach') openAttachmentPicker()
       else if (id === 'skills') openSkillPicker()
       else if (id === 'programs') openProgramPicker()
       return
@@ -1017,7 +1062,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (e.isComposing || e.keyCode === 229) return false
     // Use the same pickable set the dropdown renders (archived/suspended
     // reason workers excluded), so Enter commits exactly the highlighted row.
-    const list = pickerWorkers
+    const list = pickerEntries
     // Arrow/ctrl+n/p cycle through the options (wrapping at both ends).
     if (list.length > 0) {
       const n = list.length
@@ -1107,11 +1152,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       removeAttachment(attachments[attachments.length - 1].id)
       return true
     }
+    if (e.key === 'Escape' && !composing && !pickerOpen && !menuOpen) {
+      // Vim-like: Escape leaves insert mode. Nothing focused means normal mode,
+      // where ':' / '/' open the command line and the page keys scroll.
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      return true
+    }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
-      // Nothing addressed means nothing to send: say so instead of swallowing
-      // the keystroke. (An addressed but empty draft is just a no-op.)
+      // Nothing addressed: the app owns that case (it opens the target picker
+      // with an explanation). Only a fleet with nobody to address is refused
+      // here. (An addressed but empty draft is just a no-op.)
       if (recipients.length === 0) {
-        flashNoTarget()
+        if (partners.length > 0) onSend()
+        else flashNoTarget()
         return true
       }
       if (canSend) onSend()
@@ -1210,11 +1263,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     composerRef.current?.setCaret(input.length)
   }, [mentionKey, input])
 
-  // Archived or suspended reason workers are not mentionable / targetable.
-  const pickableWorkers = useMemo(
-    () => partners.filter(w => !archived.has(w.id) && w.state !== 'suspended'),
-    [partners, archived],
-  )
+  // The @ picker offers every worker (a resource); the recipient chip's
+  // picker stays on the talk partners, the only workers a message can be
+  // addressed to. Archived or suspended ones are never pickable.
+  const pickableWorkers = useMemo(() => {
+    if (pickerFor === 'target') {
+      // The prompt asks "who do you send this to?" inside the view you are
+      // looking at, so it offers that view's workers; with no view selection
+      // ("all") every partner stays available.
+      const base = targetPrompt && promptChoices && promptChoices.length > 0
+        ? partners.filter(w => promptChoices.includes(w.id))
+        : partners
+      return base.filter(w => w.state !== 'suspended')
+    }
+    return mentionableWorkers.filter(w => w.state !== 'suspended')
+  }, [pickerFor, partners, mentionableWorkers, targetPrompt, promptChoices])
   // The dropdown's search box matches the display name, the id, the
   // description and the tags; an empty query keeps everything.
   const pickableShown = useMemo(() => {
@@ -1223,6 +1286,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return pickableWorkers.filter(w =>
       w.id.toLowerCase().includes(q) ||
       mentionName(w).toLowerCase().includes(q) ||
+      (w.type || '').toLowerCase().includes(q) ||
       (w.description || '').toLowerCase().includes(q) ||
       (w.tags || []).some(tag => tag.toLowerCase().includes(q)))
   }, [pickableWorkers, pickerQuery])
@@ -1232,6 +1296,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // spelling what you want puts it where the default highlight (and Enter)
   // lands. With no query, the recipients already addressed lead (in the chip's
   // order, so the two line up), then everyone else by display name.
+  // The dropdown's sections, in the order they are listed: reason workers are
+  // what a message is usually addressed to, then the other kinds a reason
+  // worker may be pointed at as resources.
+  const pickerGroupOf = useCallback((w: WorkerInfo) => {
+    if (isReasonFamilyType(w.type)) return t('picker.group.reason')
+    if (w.type === 'workspace') return t('picker.group.workspace')
+    if (w.type === 'mcp') return t('picker.group.mcp')
+    return t('picker.group.other')
+  }, [t])
+  const groupRank = (w: WorkerInfo) => {
+    if (isReasonFamilyType(w.type)) return 0
+    if (w.type === 'workspace') return 1
+    if (w.type === 'mcp') return 2
+    return 3
+  }
   const pickerWorkers = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase()
     if (q) {
@@ -1241,7 +1320,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         if (name === q || id === q) return 0
         return name.startsWith(q) || id.startsWith(q) ? 1 : 2
       }
-      return pickableShown.slice().sort((a, b) => rank(a) - rank(b))
+      return pickableShown.slice().sort((a, b) =>
+        rank(a) - rank(b) || groupRank(a) - groupRank(b) || mentionName(a).localeCompare(mentionName(b)))
     }
     const picked = pickerFor === 'target'
       ? checkedTargets.map(id => pickableShown.find(w => w.id === id)).filter((w): w is WorkerInfo => !!w)
@@ -1250,7 +1330,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const rest = pickableShown
       .filter(w => !pickedIds.has(w.id))
       .slice()
-      .sort((a, b) => mentionName(a).localeCompare(mentionName(b)))
+      .sort((a, b) => groupRank(a) - groupRank(b) || mentionName(a).localeCompare(mentionName(b)))
     return [...picked, ...rest]
   }, [pickableShown, pickerQuery, pickerFor, checkedTargets])
 
@@ -1265,10 +1345,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // in the expanded picker), where it can be read without turning every row
     // into a two-line block.
     hint: w.description,
+    // The recipient chip's picker is all reason workers; only the @ picker
+    // spans kinds and needs the sections.
+    group: pickerFor === 'text' ? pickerGroupOf(w) : undefined,
   }))
-  const activeOptionIndex = pickerWorkers.length > 0
-    ? Math.min(Math.max(mentionIndex, 0), pickerWorkers.length - 1)
-    : -1
 
   // ── Slash command menu data ──
   // Workspace workers whose mounts hold skills. Archived/suspended/offline
@@ -1320,6 +1400,57 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return entry.skills.some(s => skillMatches(s, q))
   }
   const programsState = programEntry()
+  // Resources are mentionable too: skills (from the workspace workers that
+  // hold them) and programs. They are the same @ namespace as workers, so one
+  // gesture references "a worker or a resource"; the ids carry a prefix to
+  // stay distinct from worker ids.
+  const resourceOptions: PickerOption[] = useMemo(() => {
+    if (pickerFor !== 'text') return []
+    const q = pickerQuery.trim().toLowerCase()
+    const out: PickerOption[] = []
+    // Attaching a file is a reference too: one namespace for "bring something
+    // into the message", workers and experiences included.
+    const attachLabel = t('slash.attach')
+    const attachDesc = t('slash.attach.desc')
+    if (!q || attachLabel.toLowerCase().includes(q) || attachDesc.toLowerCase().includes(q) || 'attach'.includes(q) || 'file'.includes(q)) {
+      out.push({ id: 'attach:file', label: attachLabel, hint: attachDesc, group: t('picker.group.attach') })
+    }
+    for (const w of skillableWorkers) {
+      const entry = skillEntry(w.id)
+      if (entry.status !== 'ready') continue
+      for (const sk of entry.skills) {
+        const key = sk.path || sk.name
+        if (q && !(
+          sk.name.toLowerCase().includes(q) ||
+          key.toLowerCase().includes(q) ||
+          (sk.description || '').toLowerCase().includes(q)
+        )) continue
+        out.push({
+          id: `skill:${w.id}:${key}`,
+          label: sk.name,
+          sublabel: sk.path,
+          hint: sk.description,
+          group: t('picker.group.skill', { worker: mentionName(w) }),
+        })
+      }
+    }
+    for (const prog of programEntry().programs) {
+      if (q && !programMatches(prog, q)) continue
+      out.push({
+        id: 'program:' + prog.name,
+        label: prog.name,
+        hint: prog.description,
+        group: t('picker.group.program'),
+      })
+    }
+    return out
+  }, [pickerFor, pickerQuery, skillableWorkers, t])
+  // What the dropdown actually lists: workers first, then resources. The
+  // target picker (the chip's own) takes no resources.
+  const pickerEntries: PickerOption[] = pickerFor === 'text' ? [...pickList, ...resourceOptions] : pickList
+  const activeOptionIndex = pickerEntries.length > 0
+    ? Math.min(Math.max(mentionIndex, 0), pickerEntries.length - 1)
+    : -1
   const allPrograms = programsState.programs
   // Group programs by the first segment of their slash-name; flat names land
   // in the trailing "other" group.
@@ -1429,7 +1560,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     attachOption.label.toLowerCase().includes(menuQ) ||
     (attachOption.description ?? '').toLowerCase().includes(menuQ) ||
     'attach'.includes(menuQ) || 'file'.includes(menuQ) || 'upload'.includes(menuQ)
-  const slashRootOptions: PickerOption[] = attachMatches ? [...experienceOptions, attachOption] : experienceOptions
+  // The @ picker now carries workers AND experience (skills/programs), so the
+  // slash root is only the attachment entry -- one reference namespace.
+  const slashRootOptions: PickerOption[] = attachMatches ? [attachOption] : []
 
   const programEmptyMessage = (total: number) => {
     if (programsState.status === 'loading' || programsState.status === 'idle') return t('talk.program.loading')
@@ -2083,8 +2216,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {pickerOpen && (
           <div style={{ position: 'absolute', left: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
             <PickerDropdown
-              header={pickerFor === 'target' ? '' : t('picker.mention')}
-              options={pickList}
+              header={pickerFor === 'target' ? (targetPrompt ? t('talk.targetPrompt.title') : '') : t('picker.mention')}
+              options={pickerEntries}
               selectedIds={checkedTargets}
               activeIndex={activeOptionIndex}
               onSelect={commitPicker}
@@ -2253,7 +2386,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           <button
             onClick={() => {
               setModeOpen(false)
-              if (recipients.length === 0) { flashNoTarget(); return }
+              if (recipients.length === 0) {
+                if (partners.length > 0) onSend()
+                else flashNoTarget()
+                return
+              }
               if (!canSend) return
               onSend()
             }}

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
@@ -31,6 +32,12 @@ import (
 )
 
 const schemaVersion = 2
+
+// SecretsCompatibilityVersion is the one-time conversion of the shared vault
+// from legacy raw string files to versioned structured secret envelopes
+// (niq.secret.v1). The marker lives next to the vault directory, never inside
+// it, so it never appears in the credential list.
+const SecretsCompatibilityVersion = 1
 
 // CompatibilityVersion is the current compatibility protocol version. It is
 // one number covering every on-disk shape a project (or a templates directory)
@@ -44,7 +51,7 @@ const schemaVersion = 2
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 3
+const CompatibilityVersion = 4
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -119,6 +126,59 @@ func EnsureProject(dir string) error {
 	return markCompatible(dir)
 }
 
+// EnsureSecrets converts the shared vault at vaultDir to the structured
+// secret envelope (kind=token) exactly once. It is safe to call before any
+// worker resolves or writes credentials: a marker next to the vault makes the
+// steady state one small read. Every legacy entry becomes kind=token with its
+// original trimmed value; no content sniffing is performed, so a user's JSON
+// credential stays a token literal.
+func EnsureSecrets(vaultDir string) error {
+	if vaultDir == "" {
+		return nil
+	}
+	parent := filepath.Dir(vaultDir)
+	base := filepath.Base(vaultDir)
+	marker := filepath.Join(parent, "."+base+".compatibility")
+	if versionFileAtLeast(marker, SecretsCompatibilityVersion) {
+		return nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return fmt.Errorf("migrate: create secrets parent: %w", err)
+	}
+	unlock, err := lockAt(filepath.Join(parent, "."+base+".migrate.lock"), vaultDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if versionFileAtLeast(marker, SecretsCompatibilityVersion) {
+		return nil
+	}
+	store := credentials.New(vaultDir)
+	metas, err := store.ListEntries()
+	if err != nil {
+		return err
+	}
+	for _, meta := range metas {
+		entry, err := store.GetEntry(meta.Name)
+		if err != nil {
+			return fmt.Errorf("migrate: secrets %s: %w", meta.Name, err)
+		}
+		if err := store.PutEntry(meta.Name, entry); err != nil {
+			return fmt.Errorf("migrate: secrets %s: %w", meta.Name, err)
+		}
+	}
+	return writeFileAtomic(marker, []byte(strconv.Itoa(SecretsCompatibilityVersion)+"\n"))
+}
+
+func versionFileAtLeast(path string, want int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return err == nil && v >= want
+}
+
 // EnsureProjects runs EnsureProject over every project directory under root,
 // for the gateway's startup pass. A bad project is logged and skipped so one
 // broken directory cannot keep the others from being migrated or the gateway
@@ -150,20 +210,23 @@ func EnsureProjects(root string) error {
 // which is atomic to create on every supported OS; a crashed holder is
 // reclaimed once its lock is older than migrateLockStale.
 func lockProject(dir string) (func(), error) {
-	lock := filepath.Join(dir, migrateLockName)
+	return lockAt(filepath.Join(dir, migrateLockName), dir)
+}
+
+func lockAt(lock, subject string) (func(), error) {
 	deadline := time.Now().Add(migrateLockWait)
 	for {
 		if err := os.Mkdir(lock, 0o755); err == nil {
 			return func() { _ = os.Remove(lock) }, nil
 		} else if !os.IsExist(err) {
-			return nil, fmt.Errorf("migrate: lock %s: %w", dir, err)
+			return nil, fmt.Errorf("migrate: lock %s: %w", subject, err)
 		}
 		if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > migrateLockStale {
 			_ = os.Remove(lock)
 			continue
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("migrate: %s is being migrated by another process", dir)
+			return nil, fmt.Errorf("migrate: %s is being migrated by another process", subject)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -252,6 +315,12 @@ func ensureProjectLocked(dir string) (bool, error) {
 			// worker.health; without the repair an upgraded project loses
 			// host/timer from the directory roster.
 			if err := repairPresenceGrants(dir); err != nil {
+				return false, err
+			}
+			// The mcp worker gained credential-worker auth (credential.ensure);
+			// extend the legacy default grant once so upgraded projects can use
+			// token/OAuth server configs. Customized grants are left alone.
+			if err := repairMCPCredentialGrant(dir); err != nil {
 				return false, err
 			}
 			return complete, nil
@@ -390,6 +459,9 @@ func ensureProjectLocked(dir string) (bool, error) {
 		"archived_workers":  len(archived),
 		"orphan_identities": orphans,
 	}); err != nil {
+		return false, err
+	}
+	if err := repairMCPCredentialGrant(dir); err != nil {
 		return false, err
 	}
 	return complete, nil
@@ -753,6 +825,62 @@ func repairPresenceGrants(dir string) error {
 				dir, idt.WorkerID, idt.Type)
 			changed = append(changed, idt)
 		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := identity.Merge(path, changed); err != nil {
+		return fmt.Errorf("migrate: write identities: %w", err)
+	}
+	return nil
+}
+
+// repairMCPCredentialGrant extends the legacy default mcp publish grant with
+// the events added since: approval.request / mcp.event (elicitation approval
+// and MCP events delivery) and credential.ensure (token/OAuth credential
+// worker). Only the exact pre-extension default is matched, so a user's
+// customized grant list stays authoritative (add the missing grants manually
+// if needed). Idempotent: after extending, the list no longer matches the
+// legacy shape.
+func repairMCPCredentialGrant(dir string) error {
+	path := filepath.Join(dir, "identities.json")
+	if !fileExists(path) {
+		return nil
+	}
+	store, err := identity.New(path)
+	if err != nil {
+		return err
+	}
+	all, err := store.All()
+	if err != nil {
+		return err
+	}
+	legacy := []string{"request.*|*", "worker.ready|*"}
+	var changed []corebus.Identity
+	for _, idt := range all {
+		if idt.Type != "mcp" {
+			continue
+		}
+		keys := publishKeys(idt.PublishAllow)
+		if !sameKeys(keys, legacy) {
+			continue
+		}
+		next := append([]event.PublishPattern(nil), idt.PublishAllow...)
+		for _, typ := range []event.EventType{"approval.request", "mcp.event", "credential.ensure"} {
+			present := false
+			for _, e := range next {
+				if e.Type == typ {
+					present = true
+					break
+				}
+			}
+			if !present {
+				next = append(next, event.PublishPattern{Type: typ, Target: "*"})
+			}
+		}
+		idt.PublishAllow = next
+		log.Printf("[migrate] %s: %s (mcp): extended default publish grants", dir, idt.WorkerID)
+		changed = append(changed, idt)
 	}
 	if len(changed) == 0 {
 		return nil

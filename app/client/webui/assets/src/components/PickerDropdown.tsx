@@ -1,4 +1,5 @@
-import { useRef, useEffect } from 'react'
+import { Fragment, useRef, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../theme'
 import { useIsMobile } from '../hooks/useIsMobile'
 
@@ -9,6 +10,11 @@ export interface PickerOption {
   hint?: string
   // Optional short description rendered as a dimmed second line.
   description?: string
+  // Optional section title: rows sharing it are listed under one small
+  // caption (the @ picker groups reason workers, workspaces, …). Consecutive
+  // options with the same group share the header; it is not a selectable row
+  // and takes no keyboard slot.
+  group?: string
 }
 
 interface PickerDropdownProps {
@@ -80,6 +86,10 @@ export default function PickerDropdown({
   const searchable = searchValue !== undefined && !!onSearchValueChange
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // Hovered row and where its floating hint goes. The hint is a pointer-inert
+  // card beside the row (the native title tooltip is easy to miss and cannot
+  // show the description in the app's own style).
+  const [hovered, setHovered] = useState<{ idx: number; left: number; top: number } | null>(null)
 
   // A searchable picker owns the keyboard as soon as it becomes active:
   // focus its search box automatically (including on mobile and when the
@@ -262,7 +272,10 @@ export default function PickerDropdown({
           )}
         </div>
       )}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <div
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
+        onMouseLeave={() => setHovered(null)}
+      >
       {options.length === 0 && emptyMessage && (
         <div
           style={{
@@ -278,15 +291,34 @@ export default function PickerDropdown({
       {options.map((opt, i) => {
         const selected = selectedIds ? selectedIds.includes(opt.id) : (selectedId !== undefined && selectedId === opt.id)
         const active = activeIndex === i
+        const showGroup = !!opt.group && (i === 0 || options[i - 1].group !== opt.group)
         return (
+          <Fragment key={opt.id}>
+          {showGroup && (
+            <div
+              aria-hidden
+              style={{
+                padding: isMobile ? '12px 12px 2px' : '9px 12px 2px',
+                fontSize: fontSizes.xs,
+                color: colors.textDimmed,
+                letterSpacing: '0.4px',
+                userSelect: 'none',
+              }}
+            >
+              {opt.group}
+            </div>
+          )}
           <div
-            key={opt.id}
             className="dd-row"
             data-picker-idx={i}
             title={opt.hint}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(opt.id)}
-            onMouseEnter={() => onActivate?.(i)}
+            onMouseEnter={(e) => {
+              onActivate?.(i)
+              const r = e.currentTarget.getBoundingClientRect()
+              setHovered({ idx: i, left: r.right + 8, top: r.top })
+            }}
             style={{
               padding: isMobile ? '12px' : '7px 12px',
               cursor: 'pointer',
@@ -357,9 +389,43 @@ export default function PickerDropdown({
               {selected ? '✓' : ''}
             </span>
           </div>
+          </Fragment>
         )
       })}
       </div>
+      {hovered && (() => {
+        const opt = options[hovered.idx]
+        if (!opt || (!opt.description && !opt.hint && !opt.group)) return null
+        const width = 280
+        const left = Math.min(hovered.left, (window.innerWidth || width) - width - 8)
+        const top = Math.min(hovered.top, (window.innerHeight || 400) - 140)
+        return createPortal(
+          <div
+            aria-hidden
+            style={{
+              position: 'fixed', left: Math.max(8, left), top: Math.max(8, top), width,
+              zIndex: 1000, pointerEvents: 'none',
+              background: colors.overlayBg, border: '1px solid ' + colors.border,
+              borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+              padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 4,
+              fontSize: fontSizes.sm, lineHeight: 1.5,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+              <span style={{ color: colors.text, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{opt.label}</span>
+              {opt.sublabel && (
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', flexShrink: 0 }}>{opt.sublabel}</span>
+              )}
+            </div>
+            {opt.group && <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{opt.group}</div>}
+            {opt.description && <div style={{ color: colors.textMuted }}>{opt.description}</div>}
+            {opt.hint && opt.hint !== opt.description && (
+              <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{opt.hint}</div>
+            )}
+          </div>,
+          document.body,
+        )
+      })()}
     </div>
     </>
   )

@@ -65,6 +65,17 @@ subsequent starts. Backups are taken before the first rewrite
 `id/identities.json` (and an `id/` left empty) and a redundant legacy
 `root_secret` when the root copy already exists.
 
+## Shared vault schema migration
+
+`EnsureSecrets(vaultDir)` performs the one-time rewrite of the shared vault
+(`~/.niq/common/vault`) from legacy raw-string files to `niq.secret.v1`
+structured envelopes (`kind=token`, preserving each trimmed value and name so
+`vault://NAME` stays valid). It is called by the gateway at startup and by
+`RunProject` before workers start. Its marker lives next to the vault
+(`common/.vault.compatibility`), never inside the vault listing, and uses the
+same atomic marker/lock discipline as project migration. Structured entries
+already present keep their kind/data; no content sniffing is done.
+
 ## Files
 
 | File | Responsibility |

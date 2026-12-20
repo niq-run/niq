@@ -10,13 +10,19 @@ import (
 // event is used does not depend on which server or tool is involved.
 func (w *Worker) registerNotes() {
 	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
-		EvtServerList:   staticNote(serverListHelp),
-		EvtServerAdd:    staticNote(serverAddHelp),
-		EvtServerRemove: staticNote(serverRemoveHelp),
-		EvtServerUpdate: staticNote(serverUpdateHelp),
-		EvtToolList:     staticNote(toolListHelp),
-		EvtToolDesc:     staticNote(toolDescHelp),
-		EvtToolCall:     staticNote(toolCallHelp),
+		EvtServerList:              staticNote(serverListHelp),
+		EvtServerAdd:               staticNote(serverAddHelp),
+		EvtServerRemove:            staticNote(serverRemoveHelp),
+		EvtServerUpdate:            staticNote(serverUpdateHelp),
+		EvtToolList:                staticNote(toolListHelp),
+		EvtToolDesc:                staticNote(toolDescHelp),
+		EvtToolCall:                staticNote(toolCallHelp),
+		EvtEventList:               staticNote(eventListHelp),
+		EvtEventSubscribe:          staticNote(eventSubscribeHelp),
+		EvtEventUnsubscribe:        staticNote(eventUnsubscribeHelp),
+		EvtEventSubscriptions:      staticNote(eventSubscriptionsHelp),
+		evtApproverSet:             staticNote(approverSetHelp),
+		event.TypeApprovalDecision: staticNote(approvalDecisionHelp),
 	})
 }
 
@@ -132,6 +138,84 @@ reply is an array in request order.
 - The definitions come from the cached tool list; a reconnect or
   mcp.server.update refreshes it.`
 
+const eventListHelp = `# mcp.event.list
+
+List the event types one remote MCP server offers through the MCP Events
+extension (requires protocol 2026-07-28+ and server capability
+io.modelcontextprotocol/events).
+
+` + "```json" + `
+{"server": "<name from mcp.server.list>"}
+` + "```" + `
+
+Each row has name, delivery (subset of poll/push/webhook), optional title,
+description, input_schema and payload_schema. mcp.event.subscribe currently
+supports poll delivery only.`
+
+const eventSubscribeHelp = `# mcp.event.subscribe
+
+Subscribe to one remote event type for the CALLING worker using poll delivery.
+Events are sent back as directed mcp.event notifications to the subscriber
+(not broadcast), with payload {server, subscription_id, event_id, name,
+timestamp, data, cursor} (and truncated:true on gaps).
+
+` + "```json" + `
+{"server": "github", "event": "pull_request.opened", "arguments": {"repo": "niq-run/niq"}}
+` + "```" + `
+
+- server / event (required) — from mcp.event.list; event must list "poll".
+- arguments (optional) — subscription arguments matching input_schema.
+- cursor (optional) — resume position; omitted/null starts from now.
+- max_age_ms / max_events (optional) — passed through to events/poll.
+
+The reply carries subscription_id; use mcp.event.unsubscribe to stop it.
+Subscriptions are runtime state; a worker restart starts from now.`
+
+const eventUnsubscribeHelp = `# mcp.event.unsubscribe
+
+Cancel one of your event subscriptions and stop its poll loop.
+
+` + "```json" + `
+{"subscription_id": "sub_..."}
+` + "```" + `
+
+Only the worker that created the subscription may cancel it.`
+
+const eventSubscriptionsHelp = `# mcp.event.subscriptions
+
+List active event subscriptions, optionally filtered by server. Each row shows
+subscription_id, server, event, subscriber, arguments, state, cursor,
+truncated, last_error and last_poll_at.`
+
+const approverSetHelp = `# approver.set
+
+Hand the MCP elicitation approval role to another worker (persisted to
+params.approver). The approver receives approval.request for server
+elicitation/create and answers approval.decision.
+
+` + "```json" + `
+{"approver": "user"}
+` + "```" + `
+
+- Only the current approver may reassign it; no worker may make itself approver.
+- An explicit empty approver disables the flow: elicitation requests are
+  immediately declined.`
+
+const approvalDecisionHelp = `# approval.decision
+
+Decide a pending MCP elicitation approval (the request_id carried by the
+approval.request reply block). Approved=true returns ElicitResult action=accept
+to the remote server and the original MCP call retries; approved=false returns
+decline.
+
+` + "```json" + `
+{"request_id": "evt_...", "approved": true, "content": {"ticket": "INC-42"}}
+` + "```" + `
+
+content is optional form data matching requested_schema (or action:
+accept/decline/cancel to set the action explicitly). Only the approver that
+received the request, or the current approver, may decide it.`
+
 const toolCallHelp = `# mcp.tool.call
 
 Call one tool on a remote MCP server.
@@ -143,8 +227,7 @@ Call one tool on a remote MCP server.
 - server — a name from mcp.server.list.
 - tool — a tool name from mcp.tool.list for that server.
 - arguments — an object matching the remote tool's input schema. Fetch it with
-  mcp.tool.list first; in ready mode the flattened capability carries the same
-  schema as its parameters.
+  mcp.tool.desc first (mcp.tool.list carries names and descriptions only).
 
 ## Notes
 
@@ -152,4 +235,8 @@ Call one tool on a remote MCP server.
   server declares it, follows the text as JSON.
 - A dropped session reconnects on the next call.
 - Tools hidden by an allowed_tools allowlist are rejected as not allowed by
-  config.`
+  config.
+- If the remote tool raises an elicitation (elicitation/create), the worker
+  asks its configured approver via approval.request/approval.decision and
+  retries the call with the verdict; a remote isError:true becomes
+  request.failed.`

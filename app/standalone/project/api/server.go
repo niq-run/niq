@@ -35,6 +35,7 @@ import (
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/secret"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	programBase "github.com/niq-run/niq/core/workers/program"
@@ -147,6 +148,12 @@ type Server struct {
 	// The default upload directory is projectDir/uploads.
 	projectDir   string
 	uploadDirCfg string // project.json upload_dir override
+
+	// secrets is the shared structured credential store. It is used only to
+	// write token entries submitted from the credential prompt modal and to
+	// validate chosen references; secret values never cross the bus here.
+	secretsMu sync.RWMutex
+	secrets   secret.Store
 }
 
 // New creates a WebUI Server.
@@ -248,6 +255,14 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	mux.HandleFunc("GET /api/approvals", s.handleApprovals)
 	mux.HandleFunc("POST /api/approvals/{id}/decision", s.handleApprovalDecision)
 
+	// Credential prompts: pending token entry / OAuth device authorization
+	// prompts from the credential worker. Token values are written directly to
+	// the shared secret store here; only the secret reference goes back over
+	// the bus.
+	mux.HandleFunc("GET /api/credentials/prompts", s.handleCredentialPrompts)
+	mux.HandleFunc("POST /api/credentials/prompts/{id}/submit", s.handleCredentialPromptSubmit)
+	mux.HandleFunc("POST /api/credentials/prompts/{id}/cancel", s.handleCredentialPromptCancel)
+
 	// Mode context: tells the single SPA whether this WebUI is a control plane
 	// or a project instance, and where the control plane lives.
 	mux.HandleFunc("GET /api/context", s.handleContext)
@@ -337,6 +352,20 @@ func (s *Server) SetProjectDir(dir string) {
 // Without it the list keeps its previous stable ID order.
 func (s *Server) SetActivity(a WorkerActivity) {
 	s.activity = a
+}
+
+// SetSecrets installs the shared structured secret store used by the secret
+// prompt modal's submit endpoint.
+func (s *Server) SetSecrets(st secret.Store) {
+	s.secretsMu.Lock()
+	s.secrets = st
+	s.secretsMu.Unlock()
+}
+
+func (s *Server) secretStore() secret.Store {
+	s.secretsMu.RLock()
+	defer s.secretsMu.RUnlock()
+	return s.secrets
 }
 
 // SetUploadDir overrides the upload directory (project.json upload_dir).
@@ -1979,6 +2008,174 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"approvals": entries})
+}
+
+// handleCredentialPrompts serves GET /api/credentials/prompts: pending token
+// entry and OAuth device-flow prompts from the credential worker (safe display
+// metadata only). When the worker is offline the list is empty.
+func (s *Server) handleCredentialPrompts(w http.ResponseWriter, r *http.Request) {
+	prompts, _ := s.credentialPrompts(r.Context())
+	if prompts == nil {
+		prompts = []map[string]any{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"prompts": prompts})
+}
+
+func (s *Server) credentialPrompts(ctx context.Context) ([]map[string]any, error) {
+	evt := event.New("credential.prompts.list", "", map[string]any{})
+	evt.RequestId = evt.ID
+	reply, err := s.ask(ctx, projbuiltin.DefaultCredentialWorkerID, evt)
+	if err != nil {
+		return nil, err
+	}
+	if err := replyFailedErr(reply); err != nil {
+		return nil, err
+	}
+	payload := reply.Payload
+	if res, ok := payload["result"].(map[string]any); ok {
+		payload = res
+	}
+	raw, _ := payload["prompts"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	// Also tolerate a typed Go slice if the reply was produced in-process.
+	if typed, ok := payload["prompts"].([]map[string]any); ok {
+		out = append(out, typed...)
+	}
+	return out, nil
+}
+
+func replyFailedErr(evt event.Event) error {
+	if evt.Type == event.TypeRequestCompleted {
+		return nil
+	}
+	if msg, _ := evt.Payload["error"].(string); msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	if msg, _ := evt.Payload["reason"].(string); msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return fmt.Errorf("credential worker rejected the request")
+}
+
+func (s *Server) findCredentialPrompt(ctx context.Context, id string) (map[string]any, error) {
+	prompts, err := s.credentialPrompts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range prompts {
+		if fid, _ := p["flow_id"].(string); fid == id {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown credential prompt %s", id)
+}
+
+// handleCredentialPromptSubmit serves POST /api/credentials/prompts/{id}/submit.
+// The body may carry a new token value (written directly to the secret store
+// under the prompt's target name) or an existing secret_ref to reuse. Only the
+// resulting secret reference is published to the credential worker.
+func (s *Server) handleCredentialPromptSubmit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Value     string `json:"value"`
+		SecretRef string `json:"secret_ref"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	prompt, err := s.findCredentialPrompt(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if kind, _ := prompt["kind"].(string); kind != string(secret.KindToken) {
+		http.Error(w, "this prompt does not accept a pasted secret", http.StatusBadRequest)
+		return
+	}
+	store := s.secretStore()
+	if store == nil {
+		http.Error(w, "secret store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var secretRef string
+	switch {
+	case strings.TrimSpace(body.Value) != "":
+		name, _ := prompt["name"].(string)
+		if name == "" {
+			http.Error(w, "credential prompt has no target name", http.StatusBadRequest)
+			return
+		}
+		entry := &secret.Secret{
+			Schema: secret.SchemaV1,
+			Kind:   secret.KindToken,
+			Data:   map[string]any{"value": strings.TrimSpace(body.Value)},
+		}
+		if err := store.PutEntry(name, entry); err != nil {
+			http.Error(w, "save secret: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		secretRef = secret.Ref(name)
+	case strings.TrimSpace(body.SecretRef) != "":
+		name := secret.NameFromRef(body.SecretRef)
+		entry, err := store.GetEntry(name)
+		if err != nil {
+			http.Error(w, "secret_ref does not exist", http.StatusBadRequest)
+			return
+		}
+		if _, ok := secret.TokenValue(entry); !ok {
+			http.Error(w, "secret_ref must point to a kind=token secret", http.StatusBadRequest)
+			return
+		}
+		secretRef = secret.Ref(name)
+	default:
+		http.Error(w, "value or secret_ref is required", http.StatusBadRequest)
+		return
+	}
+	evt := event.New("credential.prompt.complete", "", map[string]any{
+		"flow_id":    id,
+		"status":     "saved",
+		"secret_ref": secretRef,
+	})
+	evt.RequestId = evt.ID
+	reply, err := s.ask(r.Context(), projbuiltin.DefaultCredentialWorkerID, evt)
+	if err != nil {
+		http.Error(w, "complete credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if err := replyFailedErr(reply); err != nil {
+		http.Error(w, "complete credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"flow_id": id, "secret_ref": secretRef})
+}
+
+// handleCredentialPromptCancel cancels one pending credential prompt/flow.
+func (s *Server) handleCredentialPromptCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	evt := event.New("credential.prompt.complete", "", map[string]any{
+		"flow_id": id,
+		"status":  "cancelled",
+	})
+	evt.RequestId = evt.ID
+	reply, err := s.ask(r.Context(), projbuiltin.DefaultCredentialWorkerID, evt)
+	if err != nil {
+		http.Error(w, "cancel credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if err := replyFailedErr(reply); err != nil {
+		http.Error(w, "cancel credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"flow_id": id, "cancelled": true})
 }
 
 // handleApprovalDecision serves POST /api/approvals/{id}/decision: forward the

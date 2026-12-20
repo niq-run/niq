@@ -52,7 +52,7 @@ export interface RowCtx {
   // only one code body is rendered/highlighted at a time.
   openToolId: string | null
   toggleTool: (key: string) => void
-  onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
+  onMention?: (id: string) => void
   // False while this conversation view is cached but hidden (single mode).
   viewShown: boolean
   // Opens the worker's detail panel, optionally landing on a tab (the Readme

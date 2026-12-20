@@ -37,7 +37,7 @@ interface TalkViewProps {
   // exhausted history cannot keep re-triggering a page (which flickered the
   // button and jittered the scroll position).
   hasOlder?: boolean
-  onMention?: (workerId: string, opts?: { selectTarget?: boolean }) => void
+  onMention?: (workerId: string) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
   // Talk-avatar context-menu actions: add a worker to the watched set, or focus

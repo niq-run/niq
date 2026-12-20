@@ -85,6 +85,10 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
   // click-to-toggle list), so track it to paint a row background like the
   // sidebar's view rows do.
   const [hoverKey, setHoverKey] = useState<string | null>(null)
+  // Keyboard cursor over the worker rows (Ctrl+N/P or the arrows from the
+  // search box, Enter to toggle): the list is long, and reaching for the mouse
+  // to pick one is the wrong tax.
+  const [activeId, setActiveId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   // The search box takes focus as soon as the dialog opens (mobile too), so
   // typing filters the list immediately without an extra click.
@@ -299,6 +303,21 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               autoFocus
               value={query}
               onChange={e => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                const list = rows.filter(r => r.kind === 'worker').map(r => r.w!)
+                if (list.length === 0) return
+                const at = list.findIndex(w => w.id === activeId)
+                const move = (d: number) => {
+                  e.preventDefault()
+                  const n = at < 0 ? (d > 0 ? 0 : list.length - 1) : (at + d + list.length) % list.length
+                  setActiveId(list[n].id)
+                  document.querySelector(`[data-picker-worker="${CSS.escape(list[n].id)}"]`)?.scrollIntoView({ block: 'nearest' })
+                }
+                if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) move(1)
+                else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) move(-1)
+                else if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
+              }}
               placeholder={t('workerPicker.search')}
               className="niq-input"
               style={{ ...input, flex: '1 1 0', width: 'auto', minWidth: 0 }}
@@ -441,9 +460,11 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
             const w = row.w!
             const isActive = selected.has(w.id)
             const isSlept = sleptIds.includes(w.id)
+            const isCursor = activeId === w.id
             return (
               <ContextMenuSurface
                 key={row.key}
+                data-picker-worker={w.id}
                 onClick={() => onToggle(w.id)}
                 onMouseEnter={() => setHoverKey(row.key)}
                 onMouseLeave={() => setHoverKey(null)}
@@ -459,7 +480,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   // The dialog sits on bgLight, so the hover band steps one
                   // shade further out (bgLighter) to stay visible under it; a
                   // selected row keeps its chip colour.
-                  background: isActive ? colors.bg : hoverKey === row.key ? colors.bgLighter : undefined,
+                  background: isActive ? colors.bg : (hoverKey === row.key || isCursor) ? colors.bgLighter : undefined,
                   opacity: isSlept ? 0.5 : 1,
                   transition: 'background 0.12s',
                 }}

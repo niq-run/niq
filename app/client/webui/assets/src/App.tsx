@@ -18,6 +18,7 @@ import ViewSettingsControl from './components/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
 import Onboarding from './components/Onboarding'
 import CommandPalette from './components/CommandPalette'
+import ExCommandPalette, { type ExItem } from './components/ExCommandPalette'
 import ShortcutHelp from './components/ShortcutHelp'
 import { isEditableTarget, isMacPlatform } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
@@ -37,7 +38,8 @@ import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isDesktopShell } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
-import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, fetchCredentialPrompts, submitCredentialPrompt, cancelCredentialPrompt, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import CredentialPromptModal from './views/CredentialPromptModal'
 import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
@@ -51,6 +53,25 @@ const TURN_BACKFILL_PAGE = 20
 // markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
 // holds across the chunks, so the reader stays put while history fills in.
 const HISTORY_CHUNK = 10
+
+// The remembered target choice for multi-select views. Targets are chosen
+// explicitly (a mention never sets one); once the user has chosen, the choice
+// is reused and the "no target" prompt is not shown again.
+const TARGET_MEMORY_KEY = 'niq-target-memory'
+interface TargetMemory { targets: string[]; dismissed: boolean }
+function loadTargetMemory(): TargetMemory {
+  try {
+    const raw = localStorage.getItem(TARGET_MEMORY_KEY)
+    if (!raw) return { targets: [], dismissed: false }
+    const d = JSON.parse(raw)
+    return {
+      targets: Array.isArray(d?.targets) ? d.targets.filter((x: unknown): x is string => typeof x === 'string') : [],
+      dismissed: d?.dismissed === true,
+    }
+  } catch {
+    return { targets: [], dismissed: false }
+  }
+}
 
 // The talk view's noise blacklist: live-only partials. A blacklist, not a
 // whitelist of content, so a new capability event (worker.discover, a future
@@ -556,6 +577,11 @@ export default function App() {
   const composer = composers[pane]
   const input = composer.text
   const targets = composer.targets
+  // Multi-select remembers the last explicitly chosen targets, so the first
+  // send asks once and later ones reuse the answer.
+  const [targetMemory, setTargetMemory] = useState<TargetMemory>(loadTargetMemory)
+  // Which pane is showing the no-target prompt (null = none).
+  const [targetPromptPane, setTargetPromptPane] = useState<0 | 1 | null>(null)
   const attachments = composer.attachments
   const mentionTarget = composer.mentionTarget
   const sending = composer.sending
@@ -650,6 +676,18 @@ export default function App() {
   }, [])
   const setInput = useCallback((v: string | ((prev: string) => string)) => setPaneInput(paneRef.current.activePane, v), [setPaneInput])
   const setTargets = useCallback((v: string[]) => patchComposer(paneRef.current.activePane, { targets: v }), [patchComposer])
+  // The no-target prompt's answer: a pick becomes the target (and is
+  // remembered for the next multi view). The prompt itself is shown whenever
+  // the target set is empty, so there is no dismissal to record.
+  const resolveTargetPrompt = useCallback((picked: string | null) => {
+    setTargetPromptPane(null)
+    if (!picked) return
+    const next = Array.from(new Set([...targets, picked]))
+    setTargets(next)
+    const mem = { targets: next, dismissed: true }
+    setTargetMemory(mem)
+    try { localStorage.setItem(TARGET_MEMORY_KEY, JSON.stringify(mem)) } catch { /* ignore */ }
+  }, [targets, setTargets])
   const setAttachments = useCallback((v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(paneRef.current.activePane, v), [setPaneAttachments])
   const setMentionTarget = useCallback((v: string) => patchComposer(paneRef.current.activePane, { mentionTarget: v }), [patchComposer])
   const setSending = useCallback((v: boolean) => patchComposer(paneRef.current.activePane, { sending: v }), [patchComposer])
@@ -1303,6 +1341,34 @@ export default function App() {
 
   const pendingApprovalCount = approvals.filter(a => !a.decision).length
 
+  // ── Credential prompts: pending token entry / OAuth device authorization
+  // flows from the credential worker. Polled per attached project.
+  const [credentialPrompts, setCredentialPrompts] = useState<import('./services/api').CredentialPrompt[]>([])
+  const reloadCredentialPrompts = useCallback(() => {
+    if (mode !== 'project') { setCredentialPrompts([]); return }
+    fetchCredentialPrompts()
+      .then(r => setCredentialPrompts(r.prompts ?? []))
+      .catch(() => { /* credential worker may be offline; next poll retries */ })
+  }, [mode])
+  useEffect(() => {
+    if (mode !== 'project') { setCredentialPrompts([]); return }
+    let alive = true
+    const load = () => fetchCredentialPrompts()
+      .then(r => { if (alive) setCredentialPrompts(r.prompts ?? []) })
+      .catch(() => { /* next poll retries */ })
+    load()
+    const t = setInterval(load, 2000)
+    return () => { alive = false; clearInterval(t) }
+  }, [mode, projectBase])
+  const handleSubmitCredentialPrompt = useCallback(async (id: string, value: string) => {
+    await submitCredentialPrompt(id, { value })
+    reloadCredentialPrompts()
+  }, [reloadCredentialPrompts])
+  const handleCancelCredentialPrompt = useCallback(async (id: string) => {
+    await cancelCredentialPrompt(id)
+    reloadCredentialPrompts()
+  }, [reloadCredentialPrompts])
+
   // decide resolves one approval through HIW and refreshes immediately so the
   // views reflect the decision without waiting for the next poll.
   const handleDecide = useCallback(async (id: string, approved: boolean, note = '') => {
@@ -1326,8 +1392,14 @@ export default function App() {
     return !!w && isTalkPartnerType(w.type)
   }, [workers])
 
-  // Default recipients: the workers checked in the sidebar selector.
-  const defaultTargets = useMemo(() => [...talkWorkers].filter(isPartnerId), [talkWorkers, isPartnerId])
+  // Default recipients. Single-select is one conversation, so its worker is
+  // the target. Multi-select is a VIEW over several workers, not an address
+  // list: nothing is pre-filled (the user picks targets explicitly; after the
+  // first choice, their remembered set is reused).
+  const defaultTargets = useMemo(() => {
+    if (workerSelectMode === 'single') return [...talkWorkers].filter(isPartnerId)
+    return targetMemory.targets.filter(isPartnerId)
+  }, [workerSelectMode, talkWorkers, isPartnerId, targetMemory])
   // Seed/reset the target set once per selection change. Keyed by the joined ids
   // so a background workers poll (which recreates the array) is not a change.
   // The key is remembered per pane: activating the other pane must not reset the
@@ -1422,7 +1494,14 @@ export default function App() {
     // text the model reads -- the same in both modes, so the model always knows
     // which worker the prose refers to.
     const msgText = mentionPlaceholders(input, reasonWorkers).trim()
-    if (msgTargets.length === 0 || (!msgText && attachments.length === 0)) return
+    if (msgTargets.length === 0) {
+      // Nothing to address: open the target picker with a hint instead of
+      // dropping the draft silently. This happens every time the set is empty,
+      // including when the view is "all" (then the picker offers every worker).
+      if (reasonWorkers.length > 0) setTargetPromptPane(activePane)
+      return
+    }
+    if (!msgText && attachments.length === 0) return
     setSending(true)
     // Returning to the live bottom: bump the signal TalkView listens for.
     setSendPulse(p => p + 1)
@@ -1444,7 +1523,7 @@ export default function App() {
     }).catch(() => {
       setSending(false)
     })
-  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode])
+  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode, activePane])
 
   // A one-off message from the full-screen reader's corner input. Same
   // recipients and wire shape as a composer send, but for the pane the reader
@@ -1604,18 +1683,14 @@ export default function App() {
   // Mentioning a worker from a talk badge appends @id to the input — an explicit
   // mention, so it does show up in the text. Kept stable (useCallback) so the
   // memoized talk rows don't re-render on every event.
-  const handleMention = useCallback((id: string, opts?: { selectTarget?: boolean }) => {
-    // A ⌘-click on an avatar with no recipient yet just adds that recipient:
-    // there is nothing to disambiguate, so no @ needs to be typed. Once a
-    // recipient exists, the @ is what says which worker the text is for.
-    if (opts?.selectTarget && targets.length === 0) {
-      setTargets([id])
-      return
-    }
+  // A mention is a reference in the draft, nothing more: clicking one always
+  // appends the @ (never touches the target set). The target selector is the
+  // only place a message's addressee is chosen.
+  const handleMention = useCallback((id: string) => {
     setInput(prev => prev + '@' + id + ' ')
     setMentionTarget(id)
     setMentionKey(k => k + 1)
-  }, [targets])
+  }, [])
 
   const clearTraceFilter = useCallback(() => {
     setTraceFilter('')
@@ -2012,6 +2087,52 @@ export default function App() {
     setSplit(false)
   }, [])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  // Ctrl+W window commands in normal mode, as in Vim: the prefix times out,
+  // then H/L (or arrows) switch panes, W cycles and V enters the split.
+  // Ctrl+W is not a browser shortcut on macOS (Cmd+W is), and the handler
+  // prevents the default where it is one elsewhere.
+  const ctrlWPendingRef = useRef(false)
+  const ctrlWTimerRef = useRef(0)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.shiftKey || isEditableTarget(e.target) || document.querySelector('[role="dialog"]')) return
+      // Ctrl+W is the Vim spelling, but on Windows/Linux the browser (and some
+      // webviews) close the tab on it and a page cannot reliably cancel that.
+      // Alt+W is accepted as the same prefix there; on macOS Ctrl+W already
+      // reaches the page (Cmd+W is the tab one).
+      const isPrefix = (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'w') ||
+        (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'w')
+      if (isPrefix && !ctrlWPendingRef.current) {
+        e.preventDefault()
+        ctrlWPendingRef.current = true
+        window.clearTimeout(ctrlWTimerRef.current)
+        ctrlWTimerRef.current = window.setTimeout(() => { ctrlWPendingRef.current = false }, 1500)
+        return
+      }
+      if (!ctrlWPendingRef.current) return
+      ctrlWPendingRef.current = false
+      window.clearTimeout(ctrlWTimerRef.current)
+      const k = e.key.toLowerCase()
+      if (k === 'h' || k === 'arrowleft') {
+        e.preventDefault()
+        if (split) setActivePane(0)
+      } else if (k === 'l' || k === 'arrowright') {
+        e.preventDefault()
+        if (split) setActivePane(1)
+      } else if (k === 'w') {
+        e.preventDefault()
+        if (split) setActivePane((pi) => (pi === 0 ? 1 : 0))
+      } else if (k === 'v' || k === 's') {
+        e.preventDefault()
+        if (!split) enterSplit()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.clearTimeout(ctrlWTimerRef.current)
+    }
+  }, [split, enterSplit])
   // The sidebar's "open in split" (cmd+click, and the row menu in the single
   // view). From the single view it puts the worker in the right pane and makes
   // that pane active; already split, it opens the worker in the pane that is
@@ -2041,6 +2162,43 @@ export default function App() {
     setPanel(null)
     pushLocation(null, 'talk')
   }, [split, openWorkerInSplit])
+  // The ex command line's commands: the everyday actions that would otherwise
+  // need a trip to the sidebar or the header. A command with children opens a
+  // second level (workers to target, send modes) and runs on the leaf.
+  const exTargets = useMemo(() => {
+    const inView = [...talkWorkers].filter(isPartnerId)
+    return inView.length > 0 ? inView : workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id)
+  }, [talkWorkers, isPartnerId, workers])
+  const exCommands: ExItem[] = useMemo(() => [
+    {
+      id: 'target',
+      label: t('ex.target'),
+      hint: t('ex.target.hint'),
+      children: exTargets.map((id) => {
+        const w = workers.find(x => x.id === id)
+        return {
+          id: 'target-' + id,
+          label: w ? (w.label || w.id) : id,
+          hint: targets.includes(id) ? t('ex.mode.current') : id,
+          run: () => setTargets(Array.from(new Set([...targets, id]))),
+        }
+      }),
+    },
+    { id: 'stop', label: t('ex.stop'), run: () => handleAbort() },
+    {
+      id: 'mode',
+      label: t('ex.mode'),
+      children: (['append', 'interrupt', 'schedule'] as const).map(m => ({
+        id: 'mode-' + m,
+        label: t(('mode.' + m) as Parameters<typeof t>[0]),
+        hint: currentInputMode === m ? t('ex.mode.current') : undefined,
+        run: () => handleInputModeChange(m),
+      })),
+    },
+    { id: 'split', label: t('ex.split'), run: () => toggleSplit() },
+    { id: 'help', label: t('ex.help'), run: () => setShortcutsOpen(true) },
+    { id: 'sidebar', label: t('ex.sidebar'), run: () => setSidebarHidden(!sidebarHidden) },
+  ], [t, exTargets, workers, targets, setTargets, handleAbort, currentInputMode, handleInputModeChange, toggleSplit, sidebarHidden])
   // ── Global shortcuts ──
   // ⌘/Ctrl+P opens the command palette (worker switcher) and "?" the key list,
   // the WebUI's counterpart of the TUI's popups and help page. Browsers map
@@ -2048,6 +2206,9 @@ export default function App() {
   // it, and where it does not the print dialog simply opens as well.
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // The Vim-style ex command line: ':' or '/' pressed in normal mode (the
+  // composer not focused). While the composer has focus those are characters.
+  const [exMenu, setExMenu] = useState<':' | '/' | null>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
@@ -2062,6 +2223,18 @@ export default function App() {
         !document.querySelector('[role="dialog"]')) {
         e.preventDefault()
         setShortcutsOpen(true)
+        return
+      }
+      // Normal mode only (nothing focused, no dialog): ':' and '/' are the
+      // ex command line, and 'i' goes back into the composer (insert mode).
+      if (mod || e.altKey || e.ctrlKey || isEditableTarget(e.target) || document.querySelector('[role="dialog"]')) return
+      if (e.key === ':' || e.key === '/') {
+        e.preventDefault()
+        setExMenu(e.key)
+      } else if (e.key === 'i') {
+        e.preventDefault()
+        // The composer focuses (insert mode) when this key is bumped.
+        setMentionKey((k) => k + 1)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -2251,6 +2424,11 @@ export default function App() {
       mentionKey={mentionKey}
       targets={composers[pi].targets}
       onTargetsChange={(next) => patchComposer(pi, { targets: next })}
+      promptTarget={targetPromptPane === pi}
+      onTargetPrompt={resolveTargetPrompt}
+      // The prompt asks inside the current view: offer its workers (all of
+      // them when the view is "all").
+      promptChoices={[...workersOfPane(pi)].filter(isPartnerId)}
       isMobile={isMobile}
       singleSelect={workerSelectMode === 'single' && workersOfPane(pi).size > 0}
       fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
@@ -2874,6 +3052,14 @@ export default function App() {
         onPick={switchToWorker}
       />
       <ShortcutHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {exMenu && (
+        <ExCommandPalette prefix={exMenu} commands={exCommands} onClose={() => setExMenu(null)} />
+      )}
+      <CredentialPromptModal
+        prompt={credentialPrompts[0] ?? null}
+        onSubmitToken={handleSubmitCredentialPrompt}
+        onCancel={handleCancelCredentialPrompt}
+      />
     </div>
     </SidebarRevealContext.Provider>
   )

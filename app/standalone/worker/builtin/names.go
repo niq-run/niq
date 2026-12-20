@@ -16,6 +16,13 @@ const (
 	// human-in-the-loop inbox. It is not spawnable — no builder — the assembly
 	// joins it directly.
 	TypeUser = "user"
+	// DefaultCredentialWorkerID is the app-hosted credential broker: it
+	// completes token/OAuth acquisition flows on request and writes structured
+	// secrets (kind=token|oauth) to the shared store. Like the user worker it
+	// has no declaration and is joined directly by the assembly.
+	DefaultCredentialWorkerID = "credential"
+	// TypeCredential is the presence type label of the credential worker.
+	TypeCredential = "credential"
 	// DefaultHostWorkerID is the lifecycle control plane.
 	DefaultHostWorkerID = "host"
 )

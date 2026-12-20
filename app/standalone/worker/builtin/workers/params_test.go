@@ -35,6 +35,7 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 		"mcp": {
 			"servers":       []any{map[string]any{"name": "gh", "url": "https://x"}},
 			"allowed_tools": []any{"search"},
+			"approver":      "user",
 		},
 		"niq": {
 			"remote_url": "http://b", "remote_worker_id": "far",

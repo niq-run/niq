@@ -205,8 +205,55 @@ export async function fetchProviders(): Promise<any> {
 
 export interface VaultEntry {
   name: string
+  kind?: 'token' | 'oauth' | string
+  schema?: string
   size: number
   updated_at: string
+}
+
+// Credential prompts are pending acquisition flows from the credential worker:
+// kind=token asks the user to enter a token (written directly to the secret
+// store by the submit endpoint), kind=oauth asks the user to complete a device
+// authorization at verification_uri with user_code.
+export interface CredentialPrompt {
+  kind: 'token' | 'oauth' | string
+  flow_id: string
+  name: string
+  label?: string
+  provider?: string
+  resource?: string
+  issuer?: string
+  reason?: string
+  message?: string
+  verification_uri?: string
+  verification_uri_complete?: string
+  user_code?: string
+  expires_at?: string
+}
+
+export async function fetchCredentialPrompts(): Promise<{ prompts: CredentialPrompt[] }> {
+  const res = await fetch(p('/api/credentials/prompts'))
+  if (!res.ok) throw new Error('fetch credential prompts failed: ' + res.status)
+  return res.json()
+}
+
+export async function submitCredentialPrompt(id: string, body: { value?: string; secret_ref?: string }): Promise<{ secret_ref: string }> {
+  const res = await fetch(p(`/api/credentials/prompts/${encodeURIComponent(id)}/submit`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'save credential failed: ' + res.status)
+  return res.json()
+}
+
+export async function cancelCredentialPrompt(id: string): Promise<void> {
+  const res = await fetch(p(`/api/credentials/prompts/${encodeURIComponent(id)}/cancel`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'cancel credential prompt failed: ' + res.status)
 }
 
 export async function fetchVault(): Promise<{ entries: VaultEntry[] }> {

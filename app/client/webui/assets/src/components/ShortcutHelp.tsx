@@ -20,7 +20,8 @@ export default function ShortcutHelp({ open, onClose }: { open: boolean; onClose
     { keys: ['Esc'], label: t('shortcuts.escape') },
     { keys: ['Enter'], label: t('shortcuts.send') },
     { keys: ['Shift', 'Enter'], label: t('shortcuts.newline') },
-    { keys: ['/'], label: t('shortcuts.slash') },
+    { keys: [':', '/'], label: t('shortcuts.ex') },
+    { keys: ['i'], label: t('shortcuts.insert') },
     { keys: [mod + t('shortcuts.wheel')], label: t('shortcuts.fontZoom') },
     { keys: ['PageUp', 'PageDown'], label: t('shortcuts.page') },
     { keys: ['Ctrl', 'U / D'], label: t('shortcuts.page') },
@@ -28,6 +29,8 @@ export default function ShortcutHelp({ open, onClose }: { open: boolean; onClose
     { keys: ['k / j'], label: t('shortcuts.line') },
     { keys: ['g / G'], label: t('shortcuts.topBottom') },
     { keys: ['p / n'], label: t('shortcuts.messageNav') },
+    { keys: ['Ctrl', 'W', 'H / L'], label: t('shortcuts.windowSwitch') },
+    { keys: ['Ctrl', 'W', 'V'], label: t('shortcuts.windowSplit') },
   ]
   const kbd = {
     flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',

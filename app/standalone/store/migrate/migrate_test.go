@@ -9,7 +9,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
+	"github.com/niq-run/niq/core/kit/secret"
 )
 
 func requireCompatible(t *testing.T, dir string) {
@@ -208,6 +210,102 @@ func TestEnsureProjectLegacy(t *testing.T) {
 	requireCompatible(t, dir)
 }
 
+func TestEnsureSecretsMigratesLegacyOnce(t *testing.T) {
+	root := t.TempDir()
+	vaultDir := filepath.Join(root, "common", "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "group"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "token-a"), []byte("sk-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "group", "json-ish"), []byte(`{"api_key":"abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An already-structured entry must keep its kind/data through the migration.
+	store := credentials.New(vaultDir)
+	if err := store.PutEntry("oauth/keep", &secret.Secret{
+		Kind: secret.KindOAuth,
+		Data: map[string]any{
+			"provider": "demo",
+			"tokens":   map[string]any{"access_token": "a1", "refresh_token": "r1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("EnsureSecrets: %v", err)
+	}
+	marker := filepath.Join(root, "common", ".vault.compatibility")
+	raw, err := os.ReadFile(marker)
+	if err != nil || strings.TrimSpace(string(raw)) != strconv.Itoa(SecretsCompatibilityVersion) {
+		t.Fatalf("secrets marker = %q, %v", raw, err)
+	}
+	// Marker is outside the vault and never appears in the credential list.
+	if _, err := os.Stat(filepath.Join(vaultDir, ".vault.compatibility")); !os.IsNotExist(err) {
+		t.Fatalf("marker leaked into vault dir: %v", err)
+	}
+
+	envA, err := store.GetEntry("token-a")
+	if err != nil || envA.Kind != secret.KindToken || envA.Data["value"] != "sk-a" {
+		t.Fatalf("token-a = %#v, %v", envA, err)
+	}
+	envJSON, err := store.GetEntry("group/json-ish")
+	if err != nil || envJSON.Kind != secret.KindToken || envJSON.Data["value"] != `{"api_key":"abc"}` {
+		t.Fatalf("json-ish = %#v, %v", envJSON, err)
+	}
+	envOAuth, err := store.GetEntry("oauth/keep")
+	if err != nil || envOAuth.Kind != secret.KindOAuth {
+		t.Fatalf("oauth/keep = %#v, %v", envOAuth, err)
+	}
+	tokens, _ := secret.OAuthTokens(envOAuth)
+	if tokens["access_token"] != "a1" || tokens["refresh_token"] != "r1" {
+		t.Fatalf("oauth/keep tokens = %#v", tokens)
+	}
+	// File is now a structured envelope and keeps 0600.
+	fileRaw, err := os.ReadFile(filepath.Join(vaultDir, "token-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fileRaw), `"schema": "niq.secret.v1"`) {
+		t.Fatalf("token-a file = %s, want structured envelope", fileRaw)
+	}
+	info, err := os.Stat(filepath.Join(vaultDir, "token-a"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token-a mode = %v, %v", info, err)
+	}
+
+	// Fast path: touching a file after the marker is written is not migrated.
+	if err := os.WriteFile(filepath.Join(vaultDir, "late-raw"), []byte("late"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("second EnsureSecrets: %v", err)
+	}
+	lateRaw, _ := os.ReadFile(filepath.Join(vaultDir, "late-raw"))
+	if string(lateRaw) != "late" {
+		t.Fatalf("marker fast path rewrote late-raw: %q", lateRaw)
+	}
+
+	// Removing the marker forces an idempotent pass that still preserves data.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("EnsureSecrets after marker drop: %v", err)
+	}
+	again, err := store.GetEntry("token-a")
+	if err != nil || again.Data["value"] != "sk-a" {
+		t.Fatalf("token-a after re-run = %#v, %v", again, err)
+	}
+	// late-raw was a legacy raw string on this forced pass and became a token.
+	lateEntry, err := store.GetEntry("late-raw")
+	if err != nil || lateEntry.Kind != secret.KindToken || lateEntry.Data["value"] != "late" {
+		t.Fatalf("late-raw after forced pass = %#v, %v", lateEntry, err)
+	}
+}
+
 func TestEnsureTemplates(t *testing.T) {
 	dir := t.TempDir()
 	tmplDir := filepath.Join(dir, "legacy")
@@ -394,6 +492,32 @@ func grantKeys(t *testing.T, idt map[string]any, field, targetKey string) []stri
 		out = append(out, m["type"].(string)+"|"+target)
 	}
 	return out
+}
+
+func TestRepairMCPCredentialGrant(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "identities.json"), map[string]any{
+		"schema_version": 1,
+		"identities": []any{
+			map[string]any{"worker_id": "mcp", "type": "mcp",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}}},
+			map[string]any{"worker_id": "mcp2", "type": "mcp",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+		},
+	})
+	for run := 0; run < 2; run++ {
+		if err := repairMCPCredentialGrant(dir); err != nil {
+			t.Fatalf("repairMCPCredentialGrant run %d: %v", run, err)
+		}
+	}
+	mcp := identityOf(t, dir, "mcp")
+	if got := strings.Join(grantKeys(t, mcp, "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,approval.request|*,mcp.event|*,credential.ensure|*" {
+		t.Fatalf("mcp publish = %v, want the new default events appended", got)
+	}
+	custom := identityOf(t, dir, "mcp2")
+	if got := strings.Join(grantKeys(t, custom, "publish_allow", "target"), ","); got != "request.*|*" {
+		t.Fatalf("customized mcp grant changed: %v", got)
+	}
 }
 
 // TestPresenceGrantRepair pins the upgrade path for projects whose presence
