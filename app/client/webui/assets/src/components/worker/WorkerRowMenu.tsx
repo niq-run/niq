@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
+import { menuMoveDelta, menuScrollDelta, scrollMenuViewport, stepActive } from '../../keyboard/menuKeys'
 
 interface WorkerRowMenuProps {
   x: number
@@ -47,16 +48,39 @@ interface WorkerRowMenuProps {
   onClose: () => void
 }
 
+interface MenuEntry {
+  key: string
+  label: string
+  run: () => void
+  dim?: boolean
+}
+
 // A small context menu anchored at the right-click position, offering 提及
 // (mention) for a talk partner, 查看详情 / 查看自述, plus 置顶 (pin) and 休眠
 // (sleep) for a worker row. The view entries read exactly like the talk badge
 // menu's, so right-clicking the same worker means the same thing in both places.
-// Closes on outside click / Escape.
+// Closes on outside click / Escape; while open, ↑/↓ or j/k move the active row
+// and Enter runs it (the sidebar's `m` shortcut opens it keyboard-first).
 export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const [active, setActive] = useState(0)
+
+  const entries: MenuEntry[] = []
+  if (mentionable) entries.push({ key: 'mention', label: t('picker.mention'), run: () => onMention?.() })
+  if (onDetail) entries.push({ key: 'detail', label: t('badge.menu.detail'), run: onDetail })
+  if (onOpenSplit) entries.push({ key: 'openSplit', label: t('badge.menu.openSplit'), run: onOpenSplit })
+  if (onOpenLeft) entries.push({ key: 'openLeft', label: t('badge.menu.openLeft'), run: onOpenLeft })
+  if (onOpenRight) entries.push({ key: 'openRight', label: t('badge.menu.openRight'), run: onOpenRight })
+  if (onReadme) entries.push({ key: 'readme', label: t('badge.menu.readme'), run: onReadme })
+  if (onContext) entries.push({ key: 'context', label: t('badge.menu.context'), run: onContext })
+  if (onRename) entries.push({ key: 'rename', label: t('sidebar.rename'), run: onRename })
+  if (onToggleTemporary) entries.push({ key: 'temporary', label: temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary'), run: onToggleTemporary })
+  if (onTogglePin) entries.push({ key: 'pin', label: pinned ? t('pinned.unpin') : t('pinned.pin'), run: onTogglePin })
+  if (onMoveTop) entries.push({ key: 'moveTop', label: t('sidebar.moveTop'), run: onMoveTop })
+  entries.push({ key: 'sleep', label: slept ? t('pinned.wake') : t('pinned.sleep'), run: onToggleSleep, dim: true })
 
   // Measure after mount: the panel's width depends on its longest entry (and on
   // the language), so the anchor math needs the real box.
@@ -77,17 +101,59 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
   }, [x, y, anchor])
 
   useEffect(() => {
+    setActive((i) => Math.min(Math.max(i, 0), Math.max(0, entries.length - 1)))
+  }, [entries.length])
+
+  useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.altKey) return
+      const delta = menuMoveDelta(e, { letters: true })
+      const scrollDelta = menuScrollDelta(e)
+      if (e.ctrlKey && delta === 0 && scrollDelta === 0) return
+      if (scrollDelta !== 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        scrollMenuViewport(ref.current, scrollDelta, {
+          current: active,
+          count: entries.length,
+          getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${i}"]`),
+          setCurrent: setActive,
+        })
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+        return
+      }
+      if (delta !== 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        setActive((i) => stepActive(i, delta, entries.length))
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        e.stopPropagation()
+        const idx = Math.min(Math.max(active, 0), entries.length - 1)
+        const entry = entries[idx]
+        if (entry) {
+          entry.run()
+          onClose()
+        }
+      }
+    }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [active, entries, onClose])
 
   const item: React.CSSProperties = {
     padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
@@ -107,67 +173,25 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
         zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
         // No vertical padding: the first and last rows sit flush with the panel.
-        padding: 0, overflow: 'hidden',
+        padding: 0, maxHeight: 'min(70vh, 360px)', overflowY: 'auto', overflowX: 'hidden',
       }}
     >
-      {mentionable && (
-        <div className="btn-hover" style={item} onClick={() => { onMention?.(); onClose() }}>
-          {t('picker.mention')}
+      {entries.map((entry, i) => (
+        <div
+          key={entry.key}
+          data-worker-menu-idx={i}
+          className={i === active ? undefined : 'btn-hover'}
+          onMouseEnter={() => setActive(i)}
+          onClick={() => { entry.run(); onClose() }}
+          style={{
+            ...item,
+            color: entry.dim ? colors.textDim : colors.text,
+            background: i === active ? colors.bgLight : undefined,
+          }}
+        >
+          {entry.label}
         </div>
-      )}
-      {onDetail && (
-        <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>
-          {t('badge.menu.detail')}
-        </div>
-      )}
-      {onOpenSplit && (
-        <div className="btn-hover" style={item} onClick={() => { onOpenSplit(); onClose() }}>
-          {t('badge.menu.openSplit')}
-        </div>
-      )}
-      {onOpenLeft && (
-        <div className="btn-hover" style={item} onClick={() => { onOpenLeft(); onClose() }}>
-          {t('badge.menu.openLeft')}
-        </div>
-      )}
-      {onOpenRight && (
-        <div className="btn-hover" style={item} onClick={() => { onOpenRight(); onClose() }}>
-          {t('badge.menu.openRight')}
-        </div>
-      )}
-      {onReadme && (
-        <div className="btn-hover" style={item} onClick={() => { onReadme(); onClose() }}>
-          {t('badge.menu.readme')}
-        </div>
-      )}
-      {onContext && (
-        <div className="btn-hover" style={item} onClick={() => { onContext(); onClose() }}>
-          {t('badge.menu.context')}
-        </div>
-      )}
-      {onRename && (
-        <div className="btn-hover" style={item} onClick={() => { onRename(); onClose() }}>
-          {t('sidebar.rename')}
-        </div>
-      )}
-      {onToggleTemporary && (
-        <div className="btn-hover" style={item} onClick={() => { onToggleTemporary(); onClose() }}>
-          {temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary')}
-        </div>
-      )}
-      {onTogglePin && (
-        <div className="btn-hover" style={item} onClick={() => { onTogglePin(); onClose() }}>
-          {pinned ? t('pinned.unpin') : t('pinned.pin')}
-        </div>
-      )}
-      {onMoveTop && (
-        <div className="btn-hover" style={item} onClick={() => { onMoveTop(); onClose() }}>
-          {t('sidebar.moveTop')}
-        </div>
-      )}
-      <div className="btn-hover" style={{ ...item, color: colors.textDim }} onClick={() => { onToggleSleep(); onClose() }}>
-        {slept ? t('pinned.wake') : t('pinned.sleep')}
-      </div>
+      ))}
     </div>,
     document.body,
   )

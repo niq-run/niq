@@ -562,11 +562,13 @@ input[type='checkbox']:disabled {
   .tool-opt-usage { display: none !important; }
 }
 @container (max-width: 440px) {
-  .tool-opt-dir { display: none !important; }
-}
-@container (max-width: 360px) {
   .tool-opt-elapsed { display: none !important; }
 }
-@container (max-width: 300px) {
+@container (max-width: 360px) {
   .tool-opt-time { display: none !important; }
+}
+/* The addressee (to/from target) outranks every other optional field: keep it
+   last, since at narrow split widths it is the most useful context. */
+@container (max-width: 300px) {
+  .tool-opt-dir { display: none !important; }
 }

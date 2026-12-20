@@ -29,8 +29,19 @@ export default function ShortcutHelp({ open, onClose }: { open: boolean; onClose
     { keys: ['k / j'], label: t('shortcuts.line') },
     { keys: ['g / G'], label: t('shortcuts.topBottom') },
     { keys: ['p / n'], label: t('shortcuts.messageNav') },
-    { keys: ['Ctrl', 'W', 'H / L'], label: t('shortcuts.windowSwitch') },
+    { keys: ['Ctrl', 'W', 'h / l'], label: t('shortcuts.windowSwitch') },
+    { keys: ['Ctrl', 'W', 'H / L'], label: t('shortcuts.windowMoveEdge') },
+    { keys: ['Ctrl', 'W', 'X'], label: t('shortcuts.windowExchange') },
+    { keys: ['Ctrl', 'W', 'W'], label: t('shortcuts.windowCycle') },
     { keys: ['Ctrl', 'W', 'V'], label: t('shortcuts.windowSplit') },
+    { keys: ['Ctrl', 'W', 'C'], label: t('shortcuts.windowClose') },
+    { keys: ['Ctrl', 'W', 'O'], label: t('shortcuts.windowOnly') },
+    { keys: ['j / k'], label: t('shortcuts.sidebarMove') },
+    { keys: ['o / Enter'], label: t('shortcuts.sidebarOpen') },
+    { keys: ['h / l'], label: t('shortcuts.sidebarOpenSide') },
+    { keys: ['g h / g l'], label: t('shortcuts.sidebarOpenSideKeep') },
+    { keys: ['m'], label: t('shortcuts.sidebarMenu') },
+    { keys: ['/'], label: t('shortcuts.sidebarSearch') },
   ]
   const kbd = {
     flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -39,20 +50,35 @@ export default function ShortcutHelp({ open, onClose }: { open: boolean; onClose
     color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   }
+  const th = {
+    textAlign: 'left' as const, color: colors.textDimmed, fontWeight: 500,
+    fontSize: fontSizes.xs, padding: '0 8px 7px',
+  }
+  const td = { padding: '7px 8px', verticalAlign: 'baseline' as const }
   return (
-    <Modal onClose={onClose} title={t('shortcuts.title')} width={400}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {rows.map((r, i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-              {r.keys.map((k) => <span key={k} style={kbd}>{k}</span>)}
-            </span>
-            <span style={{ color: colors.textMuted, fontSize: fontSizes.sm, minWidth: 0 }}>
-              {r.label}
-            </span>
-          </div>
-        ))}
-      </div>
+    <Modal onClose={onClose} title={t('shortcuts.title')} width={460}>
+      {/* A table, not a list: one column for the keys, one for what they do,
+          so the eye can scan either column instead of re-reading every row. */}
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: fontSizes.sm }}>
+        <thead>
+          <tr>
+            <th style={{ ...th, width: 168 }}>{t('shortcuts.col.keys')}</th>
+            <th style={th}>{t('shortcuts.col.action')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} style={{ borderTop: '1px solid ' + colors.borderLight }}>
+              <td style={td}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                  {r.keys.map((k) => <span key={k} style={kbd}>{k}</span>)}
+                </span>
+              </td>
+              <td style={{ ...td, color: colors.textMuted }}>{r.label}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </Modal>
   )
 }

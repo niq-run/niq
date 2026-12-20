@@ -1,7 +1,8 @@
-import { Fragment, useRef, useEffect, useState } from 'react'
+import { Fragment, useRef, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
 
 export interface PickerOption {
   id: string
@@ -15,12 +16,16 @@ export interface PickerOption {
   // options with the same group share the header; it is not a selectable row
   // and takes no keyboard slot.
   group?: string
+  // Marks a row that opens a deeper level (shown as a chevron in the check
+  // column); the caller handles what opening it means.
+  hasChildren?: boolean
 }
 
 interface PickerDropdownProps {
   // The cap line above the rows. Empty string omits it entirely (the target
-  // picker has no title — the search box alone says what the list is).
-  header: string
+  // picker has no title — the search box alone says what the list is). A node
+  // is allowed so a caller can render a clickable breadcrumb.
+  header: React.ReactNode
   options: PickerOption[]
   selectedId?: string
   // selectedIds checks off several rows at once (the multi-worker mention
@@ -28,7 +33,10 @@ interface PickerDropdownProps {
   selectedIds?: string[]
   activeIndex?: number
   onSelect: (id: string) => void
-  onActivate?: (index: number) => void
+  onActivate?: (index: number, e?: React.MouseEvent) => void
+  // Keyboard-only active-row changes (Ctrl+E/Y scrolling can pull the active
+  // row into view); distinct from mouse hover's onActivate intent handling.
+  onActiveIndexChange?: (index: number) => void
   width?: number
   // Optional live search: when both are provided the dropdown renders a search
   // box under the header. The caller owns the query state and passes the already
@@ -42,6 +50,7 @@ interface PickerDropdownProps {
   // caller whose search box replaces draft typing can still commit picks
   // without moving focus back to the editor.
   onSearchKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void
+  onSearchFocus?: () => void
   // Optional "open the full dialog" affordance: the dropdown is a compact
   // list, and a worker set that has outgrown it needs the room of a centered
   // dialog (WorkerPickerModal). It sits beside the search box when there is
@@ -56,6 +65,9 @@ interface PickerDropdownProps {
   // Dimmed line shown in the row area when options is empty (loading, no
   // matches, error), so the panel never looks broken.
   emptyMessage?: string
+  // The caller draws its own side panel (next-level preview / details) next
+  // to the list, so the built-in pointer-inert hint card stays out of the way.
+  hideHint?: boolean
 }
 
 // Reusable option dropdown (used for the talk target picker, the @mention
@@ -71,25 +83,41 @@ export default function PickerDropdown({
   activeIndex,
   onSelect,
   onActivate,
+  onActiveIndexChange,
   width = 240,
   searchValue,
   onSearchValueChange,
   searchPlaceholder,
   onSearchKeyDown,
+  onSearchFocus,
   onExpand,
   expandLabel,
   fitContent,
   emptyMessage,
+  hideHint,
 }: PickerDropdownProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
   const searchable = searchValue !== undefined && !!onSearchValueChange
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  // Hovered row and where its floating hint goes. The hint is a pointer-inert
-  // card beside the row (the native title tooltip is easy to miss and cannot
-  // show the description in the app's own style).
-  const [hovered, setHovered] = useState<{ idx: number; left: number; top: number } | null>(null)
+  // Where the floating hint goes: beside the ACTIVE row. Hover moves the
+  // active row too, so one position serves both the mouse and Ctrl+N/P -- the
+  // keyboard needs the details just as much as the pointer does.
+  const [hintPos, setHintPos] = useState<{ idx: number; left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (activeIndex == null || activeIndex < 0) {
+      setHintPos(null)
+      return
+    }
+    const el = panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${activeIndex}"]`)
+    if (!el) {
+      setHintPos(null)
+      return
+    }
+    const r = el.getBoundingClientRect()
+    setHintPos({ idx: activeIndex, left: r.right + 8, top: r.top })
+  }, [activeIndex, options])
 
   // A searchable picker owns the keyboard as soon as it becomes active:
   // focus its search box automatically (including on mobile and when the
@@ -112,11 +140,11 @@ export default function PickerDropdown({
   // arrow / Ctrl+n/p: when the active row moves outside the panel's scroll
   // viewport, bring it into view (nearest edge), so a long option list doesn't
   // "highlight off-screen" without scrolling.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeIndex == null || activeIndex < 0) return
     const el = panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${activeIndex}"]`)
     el?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, options.length])
 
   // Split a label into [pre, match, post] around the first case-insensitive
   // occurrence of the query (if any), so the matching slice can be highlighted.
@@ -215,14 +243,13 @@ export default function PickerDropdown({
         // mobile backdrop is a separate sibling, so tapping it still closes.
         onClick={(e) => e.stopPropagation()}
       >
-      {header !== '' && (
+      {header !== '' && header != null && (
       <div
         className="picker-header"
         style={{
-          // A roomier top edge: the header's text sat almost on the panel's
-          // border, which read as cramped on a panel that drops down over the
-          // conversation.
-          padding: isMobile ? '16px 12px 4px 12px' : '12px 10px 4px 10px',
+          // Symmetric vertical padding keeps the header text exactly centred
+          // in the header band (including the clickable breadcrumb variant).
+          padding: isMobile ? '10px 12px' : '8px 10px',
           fontSize: isMobile ? fontSizes.base : fontSizes.sm,
           color: colors.textDimmed,
           display: 'flex', alignItems: 'center', gap: 8,
@@ -254,7 +281,24 @@ export default function PickerDropdown({
               ref={searchRef}
               value={searchValue}
               onChange={(e) => onSearchValueChange!(e.target.value)}
-              onKeyDown={onSearchKeyDown}
+              onFocus={onSearchFocus}
+              onKeyDown={(e) => {
+                const delta = reactMenuScrollDelta(e)
+                if (delta !== 0) {
+                  e.preventDefault()
+                  const scroller = panelRef.current?.querySelector('[data-picker-scroll]') as HTMLElement | null
+                  scrollMenuViewport(scroller, delta, activeIndex != null && activeIndex >= 0 && onActiveIndexChange
+                    ? {
+                        current: activeIndex,
+                        count: options.length,
+                        getRow: (i) => panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
+                        setCurrent: onActiveIndexChange,
+                      }
+                    : undefined)
+                  return
+                }
+                onSearchKeyDown?.(e)
+              }}
               placeholder={searchPlaceholder ?? ''}
               spellCheck={false}
               style={{
@@ -272,10 +316,7 @@ export default function PickerDropdown({
           )}
         </div>
       )}
-      <div
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
-        onMouseLeave={() => setHovered(null)}
-      >
+      <div data-picker-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
       {options.length === 0 && emptyMessage && (
         <div
           style={{
@@ -314,11 +355,7 @@ export default function PickerDropdown({
             title={opt.hint}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(opt.id)}
-            onMouseEnter={(e) => {
-              onActivate?.(i)
-              const r = e.currentTarget.getBoundingClientRect()
-              setHovered({ idx: i, left: r.right + 8, top: r.top })
-            }}
+            onMouseEnter={(e) => onActivate?.(i, e)}
             style={{
               padding: isMobile ? '12px' : '7px 12px',
               cursor: 'pointer',
@@ -382,23 +419,23 @@ export default function PickerDropdown({
                 flexShrink: 0,
                 width: 16,
                 textAlign: 'right',
-                color: colors.accent,
+                color: selected ? colors.accent : colors.textDim,
                 lineHeight: 1,
               }}
             >
-              {selected ? '✓' : ''}
+              {selected ? '✓' : opt.hasChildren ? '›' : ''}
             </span>
           </div>
           </Fragment>
         )
       })}
       </div>
-      {hovered && (() => {
-        const opt = options[hovered.idx]
+      {!hideHint && hintPos && (() => {
+        const opt = options[hintPos.idx]
         if (!opt || (!opt.description && !opt.hint && !opt.group)) return null
         const width = 280
-        const left = Math.min(hovered.left, (window.innerWidth || width) - width - 8)
-        const top = Math.min(hovered.top, (window.innerHeight || 400) - 140)
+        const left = Math.min(hintPos.left, (window.innerWidth || width) - width - 8)
+        const top = Math.min(hintPos.top, (window.innerHeight || 400) - 140)
         return createPortal(
           <div
             aria-hidden

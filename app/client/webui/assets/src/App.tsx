@@ -30,6 +30,10 @@ import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
+import { FocusProvider, type FocusContextValue, type FocusOwner } from './keyboard/focus'
+import { useWindowCommands } from './keyboard/useWindowCommands'
+import { useGlobalKeys } from './keyboard/useGlobalKeys'
+import { windowPermutation, type WindowMove } from './keyboard/windowLayout'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
@@ -398,8 +402,15 @@ interface ComposerState {
 
 const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
 
+// Apply a pane permutation (see windowPermutation) to a two-pane state pair.
+function permutePair<T>(pair: readonly [T, T], perm: readonly number[]): [T, T] {
+  const next: [T, T] = [pair[0], pair[1]]
+  for (let from = 0; from < pair.length; from++) next[perm[from] as 0 | 1] = pair[from]
+  return next
+}
+
 export default function App() {
-  const { dark, colors, background, activeScheme } = useTheme()
+  const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -516,7 +527,12 @@ export default function App() {
   // apart from a network / proxy drop (CONNECTING) and see the drop cadence.
   const sseReconnectsRef = useRef(0)
   const sseLastEvtAtRef = useRef(0)
-  const [mentionKey, setMentionKey] = useState(0)
+  // A bump asks the composer of ONE pane to take focus (normal-mode 'i', or a
+  // mention clicked in a pane). Addressed to a pane, not a single global
+  // counter: in split view both composers are mounted and the later one would
+  // always win the focus steal.
+  const focusPaneRef = useRef<0 | 1>(0)
+  const [composerFocus, setComposerFocus] = useState<{ pane: 0 | 1; seq: number }>({ pane: 0, seq: 0 })
   const [filterWorkers, setFilterWorkers] = useState<Set<string>>(new Set())
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null)
@@ -550,6 +566,31 @@ export default function App() {
   const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(loadSplitState().right))
   const [split, setSplit] = useState(() => loadSplitState().split)
   const [activePane, setActivePane] = useState<0 | 1>(() => loadSplitState().activePane)
+  // The single owner of normal-mode keyboard input: the sidebar selector or
+  // one pane. Ctrl+W moves it; every key handler checks it. activePane stays
+  // the last focused pane while the sidebar owns keys, so sidebar o/Enter
+  // opens into the window the user came from (NERDTree's previous window).
+  const [focusOwner, setFocusOwner] = useState<FocusOwner>(() => ((split && !isMobile) ? loadSplitState().activePane : 0))
+  const prevFocusOwnerRef = useRef<FocusOwner | null>(null)
+  const focusPane = useCallback((pi: 0 | 1) => {
+    setFocusOwner(prev => {
+      if (prev !== pi) prevFocusOwnerRef.current = prev
+      return pi
+    })
+    setActivePane(pi)
+  }, [])
+  const focusSidebar = useCallback(() => {
+    setFocusOwner(prev => {
+      if (prev !== 'sidebar') prevFocusOwnerRef.current = prev
+      return 'sidebar'
+    })
+  }, [])
+  const focusContext = useMemo<FocusContextValue>(() => ({
+    owner: focusOwner,
+    targetPane: activePane,
+    focusPane,
+    focusSidebar,
+  }), [focusOwner, activePane, focusPane, focusSidebar])
   // The split as it is on screen: the two-pane layout is a desktop affordance,
   // and every routing decision below follows the same condition.
   const splitShown = split && !isMobile
@@ -574,6 +615,11 @@ export default function App() {
   // The pane everything reads from: the active one while split, the only one
   // otherwise (leaving split with the right pane active falls back to the left).
   const pane: 0 | 1 = splitShown ? activePane : 0
+  // The pane a focus request means: the active split pane, or the single view.
+  focusPaneRef.current = pane
+  const focusComposer = useCallback(() => {
+    setComposerFocus(prev => ({ pane: focusPaneRef.current, seq: prev.seq + 1 }))
+  }, [])
   const composer = composers[pane]
   const input = composer.text
   const targets = composer.targets
@@ -1445,7 +1491,7 @@ export default function App() {
     const empty = new Set<string>()
     setLeftWorkers(empty)
     setRightWorkers(empty)
-    setActivePane(0)
+    focusPane(0)
     writeTalkWorkersToUrl(empty)
     setMentionTarget('')
     setOpenTalkViews([])
@@ -1689,8 +1735,8 @@ export default function App() {
   const handleMention = useCallback((id: string) => {
     setInput(prev => prev + '@' + id + ' ')
     setMentionTarget(id)
-    setMentionKey(k => k + 1)
-  }, [])
+    focusComposer()
+  }, [focusComposer])
 
   const clearTraceFilter = useCallback(() => {
     setTraceFilter('')
@@ -2087,52 +2133,23 @@ export default function App() {
     setSplit(false)
   }, [])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
-  // Ctrl+W window commands in normal mode, as in Vim: the prefix times out,
-  // then H/L (or arrows) switch panes, W cycles and V enters the split.
-  // Ctrl+W is not a browser shortcut on macOS (Cmd+W is), and the handler
-  // prevents the default where it is one elsewhere.
-  const ctrlWPendingRef = useRef(false)
-  const ctrlWTimerRef = useRef(0)
+  // The sidebar's focused worker row (reported by Sidebar) and whether the
+  // sidebar selector can own keyboard focus at all.
+  const sidebarFocusWorkerRef = useRef<string | null>(null)
+  const handleSidebarFocusWorker = useCallback((id: string | null) => {
+    sidebarFocusWorkerRef.current = id
+  }, [])
+  const sidebarFocusable = !isMobile && !sidebarHidden && !panel
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.shiftKey || isEditableTarget(e.target) || document.querySelector('[role="dialog"]')) return
-      // Ctrl+W is the Vim spelling, but on Windows/Linux the browser (and some
-      // webviews) close the tab on it and a page cannot reliably cancel that.
-      // Alt+W is accepted as the same prefix there; on macOS Ctrl+W already
-      // reaches the page (Cmd+W is the tab one).
-      const isPrefix = (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'w') ||
-        (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'w')
-      if (isPrefix && !ctrlWPendingRef.current) {
-        e.preventDefault()
-        ctrlWPendingRef.current = true
-        window.clearTimeout(ctrlWTimerRef.current)
-        ctrlWTimerRef.current = window.setTimeout(() => { ctrlWPendingRef.current = false }, 1500)
-        return
-      }
-      if (!ctrlWPendingRef.current) return
-      ctrlWPendingRef.current = false
-      window.clearTimeout(ctrlWTimerRef.current)
-      const k = e.key.toLowerCase()
-      if (k === 'h' || k === 'arrowleft') {
-        e.preventDefault()
-        if (split) setActivePane(0)
-      } else if (k === 'l' || k === 'arrowright') {
-        e.preventDefault()
-        if (split) setActivePane(1)
-      } else if (k === 'w') {
-        e.preventDefault()
-        if (split) setActivePane((pi) => (pi === 0 ? 1 : 0))
-      } else if (k === 'v' || k === 's') {
-        e.preventDefault()
-        if (!split) enterSplit()
-      }
+    if (!sidebarFocusable && focusOwner === 'sidebar') {
+      setFocusOwner(splitShown ? activePane : 0)
+      sidebarFocusWorkerRef.current = null
     }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.clearTimeout(ctrlWTimerRef.current)
-    }
-  }, [split, enterSplit])
+  }, [sidebarFocusable, focusOwner, splitShown, activePane])
+  useEffect(() => {
+    // The single view is always pane 0, even if a saved split left activePane 1.
+    if (!splitShown && focusOwner === 1) focusPane(0)
+  }, [splitShown, focusOwner, focusPane])
   // The sidebar's "open in split" (cmd+click, and the row menu in the single
   // view). From the single view it puts the worker in the right pane and makes
   // that pane active; already split, it opens the worker in the pane that is
@@ -2141,16 +2158,18 @@ export default function App() {
     if (!split) {
       enterSplit()
       setRightWorkers(new Set([id]))
-      setActivePane(1)
+      focusPane(1)
     } else if (activePane === 0) {
       setRightWorkers(new Set([id]))
+      focusPane(1)
     } else {
       setLeftWorkers(new Set([id]))
+      focusPane(0)
     }
     setView('talk')
     setPanel(null)
     pushLocation(null, 'talk')
-  }, [split, activePane, enterSplit])
+  }, [split, activePane, enterSplit, focusPane])
   // The split's per-side hint/menu entries: open the worker in the named pane
   // (from the single view there is only the split action, so it falls back to
   // the same thing).
@@ -2158,10 +2177,93 @@ export default function App() {
     if (!split) { openWorkerInSplit(id); return }
     if (pi === 0) setLeftWorkers(new Set([id]))
     else setRightWorkers(new Set([id]))
+    focusPane(pi)
     setView('talk')
     setPanel(null)
     pushLocation(null, 'talk')
-  }, [split, openWorkerInSplit])
+  }, [split, openWorkerInSplit, focusPane])
+  // Closing a split window keeps the other pane and promotes it to the single
+  // full-width view (Vim's :close / :only). Closing the left pane moves the
+  // right pane's conversation, composer and view settings into the single view.
+  const promotePaneToSingle = useCallback((keep: 0 | 1) => {
+    if (!split) { focusPane(0); return }
+    if (keep === 0) {
+      setRightWorkers(new Set())
+      setComposers(([a]) => [a, emptyComposer()])
+    } else {
+      setLeftWorkers(new Set(rightWorkers))
+      setRightWorkers(new Set())
+      setComposers(([, b]) => [b, emptyComposer()])
+      setPaneViewSettings(([a, b]) => {
+        const next: [ViewSettings, ViewSettings] = [b, a]
+        saveViewSettings(0, b)
+        saveViewSettings(1, a)
+        return next
+      })
+    }
+    setTargetPromptPane(null)
+    setRatioMenu(null)
+    leaveSplit()
+    focusPane(0)
+  }, [split, rightWorkers, leaveSplit, focusPane])
+  const closeCurrentWindow = useCallback(() => {
+    if (focusOwner === 'sidebar') {
+      if (sidebarFocusable) setSidebarHidden(true)
+      return
+    }
+    if (!split) return // the last pane never closes the app
+    promotePaneToSingle(focusOwner === 0 ? 1 : 0)
+  }, [focusOwner, sidebarFocusable, split, sidebarHidden, promotePaneToSingle])
+  const onlyCurrentWindow = useCallback(() => {
+    if (focusOwner !== 0 && focusOwner !== 1) return
+    if (split) promotePaneToSingle(focusOwner)
+  }, [focusOwner, split, promotePaneToSingle])
+  // Vim window rearrangement: each pane's conversations, composer, view
+  // settings and prompt travel together, and the active pane follows its own
+  // content, so the sidebar and input keep acting on the conversation the
+  // reader was working in. The permutation helper is slot-count agnostic for
+  // the eventual N-pane row; the state pairs below are its two-pane case.
+  const movePane = useCallback((move: WindowMove) => {
+    if (!splitShown) return
+    const current: 0 | 1 = focusOwner === 'sidebar' ? activePane : focusOwner
+    const perm = windowPermutation(2, current, move)
+    if (perm.every((to, from) => to === from)) {
+      setRatioMenu(null)
+      return
+    }
+    const nextWorkers = permutePair<Set<string>>([leftWorkers, rightWorkers], perm)
+    setLeftWorkers(nextWorkers[0])
+    setRightWorkers(nextWorkers[1])
+    setComposers((prev) => permutePair(prev, perm))
+    // Settings belong to the pane's content, so they travel with it.
+    setPaneViewSettings((prev) => {
+      const next = permutePair(prev, perm)
+      saveViewSettings(0, next[0])
+      saveViewSettings(1, next[1])
+      return next
+    })
+    setStreamDroppedPanes((prev) => permutePair(prev, perm))
+    setTargetPromptPane((prev) => (prev == null ? prev : (perm[prev] as 0 | 1)))
+    const nextActive = perm[current] as 0 | 1
+    setActivePane(nextActive)
+    setFocusOwner((prev) => (typeof prev === 'number' ? nextActive : prev))
+    setRatioMenu(null)
+  }, [splitShown, focusOwner, activePane, leftWorkers, rightWorkers])
+  const swapPanes = () => movePane('exchange')
+  useWindowCommands({
+    focusOwner,
+    prevFocusOwnerRef,
+    split,
+    sidebarFocusable,
+    sidebarFocusWorkerRef,
+    focusPane,
+    focusSidebar,
+    enterSplit,
+    openWorkerInSplit,
+    movePane,
+    closeCurrentWindow,
+    onlyCurrentWindow,
+  })
   // The ex command line's commands: the everyday actions that would otherwise
   // need a trip to the sidebar or the header. A command with children opens a
   // second level (workers to target, send modes) and runs on the leaf.
@@ -2169,9 +2271,26 @@ export default function App() {
     const inView = [...talkWorkers].filter(isPartnerId)
     return inView.length > 0 ? inView : workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id)
   }, [talkWorkers, isPartnerId, workers])
+  // :tree opens the sidebar if it was hidden, makes sure the worker selector
+  // is on screen (talk/events view, no management panel) and gives keyboard
+  // focus to it; o/Enter then opens into the last focused talk pane.
+  const focusTree = useCallback(() => {
+    if (view !== 'talk' || panel) {
+      setPanel(null)
+      setView('talk')
+      pushLocation(null, 'talk')
+    }
+    setSidebarHidden(false)
+    if (isMobile) {
+      setSidebarOpen(true)
+      return
+    }
+    focusSidebar()
+  }, [view, panel, isMobile, sidebarHidden, focusSidebar])
   const exCommands: ExItem[] = useMemo(() => [
     {
       id: 'target',
+      word: 'target',
       label: t('ex.target'),
       hint: t('ex.target.hint'),
       children: exTargets.map((id) => {
@@ -2184,21 +2303,72 @@ export default function App() {
         }
       }),
     },
-    { id: 'stop', label: t('ex.stop'), run: () => handleAbort() },
+    { id: 'stop', word: 'stop', label: t('ex.stop'), run: () => handleAbort() },
     {
       id: 'mode',
+      word: 'mode',
       label: t('ex.mode'),
       children: (['append', 'interrupt', 'schedule'] as const).map(m => ({
         id: 'mode-' + m,
+        word: m,
         label: t(('mode.' + m) as Parameters<typeof t>[0]),
         hint: currentInputMode === m ? t('ex.mode.current') : undefined,
         run: () => handleInputModeChange(m),
       })),
     },
-    { id: 'split', label: t('ex.split'), run: () => toggleSplit() },
-    { id: 'help', label: t('ex.help'), run: () => setShortcutsOpen(true) },
-    { id: 'sidebar', label: t('ex.sidebar'), run: () => setSidebarHidden(!sidebarHidden) },
-  ], [t, exTargets, workers, targets, setTargets, handleAbort, currentInputMode, handleInputModeChange, toggleSplit, sidebarHidden])
+    { id: 'split', word: 'split', label: t('ex.split'), run: () => toggleSplit() },
+    {
+      id: 'close', word: 'close', aliases: ['q', 'quit'],
+      label: t('ex.close'), hint: t('ex.close.hint'),
+      run: closeCurrentWindow,
+    },
+    {
+      id: 'only', word: 'only',
+      label: t('ex.only'), hint: t('ex.only.hint'),
+      run: onlyCurrentWindow,
+    },
+    {
+      id: 'theme',
+      word: 'theme',
+      label: t('ex.theme'),
+      hint: t('ex.theme.hint'),
+      children: (['auto', 'light', 'dark'] as const).map(m => ({
+        id: 'theme-' + m,
+        word: m,
+        label: t(('theme.state.' + m) as Parameters<typeof t>[0]),
+        hint: themeMode === m ? t('ex.mode.current') : undefined,
+        run: () => setThemeMode(m),
+      })),
+    },
+    {
+      id: 'colorscheme',
+      word: 'colorscheme',
+      aliases: ['colorschema', 'color scheme', 'color', 'scheme'],
+      label: t('ex.colorscheme'),
+      hint: t('ex.colorscheme.hint'),
+      children: (() => {
+        const hidden = new Set(hiddenSchemes)
+        const list = schemes.filter(sc => !hidden.has(sc.id))
+        return (list.length > 0 ? list : schemes).map(sc => {
+          const label = sc.labelKey ? t(sc.labelKey as Parameters<typeof t>[0]) : sc.name
+          const current = selectedByGroup[sc.dark ? 'dark' : 'light'] === sc.id
+          return {
+            id: 'colorscheme-' + sc.id,
+            label,
+            hint: current ? t('ex.mode.current') : t(sc.dark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup'),
+            onActive: () => {
+              setPreviewScheme(sc)
+              return () => setPreviewScheme(null)
+            },
+            run: () => confirmScheme(sc.id),
+          }
+        })
+      })(),
+    },
+    { id: 'help', word: 'help', label: t('ex.help'), run: () => setShortcutsOpen(true) },
+    { id: 'sidebar', word: 'sidebar', label: t('ex.sidebar'), run: () => setSidebarHidden(!sidebarHidden) },
+    { id: 'tree', word: 'tree', label: t('ex.tree'), hint: t('ex.tree.hint'), run: focusTree },
+  ], [t, exTargets, workers, targets, setTargets, handleAbort, currentInputMode, handleInputModeChange, toggleSplit, sidebarHidden, focusTree, closeCurrentWindow, onlyCurrentWindow, themeMode, setThemeMode, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme])
   // ── Global shortcuts ──
   // ⌘/Ctrl+P opens the command palette (worker switcher) and "?" the key list,
   // the WebUI's counterpart of the TUI's popups and help page. Browsers map
@@ -2209,37 +2379,13 @@ export default function App() {
   // The Vim-style ex command line: ':' or '/' pressed in normal mode (the
   // composer not focused). While the composer has focus those are characters.
   const [exMenu, setExMenu] = useState<':' | '/' | null>(null)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault()
-        setPaletteOpen((v) => !v)
-        return
-      }
-      // "?" is a plain character: never steal it from a field, and never from
-      // a dialog that owns the keyboard.
-      if (!mod && !e.altKey && e.key === '?' && !isEditableTarget(e.target) &&
-        !document.querySelector('[role="dialog"]')) {
-        e.preventDefault()
-        setShortcutsOpen(true)
-        return
-      }
-      // Normal mode only (nothing focused, no dialog): ':' and '/' are the
-      // ex command line, and 'i' goes back into the composer (insert mode).
-      if (mod || e.altKey || e.ctrlKey || isEditableTarget(e.target) || document.querySelector('[role="dialog"]')) return
-      if (e.key === ':' || e.key === '/') {
-        e.preventDefault()
-        setExMenu(e.key)
-      } else if (e.key === 'i') {
-        e.preventDefault()
-        // The composer focuses (insert mode) when this key is bumped.
-        setMentionKey((k) => k + 1)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useGlobalKeys({
+    focusOwner,
+    setPaletteOpen,
+    setShortcutsOpen,
+    setExMenu,
+    focusComposer,
+  })
   // Enter in the palette: make the chosen worker the active conversation.
   const switchToWorker = useCallback((id: string) => {
     clearWorkerUnread(id)
@@ -2280,23 +2426,7 @@ export default function App() {
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }
-  // Exchange the two panes: each side's conversations and its composer travel
-  // together, and the active pane follows its own content, so the sidebar and
-  // the input keep acting on the same conversation the reader was typing in.
-  const swapPanes = () => {
-    setLeftWorkers(rightWorkers)
-    setRightWorkers(leftWorkers)
-    setComposers(([a, b]) => [b, a])
-    // Settings belong to the pane's content, so they travel with it.
-    setPaneViewSettings(([a, b]) => {
-      const next: [ViewSettings, ViewSettings] = [b, a]
-      saveViewSettings(0, next[0])
-      saveViewSettings(1, next[1])
-      return next
-    })
-    setActivePane((p) => (p === 0 ? 1 : 0))
-    setRatioMenu(null)
-  }
+
   // The divider's context menu: close it on a click elsewhere, Escape, or a
   // scroll/resize that would leave it floating away from the divider. Presses
   // inside the menu are its own (closing on them would drop the click before
@@ -2421,7 +2551,7 @@ export default function App() {
       onModeChange={(m) => setModeFor(paneReasonId(pi), m)}
       workers={workers}
       archived={archived}
-      mentionKey={mentionKey}
+      mentionKey={composerFocus.pane === pi ? composerFocus.seq : 0}
       targets={composers[pi].targets}
       onTargetsChange={(next) => patchComposer(pi, { targets: next })}
       promptTarget={targetPromptPane === pi}
@@ -2434,7 +2564,7 @@ export default function App() {
       fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
       attachments={composers[pi].attachments}
       onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
-      onFocus={() => setActivePane(pi)}
+      onFocus={() => focusPane(pi)}
       contentWidth={talkColumnMax(paneViewSettings[pi])}
       defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
@@ -2508,6 +2638,7 @@ export default function App() {
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        paneIndex={pi}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
@@ -2530,6 +2661,7 @@ export default function App() {
     opacity: imageOpacity,
   }
   return (
+    <FocusProvider value={focusContext}>
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
     {appBackground && (
       <div
@@ -2593,10 +2725,14 @@ export default function App() {
         onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
         collapsed={sidebarClosing || sidebarEntering}
+        onKeyboardFocusWorker={handleSidebarFocusWorker}
       />
       ) : null}
 
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      <div
+        style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}
+        onMouseDownCapture={() => { if (focusOwner === 'sidebar') focusPane(splitShown ? activePane : 0) }}
+      >
         {talkBackground && (
           <div data-niq-talk-background="" style={bgLayerStyle} />
         )}
@@ -2808,7 +2944,7 @@ export default function App() {
                       // Any press inside a pane makes it the one the sidebar and
                       // its composer drive; capture so it wins over the pane's own
                       // handlers (a link, a selection, a menu).
-                      onMouseDownCapture={() => setActivePane(pi)}
+                      onMouseDownCapture={() => focusPane(pi)}
                       style={{
                         flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
                         minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -3062,5 +3198,6 @@ export default function App() {
       />
     </div>
     </SidebarRevealContext.Provider>
+    </FocusProvider>
   )
 }

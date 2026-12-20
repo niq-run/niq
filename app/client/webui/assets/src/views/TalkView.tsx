@@ -9,6 +9,7 @@ import { isToolResult, mentionSpellings as buildMentionSpellings } from '../comp
 import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import { isEditableTarget } from '../shortcuts'
+import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
@@ -93,6 +94,8 @@ interface TalkViewProps {
   // False while this view is cached but hidden (single mode): local state
   // stays, but overlays must not show over the visible conversation.
   active?: boolean
+  // Which pane this view is (0 | 1), for the global keyboard-focus owner.
+  paneIndex?: 0 | 1
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
   // whenever it changes, so App can e.g. only trim the event cache while the
   // live tail is being followed.
@@ -118,9 +121,10 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
+  const { owner: focusOwner } = useFocusOwner()
   // The conversation column's cap, shared with the header and the composer.
   // Centered layout puts both sides in one centered column; the avatar's side
   // is what tells them apart, and the cap still follows the width setting.
@@ -528,6 +532,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
+      if (focusOwner !== paneIndex) return
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey) return
       if (isEditableTarget(e.target)) return
       if (document.querySelector('[role="dialog"]')) return
@@ -574,7 +579,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active, markManual, scrollRef, scrollToBottom, jumpToInput])
+  }, [active, focusOwner, paneIndex, markManual, scrollRef, scrollToBottom, jumpToInput])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
@@ -610,7 +615,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
-      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} onOpenDetail={onOpenDetail} />}
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active && focusOwner === paneIndex} onOpenDetail={onOpenDetail} />}
       after={approvalPill}
       // Loading older history lives in the header's middle (overlaid, no
       // height change): a folded run can load with no free space at the top of

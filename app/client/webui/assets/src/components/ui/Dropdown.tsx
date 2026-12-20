@@ -4,6 +4,7 @@ import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 import CheckBox from '../CheckBox'
+import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport, stepActive } from '../../keyboard/menuKeys'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
 // option is normalized to { value, label: value }.
@@ -138,6 +139,8 @@ export default function Dropdown<T extends string = string>({
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [hover, setHover] = useState(false)
+  // The row the keyboard cursor is on while the panel is open.
+  const [activeRow, setActiveRow] = useState(0)
   // The search box's text. Reset on every open so a closed panel never
   // remembers a filter the user cannot see.
   const [query, setQuery] = useState('')
@@ -294,6 +297,53 @@ export default function Dropdown<T extends string = string>({
       })
     : opts
 
+  // Opening lands on the chosen option (or the first enabled one); typing a
+  // query starts back at the top of the matches.
+  useEffect(() => {
+    if (!open) {
+      setActiveRow(0)
+      return
+    }
+    const current = !q && chosen.length ? shown.findIndex((o) => o.value === chosen[0]) : -1
+    if (current >= 0 && !shown[current]?.disabled) {
+      setActiveRow(current)
+      return
+    }
+    const first = shown.findIndex((o) => !o.disabled)
+    setActiveRow(first >= 0 ? first : 0)
+    // shown is derived from open/query/options; this effect is for the open
+    // and query transitions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, query])
+  useEffect(() => {
+    if (!open) return
+    setActiveRow((i) => Math.min(Math.max(i, 0), Math.max(0, shown.length - 1)))
+  }, [open, shown.length])
+  // Follow the keyboard cursor through a long scrollable list (layout phase:
+  // scroll and highlight land in the same frame).
+  useLayoutEffect(() => {
+    if (!open) return
+    panelRef.current?.querySelector(`[data-dd-row="${activeRow}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeRow, shown.length, pos])
+  const scrollRows = () => {
+    if (!searchable) return panelRef.current
+    return panelRef.current?.querySelector('[data-dd-scroll]') as HTMLElement | null ?? panelRef.current
+  }
+  const scrollSelection = () => ({
+    current: activeRow,
+    count: shown.length,
+    getRow: (i: number) => panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${i}"]`),
+    setCurrent: setActiveRow,
+    enabled: (i: number) => !shown[i]?.disabled,
+  })
+  const moveRow = (delta: -1 | 1) => {
+    setActiveRow((i) => stepActive(i, delta, shown.length, (idx) => !shown[idx].disabled))
+  }
+  const pickActive = () => {
+    const o = shown[Math.min(Math.max(activeRow, 0), shown.length - 1)]
+    if (o && !o.disabled) pick(o.value)
+  }
+
   const panel = open && pos && createPortal(
     <div
       ref={panelRef}
@@ -332,11 +382,26 @@ export default function Dropdown<T extends string = string>({
                 e.stopPropagation()
                 setOpen(false)
                 trigRef.current?.focus()
-              } else if (e.key === 'Enter' && !multiple) {
-                // Enter takes the first match: the shortest path from typing
-                // a model name to switching to it.
-                const first = shown.find((o) => !o.disabled)
-                if (first) pick(first.value)
+                return
+              }
+              const scrollDelta = reactMenuScrollDelta(e)
+              if (scrollDelta !== 0) {
+                e.preventDefault()
+                scrollMenuViewport(scrollRows(), scrollDelta, scrollSelection())
+                return
+              }
+              const delta = reactMenuMoveDelta(e)
+              if (delta !== 0) {
+                e.preventDefault()
+                moveRow(delta)
+                return
+              }
+              if (e.key === 'Enter' && !multiple) {
+                // Enter takes the highlighted match (typing a query resets the
+                // cursor to the first one): shortest path from typing a model
+                // name to switching to it.
+                e.preventDefault()
+                pickActive()
               }
             }}
             placeholder={searchPlaceholder ?? t('dropdown.search')}
@@ -351,7 +416,7 @@ export default function Dropdown<T extends string = string>({
           />
         </div>
       )}
-      <div style={searchable ? { overflowY: 'auto', flex: 1, minHeight: 0 } : { display: 'contents' }}>
+      <div data-dd-scroll style={searchable ? { overflowY: 'auto', flex: 1, minHeight: 0 } : { display: 'contents' }}>
       {allowClear && !q && (
         <div
           className="dd-row"
@@ -376,17 +441,20 @@ export default function Dropdown<T extends string = string>({
           {clearLabel ?? placeholder}
         </div>
       )}
-      {shown.map((o) => {
+      {shown.map((o, i) => {
         const on = isOn(o.value)
+        const activeRowNow = i === activeRow && !o.disabled
         return (
           <div
             key={o.value}
+            data-dd-row={i}
             role="option"
             aria-selected={on}
             aria-disabled={o.disabled || undefined}
             title={o.title}
             className="dd-row"
             onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => { if (!o.disabled) setActiveRow(i) }}
             onClick={() => { if (!o.disabled) pick(o.value) }}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
@@ -395,6 +463,7 @@ export default function Dropdown<T extends string = string>({
               padding: '7px 12px', fontSize: fontSizes.md,
               color: on ? colors.accent : colors.text,
               opacity: o.disabled ? 0.45 : 1,
+              background: activeRowNow ? 'rgba(128,128,128,0.15)' : undefined,
             }}
           >
             {multiple && (
@@ -439,6 +508,35 @@ export default function Dropdown<T extends string = string>({
           setPos(null)
           setQuery('')
           setOpen((v) => !v)
+        }}
+        onKeyDown={(e) => {
+          if (disabled || panelContent) return
+          if (e.key === 'Escape' && open) {
+            e.preventDefault()
+            setOpen(false)
+            return
+          }
+          const scrollDelta = reactMenuScrollDelta(e)
+          if (scrollDelta !== 0) {
+            e.preventDefault()
+            if (open) scrollMenuViewport(scrollRows(), scrollDelta, scrollSelection())
+            return
+          }
+          const delta = reactMenuMoveDelta(e)
+          if (delta !== 0) {
+            e.preventDefault()
+            if (!open) {
+              setPos(null); setQuery(''); setOpen(true)
+            } else {
+              moveRow(delta)
+            }
+            return
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            if (!open) { setPos(null); setQuery(''); setOpen(true) }
+            else pickActive()
+          }
         }}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}

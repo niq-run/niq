@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { menuMoveDelta } from '../../keyboard/menuKeys'
 
 // Generic multi-level menu used by the slash ("/") command popup and by the
 // composer's feature buttons. A page is one level of the menu: the caller
@@ -46,21 +47,17 @@ interface MenuKeyEvent {
 }
 
 // handleSlashMenuKey implements the shared keyboard contract of the menu:
-// arrows / Ctrl+n / Ctrl+p move through the options, Enter / Tab commits the
+// arrows / Ctrl+n / Ctrl+p / Ctrl+e / Ctrl+y move through the options, Enter / Tab commits the
 // highlighted row, Escape closes the menu, and Backspace on an empty query
 // walks back one level. Returns true when the key was consumed.
 export function handleSlashMenuKey(e: MenuKeyEvent, s: SlashMenuKeyState): boolean {
   if (e.isComposing || e.keyCode === 229) return false
   const n = s.page.options.length
   const key = e.key
-  if ((e.ctrlKey && key.toLowerCase() === 'n') || key === 'ArrowDown') {
+  const delta = menuMoveDelta({ key: e.key, ctrlKey: e.ctrlKey, isComposing: e.isComposing, keyCode: e.keyCode })
+  if (delta !== 0) {
     e.preventDefault()
-    if (n > 0) s.onActiveIndexChange((s.activeIndex + 1) % n)
-    return true
-  }
-  if ((e.ctrlKey && key.toLowerCase() === 'p') || key === 'ArrowUp') {
-    e.preventDefault()
-    if (n > 0) s.onActiveIndexChange((s.activeIndex - 1 + n) % n)
+    if (n > 0) s.onActiveIndexChange((s.activeIndex + delta + n) % n)
     return true
   }
   if (key === 'Enter' || key === 'Tab') {
@@ -128,6 +125,7 @@ export default function SlashMenu({
       onSelect={page.onSelect}
       width={isMobile ? 480 : width}
       onActivate={onActiveIndexChange}
+      onActiveIndexChange={onActiveIndexChange}
       onExpand={onBack}
       expandLabel={backLabel}
       searchValue={query}

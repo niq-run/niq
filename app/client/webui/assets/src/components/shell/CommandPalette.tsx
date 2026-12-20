@@ -5,12 +5,13 @@
 // matched by their worker ID, and Enter switches the
 // active conversation to the highlighted one. New command kinds can be added
 // as extra item groups without changing the shell.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { isReasonFamilyType, type WorkerInfo } from '../../types'
 import { pushEscape } from '../ui/escapeStack'
+import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
 
 interface CommandPaletteProps {
   open: boolean
@@ -54,10 +55,11 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
   useEffect(() => {
     setActive((a) => Math.min(a, Math.max(0, items.length - 1)))
   }, [items.length])
-  // Keep the highlighted row visible while moving with the keyboard.
-  useEffect(() => {
+  // Keep the highlighted row visible while moving with the keyboard (layout
+  // phase keeps scroll and highlight in the same frame).
+  useLayoutEffect(() => {
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [active])
+  }, [active, items.length])
   useEffect(() => {
     if (!open) return
     return pushEscape(onClose)
@@ -105,10 +107,22 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
             const key = e.key
-            if (key === 'ArrowDown' || (e.ctrlKey && key.toLowerCase() === 'n') || key === 'Tab' && !e.shiftKey) {
-              e.preventDefault(); move(+1)
-            } else if (key === 'ArrowUp' || (e.ctrlKey && key.toLowerCase() === 'p') || (key === 'Tab' && e.shiftKey)) {
-              e.preventDefault(); move(-1)
+            const delta = reactMenuMoveDelta(e)
+            const scrollDelta = reactMenuScrollDelta(e)
+            if (scrollDelta !== 0) {
+              e.preventDefault()
+              scrollMenuViewport(listRef.current, scrollDelta, {
+                current: active,
+                count: items.length,
+                getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${i}"]`),
+                setCurrent: setActive,
+              })
+              return
+            }
+            if (delta !== 0) {
+              e.preventDefault(); move(delta)
+            } else if (key === 'Tab') {
+              e.preventDefault(); move(e.shiftKey ? -1 : 1)
             } else if (key === 'Enter') {
               e.preventDefault(); commit()
             } else if (key === 'Escape') {
@@ -135,6 +149,7 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
             return (
               <div
                 key={w.id}
+                data-cmd-idx={i}
                 data-active={on ? 'true' : undefined}
                 onMouseMove={() => { if (!on) setActive(i) }}
                 onClick={() => onPick(w.id)}

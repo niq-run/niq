@@ -158,6 +158,7 @@ export default function Modal({
           children
         ) : (
           <div
+            data-modal-body=""
             style={{
               flex: 1,
               minHeight: 0,

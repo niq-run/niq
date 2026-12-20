@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, typ
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
+import CascadePicker, { type CascadeOption, type CascadeSelectContext } from '../ui/CascadePicker'
+import { menuMoveDelta } from '../../keyboard/menuKeys'
 import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from '../worker/WorkerPickerModal'
 import PopupMenu from '../ui/PopupMenu'
@@ -247,13 +249,26 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // nothing to address, with a one-line explanation and an opt-out.
   const [targetPrompt, setTargetPrompt] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  // Live query for the worker picker's search box (seeded from the @token being
-  // typed); used to filter the dropdown.
+  // Where the picker hangs: beside the caret for a typed '@', above the button
+  // (or chip) that opened it otherwise.
+  const [pickerAnchor, setPickerAnchor] = useState<{ left: number; top: number; bottom: number; above: boolean } | null>(null)
+  // The text ('@') picker is a CascadePicker that owns its own path, query and
+  // focus. A new open seeds its query and remounts it fresh via pickerKey.
+  const [pickerInitialQuery, setPickerInitialQuery] = useState('')
+  const [pickerKey, setPickerKey] = useState(0)
+  // Live query for the target picker's search box; used to filter its list.
+  const [pickerQuery, setPickerQuery] = useState('')
+  // The no-target prompt opens the target picker with an explanation.
   useEffect(() => {
     if (!promptTarget) return
     setTargetPrompt(true)
     setPickerFor('target')
+    setPickerQuery('')
+    const caret = composerRef.current?.getCaretRect(input.length)
+    if (caret) setPickerAnchor({ left: caret.left, top: caret.top, bottom: caret.bottom, above: false })
     setPickerOpen(true)
+    // input is read for the caret only; the prompt itself is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptTarget])
   // Dismissed (Escape, outside click) without picking: hand the answer back so
   // the parent can stop asking, then drop the prompt.
@@ -262,7 +277,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setTargetPrompt(false)
     onTargetPrompt?.(null)
   }, [targetPrompt, pickerOpen, onTargetPrompt])
-  const [pickerQuery, setPickerQuery] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
   // ── Slash command menu (generic multi-level dropdown) ──
   // Opens from a "/" typed in the draft (source 'slash', anchored beside the
@@ -283,20 +297,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [menuIndex, setMenuIndex] = useState(0)
   const [slashAnchor, setSlashAnchor] = useState<SlashMenuAnchor | null>(null)
   // Re-render when a prefetched skill or program list arrives.
-  useSkillsVersion()
-  useProgramsVersion()
+  const skillsVersion = useSkillsVersion()
+  const programsVersion = useProgramsVersion()
   const [modeOpen, setModeOpen] = useState(false)
-  // Narrow composer, in steps: the action row never wraps, it gives things up
-  // in the order that costs the reader least. Tier 0 is the full row; tier 1
-  // moves Attach into a "More" menu (the model, the usage readout, and the
-  // split send/mode control stay); only when even that is too wide for the
-  // pane does tier 2 fold the model and the readout away behind the name.
-  // Measured against the row's real width and the controls' real widths, not
-  // guessed from a breakpoint: the same composer sits at many widths (a wide
-  // single view, a half, a third).
-  const [rowTier, setRowTier] = useState<0 | 1 | 2>(0)
-  const compactRow = rowTier >= 1
-  const hideModel = rowTier >= 2
+  // Narrow composer: the action row never wraps. As width runs out the
+  // controls fold into the "More" menu one at a time in their right-to-left
+  // visual order: Stop, then Mention, then the context readout, then the
+  // model. The target name and the split send/mode control always stay.
+  const [collapsedCount, setCollapsedCount] = useState(0)
   const rowRef = useRef<HTMLDivElement>(null)
   // Natural widths of the row's pieces, measured from the DOM while they are
   // on screen (a folded piece keeps its last measured width).
@@ -535,10 +543,20 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
     if (atMatch) {
       if (menuOpen) closeSlashMenu()
+      // A fresh '@' starts a fresh cascade at the root, seeded with the query
+      // already typed after '@'; the picker owns its path/query from there.
       setPickerFor('text')
+      setPickerInitialQuery(atMatch[1].toLowerCase())
+      setPickerKey((k) => k + 1)
       setPickerOpen(true)
-      setPickerQuery(atMatch[1].toLowerCase())
       setMentionIndex(0)
+      const caret = composerRef.current?.getCaretRect(cursorPos)
+      if (caret) {
+        // Open toward the side with room: the list can be ~320px tall, so a
+        // caret near the bottom of the window flips it above itself.
+        const room = window.innerHeight - caret.bottom
+        setPickerAnchor({ left: caret.left, top: caret.top, bottom: caret.bottom, above: room < 320 && caret.top > room })
+      }
     } else {
       setPickerOpen(false)
     }
@@ -597,6 +615,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [ctxStatus, setCtxStatus] = useState<WorkerContextStatus | null>(null)
   const [ctxAnchor, setCtxAnchor] = useState<UsageAnchor | null>(null)
   const modelRef = useRef<HTMLDivElement>(null)
+  const modelPopRef = useRef<HTMLDivElement>(null)
   const adoptModelList = useCallback((res: ProviderListResult) => {
     const list = res.providers || []
     const cur = res.current || { provider: '', model: '' }
@@ -637,7 +656,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       // chip: closing on its mousedown would swallow the very click that
       // picks an option.
       if (target?.closest?.('[role="listbox"]')) return
-      if (modelRef.current && !modelRef.current.contains(target as Node)) setModelOpen(false)
+      if (modelRef.current && modelRef.current.contains(target as Node)) return
+      if (modelPopRef.current && modelPopRef.current.contains(target as Node)) return
+      setModelOpen(false)
     }
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
@@ -772,16 +793,46 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (!targets.includes(id)) onTargetsChange([...targets, id])
   }
 
-  // Commit a picker selection. Completing a typed mention rewrites the draft;
-  // picking a recipient edits the target set instead. Enter commits without
-  // toggling, a click toggles.
+  // anchorAbove places the picker over a control (button or chip): the panel
+  // hangs from its top edge instead of dropping from the left of the row.
+  const anchorAbove = (el: Element | null) => {
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    setPickerAnchor({ left: r.left, top: r.top, bottom: r.bottom, above: true })
+  }
+
+  const closePickerAndFocus = () => {
+    setPickerOpen(false)
+    setPickerQuery('')
+    setMentionIndex(0)
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
+
+  // Commit a target-picker selection. The target picker edits the recipient
+  // set; the '@' reference menu is a CascadePicker with its own select handler.
   const commitPicker = (id: string, toggle = true) => {
-    // Resource rows are references only (they never address a message).
-    if (pickerFor === 'text' && id === 'attach:file') {
+    if (pickerFor !== 'target') return
+    if (checkedTargets.includes(id)) {
+      if (toggle) removeTarget(id)
+    } else {
+      addTarget(id)
+      if (targetPrompt) {
+        setTargetPrompt(false)
+        onTargetPrompt?.(id)
+      }
+    }
+    closePickerAndFocus()
+  }
+
+  // A leaf pick from the '@' cascade: references insert a token/chip, workers
+  // toggle into the draft. A branch row never reaches here (the picker drills).
+  const handleCascadeSelect = (item: CascadeOption, ctx: CascadeSelectContext) => {
+    const id = item.id
+    if (id === 'cat:attach') {
       openAttachmentPicker()
       return
     }
-    if (pickerFor === 'text' && (id.startsWith('skill:') || id.startsWith('program:'))) {
+    if (id.startsWith('skill:') || id.startsWith('program:')) {
       if (id.startsWith('skill:')) {
         const rest = id.slice('skill:'.length)
         const sep = rest.indexOf(':')
@@ -793,30 +844,32 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         const prog = programEntry().programs.find(x => x.name === id.slice('program:'.length))
         if (prog) insertProgramReference(prog)
       }
-      setPickerOpen(false)
-      setPickerQuery('')
-      setMentionIndex(0)
-      requestAnimationFrame(() => composerRef.current?.focus())
+      closePickerAndFocus()
       return
     }
-    if (pickerFor === 'target') {
-      if (checkedTargets.includes(id)) {
-        if (toggle) removeTarget(id)
-      } else {
-        addTarget(id)
-        if (targetPrompt) {
-          setTargetPrompt(false)
-          onTargetPrompt?.(id)
-        }
-      }
-    } else if (toggle && mentionedAny.includes(id)) {
-      removeMention(id)
-    } else if (!mentionedAny.includes(id)) {
-      insertMention(id)
-    }
+    const toggle = ctx.source !== 'enter'
+    if (toggle && mentionedAny.includes(id)) removeMention(id)
+    else if (!mentionedAny.includes(id)) insertMention(id)
+    closePickerAndFocus()
+  }
+
+  const handlePickerRootBackspace = () => {
     setPickerOpen(false)
     setPickerQuery('')
     setMentionIndex(0)
+    const cursorPos = composerRef.current?.getCaret() ?? input.length
+    const before = input.slice(0, cursorPos)
+    const after = input.slice(cursorPos)
+    const m = before.match(/@[^\s@]*$/)
+    if (m) {
+      const head = before.slice(0, (m.index ?? 0))
+      onInputChange(head + after)
+      requestAnimationFrame(() => {
+        composerRef.current?.focus()
+        composerRef.current?.setCaret(head.length)
+      })
+      return
+    }
     requestAnimationFrame(() => composerRef.current?.focus())
   }
 
@@ -1058,32 +1111,20 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
   }
 
-  // Keyboard contract for the mention/target picker's search box. The box owns
-  // the keyboard while the picker is open, so arrows/Enter/Tab/Escape/empty
-  // Backspace work here just as they did in the composer before focus moved
-  // into the search field.
+  // Keyboard contract for the target picker's search box.
   const handlePickerKey = (e: { key: string; ctrlKey: boolean; isComposing?: boolean; keyCode?: number }): boolean => {
     if (e.isComposing || e.keyCode === 229) return false
-    // Use the same pickable set the dropdown renders (archived/suspended
-    // reason workers excluded), so Enter commits exactly the highlighted row.
-    const list = pickerEntries
-    // Arrow/ctrl+n/p cycle through the options (wrapping at both ends).
+    const list = pickList
     if (list.length > 0) {
       const n = list.length
-      if ((e.ctrlKey && e.key.toLowerCase() === 'n') || e.key === 'ArrowDown') {
-        setMentionIndex(i => (i + 1) % n)
-        return true
-      }
-      if ((e.ctrlKey && e.key.toLowerCase() === 'p') || e.key === 'ArrowUp') {
-        setMentionIndex(i => (i - 1 + n) % n)
+      const delta = menuMoveDelta(e)
+      if (delta !== 0) {
+        setMentionIndex(i => (i + delta + n) % n)
         return true
       }
     }
     if (e.key === 'Enter' || e.key === 'Tab') {
       if (list.length > 0) {
-        // Commit the highlighted row, clamped into the list: the options
-        // narrow as the query grows, and a highlight left over from a longer
-        // list must still land on a real row.
         const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)
         commitPicker(list[idx].id, false)
         return true
@@ -1091,30 +1132,25 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       return false
     }
     if (e.key === 'Escape') {
-      setPickerOpen(false)
-      setPickerQuery('')
-      setMentionIndex(0)
-      requestAnimationFrame(() => composerRef.current?.focus())
+      closePickerAndFocus()
       return true
     }
     if (e.key === 'Backspace' && pickerQuery === '') {
       setPickerOpen(false)
       setPickerQuery('')
       setMentionIndex(0)
-      if (pickerFor === 'text') {
-        const cursorPos = composerRef.current?.getCaret() ?? input.length
-        const before = input.slice(0, cursorPos)
-        const after = input.slice(cursorPos)
-        const m = before.match(/@[^\s@]*$/)
-        if (m) {
-          const head = before.slice(0, (m.index ?? 0))
-          onInputChange(head + after)
-          requestAnimationFrame(() => {
-            composerRef.current?.focus()
-            composerRef.current?.setCaret(head.length)
-          })
-          return true
-        }
+      const cursorPos = composerRef.current?.getCaret() ?? input.length
+      const before = input.slice(0, cursorPos)
+      const after = input.slice(cursorPos)
+      const m = before.match(/@[^\s@]*$/)
+      if (m) {
+        const head = before.slice(0, (m.index ?? 0))
+        onInputChange(head + after)
+        requestAnimationFrame(() => {
+          composerRef.current?.focus()
+          composerRef.current?.setCaret(head.length)
+        })
+        return true
       }
       requestAnimationFrame(() => composerRef.current?.focus())
       return true
@@ -1193,53 +1229,74 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return () => window.removeEventListener('click', handler)
   }, [])
 
-  // Pick the richest tier whose row fits. The full row's pieces are measured
-  // once (the first render is always tier 0) and cached; a folded piece keeps
-  // its cached width, so the decision does not depend on what is on screen.
+  // Width budget for the action row. Every candidate count is tried against
+  // the real row width using the natural widths of the pieces (measured once
+  // while visible and remembered), so the same composer adapts to a wide view,
+  // a half, or a third without a breakpoint.
+  const collapseOrder = loneTarget
+    ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
+    : ['stop', 'mention']
+  const isCollapsed = (key: string) => {
+    const i = collapseOrder.indexOf(key)
+    return i >= 0 && i < collapsedCount
+  }
+  const hideStop = isCollapsed('stop')
+  const hideMention = isCollapsed('mention')
+  const hidePct = isCollapsed('pct')
+  const hideModel = isCollapsed('model')
+  const hasCollapsed = collapsedCount > 0 && collapseOrder.length > 0
+  const rowGap = isMobile ? 4 : 12
   const decideRowTier = useCallback(() => {
     const row = rowRef.current
-    if (!row || isMobile) return
+    if (!row) return
     const w = rowWidthsRef.current
     row.querySelectorAll<HTMLElement>('[data-w]').forEach((el) => {
+      const key = el.dataset.w as string
       // The recipient group clips (that is how a long @-list fits); its own
-      // scrollWidth is the natural width the collapsed chip would take.
-      const tokens = el.dataset.w === 'chip' ? el.querySelector<HTMLElement>('[data-w="chip-tokens"]') : null
+      // scrollWidth is the natural width of the whole chip.
+      const tokens = key === 'chip' ? el.querySelector<HTMLElement>('[data-w="chip-tokens"]') : null
       const width = tokens ? tokens.scrollWidth + 22 : el.offsetWidth
-      if (width > 0) w[el.dataset.w as string] = width
+      if (width > 0) w[key] = width
     })
     const rowW = row.clientWidth
     if (rowW <= 0) return
-    const GAP_FULL = 12
-    const GAP_COMPACT = 6
-    const stop = w.stop ?? 0
+    const stopW = w.stop ?? 0
     const send = w.send ?? 0
     const more = w.more ?? 30
-    const attach = w.attach ?? 0
-    const experience = w.experience ?? 0
-    let need0: number
-    let need1: number
-    let need2: number
-    if (loneTarget) {
-      // The model chip is a text line: name + model + percentage, 8px apart.
-      const name = w.name ?? 0
-      const model = w.model ?? 0
-      const pct = w.pct ?? 0
-      // One 8px gap after the name; the model and the percentage are flush.
-      const chipFull = name + model + pct + (model + pct > 0 ? 8 : 0)
-      // Tier 0: chip, attach, experience, stop, send (four gaps).
-      need0 = chipFull + attach + experience + stop + send + 4 * GAP_FULL
-      need1 = chipFull + more + stop + send + 3 * GAP_COMPACT
-      need2 = name + more + stop + send + 3 * GAP_COMPACT
-    } else {
-      // The recipient chip is one framed control; it never hides more.
-      const chip = w.chip ?? 0
-      need0 = chip + attach + experience + stop + send + 4 * GAP_FULL
-      need1 = chip + more + stop + send + 3 * GAP_COMPACT
-      need2 = need1
+    const mentionW = w.mention ?? 0
+    const nameW = w.name ?? 0
+    const modelW = w.model ?? 0
+    const pctW = w.pct ?? 0
+    const chipW = w.chip ?? 0
+    const order = loneTarget
+      ? (ctxPercent !== null ? ['stop', 'mention', 'pct', 'model'] : ['stop', 'mention', 'model'])
+      : ['stop', 'mention']
+    const needFor = (n: number) => {
+      const hidden = new Set(order.slice(0, n))
+      let total = 0
+      let items = 0
+      if (loneTarget) {
+        const modelVis = !hidden.has('model')
+        const pctVis = ctxPercent !== null && !hidden.has('pct')
+        total += nameW + (modelVis ? modelW : 0) + (pctVis ? pctW : 0)
+        if (modelVis || pctVis) total += 8
+        items++
+      } else {
+        total += chipW
+        items++
+      }
+      if (!hidden.has('mention')) { total += mentionW; items++ }
+      if (!hidden.has('stop')) { total += stopW; items++ }
+      if (n > 0) { total += more; items++ }
+      total += send
+      items++
+      total += rowGap * Math.max(0, items - 1)
+      return total
     }
-    const next: 0 | 1 | 2 = need0 <= rowW ? 0 : need1 <= rowW ? 1 : 2
-    setRowTier((prev) => (prev === next ? prev : next))
-  }, [isMobile, loneTarget])
+    let next = 0
+    while (next < order.length && needFor(next) > rowW + 0.5) next++
+    setCollapsedCount((prev) => (prev === next ? prev : next))
+  }, [isMobile, loneTarget, ctxPercent, rowGap])
 
   // Re-decide after every render (a label or model name changed) and whenever
   // the pane's width changes (a divider drag, the view's column cap).
@@ -1282,19 +1339,6 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     return mentionableWorkers.filter(w => w.state !== 'suspended')
   }, [pickerFor, partners, mentionableWorkers, targetPrompt, promptChoices])
-  // The dropdown's search box matches the display name, the id, the
-  // description and the tags; an empty query keeps everything.
-  const pickableShown = useMemo(() => {
-    const q = pickerQuery.trim().toLowerCase()
-    if (!q) return pickableWorkers
-    return pickableWorkers.filter(w =>
-      w.id.toLowerCase().includes(q) ||
-      mentionName(w).toLowerCase().includes(q) ||
-      (w.type || '').toLowerCase().includes(q) ||
-      (w.description || '').toLowerCase().includes(q) ||
-      (w.tags || []).some(tag => tag.toLowerCase().includes(q)))
-  }, [pickableWorkers, pickerQuery])
-
   // The picker's option list: one flat list, no tag groups. While searching the
   // best hit comes first — exact name, then prefix, then substring — so
   // spelling what you want puts it where the default highlight (and Enter)
@@ -1315,8 +1359,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     if (w.type === 'mcp') return 2
     return 3
   }
-  const pickerWorkers = useMemo(() => {
-    const q = pickerQuery.trim().toLowerCase()
+  // Worker rows for a query and picker kind. The dropdown's search matches the
+  // display name, the id, the type, the description and the tags.
+  const workerRowsFor = (qRaw: string, forTarget: boolean): PickerOption[] => {
+    const q = qRaw.trim().toLowerCase()
+    const shown = !q ? pickableWorkers : pickableWorkers.filter(w =>
+      w.id.toLowerCase().includes(q) ||
+      mentionName(w).toLowerCase().includes(q) ||
+      (w.type || '').toLowerCase().includes(q) ||
+      (w.description || '').toLowerCase().includes(q) ||
+      (w.tags || []).some(tag => tag.toLowerCase().includes(q)))
+    let ordered: WorkerInfo[]
     if (q) {
       const rank = (w: WorkerInfo) => {
         const name = mentionName(w).toLowerCase()
@@ -1324,35 +1377,33 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         if (name === q || id === q) return 0
         return name.startsWith(q) || id.startsWith(q) ? 1 : 2
       }
-      return pickableShown.slice().sort((a, b) =>
+      ordered = shown.slice().sort((a, b) =>
         rank(a) - rank(b) || groupRank(a) - groupRank(b) || mentionName(a).localeCompare(mentionName(b)))
+    } else {
+      const picked = forTarget
+        ? checkedTargets.map(id => shown.find(w => w.id === id)).filter((w): w is WorkerInfo => !!w)
+        : []
+      const pickedIds = new Set(picked.map(w => w.id))
+      const rest = shown
+        .filter(w => !pickedIds.has(w.id))
+        .slice()
+        .sort((a, b) => groupRank(a) - groupRank(b) || mentionName(a).localeCompare(mentionName(b)))
+      ordered = [...picked, ...rest]
     }
-    const picked = pickerFor === 'target'
-      ? checkedTargets.map(id => pickableShown.find(w => w.id === id)).filter((w): w is WorkerInfo => !!w)
-      : []
-    const pickedIds = new Set(picked.map(w => w.id))
-    const rest = pickableShown
-      .filter(w => !pickedIds.has(w.id))
-      .slice()
-      .sort((a, b) => groupRank(a) - groupRank(b) || mentionName(a).localeCompare(mentionName(b)))
-    return [...picked, ...rest]
-  }, [pickableShown, pickerQuery, pickerFor, checkedTargets])
-
-  // Rows read by display name, with the original id right after it when the
-  // two differ. No worker type in this list: it is identity metadata nobody
-  // picks by, and it crowded the one thing the row is for.
-  const pickList: PickerOption[] = pickerWorkers.map(w => ({
-    id: w.id,
-    label: mentionName(w),
-    sublabel: w.label ? w.id : undefined,
-    // One line per worker: name + id. The description stays in the tooltip (and
-    // in the expanded picker), where it can be read without turning every row
-    // into a two-line block.
-    hint: w.description,
-    // The recipient chip's picker is all reason workers; only the @ picker
-    // spans kinds and needs the sections.
-    group: pickerFor === 'text' ? pickerGroupOf(w) : undefined,
-  }))
+    return ordered.map(w => ({
+      id: w.id,
+      label: mentionName(w),
+      sublabel: w.label ? w.id : undefined,
+      // One line per worker: name + id. The description stays in the tooltip
+      // (and the detail card), where it can be read without turning every row
+      // into a two-line block.
+      hint: w.description,
+      // The recipient chip's picker is all reason workers; only the '@' picker
+      // spans kinds and needs the sections.
+      group: forTarget ? undefined : pickerGroupOf(w),
+    }))
+  }
+  const pickList: PickerOption[] = workerRowsFor(pickerQuery, pickerFor === 'target')
 
   // ── Slash command menu data ──
   // Workspace workers whose mounts hold skills. Archived/suspended/offline
@@ -1404,57 +1455,127 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return entry.skills.some(s => skillMatches(s, q))
   }
   const programsState = programEntry()
-  // Resources are mentionable too: skills (from the workspace workers that
-  // hold them) and programs. They are the same @ namespace as workers, so one
-  // gesture references "a worker or a resource"; the ids carry a prefix to
-  // stay distinct from worker ids.
-  const resourceOptions: PickerOption[] = useMemo(() => {
-    if (pickerFor !== 'text') return []
-    const q = pickerQuery.trim().toLowerCase()
+  // Level 1 of the '@' root: one directory per reference kind. Attachments
+  // lead: bringing a file in is the most common move, and a long list would
+  // otherwise push it below every worker.
+  const categoryOptionsFor = (qRaw: string): PickerOption[] => {
+    const rows: PickerOption[] = [
+      { id: 'cat:attach', label: t('picker.cat.attach'), hint: t('slash.attach.desc') },
+      { id: 'cat:skill', label: t('picker.cat.skill'), hasChildren: true },
+      { id: 'cat:program', label: t('picker.cat.program'), hasChildren: true },
+      { id: 'cat:worker', label: t('picker.cat.worker'), hasChildren: true },
+    ]
+    const q = qRaw.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter(r => (r.label + ' ' + (r.hint || '') + ' ' + r.id).toLowerCase().includes(q))
+  }
+  // Skills, one level deeper than the other kinds: a workspace worker first
+  // (skills belong to a mount of a worker), then its skills.
+  const skillWorkerOptionsFor = (qRaw: string): PickerOption[] => {
+    const q = qRaw.trim().toLowerCase()
     const out: PickerOption[] = []
-    // Attaching a file is a reference too: one namespace for "bring something
-    // into the message", workers and experiences included.
-    const attachLabel = t('slash.attach')
-    const attachDesc = t('slash.attach.desc')
-    if (!q || attachLabel.toLowerCase().includes(q) || attachDesc.toLowerCase().includes(q) || 'attach'.includes(q) || 'file'.includes(q)) {
-      out.push({ id: 'attach:file', label: attachLabel, hint: attachDesc, group: t('picker.group.attach') })
-    }
     for (const w of skillableWorkers) {
       const entry = skillEntry(w.id)
-      if (entry.status !== 'ready') continue
-      for (const sk of entry.skills) {
-        const key = sk.path || sk.name
-        if (q && !(
+      if (entry.status !== 'ready' || entry.skills.length === 0) continue
+      if (q && !(
+        mentionName(w).toLowerCase().includes(q) ||
+        w.id.toLowerCase().includes(q) ||
+        entry.skills.some(sk =>
           sk.name.toLowerCase().includes(q) ||
-          key.toLowerCase().includes(q) ||
-          (sk.description || '').toLowerCase().includes(q)
-        )) continue
-        out.push({
-          id: `skill:${w.id}:${key}`,
-          label: sk.name,
-          sublabel: sk.path,
-          hint: sk.description,
-          group: t('picker.group.skill', { worker: mentionName(w) }),
-        })
-      }
-    }
-    for (const prog of programEntry().programs) {
-      if (q && !programMatches(prog, q)) continue
+          (sk.path || '').toLowerCase().includes(q) ||
+          (sk.description || '').toLowerCase().includes(q))
+      )) continue
       out.push({
+        id: `skillworker:${w.id}`,
+        label: mentionName(w),
+        sublabel: w.label ? w.id : undefined,
+        hint: t('picker.skill.count', { n: entry.skills.length }),
+        hasChildren: true,
+      })
+    }
+    return out
+  }
+  // One workspace worker's skills, as picker rows.
+  const skillsOf = (workerId: string, q: string): PickerOption[] => {
+    const entry = skillEntry(workerId)
+    if (!workerId || entry.status !== 'ready') return []
+    const out: PickerOption[] = []
+    for (const sk of entry.skills) {
+      const key = sk.path || sk.name
+      if (q && !(
+        sk.name.toLowerCase().includes(q) ||
+        key.toLowerCase().includes(q) ||
+        (sk.description || '').toLowerCase().includes(q)
+      )) continue
+      // The mount-relative path, so the row's title stays the name: the
+      // absolute path is long enough to squeeze it out of the line.
+      const rel = sk.mount && sk.path.startsWith(sk.mount)
+        ? sk.path.slice(sk.mount.length).replace(/^\/+/, '')
+        : sk.path
+      out.push({
+        id: `skill:${workerId}:${key}`,
+        // The name is what a skill IS; an unnamed one falls back to its last
+        // path segment, never to the whole path as the row's title.
+        label: sk.name || key.split('/').filter(Boolean).pop() || key,
+        sublabel: rel,
+        hint: [sk.description, sk.path].filter(Boolean).join(' · '),
+      })
+    }
+    return out
+  }
+  // Programs available to the project.
+  const programOptionsFor = (qRaw: string): PickerOption[] => {
+    const q = qRaw.trim().toLowerCase()
+    return programEntry().programs
+      .filter(prog => !q || programMatches(prog, q))
+      .map(prog => ({
         id: 'program:' + prog.name,
         label: prog.name,
         hint: prog.description,
         group: t('picker.group.program'),
-      })
+      }))
+  }
+  // Resolve any level of the @ reference directory for a query. Shared by the
+  // main list, the side panels and keyboard drill-down.
+  const entriesForPath = (path: string[], q: string): PickerOption[] => {
+    const query = q.trim().toLowerCase()
+    if (path.length === 0) return categoryOptionsFor(query)
+    if (path[0] === 'worker') return workerRowsFor(query, false)
+    if (path[0] === 'program') return programOptionsFor(query)
+    if (path[0] === 'skill') {
+      if (path.length === 1) return skillWorkerOptionsFor(query)
+      return skillsOf(path[1], query)
     }
-    return out
-  }, [pickerFor, pickerQuery, skillableWorkers, t])
-  // What the dropdown actually lists: workers first, then resources. The
-  // target picker (the chip's own) takes no resources.
-  const pickerEntries: PickerOption[] = pickerFor === 'text' ? [...pickList, ...resourceOptions] : pickList
-  const activeOptionIndex = pickerEntries.length > 0
-    ? Math.min(Math.max(mentionIndex, 0), pickerEntries.length - 1)
-    : -1
+    return []
+  }
+  // The next level an option opens, or null for a leaf (whose hover shows its
+  // own details instead). Attachments open the file dialog — nothing to list.
+  const childPathOf = (opt: PickerOption | undefined, basePath: string[]): string[] | null => {
+    if (!opt) return null
+    if (basePath.length === 0) {
+      if (opt.id === 'cat:skill') return ['skill']
+      if (opt.id === 'cat:program') return ['program']
+      if (opt.id === 'cat:worker') return ['worker']
+      return null
+    }
+    if (basePath[0] === 'skill' && basePath.length === 1 && opt.id.startsWith('skillworker:')) {
+      return ['skill', opt.id.slice('skillworker:'.length)]
+    }
+    return null
+  }
+  const cascadeLevelTitle = (path: string[], parent?: PickerOption): string => {
+    if (path[0] === 'skill') {
+      if (path.length > 1) {
+        if (parent?.label) return parent.label
+        const w = skillableWorkers.find(x => x.id === path[1])
+        return w ? mentionName(w) : path[1]
+      }
+      return t('picker.cat.skill')
+    }
+    if (path[0] === 'program') return t('picker.cat.program')
+    if (path[0] === 'worker') return t('picker.cat.worker')
+    return parent?.label ?? ''
+  }
   const allPrograms = programsState.programs
   // Group programs by the first segment of their slash-name; flat names land
   // in the trailing "other" group.
@@ -1805,14 +1926,33 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }
 
   const modelFieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: colors.textDimmed }
+  // Open (or close) the model popover anchored above the model label, or above
+  // the More button when the label itself is folded away.
+  const toggleModelOpen = (anchor?: { left: number; right: number; top: number; bottom: number } | null) => {
+    setCtxAnchor(null)
+    if (modelOpen) {
+      setModelPop(null)
+      setModelOpen(false)
+      return
+    }
+    const r = anchor ?? modelRef.current?.getBoundingClientRect()
+    if (r) {
+      const half = isMobile ? 140 : 160
+      setModelPop({
+        left: Math.max(8 + half, Math.min((r.left + r.right) / 2, window.innerWidth - 8 - half)),
+        bottom: window.innerHeight - r.top + 6,
+      })
+    }
+    setModelOpen(true)
+  }
   const modelChip = loneTarget ? (
     // The model name and the context percentage sit flush (each control brings
     // its own padding); only the worker name keeps a gap before the model.
-    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto' }}>
+    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto', overflow: 'hidden' }}>
       {/* No frame in single mode: the fixed target reads as a line of text.
           The worker name opens its detail overlay; the model name is the
           provider/model/effort control. */}
-      <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0, marginRight: 8 }}>
+      <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0, minWidth: 0, marginRight: (!hideModel || (ctxPercent !== null && !hidePct)) ? 8 : 0 }}>
       <TextButton
         band
         onClick={(e) => { e.stopPropagation(); onOpenDetail?.(loneTarget) }}
@@ -1830,17 +1970,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           band
           onClick={(e) => {
             e.stopPropagation()
-            setCtxAnchor(null)
-            if (modelOpen) setModelPop(null)
-            else if (modelRef.current) {
-              const r = modelRef.current.getBoundingClientRect()
-              const half = isMobile ? 140 : 160
-              setModelPop({
-                left: Math.max(8 + half, Math.min((r.left + r.right) / 2, window.innerWidth - 8 - half)),
-                bottom: window.innerHeight - r.top + 6,
-              })
-            }
-            setModelOpen((v) => !v)
+            toggleModelOpen()
           }}
           title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
         >
@@ -1870,8 +2000,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </span>
           )}
         </TextButton>
+      </span>
+      )}
         {modelOpen && (
-          <div style={{
+          <div ref={modelPopRef} style={{
             // Centred on the model name, not on the whole chip.
             position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
             width: isMobile ? 280 : 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
@@ -1941,9 +2073,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             </div>
           </div>
         )}
-      </span>
-      )}
-      {!hideModel && ctxPercent !== null && (
+      {!hidePct && ctxPercent !== null && (
         <span data-w="pct" style={{ display: 'inline-flex', flexShrink: 0 }}>
         <TextButton
           band
@@ -1985,6 +2115,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             setPickerFor('target')
             setPickerQuery('')
             setMentionIndex(0)
+            anchorAbove(e.currentTarget)
             setPickerOpen(v => !v)
           }}
           title={recipients.length > 0
@@ -2212,22 +2343,31 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       {/* In a narrow pane the row never wraps: the chip (whose recipient group
           already clips) gives way instead, and the controls keep their one
           line. Everywhere else the row is allowed to wrap. */}
-      <div ref={rowRef} style={{ position: 'relative', display: 'flex', flexWrap: compactRow ? 'nowrap' : 'wrap', gap: isMobile ? 4 : (hideModel ? 4 : compactRow ? 6 : 12), rowGap: isMobile ? 4 : 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <div ref={rowRef} style={{ position: 'relative', display: 'flex', flexWrap: 'nowrap', gap: rowGap, justifyContent: 'flex-end', alignItems: 'center', minWidth: 0 }}>
         {targetChip}
         {/* The @-mention picker lives on the row, not inside the target chip:
             single-select mode replaces the chip with the model readout, and
             the picker must still open when an @ is typed there. */}
-        {pickerOpen && (
-          <div style={{ position: 'absolute', left: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+        {pickerOpen && pickerFor === 'target' && (
+          <div style={{
+            // Anchored, not docked: above the recipient chip that opened it.
+            // Clamped into the window; on mobile the panel centres itself.
+            position: 'fixed',
+            zIndex: 100,
+            left: Math.max(8, Math.min(pickerAnchor?.left ?? 8, (window.innerWidth || 320) - 300)),
+            ...(pickerAnchor?.above
+              ? { bottom: Math.max(8, window.innerHeight - pickerAnchor.top + 4) }
+              : { top: (pickerAnchor?.bottom ?? 120) + 4 }),
+          }}>
             <PickerDropdown
-              header={pickerFor === 'target' ? (targetPrompt ? t('talk.targetPrompt.title') : '') : t('picker.mention')}
-              options={pickerEntries}
+              header={targetPrompt ? t('talk.targetPrompt.title') : ''}
+              options={pickList}
               selectedIds={checkedTargets}
-              activeIndex={activeOptionIndex}
-              onSelect={commitPicker}
+              activeIndex={pickList.length > 0 ? Math.min(Math.max(mentionIndex, 0), pickList.length - 1) : -1}
+              onActiveIndexChange={setMentionIndex}
+              onSelect={(id) => commitPicker(id, true)}
               width={isMobile ? 480 : 280}
-              onActivate={setMentionIndex}
-              onExpand={pickerFor === 'target' ? () => { setPickerOpen(false); setTargetModalOpen(true) } : undefined}
+              onExpand={() => { setPickerOpen(false); setTargetModalOpen(true) }}
               expandLabel={t('sidebar.workerSelector.expandShort')}
               searchValue={pickerQuery}
               onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
@@ -2235,6 +2375,53 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               searchPlaceholder={t('workerPicker.search')}
             />
           </div>
+        )}
+        {pickerOpen && pickerFor === 'text' && (
+          <CascadePicker
+            key={pickerKey}
+            anchor={pickerAnchor ?? { left: 8, top: 0, bottom: 120, above: false }}
+            initialQuery={pickerInitialQuery}
+            getItems={entriesForPath}
+            getChildPath={childPathOf}
+            getLevelTitle={cascadeLevelTitle}
+            isSelected={(it) => checkedTargets.includes(it.id)}
+            onSelect={handleCascadeSelect}
+            onClose={closePickerAndFocus}
+            onBackspaceAtRoot={handlePickerRootBackspace}
+            searchPlaceholder={t('workerPicker.search')}
+            renderHeader={({ path, setPath }) => {
+              const workerId = path[1]
+              const crumbs: { label: string; path: string[] }[] = [{ label: t('picker.mention'), path: [] }]
+              if (path.length > 0) {
+                crumbs.push({
+                  label: path[0] === 'worker' ? t('picker.cat.worker')
+                    : path[0] === 'skill' ? t('picker.cat.skill')
+                      : path[0] === 'program' ? t('picker.cat.program') : '',
+                  path: [path[0]],
+                })
+              }
+              if (workerId && path[0] === 'skill') {
+                const w = skillableWorkers.find(x => x.id === workerId)
+                crumbs.push({ label: w ? mentionName(w) : workerId, path: ['skill', workerId] })
+              }
+              return (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  {crumbs.map((cr, i) => (
+                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      {i > 0 && <span style={{ color: colors.textDimmed }}>{'\u203a'}</span>}
+                      <span
+                        role={i < crumbs.length - 1 ? 'button' : undefined}
+                        onClick={i < crumbs.length - 1 ? () => setPath(cr.path) : undefined}
+                        style={{ cursor: i < crumbs.length - 1 ? 'pointer' : 'default', color: i < crumbs.length - 1 ? colors.textDim : colors.textDimmed }}
+                      >
+                        {cr.label}
+                      </span>
+                    </span>
+                  ))}
+                </span>
+              )
+            }}
+          />
         )}
         {/* File picker: non-image files upload to the project's upload dir
             and enter the input as path references. */}
@@ -2248,7 +2435,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {/* One mention button for every resource: workers, experience
             (skills/programs) and attachments all live in the @ picker. In a
             narrow pane it folds into the More menu instead. */}
-        {!compactRow && (
+        {!hideMention && (
         <span
           data-w="mention"
           className="btn-hover"
@@ -2256,8 +2443,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             e.stopPropagation()
             if (menuOpen) closeSlashMenu()
             setPickerFor('text')
+            setPickerInitialQuery('')
+            setPickerKey(k => k + 1)
             setPickerQuery('')
             setMentionIndex(0)
+            anchorAbove(e.currentTarget)
             setPickerOpen(true)
           }}
           title={t('talk.mention.tooltip')}
@@ -2269,7 +2459,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             fontSize: actionFont, lineHeight: '20px',
             padding: '4px 10px',
             border: '1px solid ' + (pickerOpen && pickerFor === 'text' ? colors.accent : colors.border),
-            borderRadius: 4, whiteSpace: 'nowrap',
+            borderRadius: 4, whiteSpace: 'nowrap', flexShrink: 0,
           }}
         >
           {'@ ' + t('talk.mention')}
@@ -2277,7 +2467,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         )}
         {/* Narrow pane: everything that is not Stop/Send here. Attach is
             still one press away, in one small menu. */}
-        {compactRow && (
+        {hasCollapsed && (
           <div data-w="more" style={{ position: 'relative', display: 'inline-block' }}>
             <span
               onClick={(e) => {
@@ -2307,15 +2497,35 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 direction="up"
                 onClose={() => setMoreOpen(false)}
                 items={[
-                  {
+                  ...(loneTarget && hideModel ? [{
+                    label: t('wd.model'),
+                    value: shownModelName,
+                    onSelect: () => toggleModelOpen(moreAt),
+                  }] : []),
+                  ...(loneTarget && ctxPercent !== null && hidePct ? [{
+                    label: t('talk.usage.short', { pct: Math.round(ctxPercent) }),
+                    onSelect: () => {
+                      setModelOpen(false)
+                      if (moreAt) setCtxAnchor(prev => prev ? null : { left: moreAt.left, right: moreAt.right, top: moreAt.top, bottom: moreAt.bottom })
+                    },
+                  }] : []),
+                  ...(hideMention ? [{
                     label: t('talk.mention'),
                     onSelect: () => {
+                      if (!moreAt) return
                       setPickerFor('text')
+                      setPickerInitialQuery('')
+                      setPickerKey(k => k + 1)
                       setPickerQuery('')
                       setMentionIndex(0)
+                      setPickerAnchor({ left: moreAt.left, top: moreAt.top, bottom: moreAt.bottom, above: true })
                       setPickerOpen(true)
                     },
-                  },
+                  }] : []),
+                  ...(hideStop ? [{
+                    label: t('talk.input.stop'),
+                    onSelect: () => onAbort(),
+                  }] : []),
                 ]}
               />
             )}
@@ -2338,6 +2548,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           </div>
         )}
         {/* Stop sits left of the split Send/mode control on the right. */}
+        {!hideStop && (
         <button
           data-w="stop"
           onClick={onAbort}
@@ -2356,6 +2567,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         >
           {t('talk.input.stop')}
         </button>
+        )}
         {/* Send and mode are one split control: the main button sends with the
             current mode, and the arrow's small right-hand segment opens the
             mode picker. Both halves read as one control on the action row. */}

@@ -11,6 +11,7 @@ import CheckBox from '../CheckBox'
 import Modal from '../ui/Modal'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../../pinnedWorkers'
 import { groupingTags, type WorkerFilter, type WorkerSelectMode } from '../../workerSelectorPrefs'
+import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
 
 interface WorkerPickerModalProps {
   title: string
@@ -315,8 +316,20 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   setActiveId(list[n].id)
                   document.querySelector(`[data-picker-worker="${CSS.escape(list[n].id)}"]`)?.scrollIntoView({ block: 'nearest' })
                 }
-                if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) move(1)
-                else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) move(-1)
+                const scrollDelta = reactMenuScrollDelta(e)
+                if (scrollDelta !== 0) {
+                  e.preventDefault()
+                  const scroller = (e.currentTarget.closest('[role="dialog"]')?.querySelector('[data-modal-body]') ?? null) as HTMLElement | null
+                  scrollMenuViewport(scroller, scrollDelta, {
+                    current: list.findIndex((w) => w.id === activeId),
+                    count: list.length,
+                    getRow: (i) => scroller?.querySelector<HTMLElement>(`[data-picker-worker="${CSS.escape(list[i].id)}"]`),
+                    setCurrent: (i) => { const w = list[i]; if (w) setActiveId(w.id) },
+                  })
+                  return
+                }
+                const delta = reactMenuMoveDelta(e)
+                if (delta !== 0) move(delta)
                 else if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
               }}
               placeholder={t('workerPicker.search')}

@@ -19,6 +19,9 @@ interface ContextMenuSurfaceProps {
   onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
   // Marks the row for the live-reorder code (FLIP + drag hit tests).
   rowId?: string
+  // Unique key for this rendered row occurrence (the same worker can appear in
+  // several workspace groups). Used for hover/focus/menu targeting.
+  rowKey?: string
   // Marks a workspace group header for the group reorder code.
   groupId?: string
   children: ReactNode
@@ -30,13 +33,14 @@ interface ContextMenuSurfaceProps {
 // styles are owned here so every call site behaves identically on phones.
 export default function ContextMenuSurface({
   onOpenMenu, style, className, title, onClick, onMouseEnter, onMouseLeave,
-  draggable, onDragStart, onDragOver, onDragEnd, onDrop, rowId, groupId, children,
+  draggable, onDragStart, onDragOver, onDragEnd, onDrop, rowId, rowKey, groupId, children,
 }: ContextMenuSurfaceProps) {
   const handlers = useContextMenu((pos) => onOpenMenu(pos))
   return (
     <div
       {...handlers}
       data-worker-row={rowId}
+      data-row-key={rowKey}
       data-group-id={groupId}
       className={className}
       title={title}
