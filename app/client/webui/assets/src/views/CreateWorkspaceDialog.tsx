@@ -4,9 +4,9 @@ import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import type { CreateWorkerResult, WorkerInfo } from '../types'
-import { formStyles, buttonStyles, Field, TextInput } from '../components/Form'
-import TagInput from '../components/TagInput'
-import Modal from '../components/Modal'
+import { formStyles, buttonStyles, Field, TextInput } from '../components/ui/Form'
+import TagInput from '../components/ui/TagInput'
+import Modal from '../components/ui/Modal'
 import { isValidWorkerId } from '../ids'
 
 interface CreateWorkspaceDialogProps {

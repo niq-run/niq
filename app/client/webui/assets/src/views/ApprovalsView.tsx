@@ -1,9 +1,9 @@
 import { useState, type CSSProperties } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import ViewHeader from '../components/ViewHeader'
-import { formatTime } from '../components/talk-utils'
-import CollapsibleCode from '../components/CollapsibleCode'
+import ViewHeader from '../components/shell/ViewHeader'
+import { formatTime } from '../components/talk/talk-utils'
+import CollapsibleCode from '../components/ui/CollapsibleCode'
 import type { ApprovalEntry } from '../types'
 
 interface ApprovalsViewProps {

@@ -9,12 +9,12 @@ import {
   getUsageParts, computeTurnUsage, formatElapsed,
   isAgentNarrativeType,
   type TurnUsage, type UsageParts,
-} from '../../components/talk-utils'
+} from '../../components/talk/talk-utils'
 import type { EventPayload } from '../../types'
 import type { StringKey } from '../../i18n'
-import RollingNumber from '../../components/RollingNumber'
+import RollingNumber from '../../components/ui/RollingNumber'
 import WorkerBadge from './WorkerBadge'
-import UsageLabel from '../../components/UsageLabel'
+import UsageLabel from '../../components/talk/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'

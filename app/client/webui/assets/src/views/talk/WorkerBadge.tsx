@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
-import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
+import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { WorkerDetailTab } from '../../types'
 

@@ -2,18 +2,19 @@ import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type 
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
-import WorkerPickerModal from '../components/WorkerPickerModal'
-import WorkerViewMenu from '../components/WorkerViewMenu'
-import WorkerRowMenu from '../components/WorkerRowMenu'
-import ContextMenuSurface from '../components/ContextMenuSurface'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ChevronButton'
-import ChoicePills from '../components/ChoicePills'
-import PopupMenu from '../components/PopupMenu'
-import ThemeSchemeDrawer from '../components/ThemeSchemeDrawer'
-import ThemeBackgroundDrawer from '../components/ThemeBackgroundDrawer'
-import ThemeManagerDrawer from '../components/ThemeManagerDrawer'
+import WorkerPickerModal from '../components/worker/WorkerPickerModal'
+import WorkerViewMenu from '../components/worker/WorkerViewMenu'
+import WorkerRowMenu from '../components/worker/WorkerRowMenu'
+import ContextMenuSurface from '../components/ui/ContextMenuSurface'
+import CheckBox from '../components/CheckBox'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
+import ChoicePills from '../components/ui/ChoicePills'
+import PopupMenu from '../components/ui/PopupMenu'
+import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
+import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
+import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { pushEscape } from '../components/escapeStack'
+import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
@@ -3127,47 +3128,6 @@ function LogoWordmark() {
 // A small "i" affordance for the worker selector: hovering a row reveals it,
 // and clicking opens that worker's readme directly (the same destination as the
 // row menu's Readme entry).
-function CheckBox({ active, accent, border, size = 13, style }: { active: boolean; accent: string; border: string; size?: number; style?: CSSProperties }) {
-  // The tick is drawn on the accent fill, so it takes the palette's on-accent
-  // colour (dark on a light accent like DesertEx's yellow) instead of a fixed
-  // white that disappears there.
-  const { colors } = useTheme()
-  return (
-    <span
-      style={{
-        width: size,
-        height: size,
-        flexShrink: 0,
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        border: '1px solid ' + (active ? accent : border),
-        borderRadius: 4,
-        background: active ? accent : 'transparent',
-        ...style,
-      }}
-    >
-      {active && (
-        <span
-          style={{
-            display: 'inline-block',
-            width: size * 0.38,
-            height: size * 0.72,
-            // The long and short edges of a box, rotated — the classic
-            // border-only checkmark. Border colour and width are set
-            // separately (not via the `border` shorthand) so the width
-            // cannot be reset by the shorthand's own default.
-            borderStyle: 'solid',
-            borderColor: colors.onAccent,
-            borderWidth: '0 2px 2px 0',
-            transform: 'rotate(45deg)',
-            marginTop: -2,
-          }}
-        />
-      )}
-    </span>
-  )
-}
 
 // A collapsible section title. Collapsed sections get a trailing expand icon
 // at the end of the row; open ones carry no icon, so the title reads exactly

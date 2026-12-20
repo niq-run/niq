@@ -5,26 +5,26 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
-import Modal from './components/Modal'
+import Modal from './components/ui/Modal'
 import ProjectsView from './views/ProjectsView'
 import TemplatesView from './views/TemplatesView'
 import ProvidersView from './views/ProvidersView'
 import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
-import ViewHeader from './components/ViewHeader'
-import { SidebarRevealContext } from './components/SidebarReveal'
-import ViewSettingsControl from './components/ViewSettingsControl'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
-import Onboarding from './components/Onboarding'
-import CommandPalette from './components/CommandPalette'
-import ExCommandPalette, { type ExItem } from './components/ExCommandPalette'
-import ShortcutHelp from './components/ShortcutHelp'
+import ViewHeader from './components/shell/ViewHeader'
+import { SidebarRevealContext } from './components/shell/SidebarReveal'
+import ViewSettingsControl from './components/theme/ViewSettingsControl'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
+import Onboarding from './components/shell/Onboarding'
+import CommandPalette from './components/shell/CommandPalette'
+import ExCommandPalette, { type ExItem } from './components/shell/ExCommandPalette'
+import ShortcutHelp from './components/shell/ShortcutHelp'
 import { isEditableTarget, isMacPlatform } from './shortcuts'
-import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
+import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
-import TalkInput from './components/TalkInput'
-import ResizablePanel from './components/ResizablePanel'
+import TalkInput from './components/talk/TalkInput'
+import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, withAlphaColor } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
@@ -1493,7 +1493,7 @@ export default function App() {
     // Every @mention becomes an explicit "[worker: name (id)]" marker in the
     // text the model reads -- the same in both modes, so the model always knows
     // which worker the prose refers to.
-    const msgText = mentionPlaceholders(input, reasonWorkers).trim()
+    const msgText = mentionPlaceholders(input, workers).trim()
     if (msgTargets.length === 0) {
       // Nothing to address: open the target picker with a hint instead of
       // dropping the draft silently. This happens every time the set is empty,
@@ -1542,7 +1542,7 @@ export default function App() {
       : [...paneWorkers].filter(id => reasonWorkers.some(w => w.id === id))
     const single = workerSelectMode === 'single'
     const msgTargets = single ? base : mergeTargets(base, mentionsIn(text, reasonWorkers))
-    const msgText = mentionPlaceholders(text, reasonWorkers).trim()
+    const msgText = mentionPlaceholders(text, workers).trim()
     if (msgTargets.length === 0 || !msgText) return false
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {

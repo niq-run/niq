@@ -195,6 +195,11 @@ html, body {
    control whose inline fill is var(--btn-bg, transparent) (the shared outline
    buttons) takes the band too, without the inline style winning. */
 .btn-hover:hover { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
+/* Segmented options paint their own inline background, so the shared hover
+   band would be overridden. An inset shadow tints over whatever fill they
+   have instead, which keeps selected and unselected segments both legible. */
+.seg-tint:hover { box-shadow: inset 0 0 0 999px rgba(128, 128, 128, 0.12); }
+
 /* A control whose menu is open keeps the hover band: the pointer has left it
    for the panel, but the trigger must still read as the live one. */
 .btn-hover.is-active { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }

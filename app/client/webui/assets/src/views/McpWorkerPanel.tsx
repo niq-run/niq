@@ -2,20 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo, type McpServerInfo, type McpToolInfo } from '../types'
-import KeyValueList from '../components/KeyValueList'
-import McpJsonImportDialog from '../components/McpJsonImportDialog'
-import SecretInput from '../components/SecretInput'
-import TagInput from '../components/TagInput'
-import TextButton from '../components/TextButton'
-import { CONTROL_H, Field, TextInput } from '../components/Form'
-import SelectDropdown from '../components/SelectDropdown'
+import KeyValueList from '../components/ui/KeyValueList'
+import McpJsonImportDialog from '../components/mcp/McpJsonImportDialog'
+import SecretInput from '../components/security/SecretInput'
+import TagInput from '../components/ui/TagInput'
+import TextButton from '../components/ui/TextButton'
+import { CONTROL_H, Field, TextInput } from '../components/ui/Form'
+import SelectDropdown from '../components/ui/SelectDropdown'
 import {
   mcpDeclared,
   mcpServersParam,
   mcpWriteParams,
   isValidMcpURL,
   type DeclaredMcpServer,
-} from '../components/mcp-utils'
+} from '../components/mcp/mcp-utils'
 import {
   Chip,
   Section,
@@ -23,7 +23,7 @@ import {
   hintStyle,
   monoFont,
   preStyle,
-} from '../components/mcp-ui'
+} from '../components/mcp/mcp-ui'
 import {
   mcpListServers,
   mcpListTools,

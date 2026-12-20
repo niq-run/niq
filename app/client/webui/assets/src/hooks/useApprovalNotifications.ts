@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
-import { getContentText, oneLine } from '../components/talk-utils'
+import { getContentText, oneLine } from '../components/talk/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
 
 // Where the opt-in is remembered across reloads.

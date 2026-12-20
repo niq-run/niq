@@ -6,24 +6,24 @@ import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'r
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
-import { makeMdComponents } from '../../components/MarkdownComponents'
-import CollapsibleCode from '../../components/CollapsibleCode'
-import ThinkingBlock from '../../components/ThinkingBlock'
-import ResponseBlock from '../../components/ResponseBlock'
-import SystemReminderBlock from '../../components/SystemReminderBlock'
-import ImageLightbox from '../../components/ImageLightbox'
+import { makeMdComponents } from '../../components/talk/MarkdownComponents'
+import CollapsibleCode from '../../components/ui/CollapsibleCode'
+import ThinkingBlock from '../../components/talk/ThinkingBlock'
+import ResponseBlock from '../../components/talk/ResponseBlock'
+import SystemReminderBlock from '../../components/talk/SystemReminderBlock'
+import ImageLightbox from '../../components/media/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
   formatTime, splitSystemReminder, inputContent, getRoundMeta,
   type UsageParts, type TurnUsage,
-} from '../../components/talk-utils'
-import UsageLabel from '../../components/UsageLabel'
+} from '../../components/talk/talk-utils'
+import UsageLabel from '../../components/talk/UsageLabel'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
-import PlaceholderChip from '../../components/PlaceholderChip'
-import { referenceHoverContent, imageHoverContent } from '../../components/placeholderChipStyle'
+import PlaceholderChip from '../../components/talk/PlaceholderChip'
+import { referenceHoverContent, imageHoverContent } from '../../components/talk/placeholderChipStyle'
 import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──

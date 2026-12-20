@@ -8,8 +8,8 @@
 // the `@` glyph itself is rendered by the row (the header reads "sender @ target").
 import { useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
-import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
-import { chipStyle, chipKindStyle, chipNameStyle } from '../../components/placeholderChipStyle'
+import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
+import { chipStyle, chipKindStyle, chipNameStyle } from '../../components/talk/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { RowCtx } from './RowCtx'
 

@@ -1,4 +1,4 @@
-import type { PublishRow, SubscribeRow } from './components/AllowEditors'
+import type { PublishRow, SubscribeRow } from './components/security/AllowEditors'
 
 // AllowDefaults is the pair of allow lists a worker starts with when its
 // declaration names neither: the create form pre-fills its permission module

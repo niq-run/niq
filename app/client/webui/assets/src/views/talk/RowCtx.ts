@@ -6,7 +6,7 @@ import type { CSSProperties } from 'react'
 import type { Palette } from '../../theme'
 import type { StringKey } from '../../i18n'
 import type { EventPayload, WorkerDetailTab } from '../../types'
-import type { MentionSpelling } from '../../components/talk-utils'
+import type { MentionSpelling } from '../../components/talk/talk-utils'
 
 export interface RowCtx {
   dark: boolean

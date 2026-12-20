@@ -2,17 +2,18 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { fetchProviders, updateProviders } from '../services/api'
-import JsonEditor from '../components/JsonEditor'
-import { formStyles, TextInput, CONTROL_H } from '../components/Form'
-import ViewHeader from '../components/ViewHeader'
-import SegmentedControl from '../components/SegmentedControl'
-import Dropdown from '../components/Dropdown'
-import SelectDropdown from '../components/SelectDropdown'
-import TextButton from '../components/TextButton'
-import Modal from '../components/Modal'
-import SecretInput from '../components/SecretInput'
-import KeyValueList from '../components/KeyValueList'
-import EditableList from '../components/EditableList'
+import JsonEditor from '../components/ui/JsonEditor'
+import CheckBox from '../components/CheckBox'
+import { formStyles, TextInput, CONTROL_H } from '../components/ui/Form'
+import ViewHeader from '../components/shell/ViewHeader'
+import SegmentedControl from '../components/ui/SegmentedControl'
+import Dropdown from '../components/ui/Dropdown'
+import SelectDropdown from '../components/ui/SelectDropdown'
+import TextButton from '../components/ui/TextButton'
+import Modal from '../components/ui/Modal'
+import SecretInput from '../components/security/SecretInput'
+import KeyValueList from '../components/ui/KeyValueList'
+import EditableList from '../components/ui/EditableList'
 import { discoverModels } from '../services/api'
 
 // The provider types offered in the UI: three WIRE PROTOCOLS, not vendors.
@@ -673,17 +674,7 @@ export default function ProvidersView() {
                                           borderBottom: '1px solid ' + colors.border,
                                         }}
                                       >
-                                        <span
-                                          style={{
-                                            width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
-                                            alignItems: 'center', justifyContent: 'center', borderRadius: 4,
-                                            border: '1px solid ' + (reasoningOff ? colors.border : colors.accent),
-                                            background: reasoningOff ? 'transparent' : colors.accent,
-                                            color: colors.onAccent, fontSize: 10, lineHeight: 1,
-                                          }}
-                                        >
-                                          {reasoningOff ? '' : '✓'}
-                                        </span>
+                                        <CheckBox active={!reasoningOff} size={13} />
                                         <span>{t('providers.field.reasoning')}</span>
                                       </div>
                                       {reasoningOff ? (
@@ -724,17 +715,7 @@ export default function ProvidersView() {
                                                   color: on ? colors.accent : colors.text,
                                                 }}
                                               >
-                                                <span
-                                                  style={{
-                                                    width: 13, height: 13, flexShrink: 0, display: 'inline-flex',
-                                                    alignItems: 'center', justifyContent: 'center', borderRadius: 4,
-                                                    border: '1px solid ' + (on ? colors.accent : colors.border),
-                                                    background: on ? colors.accent : 'transparent',
-                                                    color: colors.onAccent, fontSize: 10, lineHeight: 1,
-                                                  }}
-                                                >
-                                                  {on ? '✓' : ''}
-                                                </span>
+                                                <CheckBox active={on} size={13} />
                                                 <span style={{ flex: 1, minWidth: 0 }}>{eff}</span>
                                               </div>
                                             )

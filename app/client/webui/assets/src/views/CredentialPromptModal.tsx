@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import Modal from '../components/Modal'
+import Modal from '../components/ui/Modal'
 import { useTheme } from '../theme'
 import { useI18n } from '../i18n'
 import type { CredentialPrompt } from '../services/api'

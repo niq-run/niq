@@ -4,11 +4,11 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type EventPayload } from '../types'
-import { getTypeColor, formatDateTime, inputContent } from '../components/talk-utils'
-import { makeMdComponents } from '../components/MarkdownComponents'
-import PayloadGate from '../components/PayloadGate'
-import CollapsibleCode from '../components/CollapsibleCode'
-import DetailRow from '../components/DetailRow'
+import { getTypeColor, formatDateTime, inputContent } from '../components/talk/talk-utils'
+import { makeMdComponents } from '../components/talk/MarkdownComponents'
+import PayloadGate from '../components/security/PayloadGate'
+import CollapsibleCode from '../components/ui/CollapsibleCode'
+import DetailRow from '../components/ui/DetailRow'
 
 interface EventDetailProps {
   evt: EventPayload;

@@ -1,4 +1,4 @@
-import type { StringKey } from './index'
+import type { StringKey } from './'
 
 // Chinese copy. Must mirror every key in en.ts — Record<StringKey, string>
 // makes a missing/extra/misspelled key fail the type check.
@@ -503,6 +503,8 @@ export const zh: Record<StringKey, string> = {
   'talk.attach.addFile': '添加附件',
   'talk.attach.drop': '松开以添加附件',
   'talk.attach': '添加附件（图片转 base64，文件上传后引用路径）',
+  'talk.mention': '提及',
+  'talk.mention.tooltip': '提及工作单元、经验或附件',
   'talk.image.open': '点击放大查看',
   'talk.image.token': '[图片 #{n}]',
   'talk.image.kind': '图片',
@@ -747,14 +749,12 @@ export const zh: Record<StringKey, string> = {
   'talk.skill': '技能',
   'talk.skill.tooltip': '引用工作区 worker 提供的技能（也可以在消息中输入 / 打开命令菜单）',
   'talk.skill.back': '返回',
-  'talk.skill.insert': '请使用工作区 worker {worker} 的「{skill}」技能。',
   'talk.skill.loading': '正在加载技能…',
   'talk.skill.empty': '这个工作区没有提供技能',
   'talk.skill.noWorkers': '没有可用的工作区 worker',
   'talk.skill.noMatch': '没有匹配的结果',
   'talk.skill.loadError': '加载技能失败',
   'talk.program': '程序',
-  'talk.program.insert': '请使用「{program}」程序。',
   'talk.program.loading': '正在加载程序…',
   'talk.program.empty': '这个项目没有提供程序',
   'talk.program.loadError': '加载程序失败',

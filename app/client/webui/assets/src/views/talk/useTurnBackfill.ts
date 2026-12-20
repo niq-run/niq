@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EventPayload } from '../../types'
-import { computeTurnUsage, isTurnTrigger, type TurnUsage } from '../../components/talk-utils'
+import { computeTurnUsage, isTurnTrigger, type TurnUsage } from '../../components/talk/talk-utils'
 
 // MAX_TURN_BACKFILL_EVENTS bounds the walk back to a turn's trigger. One
 // history page is 100 events, so this is ten pages: enough to cover a very long

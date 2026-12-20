@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { loadEventsBefore } from '../../services/api'
 import type { EventPayload } from '../../types'
-import { getRoundMeta } from '../../components/talk-utils'
+import { getRoundMeta } from '../../components/talk/talk-utils'
 import { isVisibleRow } from './timeline'
 
 // One history page, and the frame size older events are merged in. A single
