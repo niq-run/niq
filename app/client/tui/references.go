@@ -10,12 +10,13 @@ import (
 )
 
 // refSentenceRe matches the skill/program sentence templates in both displayed
-// languages (the same wording command.go inserts and experience.go produces).
-// Group order mirrors the alternatives:
+// languages (the same wording command.go inserts and experience.go produces),
+// plus the worker mention placeholder (the same shape the WebUI sends). Group
+// order mirrors the alternatives:
 //
 //	1 worker (zh skill), 2 skill name (zh), 3 skill name (en), 4 worker (en),
-//	5 program name (zh), 6 program name (en).
-var refSentenceRe = regexp.MustCompile(`请使用工作区 worker (.+?) 的「([^」]+)」技能。|Use the "([^"]+)" skill from workspace worker (.+?)\.|请使用「([^」]+)」程序。|Use the "([^"]+)" program\.`)
+//	5 program name (zh), 6 program name (en), 7 worker id, 8 worker type.
+var refSentenceRe = regexp.MustCompile(`请使用工作区 worker (.+?) 的「([^」]+)」技能。|Use the "([^"]+)" skill from workspace worker (.+?)\.|请使用「([^」]+)」程序。|Use the "([^"]+)" program\.|\[worker id=([^;\]]+); type=([^\]]+)\]`)
 
 var workerIDParenRe = regexp.MustCompile(`\s+\([^()]*\)$`)
 
@@ -39,6 +40,8 @@ func referenceChipLabel(m []string) string {
 		return "[program " + m[5] + "]"
 	case m[6] != "":
 		return "[program " + m[6] + "]"
+	case m[7] != "":
+		return "[worker " + strings.TrimSpace(m[7]) + "]"
 	}
 	return ""
 }

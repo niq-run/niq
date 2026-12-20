@@ -23,6 +23,46 @@ func wheelDelta(p press) (int, bool) {
 
 // handleKey applies one keystroke. It returns true when the user asked to leave.
 func (c *chat) handleKey(ctx context.Context, p press, histories chan<- historyResult) bool {
+	if p.Kind == pressStop {
+		// ctrl+x stops whatever the current target is doing, matching the
+		// WebUI's Stop button. It works from any mode and never touches the
+		// draft or closes a popup.
+		c.stopTarget(ctx)
+		return false
+	}
+	if c.exMode {
+		// The command line (vim's ':'): typed text is the query, Enter/Tab
+		// commit the highlighted row, Esc cancels, Backspace edits or walks
+		// back a level, and the arrows commit through the shared list handler.
+		switch p.Kind {
+		case pressTerminal:
+			c.reportTerminal(p)
+			return false
+		case pressInterrupt:
+			return true
+		case pressEsc:
+			c.exMode = false
+			c.exText = ""
+			c.cmdPath = nil
+			c.cmdCur = 0
+			return false
+		case pressBackspace:
+			if r := []rune(c.exText); len(r) > 0 {
+				c.exText = string(r[:len(r)-1])
+			} else if len(c.cmdPath) > 0 {
+				c.cmdPath = c.cmdPath[:len(c.cmdPath)-1]
+				c.cmdCur = 0
+			}
+			return false
+		case pressRune:
+			c.exText += string(p.R)
+			c.cmdCur = 0
+			return false
+		default:
+			c.handleCommandKey(ctx, p)
+			return false
+		}
+	}
 	if c.palette != menuNone {
 		// The inline slash-command list owns the keys: it moves, commits or cancels,
 		// and the composer beneath it stays untouched until a choice is applied.
@@ -387,6 +427,13 @@ func (c *chat) normalKey(ctx context.Context, p press, histories chan<- historyR
 			c.vp.FollowBottom()
 		case 'i', 'a':
 			c.normal = false
+		case ':', '/':
+			// Vim's command line, from normal mode. In insert mode both are
+			// ordinary characters.
+			c.exMode = true
+			c.exText = ""
+			c.cmdPath = nil
+			c.cmdCur = 0
 		case '?':
 			c.help = true
 		default:

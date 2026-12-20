@@ -1,13 +1,18 @@
-// The slash-command menu: type '/' in the composer and the command list opens
-// inline under the input; keep typing and it filters live (input-as-filter), so
-// "/mo" leaves /mode and /model. Tab or Enter commits the highlighted row —
-// opening that command's option palette (see menu.go), running a one-shot, or
-// drilling into a branch.
+// The reference / command menu. Two tokens feed it:
+//
+//	'@' in the composer   references: a worker, skill or program. Picking one
+//	                      inserts a compact reference chip.
+//	':' or '/' in normal  the command line (vim's ':'): running a command --
+//	mode                  target / stop / view / mode / model / theme /
+//	                      brief / detail / help / vim -- or drilling in.
+//
+// The list opens inline under the input; keep typing and it filters live, and
+// Tab or Enter commits the highlighted row.
 //
 // The Experience branch mirrors the WebUI's tree: skill → workspace worker →
-// its skills, and program → slash-name group → programs. Picking a skill or
-// program replaces the typed "/query" token with a compact reference chip; the
-// draft expands that chip to the full sentence when the message is sent.
+// its skills, and program → slash-name group → programs. Picking a worker, skill
+// or program replaces the typed "@query" token with a compact reference chip;
+// the draft expands that chip to the sentence or worker placeholder when sent.
 //
 // The option palette for one-shot commands is the shared dock list in menu.go,
 // driven by c.palette.
@@ -28,16 +33,30 @@ import (
 // (no separate Experience level on the slash popup).
 func commandItems() []menuItem {
 	return []menuItem{
-		{label: "/skills", value: "skills", note: "reference a skill from a workspace worker"},
-		{label: "/programs", value: "programs", note: "reference a program available to this project"},
-		{label: "/target", value: "target", note: "pick the worker to talk to"},
-		{label: "/view", value: "view", note: "filter the conversation by worker"},
-		{label: "/mode", value: "mode", note: "input delivery mode"},
-		{label: "/model", value: "model", note: "switch the worker's model"},
-		{label: "/theme", value: "theme", note: "switch the terminal colour theme"},
-		{label: "/usage", value: "usage", note: "context usage detail"},
-		{label: "/help", value: "help", note: "keybindings"},
-		{label: "/vim", value: "vim", note: "toggle insert / normal"},
+		{label: "skills", value: "skills", note: "reference a skill from a workspace worker"},
+		{label: "programs", value: "programs", note: "reference a program available to this project"},
+		{label: "target", value: "target", note: "pick the worker to talk to"},
+		{label: "view", value: "view", note: "filter the conversation by worker"},
+		{label: "mode", value: "mode", note: "input delivery mode"},
+		{label: "model", value: "model", note: "switch the worker's model"},
+		{label: "stop", value: "stop", note: "stop the current target"},
+		{label: "theme", value: "theme", note: "switch the terminal colour theme"},
+		{label: "usage", value: "usage", note: "context usage detail"},
+		{label: "brief", value: "brief", note: "fold process output (count; last block only while in flight)"},
+		{label: "detail", value: "detail", note: "show every process block"},
+		{label: "help", value: "help", note: "keybindings"},
+		{label: "vim", value: "vim", note: "toggle insert / normal"},
+	}
+}
+
+// referenceCategories is the '@' root: a directory of reference kinds, like the
+// WebUI's @ picker, instead of a flat list mixing workers with the skill and
+// program branches.
+func referenceCategories() []menuItem {
+	return []menuItem{
+		{label: "skills", value: "skills", note: "reference a skill from a workspace worker"},
+		{label: "programs", value: "programs", note: "reference a program available to this project"},
+		{label: "workers", value: "workers", note: "reference a worker in the message"},
 	}
 }
 
@@ -50,6 +69,9 @@ type cmdToken struct {
 	start int
 	end   int
 	whole bool
+	// at marks the composer's '@' reference token (as opposed to the
+	// normal-mode ':' command line).
+	at bool
 }
 
 // commandTokenInfo finds the slash token at the cursor: a word starting with
@@ -58,6 +80,11 @@ type cmdToken struct {
 // never shows the menu. The query itself may contain slashes so a program's
 // slash-name ("ptc/hello") can be typed through.
 func (c *chat) commandTokenInfo() (cmdToken, bool) {
+	// Normal mode owns the ':' command line; its text is the query and there is
+	// nothing in the composer to replace.
+	if c.exMode {
+		return cmdToken{query: c.exText, whole: true}, true
+	}
 	if c.in == nil || c.normal {
 		return cmdToken{}, false
 	}
@@ -68,11 +95,13 @@ func (c *chat) commandTokenInfo() (cmdToken, bool) {
 	for start > 0 && !unicode.IsSpace(ln[start-1]) {
 		start--
 	}
-	if start >= col || ln[start] != '/' {
+	// Typed '/' is an ordinary character in the composer now; only '@' opens
+	// the reference list.
+	if start >= col || ln[start] != '@' {
 		return cmdToken{}, false
 	}
 	whole := start == 0 && col == len(ln) && row == 0 && len(c.in.ed.lines) == 1
-	return cmdToken{query: string(ln[start+1 : col]), start: start, end: col, whole: whole}, true
+	return cmdToken{query: string(ln[start+1 : col]), start: start, end: col, whole: whole, at: true}, true
 }
 
 // commandToken is the partial command in the composer (the query without its
@@ -91,15 +120,17 @@ func (c *chat) commandList() []menuItem {
 	tok, ok := c.commandTokenInfo()
 	if !ok {
 		c.cmdPath = nil
+		c.cmdAt = false
 		return nil
 	}
+	c.cmdAt = tok.at
 	items := c.commandListFor(c.cmdPath, tok.query)
 	if len(c.cmdPath) == 0 && !tok.whole {
 		// Mid-sentence only skills/programs are offered: a root one-shot
 		// command would clear the surrounding message.
 		filtered := make([]menuItem, 0, 2)
 		for _, it := range items {
-			if it.value == "skills" || it.value == "programs" {
+			if it.value == "skills" || it.value == "programs" || it.value == "workers" {
 				filtered = append(filtered, it)
 			}
 		}
@@ -109,6 +140,48 @@ func (c *chat) commandList() []menuItem {
 		return nil
 	}
 	return items
+}
+
+// mentionWorkerItems lists the roster filtered by q. Rows show the worker's
+// display name (never a leading '@': the trigger already is one), with the id
+// and type in the note when the two differ.
+func (c *chat) mentionWorkerItems(q string) []menuItem {
+	terms := queryTerms(q)
+	out := make([]menuItem, 0, len(c.workers))
+	for _, w := range c.workers {
+		hay := strings.ToLower(workerName(w) + " " + w.ID + " " + w.Type)
+		match := true
+		for _, term := range terms {
+			if !strings.Contains(hay, term) {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		note := w.Type
+		if w.ID != workerName(w) {
+			note = w.ID + " · " + w.Type
+		}
+		out = append(out, menuItem{label: workerName(w), value: "worker:" + w.ID, note: note})
+	}
+	return out
+}
+
+// workerDescendantMatches reports whether any worker matches q, so typing a
+// worker name at the '@' root keeps the workers category visible.
+func (c *chat) workerDescendantMatches(q string) bool {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return true
+	}
+	for _, w := range c.workers {
+		if strings.Contains(strings.ToLower(workerName(w)+" "+w.ID+" "+w.Type), q) {
+			return true
+		}
+	}
+	return false
 }
 
 func noMatchItem() menuItem {
@@ -125,29 +198,58 @@ func (c *chat) commandListFor(path []string, query string) []menuItem {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if len(path) == 0 {
 		all := commandItems()
+		switch {
+		case c.exMode:
+			// The command line is commands only; references live on '@'.
+			kept := all[:0]
+			for _, it := range all {
+				if it.value != "skills" && it.value != "programs" {
+					kept = append(kept, it)
+				}
+			}
+			all = kept
+		case c.cmdAt:
+			// '@' is references only: one category per kind, drilled into
+			// like the WebUI's picker (skills -> worker -> skill,
+			// programs -> group -> program, workers -> worker).
+			all = referenceCategories()
+		}
 		if q == "" {
 			return all
 		}
 		out := make([]menuItem, 0, len(all))
 		for _, it := range all {
-			name := strings.TrimPrefix(strings.ToLower(it.label), "/")
+			name := strings.TrimLeft(strings.ToLower(it.label), "@")
+			name = strings.TrimPrefix(name, "/")
 			if strings.HasPrefix(name, q) {
 				out = append(out, it)
 				continue
 			}
-			// A query that names a skill or program (e.g. "/review", "/ptc/")
-			// keeps its branch visible so it can be drilled into filtered.
-			if it.value == "skills" && c.skillDescendantMatches(q) {
-				out = append(out, it)
-				continue
-			}
-			if it.value == "programs" && c.programDescendantMatches(q) {
-				out = append(out, it)
+			// A query that names a descendant (e.g. "@review", "@ptc/",
+			// "@atlas") keeps its category visible so it can be opened
+			// already filtered.
+			switch it.value {
+			case "skills":
+				if c.skillDescendantMatches(q) {
+					out = append(out, it)
+				}
+			case "programs":
+				if c.programDescendantMatches(q) {
+					out = append(out, it)
+				}
+			case "workers":
+				if c.workerDescendantMatches(q) {
+					out = append(out, it)
+				}
 			}
 		}
 		return out
 	}
 	switch path[0] {
+	case "workers":
+		if len(path) == 1 {
+			return c.mentionWorkerItems(q)
+		}
 	case "skills":
 		if len(path) == 1 {
 			return c.skillWorkerItems(q)
@@ -355,8 +457,8 @@ func (c *chat) enterCommandPage(ctx context.Context, next []string, tok cmdToken
 	c.cmdPath = next
 	c.cmdCur = 0
 	c.ensureExperience(ctx, next)
-	if tok.query != "" && !c.pathHasSelectable(next, tok.query) && c.in != nil {
-		c.in.replaceRange(tok.start, tok.end, []rune{'/'})
+	if tok.query != "" && !c.pathHasSelectable(next, tok.query) && c.in != nil && !c.exMode {
+		c.in.replaceRange(tok.start, tok.end, []rune{'@'})
 	}
 }
 
@@ -376,6 +478,23 @@ func (c *chat) insertRefChip(label, sentence string, tok cmdToken) {
 	c.in.replaceRange(tok.start, tok.end, repl)
 	c.cmdPath = nil
 	c.cmdCur = 0
+}
+
+// insertAtMention replaces the typed '@query' with a worker reference chip (and
+// a trailing space, ready for more text). The chip expands on send to the same
+// machine-readable placeholder the WebUI sends, naming the worker id and type.
+func (c *chat) insertAtMention(id string, tok cmdToken) {
+	if c.in == nil {
+		return
+	}
+	w := c.workerByID(id)
+	typ := w.Type
+	if typ == "" {
+		typ = "worker"
+	}
+	label := "worker " + id
+	sentence := fmt.Sprintf("[worker id=%s; type=%s]", id, typ)
+	c.insertRefChip(label, sentence, tok)
 }
 
 func (c *chat) insertSkillReference(workerID, key string, tok cmdToken) {
@@ -417,7 +536,7 @@ func (c *chat) insertProgramReference(name string, tok cmdToken) {
 
 // commitCommand runs the highlighted row: a root one-shot opens its option
 // palette or runs at once (clearing the draft), a branch row drills deeper, and
-// a skill/program leaf inserts a reference chip.
+// a worker/skill/program leaf inserts a reference chip.
 func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdToken) {
 	idx := c.cmdCur
 	if idx < 0 || idx >= len(matches) {
@@ -438,12 +557,22 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 			c.enterCommandPage(ctx, []string{"programs"}, tok)
 			return
 		}
+		if sel.value == "workers" {
+			c.enterCommandPage(ctx, []string{"workers"}, tok)
+			return
+		}
 		// Root one-shot commands only run when the slash token is the whole
 		// draft; mid-sentence the menu already filters them out.
 		if !tok.whole {
 			return
 		}
-		if c.in != nil {
+		if c.cmdAt && strings.HasPrefix(sel.value, "worker:") {
+			c.insertAtMention(strings.TrimPrefix(sel.value, "worker:"), tok)
+			return
+		}
+		// The command line has no composer token to clear; clearing the draft
+		// there would throw away the message being written.
+		if !c.exMode && c.in != nil {
 			c.in.clear()
 		}
 		switch sel.value {
@@ -455,6 +584,8 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 			c.openPalette(ctx, menuMode)
 		case "model":
 			c.openPalette(ctx, menuModel)
+		case "stop":
+			c.stopTarget(ctx)
 		case "theme":
 			c.openPalette(ctx, menuTheme)
 		case "help":
@@ -464,10 +595,21 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 		case "vim":
 			c.normal = !c.normal
 			c.sel.clear()
+		case "brief":
+			c.brief = true
+			c.linesDirty = true
+		case "detail":
+			c.brief = false
+			c.linesDirty = true
 		}
+		// Running a command ends the command line, like vim's ':'.
+		c.exMode = false
+		c.exText = ""
 		return
 	}
 	switch c.cmdPath[0] {
+	case "workers":
+		c.insertAtMention(strings.TrimPrefix(sel.value, "worker:"), tok)
 	case "skills":
 		if len(c.cmdPath) == 1 {
 			c.enterCommandPage(ctx, []string{"skills", sel.value}, tok)

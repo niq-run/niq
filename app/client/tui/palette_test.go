@@ -12,14 +12,15 @@ func TestSlashCommandOpensPalette(t *testing.T) {
 	c, _ := newTestChat(t)
 	c.targets = []menuItem{{label: "niq", value: "niq", note: "reason"}}
 
-	c.in.setDraft("/view")
+	c.exMode = true
+	c.exText = "view"
 	c.handleKey(context.Background(), press{Kind: pressEnter}, nil)
 
 	if c.palette != menuView {
-		t.Fatalf("/view opened palette %v, want menuView", c.palette)
+		t.Fatalf(":view opened palette %v, want menuView", c.palette)
 	}
-	if got := c.in.text(); got != "" {
-		t.Fatalf("the draft survived the command: %q", got)
+	if c.exMode || c.exText != "" {
+		t.Fatalf("the command line survived the command: ex=%v text=%q", c.exMode, c.exText)
 	}
 	// The current value ("all", value "") is the opening row.
 	if c.paletteCur != 0 {
@@ -33,11 +34,12 @@ func TestSlashCommandNotSent(t *testing.T) {
 	c.targets = []menuItem{{label: "niq", value: "niq", note: "reason"}}
 	c.sends = make(chan sendResult, 1)
 
-	c.in.setDraft("/help")
+	c.exMode = true
+	c.exText = "help"
 	c.handleKey(context.Background(), press{Kind: pressEnter}, nil)
 
 	if !c.help {
-		t.Fatal("/help did not open the keymap")
+		t.Fatal(":help did not open the keymap")
 	}
 	select {
 	case <-c.sends:
@@ -130,30 +132,28 @@ func TestPaletteRendersUnderComposer(t *testing.T) {
 func TestCommandMenuFilters(t *testing.T) {
 	c, _ := newTestChat(t)
 
-	c.in.setDraft("/")
-	if n := len(c.commandList()); n != len(commandItems()) {
-		t.Fatalf("bare '/' shows %d commands, want %d", n, len(commandItems()))
+	c.exMode = true
+	if n := len(c.commandList()); n != len(commandItems())-2 {
+		// skills/programs are references, not commands: they live on '@'.
+		t.Fatalf("bare ':' shows %d commands, want %d", n, len(commandItems())-2)
 	}
 
-	c.in.setDraft("/mo")
+	c.exText = "mo"
 	got := c.commandList()
 	if len(got) != 2 || got[0].value != "mode" || got[1].value != "model" {
-		t.Fatalf("/mo filtered to %+v, want mode+model", got)
+		t.Fatalf(":mo filtered to %+v, want mode+model", got)
 	}
 
-	c.in.setDraft("/he")
+	c.exText = "he"
 	if got := c.commandList(); len(got) != 1 || got[0].value != "help" {
-		t.Fatalf("/he filtered to %+v, want just help", got)
+		t.Fatalf(":he filtered to %+v, want just help", got)
 	}
 
-	c.in.setDraft("/zzz")
-	if c.commandList() != nil {
-		t.Fatal("a token with no match should hide the menu")
-	}
-
-	c.in.setDraft("/view scope")
-	if c.commandList() != nil {
-		t.Fatal("a draft with a space is a message, not a command")
+	c.exText = "zzz"
+	for _, it := range c.commandList() {
+		if it.value != "" {
+			t.Fatalf("a query with no match still offers %q", it.value)
+		}
 	}
 }
 
@@ -162,15 +162,16 @@ func TestCommandMenuFilters(t *testing.T) {
 func TestCommandMenuTabCommits(t *testing.T) {
 	c, _ := newTestChat(t)
 	c.targets = []menuItem{{label: "niq", value: "niq", note: "reason"}}
-	c.in.setDraft("/vi")
+	c.exMode = true
+	c.exText = "view"
 
 	c.handleKey(context.Background(), press{Kind: pressTab}, nil)
 
 	if c.palette != menuView {
-		t.Fatalf("tab on /vi opened palette %v, want menuView", c.palette)
+		t.Fatalf("tab on :view opened palette %v, want menuView", c.palette)
 	}
-	if got := c.in.text(); got != "" {
-		t.Fatalf("the draft survived the command: %q", got)
+	if c.exMode {
+		t.Fatal("the command line stayed open after the command")
 	}
 }
 
@@ -179,7 +180,8 @@ func TestCommandMenuTabCommits(t *testing.T) {
 func TestCommandMenuNav(t *testing.T) {
 	c, _ := newTestChat(t)
 	c.targets = []menuItem{{label: "niq", value: "niq", note: "reason"}}
-	c.in.setDraft("/vi") // /view then /vim
+	c.exMode = true
+	c.exText = "vi" // view then vim
 
 	c.handleKey(context.Background(), press{Kind: pressDown}, nil)
 	if c.cmdCur != 1 {
@@ -187,22 +189,25 @@ func TestCommandMenuNav(t *testing.T) {
 	}
 	c.handleKey(context.Background(), press{Kind: pressEnter}, nil)
 	if c.normal != true {
-		t.Fatalf("committing /vim did not enter normal mode (palette=%v)", c.palette)
+		t.Fatalf("committing :vim did not enter normal mode (palette=%v)", c.palette)
 	}
 }
 
-// TestCommandMenuEscCancels pins that esc clears the draft and keeps insert mode.
+// TestCommandMenuEscCancels pins that esc closes the command line without
+// touching the draft.
 func TestCommandMenuEscCancels(t *testing.T) {
 	c, _ := newTestChat(t)
-	c.in.setDraft("/vi")
+	c.in.setDraft("a draft")
+	c.exMode = true
+	c.exText = "vi"
 
 	c.handleKey(context.Background(), press{Kind: pressEsc}, nil)
 
-	if got := c.in.text(); got != "" {
-		t.Fatalf("esc left the draft as %q", got)
+	if c.exMode || c.exText != "" {
+		t.Fatalf("esc left the command line as %q", c.exText)
 	}
-	if c.normal {
-		t.Fatal("esc on the command menu entered normal mode instead of cancelling")
+	if got := c.in.text(); got != "a draft" {
+		t.Fatalf("esc touched the draft: %q", got)
 	}
 }
 
@@ -210,7 +215,8 @@ func TestCommandMenuEscCancels(t *testing.T) {
 // filtered command list and its hint under the composer.
 func TestCommandMenuRendersInline(t *testing.T) {
 	c, buf := newTestChat(t)
-	c.in.setDraft("/vi")
+	c.exMode = true
+	c.exText = "vi"
 
 	if c.inlineDockRows() == 0 {
 		t.Fatal("the command menu did not reserve dock rows")
@@ -218,7 +224,7 @@ func TestCommandMenuRendersInline(t *testing.T) {
 	c.render()
 
 	frame := stripANSI(buf.String())
-	for _, want := range []string{"/view", "/vim", "tab select"} {
+	for _, want := range []string{"view", "vim", "enter run"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("command menu frame is missing %q:\n%s", want, frame)
 		}
@@ -233,17 +239,23 @@ func TestCommandMenuRendersInline(t *testing.T) {
 // instead of hugging the left edge.
 func TestCommandHintIndentAndBlank(t *testing.T) {
 	c, buf := newTestChat(t)
-	c.in.setDraft("/vi") // /view and /vim
+	c.exMode = true
+	c.exText = "vi" // view and vim
 
-	// Two option rows, plus a blank row and the hint.
+	// The ':' prompt is the composer row itself; the menu adds two option rows,
+	// a blank row and the hint (never a second prompt row).
 	if got := c.inlineDockRows(); got != 4 {
 		t.Fatalf("dock reserves %d rows for 2 options + blank + hint, want 4", got)
 	}
 	c.render()
+	// Exactly one command prompt row: inputRows owns it, inlineMenu adds no copy.
+	if got := strings.Count(stripANSI(buf.String()), ":vi"); got != 1 {
+		t.Fatalf("command prompt rendered %d times, want 1:\n%s", got, stripANSI(buf.String()))
+	}
 
 	// Construct the expected hint row the same way the dock does, so the check is
 	// independent of whether colour is on.
-	want := "\x1b[2K  " + dim("↑/↓ move · tab select · esc cancel")
+	want := "\x1b[2K  " + dim("↑/↓ move · enter run · esc cancel")
 	if !strings.Contains(buf.String(), want) {
 		t.Fatalf("hint is not 2-space indented under the labels; raw buffer:\n%q", buf.String())
 	}

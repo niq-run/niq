@@ -55,8 +55,9 @@ type pasteChip struct {
 	text  string
 }
 
-// refChip is an inserted skill/program reference: the composer shows a compact
-// label, while the draft expands it to the exact sentence that gets sent.
+// refChip is an inserted reference (worker mention, skill or program): the
+// composer shows a compact bracket label, while the draft expands it to the
+// exact sentence or placeholder that gets sent.
 type refChip struct {
 	label    string // shown in the composer, e.g. "program ops/deploy"
 	sentence string // expanded on send

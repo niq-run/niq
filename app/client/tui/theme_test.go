@@ -24,11 +24,12 @@ func TestThemeSlashCommandOpensPaletteAndApplies(t *testing.T) {
 	restoreTheme(t)
 	t.Setenv("NIQ_HOME", t.TempDir())
 	c, _ := newTestChat(t)
-	c.in.setDraft("/theme")
+	c.exMode = true
+	c.exText = "theme"
 
 	c.handleKey(context.Background(), press{Kind: pressEnter}, nil)
 	if c.palette != menuTheme {
-		t.Fatalf("/theme opened palette %v, want menuTheme", c.palette)
+		t.Fatalf(":theme opened palette %v, want menuTheme", c.palette)
 	}
 
 	idx := -1

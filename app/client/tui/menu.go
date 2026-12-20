@@ -1,6 +1,6 @@
 // The modal lists over the conversation: the target picker (ctrl+t), the view
-// picker (ctrl+v), the delivery-mode picker (ctrl+x) and the model picker, plus
-// the keybinding page (ctrl+? / ?). The pickers are the same card with a
+// picker (ctrl+v), the delivery-mode picker (click its rule segment) and the
+// model picker, plus the keybinding page (ctrl+? / ?). The pickers are the same card with a
 // different set of rows, so their state, navigation and layout live here; the
 // help page is the same card with prose rows. dock.go paints the frame and
 // keymap.go decodes the keys; the card geometry itself is in dialog.go.
@@ -424,6 +424,12 @@ func (c *chat) inlineMenu() (opts []string, footer string, keepCursor, ok bool) 
 	if len(c.cmdPath) > 0 {
 		footer = "↑/↓ move · tab select · ⌫ back · esc cancel"
 	}
+	if c.exMode {
+		// The ':' prompt itself is the composer row (inputRows replaces the
+		// draft with ":" + exText), so only the matching commands go below it.
+		// keepCursor stays true so the caret types at the end of that line.
+		return optionBody(m, c.cmdCur, start, end), "↑/↓ move · enter run · esc cancel", true, true
+	}
 	return optionBody(m, c.cmdCur, start, end), footer, true, true
 }
 
@@ -438,6 +444,10 @@ func (c *chat) inlineDockRows() int {
 	}
 	if m := c.commandList(); m != nil {
 		start, end := windowRange(len(m), c.cmdCur, maxPaletteRows)
+		if c.exMode {
+			// The prompt is the composer row itself, not an extra dock row.
+			return (end - start) + 2 // option rows + blank + hint
+		}
 		return (end - start) + 2 // option rows + blank + hint
 	}
 	return 0
@@ -457,8 +467,8 @@ var helpSections = []struct {
 }{
 	{"any mode", []helpEntry{
 		{"ctrl+t / ctrl+v", "target / view popups (click, or tab+enter)"},
-		{"ctrl+x", "input mode popup (or click it)"},
-		{"type /", "command menu: type filters, tab picks"},
+		{"ctrl+x", "stop the current target"},
+		{"@ / :", "reference resources · command line (normal mode)"},
 		{"ctrl+? / ?", "this help · ctrl+c/q leave"},
 		{"wheel / drag", "scroll · select/copy · click buttons"},
 	}},

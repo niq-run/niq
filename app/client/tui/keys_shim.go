@@ -53,6 +53,7 @@ const (
 	pressHelp      = keys.PressHelp
 	pressEsc       = keys.PressEsc
 	pressInterrupt = keys.PressInterrupt
+	pressStop      = keys.PressStop
 	pressTab       = keys.PressTab
 	pressBacktab   = keys.PressBacktab
 	pressPrevUser  = keys.PressPrevUser
