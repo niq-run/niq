@@ -32,6 +32,7 @@ import type { StagedAttachment } from '../../types'
 
 export interface MarkdownComposerHandle {
   focus: () => void
+  blur: () => void
   getCaret: () => number
   setCaret: (pos: number) => void
   getHeight: () => number
@@ -282,6 +283,7 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
+      blur: () => { viewRef.current?.contentDOM.blur() },
       getCaret: () => viewRef.current?.state.selection.main.head ?? 0,
       setCaret: (pos) => {
         const view = viewRef.current

@@ -108,7 +108,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
   }, [usage, isMobile])
   return (
     <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
-      {usage && <UsageLabel usage={usage} isMobile={isMobile} availableWidth={available} workerId={workerId} onOpenDetail={onOpenDetail} />}
+      {usage && <UsageLabel usage={usage} isMobile={isMobile} availableWidth={available} workerId={workerId} />}
       <span ref={badgeRef} style={{ display: 'inline-flex', flexShrink: 0 }}>
         <WorkerBadge
           id={workerId}

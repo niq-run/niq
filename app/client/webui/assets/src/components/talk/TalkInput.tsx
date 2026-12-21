@@ -541,7 +541,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     // an ex command (":" or "/") opened from normal mode, outside the input.
     // The @ picker is the composer's one reference menu.
     const atMatch = beforeCursor.match(/@([^\s@]*)$/)
-    if (atMatch) {
+    // A complete mention spelling before the caret is an existing placeholder
+    // (or a token the user just finished typing), not a new query. Without
+    // this, deleting the space after an inserted @mention reopens the cascade
+    // seeded with the mention name; its auto-focused search box then steals
+    // subsequent Backspace presses and the user starts editing the overlay
+    // instead of deleting the draft.
+    const isCompleteMention = !!atMatch && mentionSpellingList.some(m => m.spell === atMatch[1])
+    // Keep the picker updating while the user is actively typing a token (so
+    // a short spelling that is also a prefix of a longer name doesn't close
+    // it); only a closed picker meeting a complete existing placeholder stays
+    // closed.
+    const activeTyping = pickerOpen && pickerFor === 'text'
+    if (atMatch && (!isCompleteMention || activeTyping)) {
       if (menuOpen) closeSlashMenu()
       // A fresh '@' starts a fresh cascade at the root, seeded with the query
       // already typed after '@'; the picker owns its path/query from there.
@@ -1192,10 +1204,26 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       removeAttachment(attachments[attachments.length - 1].id)
       return true
     }
-    if (e.key === 'Escape' && !composing && !pickerOpen && !menuOpen) {
+    const isEscape = e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27
+    if (isEscape && !pickerOpen && !menuOpen) {
       // Vim-like: Escape leaves insert mode. Nothing focused means normal mode,
       // where ':' / '/' open the command line and the page keys scroll.
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      // Blur the CodeMirror contentDOM explicitly too: WKWebView (the Tauri
+      // shell) can keep the contenteditable focused after blurring the
+      // document's active element, and can restore it after the keydown
+      // dispatch. Also handle the legacy `Esc` key/keyCode spelling and an
+      // active IME composition (desktop WKWebView can leave isComposing set),
+      // so Escape always hands the keyboard back to normal mode.
+      const blurComposer = () => {
+        composerRef.current?.blur()
+        const active = document.activeElement as HTMLElement | null
+        if (active && active !== document.body && typeof active.blur === 'function') active.blur()
+      }
+      blurComposer()
+      requestAnimationFrame(() => {
+        const active = document.activeElement as HTMLElement | null
+        if (active && active !== document.body && active.closest?.('.cm-editor')) blurComposer()
+      })
       return true
     }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
@@ -2601,6 +2629,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           >
             {sendModeLabel}
           </button>
+          {/* Explicit 1px hairline between the send label and the mode
+              arrow: keep it out of either button's border so adjacent sides
+              never stack into a thicker seam. */}
+          <span
+            aria-hidden="true"
+            style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }}
+          />
           <button
             onClick={(e) => {
               e.stopPropagation()
@@ -2617,6 +2652,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               background: modeOpen ? colors.bgLight : 'none',
               color: modeOpen ? colors.text : colors.textDim,
               border: '1px solid ' + colors.border,
+              borderLeft: 'none',
               padding: '0 7px',
               display: 'inline-flex',
               alignItems: 'center',

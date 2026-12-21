@@ -237,12 +237,12 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         <div style={{ marginBottom: 4, display: 'flex', alignItems: 'baseline', gap: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start', flexWrap: 'wrap', rowGap: 4 }}>
           {targets.length > 0 ? (
             <>
-              <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
-              {/* One "@name" per addressee — plain text, no boxes. Click =
-                  mention (same as a sender badge); right-click = the worker
-                  menu. */}
-              {targets.map(id => (
-                <MentionTarget key={id} id={id} ctx={ctx} />
+              {/* Both sides of "sender → receiver" are worker labels with the
+                  same avatar gestures: click for details, ⌘/Ctrl+click to
+                  mention, right-click/long-press for the worker menu. */}
+              <MentionTarget id={evt.worker_id} ctx={ctx} arrow={false} bold />
+              {targets.map((id, idx) => (
+                <MentionTarget key={id} id={id} ctx={ctx} arrow={idx === 0} />
               ))}
             </>
           ) : (
@@ -356,7 +356,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         }}
       >
         <div style={{ marginBottom: 4, display: 'flex', alignItems: 'baseline', gap: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start', flexWrap: 'wrap', rowGap: 4 }}>
-          <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
+          <MentionTarget id={evt.worker_id} ctx={ctx} arrow={false} bold />
           {target && <MentionTarget id={target} ctx={ctx} />}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
           <EventDetailLink evt={evt} ctx={ctx} />
