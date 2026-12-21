@@ -606,7 +606,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (workerActivityHidesId(w)) return undefined
     const aux = workerFilter.rowAux ?? 'none'
     if (aux === 'id') return (w.label || '').trim() ? w.id : undefined
-    if (aux === 'active') return formatLastActive(w.last_active_at)
+    // While a worker is actively working, the activity pill already says so;
+    // the last-active age beside it is redundant and makes a busy row crowd.
+    if (aux === 'active') return isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
   }
   const workerActivityTooltip = (w: WorkerInfo) => {
@@ -3611,6 +3613,15 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
                 className="worker-activity-label"
                 data-worker-activity-label=""
                 title={statusTitle}
+                style={{
+                  // Marker pill: the active theme colour is its background,
+                  // with the theme's on-accent ink for contrast.
+                  background: colors.accent,
+                  color: colors.onAccent,
+                  padding: '0 6px',
+                  borderRadius: 4,
+                  fontWeight: 500,
+                }}
               >
                 {status}
               </span>

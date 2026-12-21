@@ -284,7 +284,7 @@ button.btn-round { border-radius: 50% !important; }
 @media (prefers-reduced-motion: reduce) {
   .niq-loading-dot { animation-duration: 2.4s; }
 }
-/* Worker activity: a short static state label at the right edge of the row
+/* Worker activity: a short themed pill marker at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on
    the left truncates first when a row is tight. */
 /* Unread completion marker at the row's far right: a small static dot,
@@ -308,7 +308,6 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
-  color: rgb(60, 120, 180);
 }
 
 /* ── Event table row hover / selected ──
