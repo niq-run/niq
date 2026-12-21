@@ -1241,14 +1241,28 @@ export default function App() {
   // Every instance subscribes to the same project; what differs is the scope.
   const streamEnabled = mode === 'project' && !!projectName && projRunning !== false && !panel
   const terminalAnnouncedRef = useRef<Set<string>>(new Set())
-  // Both panes can receive the same reply; announce a turn once.
+  // A response notification lands on the worker that answered. If a split
+  // pane already shows that worker, focus that pane instead of replacing the
+  // active pane; otherwise open it in the active pane (the first pane in a
+  // single view). Matching walks the panes left-to-right, so more panes later
+  // follow the same rule.
+  const notificationOpenRef = useRef<(workerId: string) => void>(() => {})
+  notificationOpenRef.current = (workerId: string) => {
+    const panes: Set<string>[] = splitShown ? [leftWorkers, rightWorkers] : [talkWorkers]
+    const existing = panes.findIndex((set) => set.has(workerId))
+    if (existing >= 0 && splitShown) {
+      focusPane(existing as 0 | 1)
+    } else {
+      selectOnlyWorker(workerId)
+    }
+    clearWorkerUnread(workerId)
+    selectView('talk')
+  }
+  // Two panes can receive the same reply; announce a turn once.
   const onTerminalReply = useCallback((evt: EventPayload) => {
     if (terminalAnnouncedRef.current.has(evt.id)) return
     terminalAnnouncedRef.current.add(evt.id)
-    announceResponseRef.current(evt, () => {
-      selectOnlyWorker(evt.worker_id)
-      selectView('talk')
-    })
+    announceResponseRef.current(evt, () => notificationOpenRef.current(evt.worker_id))
   }, [])
   const setPaneDropped = useCallback((pi: 0 | 1, v: boolean) => {
     setStreamDroppedPanes((prev) => {

@@ -83,8 +83,9 @@ func acceptsGzip(header string) bool {
 }
 
 // serveUIFile answers one bundle file: a long-lived immutable cache for the
-// hashed assets/ directory, always-revalidate for index.html and other entry
-// files, gzip when the client allows it, and an ETag so a revalidation is a
+// hashed assets/ directory, no-store for index.html and other entry files (a
+// rebuilt shell must never reuse a cached index pointing at stale asset
+// names), gzip when the client allows it, and an ETag so a revalidation is a
 // 304 instead of the whole 2MB bundle.
 func (g *Gateway) serveUIFile(w stdhttp.ResponseWriter, r *stdhttp.Request, fsys fs.FS, rel string) {
 	f, err := g.loadUIFile(fsys, rel)
@@ -106,7 +107,9 @@ func (g *Gateway) serveUIFile(w stdhttp.ResponseWriter, r *stdhttp.Request, fsys
 	if strings.HasPrefix(rel, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
-		w.Header().Set("Cache-Control", "no-cache")
+		// WKWebView can reuse a merely "no-cache" index after a desktop
+		// rebuild; entry files are tiny, so forbid storing them at all.
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("ETag", tag)
 	if ct := mime.TypeByExtension(pathpkg.Ext(rel)); ct != "" {

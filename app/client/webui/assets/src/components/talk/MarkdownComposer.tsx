@@ -257,6 +257,11 @@ const CONTENT_PAD_BOTTOM = 12
 const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProps>(
   function MarkdownComposer({ value, onChange, onKeyDown, onPaste, onFocus, placeholder, height, fontSize, minHeight, maxHeight, rightInset = 0, colors, mentions = [], attachments = [], t }, ref) {
     const hostRef = useRef<HTMLDivElement>(null)
+    // Non-editable focus sink for normal mode. It must be a SIBLING of the
+    // CodeMirror editor, not an ancestor: WebKit routes a printable key typed
+    // on an ancestor of a contenteditable into that editable, which yanked
+    // focus back into the composer on the first normal-mode key.
+    const sinkRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
     // Set while the parent's draft rewrite is being applied to the editor.
     // That dispatch is not user typing, so it must not round-trip through
@@ -285,14 +290,18 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
       blur: () => {
         const view = viewRef.current
         if (!view) return
-        // Blur the contenteditable AND park DOM focus on the non-editable host.
-        // WKWebView (the Tauri shell) can keep native editing focus/selection
-        // on a contenteditable after `.blur()` falls back to document.body, so
-        // the next normal-mode keys still look like editor input. Focusing the
-        // host (tabIndex -1) makes WebKit actually surrender editing focus
-        // while keeping keys inside the composer's capture listener.
+        // Blur the contenteditable AND park DOM focus on a non-editable
+        // sibling sink outside the editor subtree. WKWebView can keep native
+        // editing focus on `.blur()` falling back to document.body; focusing a
+        // sibling (tabIndex -1) makes WebKit actually surrender editing focus
+        // without forwarding the next printable key back into the editor.
         view.contentDOM.blur()
-        hostRef.current?.focus({ preventScroll: true })
+        // WebKit follows the DOM selection when routing the next printable
+        // key: leaving a range inside the contenteditable lets WKWebView pull
+        // focus straight back into the composer on the first normal-mode key
+        // (CodeMirror keeps its own selection state and restores it on focus).
+        window.getSelection()?.removeAllRanges()
+        sinkRef.current?.focus({ preventScroll: true })
       },
       getCaret: () => viewRef.current?.state.selection.main.head ?? 0,
       setCaret: (pos) => {
@@ -426,8 +435,17 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
     return (
       <div style={{ position: 'relative', width: '100%', overflow: 'hidden' }}>
         <div
-          ref={hostRef}
+          ref={sinkRef}
           tabIndex={-1}
+          className="niq-composer-sink"
+          aria-hidden="true"
+          style={{
+            position: 'absolute', left: 0, top: 0, width: 1, height: 1,
+            opacity: 0, pointerEvents: 'none', outline: 'none',
+          }}
+        />
+        <div
+          ref={hostRef}
           style={{
             width: '100%',
             height: auto ? undefined : height,
