@@ -140,8 +140,9 @@ html, body {
 /* ── Shared option dropdown rows ── */
 /* Every dropdown option row (the shared Dropdown, and the picker lists that
    render their own rows): one hover band, in both themes. An inline background
-   on a row would override this, so rows never paint one. */
-.dd-row { transition: background 0.12s; }
+   on a row would override this, so rows never paint one. Hover deliberately
+   has no background transition: fast pointer moves would otherwise leave a
+   fading old row and paint two highlights at once. */
 .dd-row:hover { background: rgba(128,128,128,0.15); }
 .dd-row[aria-disabled="true"]:hover { background: transparent; }
 

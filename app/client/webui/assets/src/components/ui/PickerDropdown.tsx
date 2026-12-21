@@ -2,7 +2,10 @@ import { Fragment, useRef, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
+import MenuSearchInput from './MenuSearchInput'
+import MenuListScroller from './MenuListScroller'
 
 export interface PickerOption {
   id: string
@@ -136,14 +139,23 @@ export default function PickerDropdown({
     return () => cancelAnimationFrame(raf)
   }, [searchable])
 
-  // Keeps the keyboard-highlighted row visible while navigating with
-  // arrow / Ctrl+n/p: when the active row moves outside the panel's scroll
-  // viewport, bring it into view (nearest edge), so a long option list doesn't
-  // "highlight off-screen" without scrolling.
+  // One shared keyboard contract for the picker list. Navigation keys are
+  // consumed here (the caller's onSearchKeyDown only sees Enter/Escape/Tab/
+  // Backspace and other custom keys); keyboard moves centre the active row.
+  const handleMenuKey = useMenuNavigation({
+    count: options.length,
+    current: activeIndex ?? -1,
+    onCurrentChange: (i) => onActiveIndexChange?.(i),
+    getScroller: () => panelRef.current?.querySelector('[data-picker-scroll]') as HTMLElement | null,
+    getRow: (i) => panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
+  })
+  // Non-keyboard changes (open/reset/hover or external activeIndex updates)
+  // keep the row merely visible; keyboard moves already centred it above.
   useLayoutEffect(() => {
     if (activeIndex == null || activeIndex < 0) return
+    const scroller = panelRef.current?.querySelector('[data-picker-scroll]') as HTMLElement | null
     const el = panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${activeIndex}"]`)
-    el?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(scroller, el, 'nearest')
   }, [activeIndex, options.length])
 
   // Split a label into [pre, match, post] around the first case-insensitive
@@ -277,36 +289,23 @@ export default function PickerDropdown({
            headerless picker keeps its top breathing room here instead. */
         <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', flexShrink: 0, padding: header !== '' ? (isMobile ? '6px 12px 8px 12px' : '4px 10px 6px 10px') : (isMobile ? '12px 12px 10px 12px' : '10px 10px 6px 10px') }}>
           <div style={{ flex: '1 1 0', minWidth: 0 }}>
-            <input
-              ref={searchRef}
+            <MenuSearchInput
+              inputRef={searchRef}
               value={searchValue}
-              onChange={(e) => onSearchValueChange!(e.target.value)}
+              onChange={onSearchValueChange!}
               onFocus={onSearchFocus}
               onKeyDown={(e) => {
-                const delta = reactMenuScrollDelta(e)
-                if (delta !== 0) {
+                if (e.nativeEvent.isComposing) {
+                  onSearchKeyDown?.(e)
+                  return
+                }
+                if (handleMenuKey(e)) {
                   e.preventDefault()
-                  const scroller = panelRef.current?.querySelector('[data-picker-scroll]') as HTMLElement | null
-                  scrollMenuViewport(scroller, delta, activeIndex != null && activeIndex >= 0 && onActiveIndexChange
-                    ? {
-                        current: activeIndex,
-                        count: options.length,
-                        getRow: (i) => panelRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
-                        setCurrent: onActiveIndexChange,
-                      }
-                    : undefined)
                   return
                 }
                 onSearchKeyDown?.(e)
               }}
               placeholder={searchPlaceholder ?? ''}
-              spellCheck={false}
-              style={{
-                width: '100%', boxSizing: 'border-box',
-                background: colors.bg, border: '1px solid ' + colors.border,
-                borderRadius: 4, padding: isMobile ? '9px 10px' : '5px 8px', outline: 'none',
-                color: colors.text, fontSize: isMobile ? fontSizes.base : fontSizes.sm,
-              }}
             />
           </div>
           {onExpand && (
@@ -316,7 +315,11 @@ export default function PickerDropdown({
           )}
         </div>
       )}
-      <div data-picker-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <MenuListScroller
+        data-picker-scroll
+        rowSelector='[data-picker-idx]'
+        refreshKey={`${options.length}|${searchValue?.length ?? 0}|${options[0]?.id ?? ''}`}
+      >
       {options.length === 0 && emptyMessage && (
         <div
           style={{
@@ -429,7 +432,7 @@ export default function PickerDropdown({
           </Fragment>
         )
       })}
-      </div>
+      </MenuListScroller>
       {!hideHint && hintPos && (() => {
         const opt = options[hintPos.idx]
         if (!opt || (!opt.description && !opt.hint && !opt.group)) return null

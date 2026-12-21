@@ -257,7 +257,20 @@ export default function UsageLabel({ usage, compact = false, availableWidth, wor
         }}
       >
         {compact ? (
-          <span style={{ whiteSpace: 'nowrap' }}>{compactText}</span>
+          // A tool card's compact readout is that round's own usage: clicking
+          // it opens the same breakdown popover as the full trailing label,
+          // without bubbling into the card's expand/collapse toggle.
+          <TextButton
+            disabled={!canOpen}
+            onClick={openContext}
+            title={canOpen ? t('talk.usage.tooltip') : t('talk.usage.tooltipPlain')}
+            style={{
+              fontSize: 'inherit', padding: '0 2px', color: 'inherit',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {compactText}
+          </TextButton>
         ) : (
           <>
             {layout.modelShown && (

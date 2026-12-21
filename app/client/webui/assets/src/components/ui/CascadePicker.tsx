@@ -17,7 +17,10 @@ import type React from 'react'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import PickerDropdown, { type PickerOption } from './PickerDropdown'
-import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
+import MenuSearchInput from './MenuSearchInput'
+import MenuListScroller from './MenuListScroller'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 export type CascadeOption = PickerOption
 
@@ -220,10 +223,11 @@ export default function CascadePicker({
     if (focusDepth === 0) return
     const activeId = sideHover[focusDepth - 1]?.opt.id
     if (!activeId) return
+    const scroller = wrapRef.current?.querySelector(`[data-side-scroll="${focusDepth - 1}"]`) as HTMLElement | null
     const row = wrapRef.current?.querySelector(
       `[data-side-list="${focusDepth - 1}"] [data-side-id="${CSS.escape(activeId)}"]`,
     ) as HTMLElement | null
-    row?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(scroller, row, 'nearest')
   }, [focusDepth, sideHover])
 
   // Move DOM focus to the search box of the focused level, so typing edits
@@ -454,31 +458,6 @@ export default function CascadePicker({
     setSideRow(listIndex, basePath, item, rect.top)
   }
 
-  const moveMain = (dir: number) => {
-    if (items.length === 0) return
-    setSideEngaged(true)
-    setActiveIndex((i) => {
-      if (i < 0) return dir > 0 ? 0 : items.length - 1
-      const cur = Math.min(Math.max(i, 0), items.length - 1)
-      return (cur + dir + items.length) % items.length
-    })
-  }
-  const moveSide = (depth: number, dir: number) => {
-    const list = sideLists[depth - 1]
-    if (!list || list.entries.length === 0) return
-    const n = list.entries.length
-    const curOpt = sideHover[depth - 1]?.opt
-    const found = curOpt ? list.entries.findIndex((e) => e.id === curOpt.id) : -1
-    const nextIdx = found < 0
-      ? (dir > 0 ? 0 : n - 1)
-      : (found + dir + n) % n
-    const panelAnchorTop = depth === 1
-      ? (box?.rowTop ?? 0)
-      : (sideHover[depth - 2]?.anchorTop ?? box?.rowTop ?? 0)
-    const top = measureSideRowTop(depth - 1, nextIdx, panelAnchorTop, list.title)
-    setSideEngaged(true)
-    setSideRow(depth - 1, list.path, list.entries[nextIdx], top)
-  }
   const focusNext = (): boolean => {
     // Tab is an explicit drill-in: focus the first option of the next level
     // (unlike hovering/opening a list, which starts with no focused row).
@@ -555,49 +534,38 @@ export default function CascadePicker({
     })
   }
 
+  const focusedSideList = focusDepth > 0 ? sideLists[focusDepth - 1] : undefined
+  const focusedSideId = focusDepth > 0 ? sideHover[focusDepth - 1]?.opt.id : undefined
+  const focusedSideIdx = focusedSideList && focusedSideId
+    ? focusedSideList.entries.findIndex((e) => e.id === focusedSideId)
+    : -1
+  // The main list's navigation is owned by PickerDropdown's shared hook; a
+  // focused side list uses the same menuListKeyAction contract here so page
+  // keys, line-scroll, and centre-locked movement match level-for-level.
+  const handleSideNavKey = useMenuNavigation({
+    count: focusedSideList?.entries.length ?? 0,
+    current: focusedSideIdx,
+    onCurrentChange: (i) => {
+      const list = focusedSideList
+      const opt = list?.entries[i]
+      if (!list || !opt) return
+      const scroller = wrapRef.current?.querySelector(`[data-side-scroll="${focusDepth - 1}"]`) as HTMLElement | null
+      const row = scroller?.querySelector<HTMLElement>(`[data-side-idx="${i}"]`)
+      const anchorTop = row?.getBoundingClientRect().top
+        ?? Math.max(8, (sideHover[focusDepth - 1]?.anchorTop ?? box?.rowTop ?? 0) - 6) + 30
+      setSideEngaged(true)
+      setSideRow(focusDepth - 1, list.path, opt, anchorTop)
+    },
+    onMove: () => setSideEngaged(true),
+    getScroller: () => wrapRef.current?.querySelector(`[data-side-scroll="${focusDepth - 1}"]`) as HTMLElement | null,
+    getRow: (i) => wrapRef.current?.querySelector<HTMLElement>(`[data-side-list="${focusDepth - 1}"] [data-side-idx="${i}"]`),
+  })
+
   const handleKey = (e: React.KeyboardEvent<HTMLInputElement>): boolean => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return false
     const key = e.key
     const lower = key.toLowerCase()
-    const scrollDelta = reactMenuScrollDelta(e)
-    if (scrollDelta !== 0) {
-      if (focusDepth === 0) {
-        const scroller = wrapRef.current?.querySelector('[data-picker-scroll]') as HTMLElement | null
-        scrollMenuViewport(scroller, scrollDelta, activeIndexClamped >= 0
-          ? {
-              current: activeIndexClamped,
-              count: items.length,
-              getRow: (i) => wrapRef.current?.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
-              setCurrent: setActiveIndex,
-            }
-          : undefined)
-      } else {
-        const listIndex = focusDepth - 1
-        const list = sideLists[listIndex]
-        const scroller = wrapRef.current?.querySelector(`[data-side-scroll="${listIndex}"]`) as HTMLElement | null
-        if (list) {
-          const curId = sideHover[listIndex]?.opt.id
-          const curIdx = curId ? list.entries.findIndex((x) => x.id === curId) : -1
-          scrollMenuViewport(scroller, scrollDelta, curIdx >= 0
-            ? {
-                current: curIdx,
-                count: list.entries.length,
-                getRow: (i) => scroller?.querySelector<HTMLElement>(`[data-side-idx="${i}"]`),
-                setCurrent: (i) => {
-                  const opt = list.entries[i]
-                  if (!opt) return
-                  const row = scroller?.querySelector<HTMLElement>(`[data-side-idx="${i}"]`)
-                  const anchor = sideHover[listIndex]?.anchorTop ?? box?.rowTop ?? 0
-                  setSideRow(listIndex, list.path, opt, row?.getBoundingClientRect().top ?? Math.max(8, anchor - 6) + 30)
-                },
-              }
-            : undefined)
-        } else {
-          scrollMenuViewport(scroller, scrollDelta)
-        }
-      }
-      return true
-    }
+    if (focusDepth > 0 && handleSideNavKey(e)) return true
 
     if (key === 'Tab') {
       if (isMobile) {
@@ -608,13 +576,6 @@ export default function CascadePicker({
       }
       if (e.shiftKey) focusPrev()
       else focusNext()
-      return true
-    }
-
-    const delta = reactMenuMoveDelta(e)
-    if (delta !== 0) {
-      if (focusDepth === 0) moveMain(delta)
-      else moveSide(focusDepth, delta)
       return true
     }
 
@@ -678,7 +639,7 @@ export default function CascadePicker({
           }}
           width={isMobile ? mobileWidth : width}
           onActivate={activateMainRow}
-          onActiveIndexChange={(i) => { if (i !== activeIndexClamped) setActiveIndex(i) }}
+          onActiveIndexChange={(i) => { setSideEngaged(true); if (i !== activeIndexClamped) setActiveIndex(i) }}
           hideHint={!isMobile}
           searchValue={mainQuery}
           onSearchValueChange={(v) => setLevelQuery(0, v)}
@@ -745,23 +706,22 @@ export default function CascadePicker({
                 {panel.title}
               </div>
             )}
-            <input
+            <MenuSearchInput
               data-side-search={listIndex + 1}
               value={levelQueries[listIndex + 1] ?? ''}
-              onChange={(e) => setLevelQuery(listIndex + 1, e.target.value)}
+              onChange={(v) => setLevelQuery(listIndex + 1, v)}
               onFocus={() => { if (focusDepth !== listIndex + 1) setFocusDepth(listIndex + 1) }}
               onMouseDown={(e) => e.stopPropagation()}
               onKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
               placeholder={searchPlaceholder ?? ''}
-              spellCheck={false}
-              style={{
-                flexShrink: 0, margin: '3px 10px 4px', width: 'calc(100% - 20px)', boxSizing: 'border-box',
-                background: colors.bg, border: '1px solid ' + colors.border,
-                borderRadius: 4, padding: '5px 8px', outline: 'none',
-                color: colors.text, fontSize: fontSizes.sm,
-              }}
+              style={{ flexShrink: 0, margin: '3px 10px 4px', width: 'calc(100% - 20px)' }}
             />
-            <div data-side-scroll={listIndex} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 0' }}>
+            <MenuListScroller
+              data-side-scroll={listIndex}
+              rowSelector='[data-side-idx]'
+              refreshKey={`${panel.entries.length}|${levelQueries[listIndex + 1] ?? ''}|${panel.path.join('/')}`}
+              style={{ padding: '4px 0' }}
+            >
               {panel.entries.length === 0 && (
                 <div style={{ padding: '8px 12px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
                   {(levelQueries[listIndex + 1] ?? '').trim() ? (emptyMessage ?? '—') : '—'}
@@ -808,7 +768,7 @@ export default function CascadePicker({
                   </div>
                 )
               })}
-            </div>
+            </MenuListScroller>
           </div>
         )
       })}

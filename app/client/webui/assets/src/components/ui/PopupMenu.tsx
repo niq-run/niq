@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
-import { menuMoveDelta, menuScrollDelta, scrollMenuViewport, stepActive } from '../../keyboard/menuKeys'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 export interface PopupMenuItem {
   label: string
@@ -46,6 +47,15 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const [activeRow, setActiveRow] = useState(0)
+  const handleMenuKey = useMenuNavigation({
+    count: items.length,
+    current: activeRow,
+    onCurrentChange: (i) => setActiveRow(i),
+    enabled: (i) => !items[i]?.disabled,
+    letters: true,
+    getScroller: () => ref.current,
+    getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-popup-idx="${i}"]`),
+  })
 
   // Measure after mount: the panel sizes to its content, so its box is only
   // known once it is in the document.
@@ -86,7 +96,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
   // phase: scroll and highlight land in the same frame).
   useLayoutEffect(() => {
     if (!pos) return
-    ref.current?.querySelector(`[data-popup-idx="${activeRow}"]`)?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(ref.current, ref.current?.querySelector<HTMLElement>(`[data-popup-idx="${activeRow}"]`), 'nearest')
   }, [activeRow, pos])
 
   useEffect(() => {
@@ -95,31 +105,16 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.altKey) return
-      const delta = menuMoveDelta(e, { letters: true })
-      const scrollDelta = menuScrollDelta(e)
-      if (e.ctrlKey && delta === 0 && scrollDelta === 0) return
-      if (scrollDelta !== 0) {
+      if (handleMenuKey(e)) {
         e.preventDefault()
         e.stopPropagation()
-        scrollMenuViewport(ref.current, scrollDelta, {
-          current: activeRow,
-          count: items.length,
-          getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-popup-idx="${i}"]`),
-          setCurrent: setActiveRow,
-          enabled: (i) => !items[i]?.disabled,
-        })
         return
       }
+      if (e.ctrlKey) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
         onClose()
-        return
-      }
-      if (delta !== 0) {
-        e.preventDefault()
-        e.stopPropagation()
-        setActiveRow((i) => stepActive(i, delta, items.length, (idx) => !items[idx].disabled))
         return
       }
       if (e.key === 'Enter') {
@@ -138,7 +133,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose, items, activeRow])
+  }, [onClose, items, activeRow, handleMenuKey])
 
   return createPortal(
     <div

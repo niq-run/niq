@@ -9,7 +9,8 @@ import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
-import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 export interface ExItem {
   id: string
@@ -82,10 +83,15 @@ export default function ExCommandPalette({ prefix, commands, onClose }: ExComman
   const active = items.length > 0 ? Math.min(Math.max(index, 0), items.length - 1) : -1
   const activeItem = active >= 0 ? items[active] : undefined
   useEffect(() => { setIndex(0) }, [query, path.length])
-  // Keep the highlighted row in view while moving with the keyboard. Layout
-  // phase so the scroll and the highlight land in the same frame.
+  const handleMenuKey = useMenuNavigation({
+    count: items.length,
+    current: active,
+    onCurrentChange: (i) => setIndex(i),
+    getScroller: () => listRef.current,
+    getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-ex-idx="${i}"]`),
+  })
   useLayoutEffect(() => {
-    listRef.current?.querySelector(`[data-ex-idx="${active}"]`)?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-ex-idx="${active}"]`), 'nearest')
   }, [active, items.length])
   // Live preview of the highlighted row (e.g. a color scheme). The cleanup of
   // the previous row runs before the next row previews, and on unmount.
@@ -121,22 +127,11 @@ export default function ExCommandPalette({ prefix, commands, onClose }: ExComman
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return
     const key = e.key
-    const delta = reactMenuMoveDelta(e)
-    const scrollDelta = reactMenuScrollDelta(e)
-    if (scrollDelta !== 0) {
+    if (handleMenuKey(e)) {
       e.preventDefault()
-      scrollMenuViewport(listRef.current, scrollDelta, {
-        current: active,
-        count: items.length,
-        getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-ex-idx="${i}"]`),
-        setCurrent: setIndex,
-      })
       return
     }
-    if (delta !== 0) {
-      e.preventDefault()
-      if (items.length) setIndex((i) => (i + delta + items.length) % items.length)
-    } else if (key === 'Tab') {
+    if (key === 'Tab') {
       e.preventDefault()
       if (items.length) setIndex((i) => (i + 1) % items.length)
     } else if (key === 'Enter') {

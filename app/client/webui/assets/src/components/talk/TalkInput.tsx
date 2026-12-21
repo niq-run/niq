@@ -3,7 +3,7 @@ import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
 import CascadePicker, { type CascadeOption, type CascadeSelectContext } from '../ui/CascadePicker'
-import { menuMoveDelta } from '../../keyboard/menuKeys'
+import { menuListKeyAction } from '../../keyboard/menuKeys'
 import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from '../worker/WorkerPickerModal'
 import PopupMenu from '../ui/PopupMenu'
@@ -1127,14 +1127,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const handlePickerKey = (e: { key: string; ctrlKey: boolean; isComposing?: boolean; keyCode?: number }): boolean => {
     if (e.isComposing || e.keyCode === 229) return false
     const list = pickList
-    if (list.length > 0) {
-      const n = list.length
-      const delta = menuMoveDelta(e)
-      if (delta !== 0) {
-        setMentionIndex(i => (i + delta + n) % n)
-        return true
-      }
-    }
+    if (menuListKeyAction(e, {
+      count: list.length,
+      current: mentionIndex,
+      setCurrent: setMentionIndex,
+      scroller: document.querySelector('.picker-dropdown [data-picker-scroll]') as HTMLElement | null,
+      getRow: (i) => document.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
+    })) return true
     if (e.key === 'Enter' || e.key === 'Tab') {
       if (list.length > 0) {
         const idx = Math.min(Math.max(mentionIndex, 0), list.length - 1)

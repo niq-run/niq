@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
-import { menuMoveDelta, menuScrollDelta, scrollMenuViewport, stepActive } from '../../keyboard/menuKeys'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 interface WorkerRowMenuProps {
   x: number
@@ -81,6 +82,14 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
   if (onTogglePin) entries.push({ key: 'pin', label: pinned ? t('pinned.unpin') : t('pinned.pin'), run: onTogglePin })
   if (onMoveTop) entries.push({ key: 'moveTop', label: t('sidebar.moveTop'), run: onMoveTop })
   entries.push({ key: 'sleep', label: slept ? t('pinned.wake') : t('pinned.sleep'), run: onToggleSleep, dim: true })
+  const handleMenuKey = useMenuNavigation({
+    count: entries.length,
+    current: active,
+    onCurrentChange: (i) => setActive(i),
+    letters: true,
+    getScroller: () => ref.current,
+    getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${i}"]`),
+  })
 
   // Measure after mount: the panel's width depends on its longest entry (and on
   // the language), so the anchor math needs the real box.
@@ -103,6 +112,10 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
   useEffect(() => {
     setActive((i) => Math.min(Math.max(i, 0), Math.max(0, entries.length - 1)))
   }, [entries.length])
+  useLayoutEffect(() => {
+    if (!pos) return
+    scrollMenuRow(ref.current, ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${active}"]`), 'nearest')
+  }, [active, pos])
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -110,30 +123,16 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.altKey) return
-      const delta = menuMoveDelta(e, { letters: true })
-      const scrollDelta = menuScrollDelta(e)
-      if (e.ctrlKey && delta === 0 && scrollDelta === 0) return
-      if (scrollDelta !== 0) {
+      if (handleMenuKey(e)) {
         e.preventDefault()
         e.stopPropagation()
-        scrollMenuViewport(ref.current, scrollDelta, {
-          current: active,
-          count: entries.length,
-          getRow: (i) => ref.current?.querySelector<HTMLElement>(`[data-worker-menu-idx="${i}"]`),
-          setCurrent: setActive,
-        })
         return
       }
+      if (e.ctrlKey) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
         onClose()
-        return
-      }
-      if (delta !== 0) {
-        e.preventDefault()
-        e.stopPropagation()
-        setActive((i) => stepActive(i, delta, entries.length))
         return
       }
       if (e.key === 'Enter') {
@@ -153,7 +152,7 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [active, entries, onClose])
+  }, [active, entries, onClose, handleMenuKey])
 
   const item: React.CSSProperties = {
     padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,

@@ -11,7 +11,8 @@ import CheckBox from '../CheckBox'
 import Modal from '../ui/Modal'
 import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../../pinnedWorkers'
 import { groupingTags, type WorkerFilter, type WorkerSelectMode } from '../../workerSelectorPrefs'
-import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
+import MenuSearchInput from '../ui/MenuSearchInput'
 
 interface WorkerPickerModalProps {
   title: string
@@ -242,20 +243,19 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
   })
 
   // A field on the dialog surface: the page-canvas tone (like the form inputs)
-  // plus a border. Left unset, a native input would paint the UA's default field
-  // background, which ignores the theme.
-  const input: React.CSSProperties = {
-    width: '100%',
-    boxSizing: 'border-box',
-    background: colors.bg,
-    border: '1px solid ' + colors.border,
-    borderRadius: 4,
-    padding: '4px 9px',
-    height: COMPACT_CONTROL_H,
-    color: colors.text,
-    fontSize: fontSizes.base,
-    outline: 'none',
-  }
+  // The modal rows share the menu navigation contract with dropdowns.
+  const workerRows = rows.filter((r) => r.kind === 'worker' && r.w).map((r) => r.w!)
+  const activeIndex = workerRows.findIndex((w) => w.id === activeId)
+  const handleMenuKey = useMenuNavigation({
+    count: workerRows.length,
+    current: activeIndex,
+    onCurrentChange: (i) => { const w = workerRows[i]; if (w) setActiveId(w.id) },
+    getScroller: () => document.querySelector('[role="dialog"] [data-modal-body]') as HTMLElement | null,
+    getRow: (i) => {
+      const w = workerRows[i]
+      return w ? document.querySelector<HTMLElement>(`[data-picker-worker="${CSS.escape(w.id)}"]`) : null
+    },
+  })
 
   return createPortal(
     <>
@@ -300,41 +300,21 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               and shrinks to leave room. The toggle reads as a peer chip — an
               accent border + chip fill when on, muted when off. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
-              ref={inputRef}
+            <MenuSearchInput
+              inputRef={inputRef}
               autoFocus
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={setQuery}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                const list = rows.filter(r => r.kind === 'worker').map(r => r.w!)
-                if (list.length === 0) return
-                const at = list.findIndex(w => w.id === activeId)
-                const move = (d: number) => {
+                if (handleMenuKey(e)) {
                   e.preventDefault()
-                  const n = at < 0 ? (d > 0 ? 0 : list.length - 1) : (at + d + list.length) % list.length
-                  setActiveId(list[n].id)
-                  document.querySelector(`[data-picker-worker="${CSS.escape(list[n].id)}"]`)?.scrollIntoView({ block: 'nearest' })
-                }
-                const scrollDelta = reactMenuScrollDelta(e)
-                if (scrollDelta !== 0) {
-                  e.preventDefault()
-                  const scroller = (e.currentTarget.closest('[role="dialog"]')?.querySelector('[data-modal-body]') ?? null) as HTMLElement | null
-                  scrollMenuViewport(scroller, scrollDelta, {
-                    current: list.findIndex((w) => w.id === activeId),
-                    count: list.length,
-                    getRow: (i) => scroller?.querySelector<HTMLElement>(`[data-picker-worker="${CSS.escape(list[i].id)}"]`),
-                    setCurrent: (i) => { const w = list[i]; if (w) setActiveId(w.id) },
-                  })
                   return
                 }
-                const delta = reactMenuMoveDelta(e)
-                if (delta !== 0) move(delta)
-                else if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
+                if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
               }}
               placeholder={t('workerPicker.search')}
-              className="niq-input"
-              style={{ ...input, flex: '1 1 0', width: 'auto', minWidth: 0 }}
+              style={{ flex: '1 1 0', width: 'auto', minWidth: 0, height: COMPACT_CONTROL_H, padding: '4px 9px', fontSize: fontSizes.base }}
             />
             <div style={{ flex: '1 1 0', minWidth: 100, maxWidth: '46%' }}>
               <TagFilterDropdown
@@ -487,7 +467,6 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   // selected row keeps its chip colour.
                   background: isActive ? colors.bg : (hoverKey === row.key || isCursor) ? colors.bgLighter : undefined,
                   opacity: isSlept ? 0.5 : 1,
-                  transition: 'background 0.12s',
                 }}
               >
                 {/* One selection style for both modes: the checkbox + chip

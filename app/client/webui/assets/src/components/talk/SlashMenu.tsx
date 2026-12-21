@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { menuMoveDelta } from '../../keyboard/menuKeys'
+import { menuListKeyAction } from '../../keyboard/menuKeys'
 
 // Generic multi-level menu used by the slash ("/") command popup and by the
 // composer's feature buttons. A page is one level of the menu: the caller
@@ -54,10 +54,15 @@ export function handleSlashMenuKey(e: MenuKeyEvent, s: SlashMenuKeyState): boole
   if (e.isComposing || e.keyCode === 229) return false
   const n = s.page.options.length
   const key = e.key
-  const delta = menuMoveDelta({ key: e.key, ctrlKey: e.ctrlKey, isComposing: e.isComposing, keyCode: e.keyCode })
-  if (delta !== 0) {
+  const scroller = document.querySelector('.picker-dropdown [data-picker-scroll]') as HTMLElement | null
+  if (menuListKeyAction(e, {
+    count: n,
+    current: s.activeIndex,
+    setCurrent: s.onActiveIndexChange,
+    scroller,
+    getRow: (i) => document.querySelector<HTMLElement>(`[data-picker-idx="${i}"]`),
+  })) {
     e.preventDefault()
-    if (n > 0) s.onActiveIndexChange((s.activeIndex + delta + n) % n)
     return true
   }
   if (key === 'Enter' || key === 'Tab') {

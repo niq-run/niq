@@ -11,7 +11,8 @@ import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { isReasonFamilyType, type WorkerInfo } from '../../types'
 import { pushEscape } from '../ui/escapeStack'
-import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport } from '../../keyboard/menuKeys'
+import { scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
 interface CommandPaletteProps {
   open: boolean
@@ -55,10 +56,15 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
   useEffect(() => {
     setActive((a) => Math.min(a, Math.max(0, items.length - 1)))
   }, [items.length])
-  // Keep the highlighted row visible while moving with the keyboard (layout
-  // phase keeps scroll and highlight in the same frame).
+  const handleMenuKey = useMenuNavigation({
+    count: items.length,
+    current: active,
+    onCurrentChange: (i) => setActive(i),
+    getScroller: () => listRef.current,
+    getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${i}"]`),
+  })
   useLayoutEffect(() => {
-    listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${active}"]`), 'nearest')
   }, [active, items.length])
   useEffect(() => {
     if (!open) return
@@ -107,21 +113,11 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
             const key = e.key
-            const delta = reactMenuMoveDelta(e)
-            const scrollDelta = reactMenuScrollDelta(e)
-            if (scrollDelta !== 0) {
+            if (handleMenuKey(e)) {
               e.preventDefault()
-              scrollMenuViewport(listRef.current, scrollDelta, {
-                current: active,
-                count: items.length,
-                getRow: (i) => listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${i}"]`),
-                setCurrent: setActive,
-              })
               return
             }
-            if (delta !== 0) {
-              e.preventDefault(); move(delta)
-            } else if (key === 'Tab') {
+            if (key === 'Tab') {
               e.preventDefault(); move(e.shiftKey ? -1 : 1)
             } else if (key === 'Enter') {
               e.preventDefault(); commit()

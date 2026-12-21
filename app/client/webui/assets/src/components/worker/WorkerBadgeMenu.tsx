@@ -74,7 +74,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
           <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '10px auto 6px' }} />
           <div style={{ padding: '4px 8px 8px 20px', color: colors.textDim, fontSize: fontSizes.sm }}>{workerId}</div>
           {onMention && (
-            <div className="btn-hover" style={{ ...item, color: colors.accent }} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
+            <div className="btn-hover" style={item} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
           )}
           <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
           {onReadme && (
@@ -118,7 +118,7 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
       }}
     >
       {onMention && (
-        <div className="btn-hover" style={{ ...itemDesktop, color: colors.accent }} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
+        <div className="btn-hover" style={itemDesktop} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
       )}
       <div className="btn-hover" style={itemDesktop} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
       {onReadme && (

@@ -4,7 +4,10 @@ import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 import CheckBox from '../CheckBox'
-import { reactMenuMoveDelta, reactMenuScrollDelta, scrollMenuViewport, stepActive } from '../../keyboard/menuKeys'
+import { reactMenuMoveDelta, menuPageDelta, asMenuKeyEvent, scrollMenuRow } from '../../keyboard/menuKeys'
+import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
+import MenuSearchInput from './MenuSearchInput'
+import MenuListScroller from './MenuListScroller'
 
 // One option. `label` is what the row (and the trigger) shows; a plain string
 // option is normalized to { value, label: value }.
@@ -319,26 +322,23 @@ export default function Dropdown<T extends string = string>({
     if (!open) return
     setActiveRow((i) => Math.min(Math.max(i, 0), Math.max(0, shown.length - 1)))
   }, [open, shown.length])
-  // Follow the keyboard cursor through a long scrollable list (layout phase:
-  // scroll and highlight land in the same frame).
+  // The shared menu navigation contract: arrows/Ctrl+N/P/page keys move and
+  // centre the active row; Ctrl+E/Y line-scroll the viewport. The nearest
+  // effect below also covers open/query/hover changes without centring them.
+  const scrollRows = () =>
+    (panelRef.current?.querySelector('[data-dd-scroll]') as HTMLElement | null) ?? panelRef.current
+  const handleMenuKey = useMenuNavigation({
+    count: shown.length,
+    current: activeRow,
+    onCurrentChange: (i) => setActiveRow(i),
+    enabled: (i) => !shown[i]?.disabled,
+    getScroller: scrollRows,
+    getRow: (i) => panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${i}"]`),
+  })
   useLayoutEffect(() => {
     if (!open) return
-    panelRef.current?.querySelector(`[data-dd-row="${activeRow}"]`)?.scrollIntoView({ block: 'nearest' })
+    scrollMenuRow(scrollRows(), panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${activeRow}"]`), 'nearest')
   }, [open, activeRow, shown.length, pos])
-  const scrollRows = () => {
-    if (!searchable) return panelRef.current
-    return panelRef.current?.querySelector('[data-dd-scroll]') as HTMLElement | null ?? panelRef.current
-  }
-  const scrollSelection = () => ({
-    current: activeRow,
-    count: shown.length,
-    getRow: (i: number) => panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${i}"]`),
-    setCurrent: setActiveRow,
-    enabled: (i: number) => !shown[i]?.disabled,
-  })
-  const moveRow = (delta: -1 | 1) => {
-    setActiveRow((i) => stepActive(i, delta, shown.length, (idx) => !shown[idx].disabled))
-  }
   const pickActive = () => {
     const o = shown[Math.min(Math.max(activeRow, 0), shown.length - 1)]
     if (o && !o.disabled) pick(o.value)
@@ -355,11 +355,11 @@ export default function Dropdown<T extends string = string>({
         width: pos.width,
         ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }),
         maxHeight: pos.maxHeight,
-        // A searchable list keeps its filter pinned and scrolls only the rows;
-        // everything else is one scrolling surface as before.
-        ...(searchable && !panelContent
-          ? { overflow: 'hidden', display: 'flex', flexDirection: 'column' }
-          : { overflowY: 'auto' }),
+        // Option lists keep their filter pinned and scroll only the rows; a
+        // custom panel body still owns its own scrolling.
+        ...(panelContent
+          ? { overflowY: 'auto' }
+          : { overflow: 'hidden', display: 'flex', flexDirection: 'column' }),
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS,
@@ -371,29 +371,22 @@ export default function Dropdown<T extends string = string>({
         <>
       {searchable && (
         <div style={{ padding: 6, borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
-          <input
-            ref={searchRef}
+          <MenuSearchInput
+            inputRef={searchRef}
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={setQuery}
             onMouseDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Escape') {
                 e.stopPropagation()
                 setOpen(false)
                 trigRef.current?.focus()
                 return
               }
-              const scrollDelta = reactMenuScrollDelta(e)
-              if (scrollDelta !== 0) {
+              if (handleMenuKey(e)) {
                 e.preventDefault()
-                scrollMenuViewport(scrollRows(), scrollDelta, scrollSelection())
-                return
-              }
-              const delta = reactMenuMoveDelta(e)
-              if (delta !== 0) {
-                e.preventDefault()
-                moveRow(delta)
                 return
               }
               if (e.key === 'Enter' && !multiple) {
@@ -406,17 +399,10 @@ export default function Dropdown<T extends string = string>({
             }}
             placeholder={searchPlaceholder ?? t('dropdown.search')}
             aria-label={searchPlaceholder ?? t('dropdown.search')}
-            className="niq-input"
-            style={{
-              width: '100%', boxSizing: 'border-box',
-              background: colors.inputBg, border: '1px solid ' + colors.border,
-              borderRadius: 4, padding: '5px 8px',
-              color: colors.text, fontSize: fontSizes.sm, outline: 'none',
-            }}
+            style={{ background: colors.inputBg, padding: '5px 8px' }}
           />
         </div>
       )}
-      <div data-dd-scroll style={searchable ? { overflowY: 'auto', flex: 1, minHeight: 0 } : { display: 'contents' }}>
       {allowClear && !q && (
         <div
           className="dd-row"
@@ -441,6 +427,11 @@ export default function Dropdown<T extends string = string>({
           {clearLabel ?? placeholder}
         </div>
       )}
+      <MenuListScroller
+        data-dd-scroll
+        rowSelector='[data-dd-row="0"]'
+        refreshKey={`${shown.length}|${q}|${pos.maxHeight}|${searchable ? 1 : 0}|${allowClear && !q ? 1 : 0}`}
+      >
       {shown.map((o, i) => {
         const on = isOn(o.value)
         const activeRowNow = i === activeRow && !o.disabled
@@ -485,7 +476,7 @@ export default function Dropdown<T extends string = string>({
           {t('dropdown.noMatch')}
         </div>
       )}
-      </div>
+      </MenuListScroller>
         </>
       )}
     </div>,
@@ -516,26 +507,21 @@ export default function Dropdown<T extends string = string>({
             setOpen(false)
             return
           }
-          const scrollDelta = reactMenuScrollDelta(e)
-          if (scrollDelta !== 0) {
+          if (open && handleMenuKey(e)) {
             e.preventDefault()
-            if (open) scrollMenuViewport(scrollRows(), scrollDelta, scrollSelection())
             return
           }
-          const delta = reactMenuMoveDelta(e)
-          if (delta !== 0) {
-            e.preventDefault()
-            if (!open) {
+          if (!open) {
+            const move = reactMenuMoveDelta(e) !== 0 || menuPageDelta(asMenuKeyEvent(e)) !== 0
+            if (move || e.key === 'Enter') {
+              e.preventDefault()
               setPos(null); setQuery(''); setOpen(true)
-            } else {
-              moveRow(delta)
             }
             return
           }
           if (e.key === 'Enter') {
             e.preventDefault()
-            if (!open) { setPos(null); setQuery(''); setOpen(true) }
-            else pickActive()
+            pickActive()
           }
         }}
         onMouseEnter={() => setHover(true)}

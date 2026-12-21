@@ -51,6 +51,15 @@ export function menuScrollDelta(e: MenuKeyEvent): -1 | 0 | 1 {
   return 0
 }
 
+// menuPageDelta handles the page-jump keys: PageDown/PageUp move the active
+// row by one viewport page. (Ctrl+E/Ctrl+Y stay line-scroll only.)
+export function menuPageDelta(e: MenuKeyEvent): -1 | 0 | 1 {
+  if (isComposingKey(e)) return 0
+  if (e.key === 'PageDown') return 1
+  if (e.key === 'PageUp') return -1
+  return 0
+}
+
 // Scroll the list by one row (Vim Ctrl+E/Ctrl+Y line scroll) without changing
 // the selection.
 export function scrollMenuBy(el: HTMLElement | null | undefined, delta: -1 | 1, rowHeight = 32): void {
@@ -73,6 +82,155 @@ export function stepActive(
     if (!enabled || enabled(i)) return i
   }
   return current >= 0 && current < count ? current : -1
+}
+
+// stepPage moves the active row by one viewport page, clamping at the ends
+// (unlike arrow/page wrapping) and skipping disabled rows.
+export function stepPage(
+  current: number,
+  direction: -1 | 1,
+  count: number,
+  pageSize: number,
+  enabled?: (index: number) => boolean,
+): number {
+  if (count <= 0) return -1
+  const step = Math.max(1, pageSize)
+  let target: number
+  if (current < 0) {
+    target = direction > 0 ? Math.min(count - 1, step - 1) : Math.max(0, count - step)
+  } else {
+    target = Math.min(count - 1, Math.max(0, current + direction * step))
+  }
+  const valid = (i: number) => !enabled || enabled(i)
+  for (let i = target; i >= 0 && i < count; i += direction) {
+    if (valid(i)) return i
+  }
+  for (let i = target; i >= 0 && i < count; i -= direction) {
+    if (valid(i)) return i
+  }
+  return current >= 0 && current < count ? current : -1
+}
+
+// scrollMenuRow keeps one row aligned inside a menu's scroll viewport.
+//   center  — used for keyboard selection movement once the row reaches the
+//             middle: the viewport scrolls until the row sits centred, then
+//             clamps at the top/bottom edge (so the first/last rows stay put).
+//   nearest — bring an off-screen row just into view (hover/reset/open); a
+//             visible row is left untouched.
+export function scrollMenuRow(
+  scroller: HTMLElement | null | undefined,
+  row: HTMLElement | null | undefined,
+  mode: 'center' | 'nearest' = 'nearest',
+): void {
+  if (!scroller || !row) return
+  const sr = scroller.getBoundingClientRect()
+  const rr = row.getBoundingClientRect()
+  if (sr.height <= 0 || rr.height <= 0) return
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+  let next: number | null = null
+  if (mode === 'center') {
+    next = scroller.scrollTop + (rr.top + rr.height / 2 - sr.top) - scroller.clientHeight / 2
+  } else if (rr.top < sr.top) {
+    next = scroller.scrollTop + (rr.top - sr.top)
+  } else if (rr.bottom > sr.bottom) {
+    next = scroller.scrollTop + (rr.bottom - sr.bottom)
+  }
+  if (next === null) return
+  scroller.scrollTop = Math.max(0, Math.min(max, Math.round(next)))
+}
+
+// menuPageSize estimates how many rows fit in a menu viewport, leaving one
+// overlap row as context on the next page.
+export function menuPageSize(
+  scroller: HTMLElement | null | undefined,
+  current: number,
+  getRow: ((index: number) => HTMLElement | null | undefined) | undefined,
+  count: number,
+): number {
+  const probe = getRow?.(Math.max(0, current)) ?? getRow?.(0)
+  const rowH = probe?.getBoundingClientRect().height || 32
+  const viewH = scroller?.clientHeight || 0
+  if (viewH > rowH * 2) return Math.max(1, Math.floor(viewH / rowH) - 1)
+  return Math.max(1, Math.min(Math.max(1, count), 8))
+}
+
+// MenuListKeyState is the common navigation state shared by every dropdown,
+// picker level and popup menu. Movement/page/scroll keys all go through this
+// one contract; callers only supply the row lookup and current-index setter.
+export interface MenuListKeyState {
+  count: number
+  current: number
+  setCurrent: (index: number) => void
+  enabled?: (index: number) => boolean
+  letters?: boolean
+  scroller?: HTMLElement | null
+  getRow?: (index: number) => HTMLElement | null | undefined
+  // Called before onCurrentChange on a keyboard move (e.g. to open the side
+  // preview in a cascade picker).
+  onMove?: () => void
+}
+
+export type MenuKeyInput = MenuKeyEvent | React.KeyboardEvent
+
+export function asMenuKeyEvent(e: MenuKeyInput): MenuKeyEvent {
+  if ('nativeEvent' in e) {
+    return {
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent?.isComposing,
+      keyCode: e.keyCode,
+    }
+  }
+  return e
+}
+
+// menuListKeyAction handles the shared menu navigation keys in priority order:
+// Ctrl+E/Y line scroll, PageUp/PageDown page jumps, then arrow/Ctrl+N/P moves.
+// Keyboard moves keep the selected row centred once it reaches the viewport
+// middle (until the scroll clamps at an edge). Returns true when handled.
+export function menuListKeyAction(e: MenuKeyEvent, state: MenuListKeyState): boolean {
+  const scrollDelta = menuScrollDelta(e)
+  if (scrollDelta !== 0) {
+    if (!state.scroller) return false
+    const selection = state.current >= 0 && state.count > 0
+      ? {
+          current: state.current,
+          count: state.count,
+          getRow: (i: number) => state.getRow?.(i) ?? null,
+          setCurrent: state.setCurrent,
+          enabled: state.enabled,
+        }
+      : undefined
+    scrollMenuViewport(state.scroller, scrollDelta, selection)
+    return true
+  }
+  const pageDelta = menuPageDelta(e)
+  if (pageDelta !== 0 && state.count > 0) {
+    const page = menuPageSize(state.scroller, state.current, state.getRow, state.count)
+    const next = stepPage(state.current, pageDelta, state.count, page, state.enabled)
+    if (next !== state.current && next >= 0) {
+      state.onMove?.()
+      state.setCurrent(next)
+      const row = state.getRow?.(next)
+      if (state.scroller && row) scrollMenuRow(state.scroller, row, 'center')
+    }
+    return true
+  }
+  const delta = menuMoveDelta(e, { letters: state.letters })
+  if (delta !== 0 && state.count > 0) {
+    const next = stepActive(state.current, delta, state.count, state.enabled)
+    if (next !== state.current && next >= 0) {
+      state.onMove?.()
+      state.setCurrent(next)
+      const row = state.getRow?.(next)
+      if (state.scroller && row) scrollMenuRow(state.scroller, row, 'center')
+    }
+    return true
+  }
+  return false
 }
 
 // React event convenience wrappers (nativeEvent carries composition state).
