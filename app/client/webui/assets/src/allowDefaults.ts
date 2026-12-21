@@ -17,7 +17,6 @@ export type WorkerCreateMode = 'managed' | 'external' | 'remote'
 //
 //   reason            resolveReasonFamily       publish *  / allow.ready-gone-discover-abort-input
 //   workspace        buildWorkspaceSpec        request.*, worker.ready, approval.request / worker.discover
-//   program          buildProgramSpec          request.*, worker.ready, *  / worker.discover
 //   niq              buildNIQSpec              worker.input, request.*, worker.ready / worker.input, worker.discover
 //   mcp              buildMCPSpec              request.*, worker.ready, approval.request, mcp.event, credential.ensure / worker.health, worker.ready, worker.gone
 const MANAGED_DEFAULTS: Record<string, { publish: string[]; subscribe: string[] }> = {
@@ -27,10 +26,6 @@ const MANAGED_DEFAULTS: Record<string, { publish: string[]; subscribe: string[] 
   },
   workspace: {
     publish: ['request.*', 'worker.ready', 'approval.request'],
-    subscribe: ['worker.discover'],
-  },
-  program: {
-    publish: ['request.*', 'worker.ready', '*'],
     subscribe: ['worker.discover'],
   },
   niq: {

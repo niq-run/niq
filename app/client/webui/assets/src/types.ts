@@ -384,11 +384,14 @@ export interface ViewSettings {
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.
   centered: boolean
+  // Whether Command/Ctrl + wheel over the conversation or full-screen reader
+  // adjusts the reading text size. Off avoids accidental resizes.
+  wheelZoom: boolean
 }
 
 // ViewSettingKey names the settings the popover renders as on/off switches.
 // fontScale is not one of them: it is a choice, edited by its own control.
-export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered'
+export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered' | 'wheelZoom'
 
 // ContextInfo is what /api/context returns: which mode the SPA is in and, in
 // project mode, which project it is attached to.

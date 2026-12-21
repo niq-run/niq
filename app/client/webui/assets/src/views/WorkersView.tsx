@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTheme, fontSizes, type Palette } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, type WorkerInfo } from '../types'
@@ -7,7 +7,10 @@ import SelectDropdown from '../components/ui/SelectDropdown'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import Dropdown from '../components/ui/Dropdown'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
+import { groupingTags } from '../workerSelectorPrefs'
 import CreateWorkerDialog from './CreateWorkerDialog'
+import WorkerJsonImportDialog from '../components/worker/WorkerJsonImportDialog'
+import PopupMenu from '../components/ui/PopupMenu'
 import ViewHeader from '../components/shell/ViewHeader'
 
 // Type-filter values beyond a concrete worker type. NUL-prefixed so they can
@@ -15,6 +18,15 @@ import ViewHeader from '../components/shell/ViewHeader'
 const TYPE_FAMILY_REASON = '\u0000family:reason'
 const TYPE_FAMILY_OTHER = '\u0000family:other'
 const TYPE_NONE = '\u0000none'
+
+type GroupBy = 'none' | 'type' | 'tag' | 'status' | 'lifecycle' | 'hosting'
+const GROUP_BY_KEY = 'niq.workers.group-by'
+
+interface WorkerGroup {
+  key: string
+  label: string
+  workers: WorkerInfo[]
+}
 
 interface WorkersViewProps {
   workers: WorkerInfo[]
@@ -24,23 +36,187 @@ interface WorkersViewProps {
   isMobile: boolean
   onRefresh?: () => void
   busPort?: number
+  // A JSON config detected from the clipboard (or another view) asking this
+  // page to open the prefilled create dialog once.
+  pendingCreateJson?: { raw: Record<string, unknown>; seq: number } | null
+  onPendingCreateConsumed?: () => void
 }
 
-export default function WorkersView({ workers, selectedId, onSelect, archived, isMobile, onRefresh, busPort }: WorkersViewProps) {
+// One worker as a compact panel card. The card carries the same identity,
+// connection, lifecycle, hosting and tag facts the old table columns did,
+// arranged so several cards can sit in a responsive grid.
+function WorkerCard({ w, colors, selected, isArchived, onSelect }: {
+  w: WorkerInfo
+  colors: Palette
+  selected: boolean
+  isArchived: boolean
+  onSelect: (id: string) => void
+}) {
+  const { t } = useI18n()
+  const [hover, setHover] = useState(false)
+  const suspended = w.managed && w.state === 'suspended'
+  const isOffline = w.online === false
+  const connection = isOffline ? t('worker.offline') : t('worker.online')
+  const connectionColor = isOffline ? colors.textDimmed : colors.toolCompleted
+  const typeColor = w.type ? getWorkerTypeColor(w.type, colors) : colors.textDimmed
+  const lifecycle = w.managed && isArchived
+    ? { key: 'archived', text: t('worker.archived'), color: colors.textDimmed }
+    : w.managed && w.state === 'stopped'
+      ? { key: 'stopped', text: t('worker.stopped'), color: colors.textDimmed }
+      : w.managed
+        ? { key: suspended ? 'suspended' : 'running', text: suspended ? t('worker.suspended') : t('worker.running'), color: suspended ? colors.textDimmed : colors.toolCompleted }
+        : null
+
+  const hosting = w.managed
+    ? { text: w.builtin ? t('worker.builtin') : t('worker.managed'), title: w.builtin ? t('worker.builtin.tooltip') : t('worker.managed.tooltip') }
+    : w.unmanaged && !w.remote
+      ? { text: t('worker.subprocess'), title: t('worker.subprocess.tooltip') }
+      : { text: t('worker.external'), title: t('worker.external.tooltip') }
+
+  return (
+    <div
+      data-worker-card={w.id}
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(w.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(w.id) }
+      }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      title={w.label || w.id}
+      style={{
+        minWidth: 0,
+        height: 106,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 5,
+        boxSizing: 'border-box',
+        padding: '9px 11px',
+        background: colors.panelBg,
+        border: '1px solid ' + (selected ? colors.accent : hover ? colors.accentBorder : colors.border),
+        borderRadius: 4,
+        cursor: 'pointer',
+        userSelect: 'none',
+        opacity: isArchived ? 0.55 : 1,
+        transition: 'border-color 0.12s, box-shadow 0.12s',
+        boxShadow: selected ? '0 0 0 1px ' + colors.accentBorder : undefined,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+          <div
+            style={{
+              color: colors.text, fontSize: fontSizes.lg, fontWeight: 600, lineHeight: 1.25,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {w.label || w.id}
+          </div>
+          <div
+            title={w.label ? w.id : undefined}
+            style={{
+              color: colors.textDimmed, fontSize: fontSizes.sm, marginTop: 1,
+              height: 16, lineHeight: '16px',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {w.label ? w.id : '\u00a0'}
+          </div>
+        </div>
+        {w.type && (
+          <span
+            title={w.type}
+            style={{
+              flexShrink: 0, maxWidth: 110,
+              display: 'inline-block', padding: '0 6px', borderRadius: 4,
+              fontSize: fontSizes.sm, lineHeight: '20px',
+              color: typeColor, background: typeColor + '1f', border: '1px solid ' + typeColor + '55',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {w.type}
+          </span>
+        )}
+      </div>
+
+      <div
+        title={w.description || undefined}
+        style={{
+          color: colors.textDim, fontSize: fontSizes.base, lineHeight: '19px', height: 19,
+          display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {w.description || '\u00a0'}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 7, height: 20 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: fontSizes.sm, color: connectionColor, whiteSpace: 'nowrap' }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flexShrink: 0 }} />
+          {connection}
+        </span>
+        {lifecycle && (
+          <span style={{ fontSize: fontSizes.sm, color: lifecycle.color, whiteSpace: 'nowrap' }}>
+            {lifecycle.text}
+          </span>
+        )}
+        <span
+          title={hosting.title}
+          style={{
+            display: 'inline-block', padding: '0 6px', borderRadius: 4,
+            fontSize: fontSizes.sm, lineHeight: '20px',
+            color: colors.textDim, background: colors.bgLight,
+            border: '1px solid ' + colors.detailBorder, whiteSpace: 'nowrap',
+          }}
+        >
+          {hosting.text}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+export default function WorkersView({ workers, selectedId, onSelect, archived, isMobile, onRefresh, busPort, pendingCreateJson, onPendingCreateConsumed }: WorkersViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [showCreate, setShowCreate] = useState(false)
+  const [createPrefill, setCreatePrefill] = useState<Record<string, unknown> | null>(null)
+  const [createKey, setCreateKey] = useState(0)
+  const [jsonImportOpen, setJsonImportOpen] = useState(false)
+  const [createMenu, setCreateMenu] = useState<{ x: number; y: number } | null>(null)
+  const openCreate = (prefill?: Record<string, unknown> | null) => {
+    setCreatePrefill(prefill ?? null)
+    setCreateKey((k) => k + 1)
+    setShowCreate(true)
+    setJsonImportOpen(false)
+    setCreateMenu(null)
+  }
+  useEffect(() => {
+    if (!pendingCreateJson) return
+    openCreate(pendingCreateJson.raw)
+    onPendingCreateConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCreateJson])
 
-  // ── Search + filter (mirrors the sidebar's worker picker modal): free-text
-  // search, a multi-select tag filter and an online/offline status filter. The
-  // filtered set drives the table below.
-  // ── Filter: free-text search plus three dropdowns (type, tag, online status).
+  // ── Search + filter (mirrors the sidebar's worker picker): free-text search,
+  // a type filter, a tag filter and an online/offline status filter. ──
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
   // Default to ONLINE: the worker list is an at-a-glance roster of who is
   // live right now; offline declarations are one dropdown step away.
   const [onlineFilter, setOnlineFilter] = useState<'' | 'online' | 'offline'>('online')
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => {
+    try {
+      const saved = localStorage.getItem(GROUP_BY_KEY)
+      if (saved === 'type' || saved === 'tag' || saved === 'status' || saved === 'lifecycle' || saved === 'hosting') return saved
+    } catch { /* ignore */ }
+    return 'none'
+  })
+  useEffect(() => {
+    try { localStorage.setItem(GROUP_BY_KEY, groupBy) } catch { /* ignore */ }
+  }, [groupBy])
 
   const availableTypes = useMemo(() => {
     const set = new Set<string>()
@@ -50,7 +226,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
 
   const availableTags = useMemo(() => {
     const set = new Set<string>()
-    for (const w of workers) for (const tag of w.tags || []) set.add(tag)
+    for (const w of workers) for (const tag of groupingTags(w)) set.add(tag)
     return [...set].sort()
   }, [workers])
 
@@ -71,48 +247,151 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
   }
 
   // Type / tag / online-status filters combine with AND; the free-text query
-  // matches the id, type, description or any tag.
+  // matches the id, label, type, description or any tag.
   const query = search.trim().toLowerCase()
   const filtered = workers.filter(w =>
     matchesType(w) &&
-    (tagFilter === '' || (w.tags || []).includes(tagFilter)) &&
+    (tagFilter === '' || groupingTags(w).includes(tagFilter)) &&
     (onlineFilter === '' || (onlineFilter === 'online' ? w.online !== false : w.online === false)) &&
     (query === '' || [w.id, w.label, w.type, w.description, ...(w.tags || [])]
       .some(v => (v || '').toLowerCase().includes(query)))
   )
+  const sorted = [...filtered].sort((a, b) =>
+    (archived.has(a.id) ? 1 : 0) - (archived.has(b.id) ? 1 : 0)
+  )
 
-  // Single-line cells with ellipsis (same as the events table), with a taller
-  // row: the worker list is less dense than the event stream. Mobile rows are
-  // taller still so they are easy to tap.
-  const cell: React.CSSProperties = {
-    padding: isMobile ? '16px 6px' : '10px 6px',
-    verticalAlign: 'top',
-    borderBottom: '1px solid ' + colors.eventRowBorder,
-    whiteSpace: 'nowrap',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    maxWidth: 0,
+  const lifecycleKey = (w: WorkerInfo): 'running' | 'suspended' | 'stopped' | 'archived' | 'other' => {
+    if (w.managed && archived.has(w.id)) return 'archived'
+    if (w.managed && w.state === 'stopped') return 'stopped'
+    if (w.managed) return w.state === 'suspended' ? 'suspended' : 'running'
+    return 'other'
   }
+  const lifecycleLabel = (key: string) =>
+    key === 'running' ? t('worker.running')
+      : key === 'suspended' ? t('worker.suspended')
+        : key === 'stopped' ? t('worker.stopped')
+          : key === 'archived' ? t('worker.archived')
+            : t('workers.group.other')
+  const hostingKey = (w: WorkerInfo): 'managed' | 'subprocess' | 'external' =>
+    w.managed ? 'managed' : w.unmanaged && !w.remote ? 'subprocess' : 'external'
+  const hostingLabel = (key: string) =>
+    key === 'managed' ? t('worker.managed')
+      : key === 'subprocess' ? t('worker.subprocess')
+        : t('worker.external')
 
-  // Tag badge, matching the events table's type tag but in a neutral tone.
-  // Colours come from full-hex theme tokens: appending an alpha pair to a
-  // 3-digit colour (textDimmed is #666) produces a 7-char value the browser
-  // silently drops, leaving the badge with no background or border.
-  const tag: React.CSSProperties = {
-    display: 'inline-block',
-    padding: '0 6px',
-    borderRadius: 4,
-    fontSize: fontSizes.sm,
-    lineHeight: '18px',
-    color: colors.textDim,
-    background: colors.bgLight,
-    border: '1px solid ' + colors.detailBorder,
-    whiteSpace: 'nowrap',
-    // A shared min-width keeps every type badge the same width regardless of
-    // the label's length; a wider label still grows as needed.
-    minWidth: 88,
-    textAlign: 'center',
+  const buildGroups = (): WorkerGroup[] => {
+    if (groupBy === 'none') return []
+    const map = new Map<string, WorkerInfo[]>()
+    const push = (key: string, w: WorkerInfo) => {
+      const list = map.get(key)
+      if (list) list.push(w)
+      else map.set(key, [w])
+    }
+    for (const w of sorted) {
+      if (groupBy === 'type') push(w.type || '__untyped__', w)
+      else if (groupBy === 'tag') {
+        // Same rule as the sidebar: a worker sits under its first tag's
+        // top-level segment, so it appears in exactly one group.
+        const tag = groupingTags(w)[0]?.split('/')[0]
+        push(tag || '__untagged__', w)
+      } else if (groupBy === 'status') push(w.online === false ? 'offline' : 'online', w)
+      else if (groupBy === 'lifecycle') push(lifecycleKey(w), w)
+      else push(hostingKey(w), w)
+    }
+    const order = groupBy === 'status' ? ['online', 'offline']
+      : groupBy === 'lifecycle' ? ['running', 'suspended', 'stopped', 'archived', 'other']
+        : groupBy === 'hosting' ? ['managed', 'subprocess', 'external']
+          : []
+    const keys = [...map.keys()]
+    if (order.length > 0) {
+      keys.sort((a, b) => {
+        const ai = order.indexOf(a), bi = order.indexOf(b)
+        return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || a.localeCompare(b)
+      })
+    } else {
+      const tail = groupBy === 'type' ? '__untyped__' : '__untagged__'
+      keys.sort((a, b) => {
+        if (a === tail) return 1
+        if (b === tail) return -1
+        return a.localeCompare(b)
+      })
+    }
+    const labelOf = (key: string) => {
+      if (groupBy === 'type') return key === '__untyped__' ? t('workers.group.untyped') : key
+      if (groupBy === 'tag') return key === '__untagged__' ? t('workers.group.untagged') : '#' + key
+      if (groupBy === 'status') return key === 'online' ? t('worker.online') : t('worker.offline')
+      if (groupBy === 'lifecycle') return lifecycleLabel(key)
+      return hostingLabel(key)
+    }
+    return keys.map((key) => ({ key, label: labelOf(key), workers: map.get(key) || [] }))
   }
+  const groups = buildGroups()
+
+  const gridStyle: React.CSSProperties = {
+    display: 'grid',
+    gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 170 : 220}px, 1fr))`,
+    gap: 8,
+    alignItems: 'stretch',
+  }
+  const renderGrid = (items: WorkerInfo[]) => (
+    <div style={gridStyle}>
+      {items.map((w) => (
+        <WorkerCard
+          key={w.id}
+          w={w}
+          colors={colors}
+          selected={selectedId === w.id}
+          isArchived={archived.has(w.id)}
+          onSelect={onSelect}
+        />
+      ))}
+    </div>
+  )
+
+  const createButton = (mobile: boolean) => (
+    <span style={{ display: 'inline-flex', alignItems: 'stretch', flex: mobile ? 1 : undefined, minWidth: 0 }}>
+      <span
+        onClick={() => openCreate(null)}
+        className="btn-hover"
+        style={{
+          flex: mobile ? 1 : undefined, textAlign: mobile ? 'center' : undefined,
+          cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent,
+          border: '1px solid ' + colors.accent, borderRight: 'none',
+          borderRadius: '4px 0 0 4px',
+          padding: mobile ? '10px 14px' : '3px 10px',
+          userSelect: 'none', whiteSpace: 'nowrap',
+        }}
+      >
+        {t('workers.create')}
+      </span>
+      <span style={{ width: 1, flexShrink: 0, background: colors.accent, opacity: 0.55 }} />
+      <span
+        role="button"
+        aria-label={t('workers.create.fromJson')}
+        title={t('workers.create.fromJson')}
+        aria-haspopup="menu"
+        aria-expanded={!!createMenu}
+        onClick={(e) => {
+          e.stopPropagation()
+          const r = e.currentTarget.getBoundingClientRect()
+          setCreateMenu((prev) => prev ? null : { x: r.left + r.width / 2, y: r.bottom })
+        }}
+        className="btn-hover"
+        style={{
+          cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          border: '1px solid ' + colors.accent, borderLeft: 'none',
+          borderRadius: '0 4px 4px 0',
+          padding: mobile ? '0 12px' : '0 7px',
+          color: colors.accent, background: createMenu ? colors.bgLight : undefined,
+          userSelect: 'none', flexShrink: 0,
+        }}
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+    </span>
+  )
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -121,13 +400,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           title={t('workers.title')}
           count={workers.length}
           right={<>
-            <span
-              onClick={() => setShowCreate(true)}
-              className="btn-hover"
-              style={{ cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 10px', userSelect: 'none' }}
-            >
-              {t('workers.create')}
-            </span>
+            {createButton(false)}
             {onRefresh && (
               <span
                 onClick={onRefresh}
@@ -142,38 +415,31 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
         />
       )}
       {/* Mobile: the app-level top bar heads the page; the create action pill
-          lives in a fixed bar above the scrollable table so it stays on-screen
-          (it used to live inside the scroller and scrolled away). */}
+          lives in a fixed bar above the scrollable card grid so it stays
+          on-screen. */}
       {isMobile && (
         <div style={{ display: 'flex', padding: '12px 24px 8px', flexShrink: 0 }}>
-          <span
-            onClick={() => setShowCreate(true)}
-            className="btn-hover"
-            style={{ flex: 1, textAlign: 'center', cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '10px 14px', userSelect: 'none' }}
-          >
-            {t('workers.create')}
-          </span>
+          {createButton(true)}
         </div>
       )}
-      {/* Filter toolbar: search on the left, filters right-aligned (type / tag
-          dropdowns, online status as a three-way switch). Renders above the
-          table on desktop and mobile and stays put while the table scrolls;
-          spacing separates it from the table, not a rule. */}
-      {workers.length > 0 && (<>
-        <div style={{ flexShrink: 0, background: colors.inputBg }}>
+      {/* Filter toolbar: search on the left of the same row, filters and
+          grouping on the right. Stays put while the cards scroll. */}
+      {workers.length > 0 && (
+        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input
             data-search-input=""
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('worker.filter.search')}
             className="niq-input niq-search-input"
-            style={searchFieldStyle(colors, {
-              padding: isMobile ? '10px 24px' : '9px 24px',
-              fontSize: isMobile ? fontSizes.base : fontSizes.md,
-            })}
+            style={{
+              ...searchFieldStyle(colors, {
+                padding: '7px 12px',
+                fontSize: isMobile ? fontSizes.base : fontSizes.md,
+              }),
+              width: 'auto', flex: '1 1 200px', minWidth: 160, maxWidth: 280,
+            }}
           />
-        </div>
-        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <TypeFilter value={typeFilter} types={availableTypes} onChange={setTypeFilter} colors={colors} />
             <FilterField label={t('worker.filter.tag')} colors={colors}>
@@ -190,105 +456,68 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
                 onChange={setOnlineFilter}
               />
             </FilterField>
+            <FilterField label={t('workers.groupBy')} colors={colors}>
+              <Dropdown
+                value={groupBy}
+                onChange={(v) => setGroupBy(v as GroupBy)}
+                panelFitContent
+                options={[
+                  { value: 'none', label: t('workers.group.none') },
+                  { value: 'type', label: t('workers.group.type') },
+                  { value: 'tag', label: t('workers.group.tag') },
+                  { value: 'status', label: t('workers.group.status') },
+                  { value: 'lifecycle', label: t('workers.group.lifecycle') },
+                  { value: 'hosting', label: t('workers.group.hosting') },
+                ]}
+              />
+            </FilterField>
           </div>
         </div>
-      </>)}
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
-
-      {/* min-width lets the fixed columns scroll horizontally on narrow
-          (phone) viewports instead of collapsing. */}
-      {filtered.length === 0 ? (
-        <div style={{ padding: '32px 16px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-          {t('workerPicker.empty')}
-        </div>
-      ) : (
-      <table style={{ width: '100%', minWidth: 780, borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', fontSize: fontSizes.md }}>
-        <thead>
-          <tr style={{ textAlign: 'left', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-            <th style={{ padding: '6px 6px', width: 160, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }}>{t('workers.col.workerId')}</th>
-            <th style={{ padding: '6px 6px', width: 140, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.label.tooltip')}>{t('workers.col.label')}</th>
-            <th style={{ padding: '6px 6px', width: 110, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }}>{t('workers.col.type')}</th>
-            <th style={{ padding: '6px 6px', width: 90, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.connection.tooltip')}>{t('workers.col.connection')}</th>
-            <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.lifecycle.tooltip')}>{t('workers.col.lifecycle')}</th>
-            <th style={{ padding: '6px 6px', width: 120, position: 'sticky', top: 0, background: colors.bg, zIndex: 1, boxShadow: 'inset 0 -1px 0 ' + colors.border }} title={t('workers.col.managed.tooltip')}>{t('workers.col.managed')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {[...filtered].sort((a, b) => {
-            const ar = archived.has(a.id) ? 1 : 0
-            const br = archived.has(b.id) ? 1 : 0
-            return ar - br // archived workers sink to the bottom
-          }).map((w) => {
-            const suspended = w.managed && w.state === 'suspended'
-            const isOffline = w.online === false
-            const connection = isOffline ? t('worker.offline') : t('worker.online')
-            const isSelected = selectedId === w.id
-            const isArchived = archived.has(w.id)
-            const typeColor = w.type ? getWorkerTypeColor(w.type, colors) : colors.textDimmed
-            return (
-              <tr
-                key={w.id}
-                className={'event-row' + (isSelected ? ' selected' : '')}
-                onClick={() => onSelect(w.id)}
-                style={{ cursor: 'pointer', userSelect: 'none', opacity: isArchived ? 0.55 : 1 }}
-              >
-                <td style={cell}>
-                  <span style={{ color: colors.text }}>{w.id}</span>
-                </td>
-                {/* Display name (备注名): what the UI shows in place of the id.
-                    Empty stays empty — a placeholder dash would read as data. */}
-                <td style={cell}>
-                  {w.label ? (
-                    <span title={w.label} style={{ color: colors.textDim }}>{w.label}</span>
-                  ) : null}
-                </td>
-                <td style={cell}>
-                  {w.type ? (
-                    <span style={{ ...tag, color: typeColor, background: typeColor + '1f', border: '1px solid ' + typeColor + '55' }}>{w.type}</span>
-                  ) : (
-                    <span style={{ color: colors.textDimmed }}>{'\u2014'}</span>
-                  )}
-                </td>
-                {/* Bus status: online/offline (from the bus channel connection) */}
-                <td style={{ ...cell, color: isOffline ? colors.textDimmed : colors.toolCompleted }}>
-                  {connection}
-                </td>
-                {/* Host status: archived dominates; otherwise stopped (declared
-                    but not instantiated) / running / suspended */}
-                <td style={cell}>
-                  {w.managed && isArchived ? (
-                    <span style={{ color: colors.textDimmed }}>{t('worker.archived')}</span>
-                  ) : w.managed && w.state === 'stopped' ? (
-                    <span style={{ color: colors.textDimmed }}>{t('worker.stopped')}</span>
-                  ) : w.managed ? (
-                    <span style={{ color: suspended ? colors.textDimmed : colors.toolCompleted }}>
-                      {suspended ? t('worker.suspended') : t('worker.running')}
-                    </span>
-                  ) : (
-                    <span style={{ color: colors.textDimmed }}>{'\u2014'}</span>
-                  )}
-                </td>
-                {/* How the worker is hosted. The two flags are set
-                    independently, so managed wins when both are present. A
-                    remote worker (connects on its own) is shown as external. */}
-                <td style={cell}>
-                  {w.managed ? (
-                    <span style={tag} title={w.builtin ? t('worker.builtin.tooltip') : t('worker.managed.tooltip')}>{w.builtin ? t('worker.builtin') : t('worker.managed')}</span>
-                  ) : w.unmanaged && !w.remote ? (
-                    <span style={tag} title={t('worker.subprocess.tooltip')}>{t('worker.subprocess')}</span>
-                  ) : (
-                    <span style={tag} title={t('worker.external.tooltip')}>{t('worker.external')}</span>
-                  )}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
       )}
+      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
+        {sorted.length === 0 ? (
+          <div style={{ padding: '32px 16px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+            {t('workerPicker.empty')}
+          </div>
+        ) : groupBy === 'none' ? (
+          renderGrid(sorted)
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {groups.map((g) => (
+              <section key={g.key} data-worker-group={g.key}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
+                  <span style={{ color: colors.textMuted, fontSize: fontSizes.sm, fontWeight: 600 }}>{g.label}</span>
+                  <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{g.workers.length}</span>
+                </div>
+                {renderGrid(g.workers)}
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
 
+      {createMenu && (
+        <PopupMenu
+          x={createMenu.x}
+          y={createMenu.y}
+          items={[{
+            label: t('workers.create.fromJson'),
+            accent: true,
+            onSelect: () => { setCreateMenu(null); setJsonImportOpen(true) },
+          }]}
+          onClose={() => setCreateMenu(null)}
+        />
+      )}
+      {jsonImportOpen && (
+        <WorkerJsonImportDialog
+          onClose={() => setJsonImportOpen(false)}
+          onImport={(raw) => openCreate(raw)}
+        />
+      )}
       <CreateWorkerDialog
+        key={createKey}
         open={showCreate}
+        initialWorker={createPrefill}
         onClose={() => setShowCreate(false)}
         onCreated={(r) => {
           // A remote worker stays in the dialog so its connect configuration
@@ -299,7 +528,6 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
         busPort={busPort}
         workers={workers}
       />
-      </div>
     </div>
   )
 }
@@ -400,7 +628,7 @@ function TypeFilter({ value, types, onChange, colors }: {
   )
 }
 
-// FilterField is a labelled dropdown group (label + the caller's SelectDropdown)
+// FilterField is a labelled dropdown group (label + the caller's control)
 // for the toolbar.
 function FilterField({ label, colors, children }: { label: string; colors: Palette; children: React.ReactNode }) {
   return (

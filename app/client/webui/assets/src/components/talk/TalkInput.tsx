@@ -9,6 +9,7 @@ import WorkerPickerModal from '../worker/WorkerPickerModal'
 import PopupMenu from '../ui/PopupMenu'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../ui/ChevronButton'
 import SelectDropdown from '../ui/SelectDropdown'
+import { ModelPickerFields } from '../ui/ModelPicker'
 import TextButton from '../ui/TextButton'
 import ContextUsagePanel, { type UsageAnchor } from './ContextUsagePanel'
 import MarkdownComposer, { type MarkdownComposerHandle } from './MarkdownComposer'
@@ -2045,62 +2046,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
             boxShadow: 'var(--niq-popup-shadow)', cursor: 'default',
           }}>
-            {modelProviders.length === 0 ? (
-              <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm }}>
-                {modelBusy ? t('talk.target.loading') : t('talk.target.noProviders')}
-              </span>
-            ) : (
-              <>
-                <label style={modelFieldLabel}>
-                  <span>{t('wd.provider')}</span>
-                  <SelectDropdown
-                    size="field"
-                    value={selProvider}
-                    options={modelProviders.map((x) => x.name)}
-                    allowClear={false}
-                    placeholder={t('wd.provider')}
-                    searchable
-                    maxHeight={320}
-                    onChange={(v) => {
-                      const opt = modelProviders.find((x) => x.name === v)
-                      const m = opt?.default || opt?.models?.[0] || ''
-                      setSelProvider(v)
-                      setSelModel(m)
-                      void commitModel(v, m, selEffort)
-                    }}
-                  />
-                </label>
-                <label style={modelFieldLabel}>
-                  <span>{t('wd.model')}</span>
-                  <SelectDropdown
-                    size="field"
-                    value={selModel}
-                    options={providerModels}
-                    allowClear={false}
-                    placeholder={t('wd.model')}
-                    searchable
-                    maxHeight={320}
-                    onChange={(v) => { setSelModel(v); void commitModel(selProvider, v, selEffort) }}
-                  />
-                </label>
-                {reasoningSupported ? (
-                  <label style={modelFieldLabel}>
-                    <span>{t('wd.effort')}</span>
-                    <SelectDropdown
-                      size="field"
-                      value={selEffort}
-                      options={effortOptions}
-                      allowClear={false}
-                      placeholder={t('wd.effort')}
-                      onChange={(v) => { setSelEffort(v); void commitModel('', '', v) }}
-                    />
-                  </label>
-                ) : (
-                  <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('wd.effortUnsupported')}</span>
-                )}
-              </>
-            )}
-            {modelErr && <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{modelErr}</span>}
+            <ModelPickerFields
+              providers={modelProviders}
+              provider={selProvider}
+              model={selModel}
+              effort={selEffort}
+              loading={modelBusy}
+              error={modelErr}
+              onChange={(next, reason) => {
+                setSelProvider(next.provider)
+                setSelModel(next.model)
+                setSelEffort(next.effort)
+                if (reason === 'effort') void commitModel('', '', next.effort)
+                else void commitModel(next.provider, next.model, next.effort)
+              }}
+            />
             <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               {modelBusy && (
                 <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />

@@ -34,6 +34,8 @@ interface PopupMenuProps {
   // triggers that sit on the window's bottom edge (the composer's action
   // row), where y is the trigger's TOP edge and the panel always grows up.
   direction?: 'down' | 'up'
+  // Optional stacking level override (a menu opened over a popover must sit above it).
+  zIndex?: number
 }
 
 // A short one-shot menu hanging under the control that opened it — the
@@ -42,7 +44,7 @@ interface PopupMenuProps {
 // overflow, sizes itself to its widest label (never a fixed width with dead
 // space), and clamps into the viewport, flipping above the trigger when there is
 // no room below. Closes on outside click and Escape.
-export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down' }: PopupMenuProps) {
+export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300 }: PopupMenuProps) {
   const { colors } = useTheme()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
@@ -138,6 +140,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
   return createPortal(
     <div
       ref={ref}
+      data-popup-menu=""
       onClick={(e) => e.stopPropagation()}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -145,7 +148,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
         position: 'fixed',
         left: pos?.left ?? 0,
         top: pos?.top ?? 0,
-        zIndex: 300,
+        zIndex,
         // Sized by the labels themselves; the cap only keeps a long single
         // label from pushing the panel off screen.
         width: 'max-content',

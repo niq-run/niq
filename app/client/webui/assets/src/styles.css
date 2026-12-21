@@ -594,3 +594,9 @@ input[type='checkbox']:disabled {
 @container (max-width: 300px) {
   .tool-opt-dir { display: none !important; }
 }
+
+/* The user-view overflow "..." button appears on hover/focus. */
+.saved-view-row .saved-view-menu-btn { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.saved-view-row:hover .saved-view-menu-btn,
+.saved-view-row:focus-within .saved-view-menu-btn,
+.saved-view-row .saved-view-menu-btn.is-active { opacity: 1; pointer-events: auto; }

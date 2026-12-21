@@ -25,7 +25,7 @@ import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
 import ResizablePanel from './components/ui/ResizablePanel'
-import { useTheme, fontSizes, withAlphaColor } from './theme'
+import { useTheme, fontSizes, withAlphaColor, POPUP_RADIUS } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -40,10 +40,11 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isDesktopShell } from './services/desktop'
+import { isDesktopShell, readDesktopPaste } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, fetchCredentialPrompts, submitCredentialPrompt, cancelCredentialPrompt, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
 import CredentialPromptModal from './views/CredentialPromptModal'
+import { parseWorkerJson } from './components/worker/workerJson'
 import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
@@ -132,7 +133,11 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   talkWidth: TALK_WIDTH_STANDARD,
   fullscreenFontScale: 1,
   fullscreenWidth: 65,
-  centered: false,
+  // New users start in the centered reading layout with the Command+wheel
+  // text-size shortcut off (it is opt-in, since an accidental scroll can
+  // otherwise resize the conversation).
+  centered: true,
+  wheelZoom: false,
 }
 // Split view runs two conversations side by side, each read on its own terms
 // (text size, column width, thinking expanded, streaming, …), so the right
@@ -536,6 +541,11 @@ export default function App() {
   const [filterWorkers, setFilterWorkers] = useState<Set<string>>(new Set())
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null)
+  // A worker JSON config found on the clipboard, offered as a small prompt; on
+  // confirm it opens the workers view with the prefilled create dialog.
+  const [clipboardWorkerPrompt, setClipboardWorkerPrompt] = useState<Record<string, unknown> | null>(null)
+  const [pendingWorkerCreate, setPendingWorkerCreate] = useState<{ raw: Record<string, unknown>; seq: number } | null>(null)
+  const clipboardSeenRef = useRef('')
   // Worker shown in an in-place detail overlay (opened from the talk view by
   // right-clicking a badge), without navigating to the workers view.
   const [detailOverlayId, setDetailOverlayId] = useState<string | null>(null)
@@ -543,10 +553,6 @@ export default function App() {
   // deep link ("Readme") and a plain open are the same state transition.
   const [detailOverlayTab, setDetailOverlayTab] = useState<WorkerDetailTab | null>(null)
   const [detailWidth, setDetailWidth] = useState<number>(detailDefaultWidth)
-  // Worker detail drawer: the same wide default the program drawer uses ('80%' of
-  // the container, which also follows window resizes). A readme is prose and
-  // benefits from the room; dragging snaps it to a pixel width.
-  const [workerDetailWidth, setWorkerDetailWidth] = useState<number | string>('80%')
   const detailDraggedRef = useRef(false)
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
@@ -946,6 +952,7 @@ export default function App() {
       acc = 0
       if (!delta) return
       const vs = paneViewSettingsRef.current[targetPane]
+      if (vs.wheelZoom === false) return
       const current = (fullscreen ? vs.fullscreenFontScale : vs.fontScale) || 1
       const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
       if (Math.abs(next - current) < 0.005) return
@@ -964,7 +971,11 @@ export default function App() {
       const paneEl = zone.closest('[data-pane]')
       targetPane = paneEl ? (paneEl.getAttribute('data-pane') === '1' ? 1 : 0) : activeViewPaneRef.current
       // Also stops the browser's own page zoom, which Cmd+wheel would trigger.
+      // Keep swallowing the gesture over the reading surface even when the
+      // font-resize shortcut is off, so the browser zoom doesn't become the
+      // accidental resize instead.
       e.preventDefault()
+      if (paneViewSettingsRef.current[targetPane].wheelZoom === false) return
       acc += e.deltaY
       if (!raf) raf = requestAnimationFrame(flush)
     }
@@ -1718,6 +1729,51 @@ export default function App() {
     setDetailOverlayTab(tab ?? null)
     setDetailOverlayId(id)
   }, [clearWorkerUnread])
+
+  // Watch the clipboard when the window regains focus: a copied worker
+  // declaration (workers.json or a third-party README JSON) is offered as a
+  // one-click path into the prefilled create dialog. The same clipboard text is
+  // only considered once, so dismissing the prompt does not loop.
+  useEffect(() => {
+    let disposed = false
+    const check = async () => {
+      if (document.visibilityState === 'hidden') return
+      let text = ''
+      try {
+        if (isDesktopShell()) {
+          const pasted = await readDesktopPaste()
+          text = pasted?.text ?? ''
+        } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+          text = await navigator.clipboard.readText()
+        }
+      } catch { return }
+      if (disposed) return
+      const trimmed = text.trim()
+      if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return
+      if (trimmed === clipboardSeenRef.current) return
+      clipboardSeenRef.current = trimmed
+      const parsed = parseWorkerJson(trimmed)
+      if (parsed.error || !parsed.raw) return
+      setClipboardWorkerPrompt(parsed.raw)
+    }
+    const onFocus = () => { void check() }
+    const onVisibility = () => { if (document.visibilityState === 'visible') void check() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      disposed = true
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+  const confirmClipboardWorker = () => {
+    const raw = clipboardWorkerPrompt
+    if (!raw) return
+    setClipboardWorkerPrompt(null)
+    setPendingWorkerCreate({ raw, seq: Date.now() + Math.random() })
+    setView('workers')
+    pushLocation(null, 'workers')
+  }
 
   // ResizablePanel reports width changes during drag; mark as dragged so the
   // 40%-of-viewport resize-follow stops applying.
@@ -3026,42 +3082,35 @@ export default function App() {
               onSelect={selectWorker}
               isMobile={isMobile}
               onRefresh={refreshWorkers}
-                busPort={context.bus_port}
+              busPort={context.bus_port}
+              pendingCreateJson={pendingWorkerCreate}
+              onPendingCreateConsumed={() => setPendingWorkerCreate(null)}
             />
             {selectedWorker && (
-              isMobile ? (
-                <MobileDetailPanel>
-                  <WorkerDetail
-                    worker={selectedWorker}
-                    allWorkers={workers}
-                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
-                    watchResolved={!!workerWatch[selectedWorker.id]}
-                    onClose={() => setSelectedWorkerId(null)}
-                  						archived={archived}
-                  						onToggleArchived={toggleArchived}
-                  						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
-                  						onRefresh={refreshWorkers}
-                  						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port} fillHeight
-                  					/>
-                  				</MobileDetailPanel>
-                  			  ) : (
-				                <ResizablePanel width={workerDetailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={setWorkerDetailWidth}>
-				                  <WorkerDetail
-				                    worker={selectedWorker}
-				                    allWorkers={workers}
-				                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
-				                    watchResolved={!!workerWatch[selectedWorker.id]}
-				                    onClose={() => setSelectedWorkerId(null)}
-                  						archived={archived}
-                  						onToggleArchived={toggleArchived}
-                  						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
-                  						onRefresh={refreshWorkers}
-                  						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port} fillHeight
-                  					/>
-                </ResizablePanel>
-              )
+              <Modal
+                onClose={() => setSelectedWorkerId(null)}
+                // Same centered dialog footprint as the worker detail overlay
+                // opened from talk, so every worker detail opens as a modal.
+                width={520}
+                maxHeight="84vh"
+                zIndex={300}
+                bare
+              >
+                <WorkerDetail
+                  key={selectedWorker.id}
+                  worker={selectedWorker}
+                  allWorkers={workers}
+                  watch={workerWatch[selectedWorker.id]?.entries ?? []}
+                  watchResolved={!!workerWatch[selectedWorker.id]}
+                  onClose={() => setSelectedWorkerId(null)}
+                  archived={archived}
+                  onToggleArchived={toggleArchived}
+                  onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
+                  onRefresh={refreshWorkers}
+                  onOpenEvents={openWorkerEvents}
+                  busPort={context.bus_port}
+                />
+              </Modal>
             )}
           </div>
         ) : (
@@ -3221,6 +3270,44 @@ export default function App() {
         onSubmitToken={handleSubmitCredentialPrompt}
         onCancel={handleCancelCredentialPrompt}
       />
+      {clipboardWorkerPrompt && (
+        <div
+          data-clipboard-worker-prompt=""
+          style={{
+            position: 'fixed', right: 16, bottom: 16, zIndex: 600,
+            width: 340, maxWidth: 'calc(100vw - 32px)',
+            background: colors.overlayBg, border: '1px solid ' + colors.border,
+            borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+            padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10,
+          }}
+        >
+          <div style={{ color: colors.text, fontSize: fontSizes.sm, fontWeight: 600 }}>
+            {t('workers.clipboard.title')}
+          </div>
+          <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.5 }}>
+            {t('workers.clipboard.desc', {
+              id: String(clipboardWorkerPrompt.id ?? ''),
+              type: String(clipboardWorkerPrompt.type ?? ''),
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <span
+              onClick={() => setClipboardWorkerPrompt(null)}
+              className="btn-hover"
+              style={{ cursor: 'pointer', userSelect: 'none', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
+            >
+              {t('workers.clipboard.dismiss')}
+            </span>
+            <span
+              onClick={confirmClipboardWorker}
+              className="btn-hover"
+              style={{ cursor: 'pointer', userSelect: 'none', color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
+            >
+              {t('workers.clipboard.create')}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
     </SidebarRevealContext.Provider>
     </FocusProvider>

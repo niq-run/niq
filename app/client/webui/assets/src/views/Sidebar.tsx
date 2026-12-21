@@ -865,6 +865,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
   const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
+  const [selectedQuickCustom, setSelectedQuickCustom] = useState(false)
   const [savedViewsLoaded, setSavedViewsLoaded] = useState(false)
   useEffect(() => {
     let cancelled = false
@@ -894,10 +895,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     saveSavedWorkerViews(savedViews)
     void writeWebUIStorage(WORKER_VIEWS_STORAGE_PATH, JSON.stringify(savedViews)).catch(() => {})
   }, [savedViews, savedViewsLoaded])
-  const saveCurrentView = (name: string) => {
+  const createSavedView = (name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
     const trimmed = name.trim()
     if (!trimmed) return
-    const snapshot = { filter: cloneWorkerFilter(workerFilter), mode: workerSelectMode }
+    const snapshot = { filter: cloneWorkerFilter(filter), mode }
     const existing = savedViews.find((v) => v.name.trim().toLowerCase() === trimmed.toLowerCase())
     const id = existing?.id ?? 'view-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
     if (existing) {
@@ -907,25 +908,34 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     setSelectedSavedViewId(id)
     setSelectedPreset(null)
+    setSelectedQuickCustom(false)
   }
-  const updateSavedView = (id: string) => {
-    const snapshot = { filter: cloneWorkerFilter(workerFilter), mode: workerSelectMode }
-    setSavedViews((prev) => prev.map((v) => v.id === id ? { ...v, ...snapshot } : v))
+  const editSavedView = (id: string, name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const snapshot = { filter: cloneWorkerFilter(filter), mode }
+    setSavedViews((prev) => prev.map((v) => v.id === id ? { ...v, name: trimmed, ...snapshot } : v))
     setSelectedSavedViewId(id)
     setSelectedPreset(null)
+    setSelectedQuickCustom(false)
   }
   const applySavedView = (v: SavedWorkerView) => {
     setWorkerFilter(cloneWorkerFilter(v.filter))
     onWorkerSelectModeChange(v.mode)
     setSelectedSavedViewId(v.id)
     setSelectedPreset(null)
+    setSelectedQuickCustom(false)
     setSearchOpen(v.filter.query.trim() !== '')
-    // Picking a view keeps the popover open so another can be compared or
-    // adjusted without reopening it.
+  }
+  const selectQuickCustomView = () => {
+    setSelectedQuickCustom(true)
+    setSelectedPreset(null)
+    setSelectedSavedViewId(null)
   }
   const selectPresetView = (grouping: WorkerGrouping) => {
     setSelectedPreset(grouping)
     setSelectedSavedViewId(null)
+    setSelectedQuickCustom(false)
     setWorkerFilter((prev) => ({ ...prev, groupBy: grouping }))
   }
   const deleteSavedView = (id: string) => {
@@ -2102,6 +2112,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation()
+        if (rowMenu?.rowKey === rowKey) { setRowMenu(null); return }
         const r = e.currentTarget.getBoundingClientRect()
         openRowMenu({ x: r.left + r.width / 2, y: r.bottom }, id, rowKey, true)
       }}
@@ -2412,6 +2423,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         )}
         {g.detail && !showDetailHint && (
           <span
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
               const r = e.currentTarget.getBoundingClientRect()
@@ -2746,6 +2758,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   centres in the line box. No idle frame either — same as the
                   view control; hover paints the shared band. */}
               <span
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
                   // Resident mode has one thing to create, so the plus acts
@@ -2783,7 +2796,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 style={{
                   flexShrink: 0, cursor: 'pointer', userSelect: 'none',
                   display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
-                  color: filterOn ? colors.accent : colors.textDim,
+                  color: colors.textDim,
                   borderRadius: 4, fontSize: fontSizes.sm, lineHeight: '20px',
                   // Symmetric padding paints a full hover band; the negative
                   // right margin lets that band spill past the content edge while
@@ -3300,9 +3313,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           savedViews={savedViews}
           selectedSavedViewId={selectedSavedViewId}
           selectedPreset={selectedPreset}
+          selectedQuickCustom={selectedQuickCustom}
           onSelectPreset={selectPresetView}
-          onSaveView={saveCurrentView}
-          onUpdateView={updateSavedView}
+          onSelectQuickCustom={selectQuickCustomView}
+          onCreateSavedView={createSavedView}
+          onEditSavedView={editSavedView}
           onApplyView={applySavedView}
           onDeleteView={deleteSavedView}
           onClose={() => setViewMenuAnchor(null)}

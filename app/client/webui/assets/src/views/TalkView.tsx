@@ -653,7 +653,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // scroll out of view.
       center={loadingEarlier ? <LoadingDots label={t('talk.loadEarlier.loading')} /> : undefined}
       hideSidebarReveal={hideSidebarReveal}
-      contentWidth={columnMax}
+      // Centered layout shares one centered column with the messages. In the
+      // default (non-centered) layout the messages fill the pane between the
+      // 24px gutters, so the header spans that full width too: title on the
+      // left edge, view settings on the right edge.
+      contentWidth={centered ? columnMax : undefined}
       right={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           {/* Plain click walks the human's messages; cmd+click walks the

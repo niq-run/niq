@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
-import { createWorker, busURL } from '../services/api'
-import { isReasonFamilyType, type CreateWorkerResult, type WorkerInfo } from '../types'
+import { createWorker, busURL, fetchPrograms, fetchProgramDetail, fetchProviders } from '../services/api'
+import { isReasonFamilyType, type CreateWorkerResult, type ProgramInfo, type ProviderOption, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/security/PermissionPanel'
 import Dropdown from '../components/ui/Dropdown'
+import { ModelPicker, providerOptionsFromConfig } from '../components/ui/ModelPicker'
 import Modal from '../components/ui/Modal'
 import { formStyles, buttonStyles } from '../components/ui/Form'
 import TagInput from '../components/ui/TagInput'
+import SuggestInput from '../components/ui/SuggestInput'
+import { buildWorkerPrefill, workerPrefillSelectedPrograms } from '../components/worker/workerJson'
+import ProgramPicker from '../components/worker/ProgramPicker'
+import WorkspacePicker from '../components/worker/WorkspacePicker'
 import type { PublishRow, SubscribeRow } from '../components/security/AllowEditors'
 import { defaultAllow, samePublish, sameSubscribe, type AllowDefaults, type WorkerCreateMode } from '../allowDefaults'
 import { isValidWorkerId } from '../ids'
@@ -28,13 +33,16 @@ interface CreateWorkerDialogProps {
   // Live worker list for the permission module's "pick a worker's published
   // events" helper. Optional: the module fetches the list itself when absent.
   workers?: WorkerInfo[]
+  // Optional workers.json declaration / README JSON config to prefill the form.
+  initialWorker?: Record<string, unknown> | null
 }
 
 // Managed worker types offered by the form. host/interface are infrastructure the
-// assembly owns — creating them from the UI is not a thing. timer, directory
-// and history are built-in singletons (one per project), so a second one is
-// never wanted. niq is a worker whose backend is another niq instance.
-const MANAGED_TYPES = ['reason', 'workspace', 'program', 'niq', 'mcp'] as const
+// assembly owns — creating them from the UI is not a thing. timer, directory,
+// history and program are built-in infrastructure workers owned by the
+// assembly, so they cannot be created manually here. niq is a worker whose
+// backend is another niq instance.
+const MANAGED_TYPES = ['reason', 'workspace', 'niq', 'mcp'] as const
 
 // The form opens on a managed reason worker; its permission drafts start from
 // that type's backend defaults (see allowDefaults.ts).
@@ -61,44 +69,60 @@ const parseNiqConfig = (s: string): Record<string, string> => {
 // the host worker's spawn event. A centered overlay on both desktop and
 // mobile: the trigger is a header pill (no anchor for a dropdown) and the form
 // is far larger than a picker list.
-export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, busPort, onBuild, workers }: CreateWorkerDialogProps) {
+export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, busPort, onBuild, workers, initialWorker }: CreateWorkerDialogProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
-  const [mode, setMode] = useState<'managed' | 'external' | 'remote'>(INITIAL_MODE)
-  const [type, setType] = useState(INITIAL_TYPE)
-  const [extType, setExtType] = useState('')
-  const [id, setId] = useState('')
-  const [instruction, setInstruction] = useState('')
-  const [readme, setReadme] = useState('')
-  const [provider, setProvider] = useState('')
-  const [model, setModel] = useState('')
-  // Spawn seeding: goal rides the system prompt (survives compaction), brief
-  // lands as the transcript's first message (working material).
-  const [goal, setGoal] = useState('')
-  const [brief, setBrief] = useState('')
-  const [rootDir, setRootDir] = useState('')
-  const [command, setCommand] = useState('')
-  const [cwd, setCwd] = useState('')
+  const prefill = initialWorker ? buildWorkerPrefill(initialWorker) : null
+  const initialMode: WorkerCreateMode = prefill?.mode ?? INITIAL_MODE
+  const initialType = prefill ? (prefill.type || INITIAL_TYPE) : INITIAL_TYPE
+  const initialEffType = prefill ? initialType : INITIAL_TYPE
+  const initialAllow = prefill ? defaultAllow(initialMode, initialEffType) : INITIAL_ALLOW
+  const importedPrograms = prefill?.importedPrograms ?? {}
+  const [mode, setMode] = useState<'managed' | 'external' | 'remote'>(initialMode)
+  const [type, setType] = useState(initialType)
+  const [extType, setExtType] = useState(prefill?.extType ?? '')
+  const [id, setId] = useState(prefill?.id ?? '')
+  const [provider, setProvider] = useState(prefill?.provider ?? '')
+  const [model, setModel] = useState(prefill?.model ?? '')
+  const [reasoningEffort, setReasoningEffort] = useState(prefill?.effort ?? '')
+  // Provider catalog for the three-level provider/model/effort picker.
+  const [providerOptions, setProviderOptions] = useState<ProviderOption[]>([])
+  const [providersLoading, setProvidersLoading] = useState(false)
+  const [providersError, setProvidersError] = useState('')
+  // Reason prompt/behavior comes from programs; workspaces bind the worker to
+  // workspace workers.
+  const [programs, setPrograms] = useState<ProgramInfo[]>(prefill?.programInfos ?? [])
+  const [programsLoading, setProgramsLoading] = useState(false)
+  const [selectedPrograms, setSelectedPrograms] = useState<Set<string>>(() => workerPrefillSelectedPrograms(prefill))
+  const [programFilter, setProgramFilter] = useState<'all' | 'instruction' | 'playbook'>('all')
+  const [workspaceIds, setWorkspaceIds] = useState<Set<string>>(() => new Set(prefill?.workspaceIds ?? []))
+  const [rootDir, setRootDir] = useState(prefill?.rootDir ?? '')
+  const [command, setCommand] = useState(prefill?.command ?? '')
+  const [cwd, setCwd] = useState(prefill?.cwd ?? '')
   // Environment variables for an external process: an editable key/value list
   // (not a KEY=value text blob), so a value containing '=' or newlines can be
   // entered without ambiguity.
-  const [envRows, setEnvRows] = useState<{ key: string; value: string }[]>([])
+  const [envRows, setEnvRows] = useState<{ key: string; value: string }[]>(prefill?.envRows ?? [])
   // Allow-list drafts: the same row shapes the worker detail's permission tab
   // edits, rendered by the shared 订阅发布管理 module. They open on the current
   // type's backend defaults, so what the form shows is what the worker gets.
-  const [subscriptions, setSubscriptions] = useState<SubscribeRow[]>(INITIAL_ALLOW.subscribe)
-  const [publish, setPublish] = useState<PublishRow[]>(INITIAL_ALLOW.publish)
+  const [subscriptions, setSubscriptions] = useState<SubscribeRow[]>(prefill?.subscriptions ?? initialAllow.subscribe)
+  const [publish, setPublish] = useState<PublishRow[]>(prefill?.publish ?? initialAllow.publish)
   // MCP (managed worker): the remote servers as a JSON list.
-  const [mcpServersText, setMcpServersText] = useState('')
-  const [mcpAllowedTools, setMcpAllowedTools] = useState('')
-  const [tokenTtl, setTokenTtl] = useState('')
-  const [niqConfig, setNiqConfig] = useState('')
-  const [niqRecipient, setNiqRecipient] = useState('')
-  const [workerLabel, setWorkerLabel] = useState('')
-  const [tags, setTags] = useState<string[]>([])
-  const [description, setDescription] = useState('')
+  const [mcpServersText, setMcpServersText] = useState(prefill?.mcpServersText ?? '')
+  const [mcpAllowedTools, setMcpAllowedTools] = useState(prefill?.mcpAllowedTools ?? '')
+  const [tokenTtl, setTokenTtl] = useState(prefill?.tokenTtl ?? '')
+  const [niqConfig, setNiqConfig] = useState(prefill?.niqConfig ?? '')
+  const [niqRecipient, setNiqRecipient] = useState(prefill?.niqRecipient ?? '')
+  const [workerLabel, setWorkerLabel] = useState(prefill?.label ?? '')
+  const [tags, setTags] = useState<string[]>(prefill?.tags ?? [])
+  const [description, setDescription] = useState(prefill?.description ?? '')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  // All three form sections start open and fold from their headings.
+  const [basicOpen, setBasicOpen] = useState(true)
+  const [configOpen, setConfigOpen] = useState(true)
+  const [permissionsOpen, setPermissionsOpen] = useState(true)
   const [result, setResult] = useState<CreateWorkerResult | null>(null)
   const [copied, setCopied] = useState(false)
   // Connect-config format shown for a freshly created remote worker: the
@@ -111,8 +135,8 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   const effectiveType = mode === 'managed' ? type : extType.trim()
   const allowKey = mode + ':' + effectiveType
   const allowRef = useRef<{ key: string; value: AllowDefaults }>({
-    key: INITIAL_MODE + ':' + INITIAL_TYPE,
-    value: INITIAL_ALLOW,
+    key: initialMode + ':' + initialEffType,
+    value: initialAllow,
   })
   useEffect(() => {
     if (allowRef.current.key === allowKey) return
@@ -123,6 +147,54 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     allowRef.current = { key: allowKey, value: next }
   }, [allowKey, mode, effectiveType])
 
+  // Load the provider catalog when the dialog opens, so the reason model
+  // picker offers the same provider/model/effort choices as the composer.
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    setProvidersLoading(true)
+    setProvidersError('')
+    fetchProviders()
+      .then((cfg) => {
+        if (!alive) return
+        const opts = providerOptionsFromConfig(cfg)
+        setProviderOptions(opts)
+        const wanted = typeof cfg?.active === 'string' && opts.some((x) => x.name === cfg.active)
+          ? cfg.active
+          : (opts[0]?.name || '')
+        setProvider((prev) => prev || wanted)
+        setModel((prev) => {
+          if (prev) return prev
+          const opt = opts.find((x) => x.name === (provider || wanted))
+          return opt?.default || opt?.models?.[0] || ''
+        })
+        setReasoningEffort((prev) => prev || 'medium')
+      })
+      .catch((e) => { if (alive) setProvidersError(String((e as Error)?.message || e)) })
+      .finally(() => { if (alive) setProvidersLoading(false) })
+    return () => { alive = false }
+  }, [open])
+
+  // Load the project's preset programs when the dialog opens, so a reason
+  // worker can seed the same programs the backend actually reads.
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    setProgramsLoading(true)
+    fetchPrograms()
+      .then((list) => {
+        if (!alive) return
+        const next = list.filter((p) => p.form_type !== 'script' && !!p.content_type)
+        for (const p of prefill?.programInfos ?? []) {
+          if (!next.some((x) => x.name === p.name)) next.push(p)
+        }
+        setPrograms(next)
+      })
+      .catch(() => { /* keep any prefilled programs */ })
+      .finally(() => { if (alive) setProgramsLoading(false) })
+    return () => { alive = false }
+  }, [open])
+
   if (!open) return null
 
   const isExternal = mode === 'external'
@@ -131,6 +203,8 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   const effType = effectiveType
 
   const { input, label, field } = formStyles(colors)
+  // Field captions sit a step below the larger section headings in hierarchy.
+  const fieldLabel: React.CSSProperties = { ...label, color: colors.textDim }
   const btn = buttonStyles(colors)
   const pill = (active: boolean): React.CSSProperties => ({
     cursor: 'pointer',
@@ -146,14 +220,17 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // buildBody assembles the worker declaration from the form fields — the
   // shared core of both destinations (create a live worker / append to a
   // template's workers). Returns null after recording a validation note.
-  const buildBody = (): Record<string, unknown> | null => {
+  const buildBody = (programsPayload?: Array<Record<string, unknown>>): Record<string, unknown> | null => {
     if (!effType) { setNote(t('workers.create.errType')); return null }
     if (!isValidWorkerId(id.trim())) { setNote(t('workers.create.errId')); return null }
     if (isExternal && !command.trim()) { setNote(t('workers.create.errCommand')); return null }
 
     // All construction parameters live in ONE params bag. The form's typed
-    // fields are a frontend convenience only; they are lowered here.
-    const params: Record<string, unknown> = {}
+    // fields are a frontend convenience only; they are lowered here. Any
+    // imported extra params survive while the prefilled mode/type is active.
+    const params: Record<string, unknown> = prefill?.extraParams && prefill.extraKey === mode + ':' + effType
+      ? { ...prefill.extraParams }
+      : {}
     const env: Record<string, string> = {}
     for (const row of envRows) {
       const k = row.key.trim()
@@ -172,16 +249,13 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     if (description.trim()) body.description = description.trim()
     if (isManaged) {
       if (isReasonFamilyType(effType)) {
-        if (instruction.trim()) params.instruction = instruction.trim()
         if (provider.trim()) params.provider = provider.trim()
         if (model.trim()) params.model = model.trim()
-        // Spawn seeding is a param now (context-builder: goal → system prompt,
-        // brief → first message).
-        if (goal.trim()) params.goal = goal.trim()
-        if (brief.trim()) params.brief = brief.trim()
-        if (readme.trim()) params.readme = readme.trim()
+        if (reasoningEffort) params.reasoning_effort = reasoningEffort
+        if (programsPayload && programsPayload.length > 0) params.programs = programsPayload
+        if (workspaceIds.size > 0) params.workspaces = Array.from(workspaceIds)
       }
-      if ((effType === 'workspace' || effType === 'program') && rootDir.trim()) {
+      if (effType === 'workspace' && rootDir.trim()) {
         params.mounts = [rootDir.trim()]
       }
       if (effType === 'mcp') {
@@ -242,7 +316,29 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   const submit = async () => {
     if (busy) return
     setNote('')
-    const body = buildBody()
+    // Resolve selected preset programs before assembling the body: instruction
+    // programs carry their body, playbooks are named by metadata alone (same
+    // contract as the sidebar's CreateUnitDialog).
+    let programsPayload: Array<Record<string, unknown>> | undefined
+    if (isManaged && isReasonFamilyType(effType) && selectedPrograms.size > 0) {
+      const chosen = programs.filter((p) => selectedPrograms.has(p.name))
+      const withBody = chosen.filter((p) => p.content_type === 'instruction' && !importedPrograms[p.name])
+      let details: Array<{ name: string; body: string }> = []
+      try {
+        details = await Promise.all(withBody.map((p) => fetchProgramDetail(p.name).then((d) => ({ name: d.name, body: d.body })).catch(() => ({ name: p.name, body: '' }))))
+      } catch { details = [] }
+      const bodyByName = new Map(details.map((d) => [d.name, d.body]))
+      programsPayload = chosen.map((p) => {
+        if (importedPrograms[p.name]) return importedPrograms[p.name]
+        return {
+          name: p.name,
+          content_type: p.content_type,
+          ...(p.description ? { description: p.description } : {}),
+          ...(p.content_type === 'instruction' ? { content: bodyByName.get(p.name) ?? '' } : {}),
+        }
+      })
+    }
+    const body = buildBody(programsPayload)
     if (!body) return
 
     // Builder mode (template drawer): hand the body over, nothing is launched.
@@ -341,6 +437,61 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
     }
   }
 
+  const modeTabs: Array<{ value: 'managed' | 'external' | 'remote'; label: string }> = [
+    { value: 'managed', label: t('workers.create.managed') },
+    { value: 'external', label: t('workers.create.external') },
+    ...(!onBuild ? [{ value: 'remote' as const, label: t('workers.create.remote') }] : []),
+  ]
+  const workspaceWorkers = (workers ?? []).filter((w) => w.type === 'workspace')
+  const toggleProgram = (name: string) => {
+    setSelectedPrograms((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
+  const toggleWorkspace = (wid: string) => {
+    setWorkspaceIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(wid)) next.delete(wid)
+      else next.add(wid)
+      return next
+    })
+  }
+  const collapsibleHeading = (label: string, open: boolean, onToggle: () => void) => (
+    <div
+      role="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 6,
+        cursor: 'pointer', userSelect: 'none',
+        fontSize: fontSizes.lg, fontWeight: 600, color: colors.text,
+        marginBottom: open ? 16 : 0,
+      }}
+    >
+      <span>{label}</span>
+      <svg
+        aria-hidden
+        width="12" height="12" viewBox="0 0 12 12" fill="none"
+        style={{
+          flexShrink: 0, color: colors.textDimmed,
+          transform: open ? 'rotate(90deg)' : 'none',
+          transition: 'transform 0.12s',
+        }}
+      >
+        <path
+          d="M4.5 2.5 8 6l-3.5 3.5"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  )
+
   return (
     <Modal
       onClose={onClose}
@@ -383,111 +534,138 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         </>
       )}
     >
-        {/* Mode + form: once a remote worker is created, only its copyable
-            connect configuration remains — the used-up form is hidden. */}
+        {/* Mode selector: how this worker is hosted. Once a remote worker is
+            created, only its copyable connect configuration remains — the
+            used-up form is hidden. */}
         {!result && (<>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-          <span onClick={() => { setMode('managed'); setNote(''); setResult(null) }} style={pill(mode === 'managed')}>
-            {t('workers.create.managed')}
-          </span>
-          <span onClick={() => { setMode('external'); setNote(''); setResult(null) }} style={pill(mode === 'external')}>
-            {t('workers.create.external')}
-          </span>
-          {!onBuild && (
-            <span onClick={() => { setMode('remote'); setNote(''); setResult(null) }} style={pill(mode === 'remote')}>
-              {t('workers.create.remote')}
-            </span>
-          )}
+        {/* First-level tabs: how the worker is hosted (managed / external /
+            remote). Once a remote worker is created, only its copyable connect
+            configuration remains — the used-up form is hidden. */}
+        <div
+          role="tablist"
+          aria-label={t('workers.create.title')}
+          className="tab-scroll"
+          style={{
+            display: 'flex', gap: 2, whiteSpace: 'nowrap',
+            overflowX: 'auto', overflowY: 'hidden',
+            borderBottom: '1px solid ' + colors.border,
+            marginBottom: 10,
+          }}
+        >
+          {modeTabs.map(({ value, label }) => {
+            const on = mode === value
+            return (
+              <span
+                key={value}
+                role="tab"
+                aria-selected={on}
+                className="btn-hover"
+                onClick={() => { setMode(value); setNote(''); setResult(null) }}
+                style={{
+                  cursor: 'pointer', padding: '6px 10px', flexShrink: 0,
+                  userSelect: 'none', fontSize: fontSizes.sm,
+                  borderBottom: '2px solid ' + (on ? colors.accent : 'transparent'),
+                  marginBottom: -1,
+                  color: on ? colors.text : colors.textDim,
+                }}
+              >
+                {label}
+              </span>
+            )
+          })}
         </div>
-        <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
-          {isRemote ? t('workers.create.remoteHint') : isExternal ? t('workers.create.externalHint') : t('workers.create.managedHint')}
-        </div>
-
+        {collapsibleHeading(t('workers.create.section.basic'), basicOpen, () => setBasicOpen((v) => !v))}
+        {basicOpen && (<>
         <div style={field}>
-          <label style={label}>{t('workers.create.type')}</label>
+          <label style={fieldLabel}>{t('workers.create.type')}</label>
           {isExternal || isRemote ? (
-            <input style={input} value={extType} onChange={e => { setExtType(e.target.value); setNote('') }} placeholder={t('workers.create.typePlaceholder')} />
+            <SuggestInput
+              value={extType}
+              onChange={(v) => { setExtType(v); setNote('') }}
+              suggestions={['workspace', 'niq', 'mcp']}
+              placeholder={t('workers.create.typePlaceholder')}
+            />
           ) : (
             <Dropdown size="field" value={type} onChange={setType} style={input} options={MANAGED_TYPES} />
           )}
-          {isRemote && (
-            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 6, lineHeight: 1.5 }}>
-              {t('workers.create.remoteNiqHint')}
-            </div>
-          )}
         </div>
         <div style={field}>
-          <label style={label}>{t('workers.create.id')}</label>
+          <label style={fieldLabel}>{t('workers.create.id')}</label>
           <input style={input} value={id} onChange={e => setId(e.target.value)} placeholder="my-worker" />
         </div>
 
-        {/* Display metadata: the label is the name shown in place of the id,
-            slash-path tags group the worker in the target picker, and the
-            description says what it is for. Applies to all kinds. */}
+        {/* Display metadata: shared by every worker kind and type. */}
         <div style={field}>
-          <label style={label}>{t('workers.create.label')}</label>
-          <input style={input} value={workerLabel} onChange={e => setWorkerLabel(e.target.value)} placeholder={t('workers.create.label.placeholder')} />
+          <label style={fieldLabel}>{t('workers.create.label')}</label>
+          <input style={input} value={workerLabel} onChange={e => setWorkerLabel(e.target.value)} />
         </div>
         <div style={field}>
-          <label style={label}>{t('workers.create.tags')}</label>
+          <label style={fieldLabel}>{t('workers.create.description')}</label>
+          <input style={input} value={description} onChange={e => setDescription(e.target.value)} placeholder={t('workers.create.description.placeholder')} />
+        </div>
+        <div style={field}>
+          <label style={fieldLabel}>{t('workers.create.tags')}</label>
           <TagInput
             value={tags}
             onChange={setTags}
             suggestions={Array.from(new Set((workers ?? []).flatMap(w => w.tags ?? []))).sort()}
-            placeholder="ops/backup"
+            placeholder={t('workers.create.tags.placeholder')}
           />
-          <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-            {t('workers.create.tags.hint')}
-          </div>
         </div>
-        <div style={field}>
-          <label style={label}>{t('workers.create.description')}</label>
-          <input style={input} value={description} onChange={e => setDescription(e.target.value)} placeholder={t('workers.create.description.placeholder')} />
-        </div>
+        </>)}
 
+        <div style={{ marginTop: 18 }}>
+          {collapsibleHeading(t('workers.create.section.config'), configOpen, () => setConfigOpen((v) => !v))}
+          {configOpen && (<>
         {isManaged && isReasonFamilyType(effType) && (
           <>
             <div style={field}>
-              <label style={label}>{t('workers.create.instruction')}</label>
-              <textarea style={{ ...input, resize: 'vertical', minHeight: 64 }} value={instruction} onChange={e => setInstruction(e.target.value)} />
+              <label style={fieldLabel}>{t('workers.create.model')}</label>
+              <ModelPicker
+                providers={providerOptions}
+                provider={provider}
+                model={model}
+                effort={reasoningEffort}
+                loading={providersLoading}
+                error={providersError}
+                onChange={(next) => {
+                  setProvider(next.provider)
+                  setModel(next.model)
+                  setReasoningEffort(next.effort)
+                }}
+              />
             </div>
             <div style={field}>
-              <label style={label}>{t('workers.create.readme')}</label>
-              <textarea style={{ ...input, resize: 'vertical', minHeight: 48 }} value={readme} onChange={e => setReadme(e.target.value)} placeholder={t('workers.create.readme.placeholder')} />
+              <label style={fieldLabel}>{t('workers.create.programs')}</label>
+              <ProgramPicker
+                programs={programs}
+                loading={programsLoading}
+                selected={selectedPrograms}
+                onToggle={toggleProgram}
+                filter={programFilter}
+                onFilterChange={setProgramFilter}
+                height={180}
+              />
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                {t('workers.create.readme.hint')}
+                {t('workers.create.programsHint')}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <div style={{ ...field, flex: 1 }}>
-                <label style={label}>{t('workers.create.provider')}</label>
-                <input style={input} value={provider} onChange={e => setProvider(e.target.value)} placeholder={t('workers.create.provider.placeholder')} />
+            {workspaceWorkers.length > 0 && (
+              <div style={field}>
+                <label style={fieldLabel}>{t('workers.create.workspaces')}</label>
+                <WorkspacePicker
+                  workspaces={workspaceWorkers}
+                  selected={workspaceIds}
+                  onToggle={toggleWorkspace}
+                  height={160}
+                />
               </div>
-              <div style={{ ...field, flex: 1 }}>
-                <label style={label}>{t('workers.create.model')}</label>
-                <input style={input} value={model} onChange={e => setModel(e.target.value)} />
-              </div>
-            </div>
-
-            {/* Spawn seeding: the two knobs that decide what the worker starts
-                with — its standing goal (prompt space) and its handover brief
-                (working material). */}
-            <div style={field}>
-              <label style={label}>{t('workers.create.goal')}</label>
-              <textarea style={{ ...input, resize: 'vertical', minHeight: 48 }} value={goal} onChange={e => setGoal(e.target.value)} placeholder={t('workers.create.goalPlaceholder')} />
-              <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
-                {t('workers.create.goal.hint')}
-              </div>
-            </div>
-            <div style={field}>
-              <label style={label}>{t('workers.create.brief')}</label>
-              <textarea style={{ ...input, resize: 'vertical', minHeight: 48 }} value={brief} onChange={e => setBrief(e.target.value)} placeholder={t('workers.create.briefPlaceholder')} />
-            </div>
+            )}
           </>
         )}
-        {isManaged && (effType === 'workspace' || effType === 'program') && (
+        {isManaged && effType === 'workspace' && (
           <div style={field}>
-            <label style={label}>{t('workers.create.rootDir')}</label>
+            <label style={fieldLabel}>{t('workers.create.rootDir')}</label>
             <input style={input} value={rootDir} onChange={e => setRootDir(e.target.value)} />
           </div>
         )}
@@ -495,7 +673,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         {isManaged && effType === 'niq' && (
           <>
             <div style={field}>
-              <label style={label}>{t('workers.create.niqConfig')}</label>
+              <label style={fieldLabel}>{t('workers.create.niqConfig')}</label>
               <textarea
                 style={{ ...input, resize: 'vertical', minHeight: 72 }}
                 value={niqConfig}
@@ -507,7 +685,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               </div>
             </div>
             <div style={field}>
-              <label style={label}>{t('workers.create.niqRecipient')}</label>
+              <label style={fieldLabel}>{t('workers.create.niqRecipient')}</label>
               <input style={input} value={niqRecipient} onChange={e => setNiqRecipient(e.target.value)} placeholder="reason.local" />
             </div>
           </>
@@ -516,7 +694,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         {isManaged && effType === 'mcp' && (
           <>
             <div style={field}>
-              <label style={label}>MCP servers (JSON array)</label>
+              <label style={fieldLabel}>MCP servers (JSON array)</label>
               <textarea
                 style={{ ...input, resize: 'vertical', minHeight: 96, fontFamily: 'monospace' }}
                 value={mcpServersText}
@@ -528,7 +706,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
               </div>
             </div>
             <div style={field}>
-              <label style={label}>Allowed tools (optional)</label>
+              <label style={fieldLabel}>Allowed tools (optional)</label>
               <input
                 style={input}
                 value={mcpAllowedTools}
@@ -545,15 +723,15 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         {isExternal && (
           <>
             <div style={field}>
-              <label style={label}>{t('workers.create.command')}</label>
+              <label style={fieldLabel}>{t('workers.create.command')}</label>
               <input style={input} value={command} onChange={e => setCommand(e.target.value)} placeholder="npx -y some-worker" />
             </div>
             <div style={field}>
-              <label style={label}>{t('workers.create.cwd')}</label>
+              <label style={fieldLabel}>{t('workers.create.cwd')}</label>
               <input style={input} value={cwd} onChange={e => setCwd(e.target.value)} />
             </div>
             <div style={field}>
-              <label style={label}>{t('workers.create.env')}</label>
+              <label style={fieldLabel}>{t('workers.create.env')}</label>
               {envRows.map((row, i) => (
                 <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
                   <input
@@ -591,14 +769,19 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
 
         {(isExternal || isRemote) && (
           <div style={field}>
-            <label style={label}>{t('workers.create.tokenTtl')}</label>
+            <label style={fieldLabel}>{t('workers.create.tokenTtl')}</label>
             <input style={input} value={tokenTtl} onChange={e => setTokenTtl(e.target.value)} placeholder="30 / 180" />
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginTop: 4, lineHeight: 1.5 }}>
               {t('workers.create.tokenTtlHint')}
             </div>
           </div>
         )}
+          </>)}
+        </div>
 
+        <div style={{ marginTop: 18 }}>
+          {collapsibleHeading(t('workers.create.section.permissions'), permissionsOpen, () => setPermissionsOpen((v) => !v))}
+          {permissionsOpen && (<>
         {/* Subscription / publish grants: one module for all three worker
             kinds, behind a single 权限管理 button that opens its own dialog. */}
         <div style={field}>
@@ -610,9 +793,11 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
             workers={workers}
           />
         </div>
+          </>)}
+        </div>
         </>)}
 
-        {note && (
+       {note && (
           <div style={{ fontSize: fontSizes.sm, color: colors.toolFailed, marginBottom: 10, lineHeight: 1.5, wordBreak: 'break-all' }}>{note}</div>
         )}
 

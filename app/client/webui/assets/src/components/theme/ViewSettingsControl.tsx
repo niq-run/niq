@@ -119,6 +119,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
     { key: 'collapseEvents', label: t('view.toggle.collapseEvents') },
     { key: 'responseOnly', label: t('view.toggle.responseOnly') },
     { key: 'centered', label: t('view.toggle.centered') },
+    { key: 'wheelZoom', label: t('view.toggle.wheelZoom') },
   ]
 
   return (

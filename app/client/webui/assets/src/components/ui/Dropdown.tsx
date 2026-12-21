@@ -262,6 +262,9 @@ export default function Dropdown<T extends string = string>({
       const t = e.target as Node
       if (wrapRef.current?.contains(t)) return
       if (panelRef.current?.contains(t)) return
+      // A nested dropdown inside a custom panel portals its option list to the
+      // body; selecting one belongs to this panel, not an outside click.
+      if ((t as Element | null)?.closest?.('[role="listbox"]')) return
       setOpen(false)
     }
     window.addEventListener('click', handler, true)
