@@ -10,11 +10,11 @@ import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-
 import { tags } from '@lezer/highlight'
 import type { Palette } from '../../theme'
 import {
-  placeholderHits, referenceBySentence, resolveReferenceInfo, type ReferenceInfo,
+  placeholderHits, referenceBySentence, resolveReferenceInfo, type ReferenceInfo, type WorkerChipInfo,
 } from '../../services/references'
 import {
   createChipElement, chipNameStyle, chipNameLiftStyle, showChipHover, hideChipHover,
-  referenceHoverContent, imageHoverContent,
+  referenceHoverContent, imageHoverContent, workerHoverContent,
   type ChipParts, type HoverCardContent, type Translate,
 } from './placeholderChipStyle'
 import type { MentionSpelling } from './talk-utils'
@@ -99,6 +99,7 @@ class PlaceholderWidget extends WidgetType {
     readonly sentence: string,
     readonly refInfo: ReferenceInfo | null,
     readonly image: ImageWidgetData | null,
+    readonly worker: WorkerChipInfo | null,
     readonly runtimeRef: RuntimeRef,
   ) { super() }
 
@@ -107,7 +108,9 @@ class PlaceholderWidget extends WidgetType {
       other.sentence === this.sentence &&
       other.parts.kindLabel === this.parts.kindLabel &&
       other.parts.name === this.parts.name &&
-      other.parts.meta === this.parts.meta
+      other.parts.meta === this.parts.meta &&
+      other.worker?.id === this.worker?.id &&
+      other.worker?.description === this.worker?.description
   }
 
   toDOM(): HTMLElement {
@@ -134,6 +137,20 @@ class PlaceholderWidget extends WidgetType {
         const info = resolveReferenceInfo(this.refInfo!)
         const kindLabel = info.kind === 'skill' ? cur.t('talk.skill') : cur.t('talk.program')
         showChipHover(chip, referenceHoverContent({ ...info, kindLabel }, cur.t), cur.colors)
+      }
+      const hide = () => hideChipHover(chip)
+      chip.addEventListener('mouseenter', show)
+      chip.addEventListener('mouseleave', hide)
+    } else if (this.kind === 'mention') {
+      const show = () => {
+        const cur = this.runtimeRef.current
+        const raw = this.sentence.startsWith('@') ? this.sentence.slice(1) : this.sentence
+        const found = cur.mentions.find(m => m.spell === raw && m.name === this.parts.name)
+          ?? cur.mentions.find(m => m.name === this.parts.name)
+        const worker = found?.worker ?? this.worker
+        if (!worker) return
+        const kindLabel = '@' + cur.t('talk.worker')
+        showChipHover(chip, workerHoverContent(worker, kindLabel, cur.t), cur.colors)
       }
       const hide = () => hideChipHover(chip)
       chip.addEventListener('mouseenter', show)
@@ -185,9 +202,10 @@ function scanPlaceholders(view: EditorView, runtimeRef: RuntimeRef): DecorationS
           worker: seg.worker,
           sentence: seg.sentence,
         })
-        widget = new PlaceholderWidget('ref', { kindLabel, name: seg.name, meta: seg.meta }, seg.sentence, info, null, runtimeRef)
+        widget = new PlaceholderWidget('ref', { kindLabel, name: seg.name, meta: seg.meta }, seg.sentence, info, null, null, runtimeRef)
       } else if (seg.type === 'mention') {
-        widget = new PlaceholderWidget('mention', { kindLabel: '@', name: seg.name }, seg.raw, null, null, runtimeRef)
+        const kindLabel = '@' + rt.t('talk.worker')
+        widget = new PlaceholderWidget('mention', { kindLabel, name: seg.name }, seg.raw, null, null, seg.worker ?? null, runtimeRef)
       } else {
         const kindLabel = rt.t('talk.image.kind')
         widget = new PlaceholderWidget(
@@ -196,6 +214,7 @@ function scanPlaceholders(view: EditorView, runtimeRef: RuntimeRef): DecorationS
           seg.raw,
           null,
           { noun: seg.noun, n: seg.n, raw: seg.raw },
+          null,
           runtimeRef,
         )
       }

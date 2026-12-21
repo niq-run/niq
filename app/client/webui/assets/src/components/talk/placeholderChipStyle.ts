@@ -6,7 +6,7 @@
 import type { CSSProperties } from 'react'
 import { fontSizes, POPUP_RADIUS, type Palette } from '../../theme'
 import type { StringKey } from '../../i18n'
-import type { ReferenceInfo } from '../../services/references'
+import type { ReferenceInfo, WorkerChipInfo } from '../../services/references'
 
 export interface ChipParts {
   kindLabel: string
@@ -357,6 +357,19 @@ export function referenceHoverContent(info: ReferenceInfo, t: Translate): HoverC
   if (info.tags?.length) fields.push({ label: t('talk.chip.detail.tags'), value: info.tags.join(', ') })
   return {
     header: { kind: info.kindLabel, name: info.name },
+    description: info.description,
+    fields,
+  }
+}
+
+export function workerHoverContent(info: WorkerChipInfo, kindLabel: string, t: Translate): HoverCardContent {
+  const fields: HoverField[] = []
+  const name = (info.label || '').trim() || info.id
+  if (info.id && info.id !== name) fields.push({ label: t('talk.chip.detail.id'), value: info.id })
+  if (info.type) fields.push({ label: t('talk.chip.detail.contentType'), value: info.type })
+  if (info.tags?.length) fields.push({ label: t('talk.chip.detail.tags'), value: info.tags.join(', ') })
+  return {
+    header: { kind: kindLabel, name },
     description: info.description,
     fields,
   }

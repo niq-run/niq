@@ -2610,6 +2610,7 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
+        workers={workers}
         workingWorkers={workingWorkers}
         thinkingExpanded={paneVS.thinkingExpanded}
         collapseEvents={paneVS.collapseEvents}

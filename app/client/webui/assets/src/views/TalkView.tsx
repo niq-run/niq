@@ -6,7 +6,7 @@ import ApprovalPopover from '../components/worker/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
 import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type WorkerInfo, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import { isEditableTarget } from '../shortcuts'
 import { useFocusOwner } from '../keyboard/focus'
@@ -50,6 +50,9 @@ interface TalkViewProps {
   workerTypes?: Record<string, string>
   // Declared display names (备注名): shown in place of a worker id when set.
   workerLabels?: Record<string, string>
+  // Full roster entries for mention chip hover details (description / tags /
+  // type); workerLabels/workerTypes still drive the lightweight row lookups.
+  workers?: WorkerInfo[]
   // Workers currently working (the sidebar's "工作中" set). The jump-to-bottom
   // button animates its activity ring while any worker in this pane is here.
   workingWorkers?: Set<string>
@@ -121,7 +124,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -152,13 +155,28 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     },
     [humanId, t, workerLabels],
   )
-  // Partner @-mention spellings for transcript chips: same labels/ids the
-  // composer and mentionsIn resolve.
-  const mentionSpellingList = useMemo(() => buildMentionSpellings(
-    Object.keys(workerTypes)
-      .filter((id) => isTalkPartnerType(workerTypes[id]))
-      .map((id) => ({ id, label: workerLabels?.[id] })),
-  ), [workerTypes, workerLabels])
+  const workerById = useMemo(() => new Map(workers.map((w) => [w.id, w])), [workers])
+  // @-mention spellings for transcript chips: same labels/ids the composer
+  // and mentionsIn resolve. Use the full roster when it has arrived so a sent
+  // worker token (including non-partner mentions) resolves its display name
+  // and hover details; fall back to the partner list while the roster loads.
+  const mentionSpellingList = useMemo(() => {
+    if (workers.length > 0) return buildMentionSpellings(workers)
+    return buildMentionSpellings(
+      Object.keys(workerTypes)
+        .filter((id) => isTalkPartnerType(workerTypes[id]))
+        .map((id) => {
+          const w = workerById.get(id)
+          return {
+            id,
+            label: workerLabels?.[id] ?? w?.label,
+            type: w?.type ?? workerTypes[id],
+            description: w?.description,
+            tags: w?.tags,
+          }
+        }),
+    )
+  }, [workers, workerTypes, workerLabels, workerById])
   // Who an event went to. A REQUEST carries no target_worker_id — the bus
   // delivers it to whichever worker serves it — so its single recipient is the
   // address: a tool call, or the request.cancel that stops one. An ANSWER

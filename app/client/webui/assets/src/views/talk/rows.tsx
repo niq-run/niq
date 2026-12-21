@@ -23,7 +23,7 @@ import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
 import PlaceholderChip from '../../components/talk/PlaceholderChip'
-import { referenceHoverContent, imageHoverContent } from '../../components/talk/placeholderChipStyle'
+import { referenceHoverContent, imageHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
 import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
@@ -111,14 +111,17 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
           return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
         }
         if (p.type === 'mention') {
+          const kindLabel = '@' + t('talk.worker')
+          const worker = p.worker
           return (
             <PlaceholderChip
               key={i}
-              kindLabel="@"
+              kindLabel={kindLabel}
               name={p.name}
               dataKind="mention"
               sentence={p.raw}
               colors={colors}
+              hover={worker ? () => workerHoverContent(worker, kindLabel, t) : undefined}
             />
           )
         }

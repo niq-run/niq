@@ -1,15 +1,13 @@
 // ── Utility functions for TalkView / EventRow ──
 
 import type { EventPayload } from '../../types'
+import type { WorkerChipInfo } from '../../services/references'
 
 // ── Input addressing (@mentions) ──
 
 // MentionTarget is what an @mention needs: a worker's id, plus the declared
 // display name (备注名) when it has one.
-export interface MentionTarget {
-  id: string
-  label?: string
-}
+export interface MentionTarget extends WorkerChipInfo {}
 
 // mentionName is how a worker reads in an @mention: the display name when it
 // has one, the id otherwise. It is what the picker shows, what the recipient
@@ -42,14 +40,20 @@ function mentionNames(workers: MentionTarget[]): { name: string; id: string }[] 
 export interface MentionSpelling {
   spell: string
   name: string
+  // Worker details for the mention chip's hover card.
+  worker: WorkerChipInfo
 }
 
 export function mentionSpellings(workers: MentionTarget[]): MentionSpelling[] {
   const out: MentionSpelling[] = []
+  const workerInfo = (w: MentionTarget): WorkerChipInfo => ({
+    id: w.id, label: w.label, type: w.type, description: w.description, tags: w.tags,
+  })
   for (const w of workers) {
     const display = mentionName(w)
-    out.push({ spell: display, name: display })
-    if (display !== w.id) out.push({ spell: w.id, name: display })
+    const worker = workerInfo(w)
+    out.push({ spell: display, name: display, worker })
+    if (display !== w.id) out.push({ spell: w.id, name: display, worker })
   }
   return out.sort((a, b) => b.spell.length - a.spell.length)
 }

@@ -76,6 +76,9 @@ export function registerReference(info: ReferenceInfo): void {
 // Group order mirrors the alternatives below.
 const referenceSentenceRe =
   /\[skill name=([^;\]]+); worker=([^;\]]+); path=([^\]]+)\]|\[program name=([^\]]+)\]/g
+// Sent @mentions are expanded by mentionPlaceholders into a worker reference
+// token; this grammar turns them back into the same mention placeholder chip.
+const workerSentenceRe = /\[worker id=([^;\]]+); type=([^\]]+)\]/g
 
 // ── Transcript / composer placeholder parsing ──
 //
@@ -84,10 +87,20 @@ const referenceSentenceRe =
 // the editor decoration and the transcript renderer split text on the same
 // grammar so every placeholder becomes the same chip.
 
+// The hover-card identity/detail data for a worker (shared by the transcript
+// and composer mention placeholders).
+export interface WorkerChipInfo {
+  id: string
+  label?: string
+  type?: string
+  description?: string
+  tags?: string[]
+}
+
 export type PlaceholderSegment =
   | { type: 'text'; text: string }
   | { type: 'ref'; kind: ReferenceKind; name: string; meta?: string; worker?: string; sentence: string }
-  | { type: 'mention'; name: string; raw: string }
+  | { type: 'mention'; name: string; raw: string; worker?: WorkerChipInfo }
   | { type: 'image'; noun: string; n: number; raw: string }
 
 export type PlaceholderNonText = Exclude<PlaceholderSegment, { type: 'text' }>
@@ -105,7 +118,7 @@ const imageTokenRe = /\[(图片|Image) #(\d+)\]/g
 // and the transcript's parsePlaceholders consume this one grammar.
 export function placeholderHits(
   text: string,
-  mentions: { spell: string; name: string }[] = [],
+  mentions: { spell: string; name: string; worker?: WorkerChipInfo }[] = [],
 ): PlaceholderHit[] {
   const hits: PlaceholderHit[] = []
 
@@ -127,6 +140,26 @@ export function placeholderHits(
     }
   }
 
+  // Worker reference tokens emitted for sent @mentions. Prefer the unit's
+  // display name (from the live mention spellings) over its raw id.
+  workerSentenceRe.lastIndex = 0
+  for (;;) {
+    const m = workerSentenceRe.exec(text)
+    if (!m) break
+    const id = m[1].trim()
+    const type = m[2].trim()
+    const spelling = mentions.find((x) => x.worker?.id === id)
+    hits.push({
+      start: m.index, end: m.index + m[0].length,
+      seg: {
+        type: 'mention',
+        name: spelling?.name || id,
+        raw: m[0],
+        worker: spelling?.worker ?? { id, type },
+      },
+    })
+  }
+
   // Pasted image reference tokens.
   imageTokenRe.lastIndex = 0
   for (;;) {
@@ -144,14 +177,14 @@ export function placeholderHits(
       if (text[i] !== '@') continue
       const prev = text[i - 1]
       if (prev && /[\w.-]/.test(prev)) continue
-      for (const { spell, name } of mentions) {
+      for (const { spell, name, worker } of mentions) {
         if (!spell || !text.startsWith(spell, i + 1)) continue
         const end = i + 1 + spell.length
         const next = text[end]
         if (next && !/[\s,.;:!?，。；：！？)\]】]/.test(next)) continue
         hits.push({
           start: i, end,
-          seg: { type: 'mention', name, raw: text.slice(i, end) },
+          seg: { type: 'mention', name, raw: text.slice(i, end), worker },
         })
         i = end - 1
         break
@@ -173,7 +206,7 @@ export function placeholderHits(
 
 export function parsePlaceholders(
   text: string,
-  mentions: { spell: string; name: string }[] = [],
+  mentions: { spell: string; name: string; worker?: WorkerChipInfo }[] = [],
 ): PlaceholderSegment[] {
   const hits = placeholderHits(text, mentions)
   if (hits.length === 0) return [{ type: 'text', text }]

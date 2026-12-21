@@ -36,7 +36,14 @@ export default function PlaceholderChip({ kindLabel, name, meta, dataKind, sente
       aria-label={sentence}
       onMouseEnter={hover ? show : undefined}
       onMouseLeave={hover ? hide : undefined}
-      style={chipStyle(colors)}
+      style={{
+        ...chipStyle(colors),
+        // `verticalAlign: middle` uses Latin x-height metrics and lands the
+        // chip's box ~1.4px lower than the CJK/body line centre; lift it by a
+        // tenth of an em so the chip and the adjacent text sit on one line.
+        position: 'relative',
+        top: '-0.1em',
+      }}
     >
       <span style={chipKindStyle}>{kindLabel}</span>
       <span style={dataKind === 'skill' || dataKind === 'program' ? chipNameLiftStyle : chipNameStyle}>{name}</span>

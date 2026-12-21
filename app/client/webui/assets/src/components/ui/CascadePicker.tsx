@@ -480,28 +480,39 @@ export default function CascadePicker({
     setSideRow(depth - 1, list.path, list.entries[nextIdx], top)
   }
   const focusNext = (): boolean => {
+    // Tab is an explicit drill-in: focus the first option of the next level
+    // (unlike hovering/opening a list, which starts with no focused row).
     if (focusDepth === 0) {
       if (!mainChild || !activeItem) return false
       const entries = sideLists[0]?.entries ?? getItems(mainChild, levelQueries[1] ?? '')
       if (entries.length === 0) return false
+      const title = getLevelTitle ? getLevelTitle(mainChild, activeItem) : (activeItem.label ?? '')
+      const top = measureSideRowTop(0, 0, box?.rowTop ?? 0, title)
       setSideEngaged(true)
-      setSideHover((prev) => prev.slice(0, 0))
+      setSideRow(0, mainChild, entries[0], top)
       setFocusDepth(1)
       return true
     }
     const list = sideLists[focusDepth - 1]
     if (!list) return false
-    // Only a highlighted branch row can lead to the next level; focus moves to
-    // that level's search box without preselecting one of its rows.
-    const current = sideHover[focusDepth - 1]?.opt
+    const current = sideHover[focusDepth - 1]?.opt ?? list.entries[0]
     if (!current) return false
     const child = childOf(current, list.path)
     if (!child) return false
     const nextDepth = focusDepth + 1
     const entries = getItems(child, levelQueries[nextDepth] ?? '')
     if (entries.length === 0) return false
-    setSideEngaged(true)
+    const panelAnchorTop = sideHover[focusDepth - 1]?.anchorTop ?? box?.rowTop ?? 0
+    const title = getLevelTitle ? getLevelTitle(child, current) : current.label
+    const top = measureSideRowTop(focusDepth, 0, panelAnchorTop, title)
+    setSideHover((prev) => {
+      const next = prev.slice(0, focusDepth)
+      if (next.length < focusDepth) next.push({ basePath: list.path, opt: current, anchorTop: panelAnchorTop })
+      next.push({ basePath: child, opt: entries[0], anchorTop: top })
+      return next
+    })
     setFocusDepth(nextDepth)
+    setSideEngaged(true)
     return true
   }
   const focusPrev = () => {
