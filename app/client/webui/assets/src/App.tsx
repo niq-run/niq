@@ -580,6 +580,11 @@ export default function App() {
     setActivePane(pi)
   }, [])
   const focusSidebar = useCallback(() => {
+    // Sidebar focus is a window-level keyboard mode, not DOM focus. Drop any
+    // pane DOM focus (notably the composer's non-editable focus sink) so its
+    // capture listener cannot consume Escape before the sidebar sees it.
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body && typeof active.blur === 'function') active.blur()
     setFocusOwner(prev => {
       if (prev !== 'sidebar') prevFocusOwnerRef.current = prev
       return 'sidebar'

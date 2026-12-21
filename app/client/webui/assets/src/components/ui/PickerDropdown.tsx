@@ -48,11 +48,16 @@ interface PickerDropdownProps {
   // that don't need it (e.g. the input-mode selector).
   searchValue?: string
   onSearchValueChange?: (v: string) => void
+  // Whether the search box is rendered for those query props. Defaults to
+  // true. Setting false keeps the keyboard contract on the panel itself (no
+  // field), so a cascade level can turn search off without losing arrows /
+  // Enter / Escape / Backspace handling.
+  searchable?: boolean
   searchPlaceholder?: string
-  // Optional key handling for the search box (arrow/Enter/Escape), so a
-  // caller whose search box replaces draft typing can still commit picks
-  // without moving focus back to the editor.
-  onSearchKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void
+  // Optional key handling for the search box or the panel when searchable is
+  // false (arrow/Enter/Escape), so a caller whose search box replaces draft
+  // typing can still commit picks without moving focus back to the editor.
+  onSearchKeyDown?: (e: React.KeyboardEvent<HTMLElement>) => void
   onSearchFocus?: () => void
   // Optional "open the full dialog" affordance: the dropdown is a compact
   // list, and a worker set that has outgrown it needs the room of a centered
@@ -90,6 +95,7 @@ export default function PickerDropdown({
   width = 240,
   searchValue,
   onSearchValueChange,
+  searchable = true,
   searchPlaceholder,
   onSearchKeyDown,
   onSearchFocus,
@@ -101,7 +107,10 @@ export default function PickerDropdown({
 }: PickerDropdownProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
-  const searchable = searchValue !== undefined && !!onSearchValueChange
+  // Query props mean the picker owns keyboard input. `searchable` only says
+  // whether it does so through a visible search field or through the panel.
+  const keyboardDriven = searchValue !== undefined && !!onSearchValueChange
+  const hasSearch = searchable && keyboardDriven
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   // Where the floating hint goes: beside the ACTIVE row. Hover moves the
@@ -122,22 +131,26 @@ export default function PickerDropdown({
     setHintPos({ idx: activeIndex, left: r.right + 8, top: r.top })
   }, [activeIndex, options])
 
-  // A searchable picker owns the keyboard as soon as it becomes active:
+  // A keyboard-driven picker owns the keyboard as soon as it becomes active:
   // focus its search box automatically (including on mobile and when the
   // picker was opened from typing in the composer), so the user can keep
-  // typing immediately without clicking the field first.
+  // typing immediately without clicking the field first. Without a search
+  // field the panel itself takes focus so navigation keys still reach it.
   useEffect(() => {
-    if (!searchable) return
-    const input = searchRef.current
-    if (!input) return
-    input.focus({ preventScroll: true })
-    const raf = requestAnimationFrame(() => {
-      if (searchRef.current && document.activeElement !== searchRef.current) {
-        searchRef.current.focus({ preventScroll: true })
+    if (!keyboardDriven) return
+    const focus = () => {
+      if (hasSearch) {
+        if (searchRef.current && document.activeElement !== searchRef.current) {
+          searchRef.current.focus({ preventScroll: true })
+        }
+      } else if (panelRef.current && document.activeElement !== panelRef.current) {
+        panelRef.current.focus({ preventScroll: true })
       }
-    })
+    }
+    focus()
+    const raf = requestAnimationFrame(focus)
     return () => cancelAnimationFrame(raf)
-  }, [searchable])
+  }, [hasSearch, keyboardDriven])
 
   // One shared keyboard contract for the picker list. Navigation keys are
   // consumed here (the caller's onSearchKeyDown only sees Enter/Escape/Tab/
@@ -161,7 +174,7 @@ export default function PickerDropdown({
   // Split a label into [pre, match, post] around the first case-insensitive
   // occurrence of the query (if any), so the matching slice can be highlighted.
   const highlight = (text: string): React.ReactNode => {
-    if (!searchable || !searchValue) return text
+    if (!hasSearch || !searchValue) return text
     const idx = text.toLowerCase().indexOf(searchValue.trim().toLowerCase())
     if (idx < 0) return text
     const end = idx + searchValue.trim().length
@@ -240,6 +253,18 @@ export default function PickerDropdown({
     boxShadow: 'var(--niq-popup-shadow)',
   }
 
+  const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.nativeEvent.isComposing) {
+      onSearchKeyDown?.(e)
+      return
+    }
+    if (handleMenuKey(e)) {
+      e.preventDefault()
+      return
+    }
+    onSearchKeyDown?.(e)
+  }
+
   return (
     <>
       {/* Backdrop: tapping it closes the dialog (the callers close via their
@@ -248,7 +273,9 @@ export default function PickerDropdown({
       <div
         className="picker-dropdown"
         ref={panelRef}
-        style={panelStyle}
+        tabIndex={keyboardDriven && !hasSearch ? -1 : undefined}
+        onKeyDown={keyboardDriven && !hasSearch ? handlePanelKeyDown : undefined}
+        style={keyboardDriven && !hasSearch ? { ...panelStyle, outline: 'none' } : panelStyle}
         // A callers' global window-click handler closes the picker; stop the
         // click from escaping the panel so interacting with the search box or
         // rows (which don't close it) doesn't dismiss the whole dropdown. The
@@ -270,7 +297,7 @@ export default function PickerDropdown({
       >
         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{header}</span>
         {/* Without a search row to share, the expand affordance stays up here. */}
-        {!searchable && onExpand && (
+        {!hasSearch && onExpand && (
           <span
             role="button"
             className="btn-hover"
@@ -283,7 +310,7 @@ export default function PickerDropdown({
         )}
       </div>
       )}
-      {searchable && (
+      {hasSearch && (
         /* Search and expand share one pinned row, the way the sidebar's worker
            selector pairs them: neither scrolls away with the option list. A
            headerless picker keeps its top breathing room here instead. */
@@ -294,17 +321,7 @@ export default function PickerDropdown({
               value={searchValue}
               onChange={onSearchValueChange!}
               onFocus={onSearchFocus}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) {
-                  onSearchKeyDown?.(e)
-                  return
-                }
-                if (handleMenuKey(e)) {
-                  e.preventDefault()
-                  return
-                }
-                onSearchKeyDown?.(e)
-              }}
+              onKeyDown={handlePanelKeyDown}
               placeholder={searchPlaceholder ?? ''}
             />
           </div>

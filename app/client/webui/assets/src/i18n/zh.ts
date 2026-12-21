@@ -148,7 +148,7 @@ export const zh: Record<StringKey, string> = {
   'shortcuts.sidebarOpenSideKeep': '侧边栏聚焦：在左 / 右侧打开并保持聚焦在树中',
   'sidebar.keyboard.hint.left': 'h 左 · l 右 · gh/gl 保留聚焦打开',
   'sidebar.keyboard.hint.open': 'o / Enter 打开',
-  'sidebar.keyboard.hint.menu': 'm 菜单 · / 搜索',
+  'sidebar.keyboard.hint.menu': 'm 菜单 · / 搜索 · Esc 退出',
   'talk.title.all': '全部',
   'talk.title.workers': '这次对话的工作单元',
   'talk.title.workerDetail': '查看工作单元详情',
@@ -693,7 +693,7 @@ export const zh: Record<StringKey, string> = {
 
   'panel.resize.tooltip': '拖动调整宽度',
 
-  'talk.input.placeholder': '输入消息…（@ 提及目标工作单元，/ 引用资源，Shift+Enter 换行）',
+  'talk.input.placeholder': '输入消息…（@ 提及或引用资源，Esc 退出输入，Shift+Enter 换行）',
   'talk.input.stop': '停止',
   'talk.input.send': '发送',
   'talk.input.mode': '模式',

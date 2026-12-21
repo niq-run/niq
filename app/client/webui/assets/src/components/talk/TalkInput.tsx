@@ -1213,15 +1213,23 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       // dispatch. Also handle the legacy `Esc` key/keyCode spelling and an
       // active IME composition (desktop WKWebView can leave isComposing set),
       // so Escape always hands the keyboard back to normal mode.
-      const blurComposer = () => {
-        composerRef.current?.blur()
+      const editorStillFocused = () => {
         const active = document.activeElement as HTMLElement | null
-        if (active && active !== document.body && typeof active.blur === 'function') active.blur()
+        return !!active && (active.isContentEditable || !!active.closest?.('.cm-editor'))
+      }
+      const blurComposer = () => {
+        // composerRef.blur() parks focus on the composer's non-editable host;
+        // only re-blur if the engine actually left an editor node focused.
+        composerRef.current?.blur()
+        if (editorStillFocused()) {
+          const active = document.activeElement as HTMLElement | null
+          if (active && typeof active.blur === 'function') active.blur()
+          composerRef.current?.blur()
+        }
       }
       blurComposer()
       requestAnimationFrame(() => {
-        const active = document.activeElement as HTMLElement | null
-        if (active && active !== document.body && active.closest?.('.cm-editor')) blurComposer()
+        if (editorStillFocused()) blurComposer()
       })
       return true
     }
@@ -2416,6 +2424,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             onClose={closePickerAndFocus}
             onBackspaceAtRoot={handlePickerRootBackspace}
             searchPlaceholder={t('workerPicker.search')}
+            // The root is just the four reference categories (attach / skills /
+            // programs / workers): no search box there; search belongs to the
+            // levels that actually list references.
+            searchable={(p) => p.length > 0}
             renderHeader={({ path, setPath }) => {
               const workerId = path[1]
               const crumbs: { label: string; path: string[] }[] = [{ label: t('picker.mention'), path: [] }]

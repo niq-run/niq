@@ -148,7 +148,7 @@ export const en = {
   'shortcuts.sidebarOpenSideKeep': 'Sidebar focus: open left / right and keep focus in the tree',
   'sidebar.keyboard.hint.left': 'h left · l right · gh/gl keep focus',
   'sidebar.keyboard.hint.open': 'o / Enter open',
-  'sidebar.keyboard.hint.menu': 'm menu · / search',
+  'sidebar.keyboard.hint.menu': 'm menu · / search · Esc exit',
   'talk.title.all': 'all',
   'talk.title.workers': 'workers in this conversation',
   'talk.title.workerDetail': 'View worker details',
@@ -703,7 +703,7 @@ export const en = {
   'panel.resize.tooltip': 'drag to resize',
 
   // ── Talk input ──
-  'talk.input.placeholder': 'Type a message... (@ to mention a target worker, / to reference resources, Shift+Enter for new line)',
+  'talk.input.placeholder': 'Type a message... (@ to mention or reference, Esc to exit input, Shift+Enter for new line)',
   'talk.input.stop': 'Stop',
   'talk.input.send': 'Send',
   'talk.input.mode': 'mode',

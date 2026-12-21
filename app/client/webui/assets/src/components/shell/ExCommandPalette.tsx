@@ -182,14 +182,15 @@ export default function ExCommandPalette({ prefix, commands, onClose }: ExComman
           display: 'flex', alignItems: 'center', gap: 6, padding: '12px 14px',
           borderBottom: '1px solid ' + colors.border, flexShrink: 0,
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          lineHeight: '20px',
         }}>
           {path.map((p) => (
-            <span key={p.id} style={{ color: colors.textDim, whiteSpace: 'nowrap' }}>
+            <span key={p.id} style={{ color: colors.textDim, whiteSpace: 'nowrap', lineHeight: '20px' }}>
               {p.label}
               <span style={{ color: colors.textDimmed }}>{' '}</span>
             </span>
           ))}
-          <span style={{ color: colors.accent, flexShrink: 0 }}>{prefix}</span>
+          <span style={{ color: colors.accent, flexShrink: 0, lineHeight: '20px' }}>{prefix}</span>
           <input
             ref={inputRef}
             value={query}
@@ -198,9 +199,10 @@ export default function ExCommandPalette({ prefix, commands, onClose }: ExComman
             spellCheck={false}
             aria-label={t('ex.title')}
             style={{
-              flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none',
-              color: colors.text, fontSize: fontSizes.md,
-              fontFamily: 'inherit',
+              flex: 1, minWidth: 0, height: 20, padding: 0, margin: 0,
+              background: 'transparent', border: 'none', outline: 'none',
+              color: colors.text, fontSize: fontSizes.md, lineHeight: '20px',
+              fontFamily: 'inherit', boxSizing: 'border-box',
             }}
           />
         </div>

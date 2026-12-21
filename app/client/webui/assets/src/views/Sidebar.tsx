@@ -1764,7 +1764,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           setSearchOpen(false)
           return
         }
-        focusPane(targetPane)
+        // Escape leaves the tree for the first split pane, not whichever pane
+        // was last active: the sidebar focus is a temporary mode, and the left
+        // pane is the predictable place to resume reading/typing.
+        focusPane(0)
       }
     }
     window.addEventListener('keydown', onKey)

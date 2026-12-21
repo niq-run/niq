@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type CSSProperties } from 'react'
 import { Compartment, EditorState, Prec, RangeSetBuilder, type Extension } from '@codemirror/state'
 import {
-  Decoration, EditorView, keymap, placeholder as cmPlaceholder, WidgetType,
+  Decoration, EditorView, keymap, WidgetType,
   ViewPlugin, type DecorationSet, type ViewUpdate,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands'
@@ -279,11 +279,21 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
 
     const themeSlot = useRef(new Compartment()).current
     const placeholderSlot = useRef(new Compartment()).current
-    const placeholderTextSlot = useRef(new Compartment()).current
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
-      blur: () => { viewRef.current?.contentDOM.blur() },
+      blur: () => {
+        const view = viewRef.current
+        if (!view) return
+        // Blur the contenteditable AND park DOM focus on the non-editable host.
+        // WKWebView (the Tauri shell) can keep native editing focus/selection
+        // on a contenteditable after `.blur()` falls back to document.body, so
+        // the next normal-mode keys still look like editor input. Focusing the
+        // host (tabIndex -1) makes WebKit actually surrender editing focus
+        // while keeping keys inside the composer's capture listener.
+        view.contentDOM.blur()
+        hostRef.current?.focus({ preventScroll: true })
+      },
       getCaret: () => viewRef.current?.state.selection.main.head ?? 0,
       setCaret: (pos) => {
         const view = viewRef.current
@@ -338,7 +348,6 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
             // would also pull in the HTML language and its autocomplete.
             markdownLanguage,
             EditorView.lineWrapping,
-            placeholderTextSlot.of(cmPlaceholder(placeholder)),
             placeholderSlot.of(placeholderExtensions(runtimeRef)),
             themeSlot.of(composerTheme(colors, rightInset, fontSize)),
             EditorView.updateListener.of((update) => {
@@ -402,12 +411,6 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
       })
     }, [colors, rightInset, fontSize, themeSlot])
 
-    useEffect(() => {
-      viewRef.current?.dispatch({
-        effects: placeholderTextSlot.reconfigure(cmPlaceholder(placeholder)),
-      })
-    }, [placeholder, placeholderTextSlot])
-
     const mentionKey = mentions.map(m => m.spell + '\u0000' + m.name).join('\u0001')
     useEffect(() => {
       viewRef.current?.dispatch({
@@ -421,18 +424,45 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
     // fixed and the content minimum becomes 100% so clicks anywhere focus it.
     const auto = height === null
     return (
-      <div
-        ref={hostRef}
-        style={{
-          width: '100%',
-          height: auto ? undefined : height,
-          overflow: 'hidden',
-          ['--niq-composer-max' as string]: auto ? `${maxHeight}px` : 'none',
-          ['--niq-composer-content-min' as string]: auto
-            ? `${Math.max(0, minHeight - CONTENT_PAD_TOP - CONTENT_PAD_BOTTOM)}px`
-            : '100%',
-        } as CSSProperties}
-      />
+      <div style={{ position: 'relative', width: '100%', overflow: 'hidden' }}>
+        <div
+          ref={hostRef}
+          tabIndex={-1}
+          style={{
+            width: '100%',
+            height: auto ? undefined : height,
+            outline: 'none',
+            overflow: 'hidden',
+            ['--niq-composer-max' as string]: auto ? `${maxHeight}px` : 'none',
+            ['--niq-composer-content-min' as string]: auto
+              ? `${Math.max(0, minHeight - CONTENT_PAD_TOP - CONTENT_PAD_BOTTOM)}px`
+              : '100%',
+          } as CSSProperties}
+        />
+        {/* Painted beside the editor, not as a CodeMirror inline widget: a
+            wrapped placeholder inside the empty line expands that line box,
+            which made the native caret as tall as every wrapped placeholder
+            line. This overlay wraps normally without touching the caret. */}
+        {value.length === 0 && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: CONTENT_PAD_TOP,
+              left: 0,
+              right: rightInset,
+              pointerEvents: 'none',
+              userSelect: 'none',
+              color: colors.textDimmed,
+              fontSize,
+              lineHeight: 1.5,
+              overflowWrap: 'break-word',
+            }}
+          >
+            {placeholder}
+          </div>
+        )}
+      </div>
     )
   },
 )
@@ -469,7 +499,6 @@ function composerTheme(colors: Palette, rightInset: number, fontSize: number): E
         caretColor: colors.text,
       },
       '.cm-line': { padding: '0' },
-      '.cm-placeholder': { color: colors.textDimmed },
       // Placeholder chips carry their own shared inline style (see
       // placeholderChipStyle.ts); only cursor affordance lives in the theme.
       '.cm-placeholder-token': { cursor: 'default' },

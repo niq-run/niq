@@ -55,6 +55,12 @@ export interface CascadePickerProps {
   // description/hint from the option fields.
   renderDetail?: (item: CascadeOption, ctx: { path: string[] }) => React.ReactNode
   searchPlaceholder?: string
+  // Whether a level offers search. `true`/`false` sets the default for every
+  // level and the main (current) level respectively; a predicate decides per
+  // path, e.g. `(path) => path.length > 0` to keep only the root category
+  // list search-free. A disabled level hides its search box, ignores its
+  // query, and keeps keyboard navigation on the level's panel itself.
+  searchable?: boolean | ((path: string[]) => boolean)
   emptyMessage?: string
   width?: number
   mobileWidth?: number
@@ -100,6 +106,7 @@ export default function CascadePicker({
   renderHeader,
   renderDetail,
   searchPlaceholder,
+  searchable = true,
   emptyMessage,
   width = 280,
   mobileWidth = 480,
@@ -110,6 +117,10 @@ export default function CascadePicker({
   // One query per focused level: [0] main list, [1] first side list, ...
   const [levelQueries, setLevelQueries] = useState<string[]>([initialQuery ?? ''])
   const mainQuery = levelQueries[0] ?? ''
+  const levelSearchable = (p: string[]) =>
+    typeof searchable === 'function' ? searchable(p) : searchable
+  const effectiveQuery = (p: string[], depth: number) =>
+    levelSearchable(p) ? (levelQueries[depth] ?? '') : ''
   // -1 means no row is focused yet. A freshly opened picker has no highlight
   // and no preview until the pointer hovers a row or keyboard navigation begins.
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -137,7 +148,9 @@ export default function CascadePicker({
   const childOf = (opt: CascadeOption | undefined, basePath: string[]) =>
     opt && getChildPath ? getChildPath(opt, basePath) : null
 
-  const items = getItems(path, mainQuery)
+  const mainSearchable = levelSearchable(path)
+  const mainEffectiveQuery = mainSearchable ? mainQuery : ''
+  const items = getItems(path, mainEffectiveQuery)
   const activeIndexClamped = items.length > 0 && activeIndex >= 0
     ? Math.min(activeIndex, items.length - 1)
     : -1
@@ -152,7 +165,7 @@ export default function CascadePicker({
       sidePanels.push({
         kind: 'list',
         path: mainChild,
-        entries: getItems(mainChild, levelQueries[1] ?? ''),
+        entries: getItems(mainChild, effectiveQuery(mainChild, 1)),
         title: getLevelTitle ? getLevelTitle(mainChild, activeItem) : activeItem.label,
         anchorTop: box?.rowTop ?? 0,
       })
@@ -173,7 +186,7 @@ export default function CascadePicker({
         sidePanels.push({
           kind: 'list',
           path: child,
-          entries: getItems(child, levelQueries[sideDepth] ?? ''),
+          entries: getItems(child, effectiveQuery(child, sideDepth)),
           title: getLevelTitle ? getLevelTitle(child, h.opt) : h.opt.label,
           anchorTop: h.anchorTop,
         })
@@ -231,16 +244,17 @@ export default function CascadePicker({
   }, [focusDepth, sideHover])
 
   // Move DOM focus to the search box of the focused level, so typing edits
-  // that level's own query.
+  // that level's own query. A level with search disabled focuses its panel
+  // instead, keeping the keyboard contract (arrows/Enter/Escape/Backspace).
   useEffect(() => {
     if (isMobile) return
     const root = wrapRef.current
     if (!root) return
-    const input = (focusDepth === 0
-      ? root.querySelector('.picker-dropdown input')
-      : root.querySelector(`[data-side-search="${focusDepth}"]`)) as HTMLInputElement | null
-    if (input && document.activeElement !== input) input.focus({ preventScroll: true })
-  }, [focusDepth, isMobile])
+    const target = (focusDepth === 0
+      ? (root.querySelector('.picker-dropdown input') ?? root.querySelector('.picker-dropdown'))
+      : (root.querySelector(`[data-side-search="${focusDepth}"]`) ?? root.querySelector(`[data-side-list="${focusDepth - 1}"]`))) as HTMLElement | null
+    if (target && document.activeElement !== target) target.focus({ preventScroll: true })
+  }, [focusDepth, isMobile, path, mainSearchable])
 
   // A different main row (or a path/main-query change) starts a fresh side
   // stack and clears the lower-level queries.
@@ -421,7 +435,7 @@ export default function CascadePicker({
       navigateTo(child)
       return
     }
-    onSelect(item, { path, query: mainQuery, source })
+    onSelect(item, { path, query: mainEffectiveQuery, source })
   }
   const commitSide = (item: CascadeOption, basePath: string[], source: 'click' | 'enter' | 'side') => {
     const child = childOf(item, basePath)
@@ -429,7 +443,9 @@ export default function CascadePicker({
       navigateTo(child)
       return
     }
-    onSelect(item, { path: basePath, query: levelQueries[basePath.length === 1 ? 1 : 2] ?? mainQuery, source })
+    const sideDepth = basePath.length === 1 ? 1 : 2
+    const query = levelSearchable(basePath) ? (levelQueries[sideDepth] ?? mainQuery) : ''
+    onSelect(item, { path: basePath, query, source })
   }
 
   const measureSideRowTop = (panelIndex: number, rowIndex: number, panelAnchorTop: number, title: string) => {
@@ -463,7 +479,7 @@ export default function CascadePicker({
     // (unlike hovering/opening a list, which starts with no focused row).
     if (focusDepth === 0) {
       if (!mainChild || !activeItem) return false
-      const entries = sideLists[0]?.entries ?? getItems(mainChild, levelQueries[1] ?? '')
+      const entries = sideLists[0]?.entries ?? getItems(mainChild, effectiveQuery(mainChild, 1))
       if (entries.length === 0) return false
       const title = getLevelTitle ? getLevelTitle(mainChild, activeItem) : (activeItem.label ?? '')
       const top = measureSideRowTop(0, 0, box?.rowTop ?? 0, title)
@@ -479,7 +495,7 @@ export default function CascadePicker({
     const child = childOf(current, list.path)
     if (!child) return false
     const nextDepth = focusDepth + 1
-    const entries = getItems(child, levelQueries[nextDepth] ?? '')
+    const entries = getItems(child, effectiveQuery(child, nextDepth))
     if (entries.length === 0) return false
     const panelAnchorTop = sideHover[focusDepth - 1]?.anchorTop ?? box?.rowTop ?? 0
     const title = getLevelTitle ? getLevelTitle(child, current) : current.label
@@ -561,7 +577,7 @@ export default function CascadePicker({
     getRow: (i) => wrapRef.current?.querySelector<HTMLElement>(`[data-side-list="${focusDepth - 1}"] [data-side-idx="${i}"]`),
   })
 
-  const handleKey = (e: React.KeyboardEvent<HTMLInputElement>): boolean => {
+  const handleKey = (e: React.KeyboardEvent<HTMLElement>): boolean => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return false
     const key = e.key
     const lower = key.toLowerCase()
@@ -596,7 +612,10 @@ export default function CascadePicker({
       return true
     }
 
-    if (key === 'Backspace' && (levelQueries[focusDepth] ?? '') === '') {
+    const focusedPath = focusDepth === 0
+      ? path
+      : (sideLists[focusDepth - 1]?.path ?? path)
+    if (key === 'Backspace' && effectiveQuery(focusedPath, focusDepth) === '') {
       if (path.length > 0) {
         navigateTo(path.slice(0, -1), true)
         return true
@@ -641,7 +660,8 @@ export default function CascadePicker({
           onActivate={activateMainRow}
           onActiveIndexChange={(i) => { setSideEngaged(true); if (i !== activeIndexClamped) setActiveIndex(i) }}
           hideHint={!isMobile}
-          searchValue={mainQuery}
+          searchable={mainSearchable}
+          searchValue={mainEffectiveQuery}
           onSearchValueChange={(v) => setLevelQuery(0, v)}
           onSearchFocus={() => { if (focusDepth !== 0) setFocusDepth(0) }}
           onSearchKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
@@ -683,18 +703,22 @@ export default function CascadePicker({
         }
         const listIndex = placedSide.slice(0, cardIdx).filter((p) => p.panel.kind === 'list').length
         const hoveredRow = sideHover[listIndex]
+        const listSearchable = levelSearchable(panel.path)
         return (
           <div
             key={'list-' + panel.path.join('/')}
             data-picker-side
             data-side-level={cardIdx}
             data-side-list={listIndex}
+            tabIndex={listSearchable ? undefined : -1}
+            onKeyDown={listSearchable ? undefined : (e) => { if (handleKey(e)) e.preventDefault() }}
             style={{
               position: 'fixed', zIndex: 101 + cardIdx, left: pos.left, top: pos.top, width: pos.width,
               maxHeight: pos.maxHeight, display: 'flex', flexDirection: 'column',
               background: colors.overlayBg, border: '1px solid ' + colors.border,
               borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
               overflow: 'hidden',
+              ...(listSearchable ? null : { outline: 'none' }),
             }}
           >
             {panel.title && (
@@ -706,20 +730,22 @@ export default function CascadePicker({
                 {panel.title}
               </div>
             )}
-            <MenuSearchInput
-              data-side-search={listIndex + 1}
-              value={levelQueries[listIndex + 1] ?? ''}
-              onChange={(v) => setLevelQuery(listIndex + 1, v)}
-              onFocus={() => { if (focusDepth !== listIndex + 1) setFocusDepth(listIndex + 1) }}
-              onMouseDown={(e) => e.stopPropagation()}
-              onKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
-              placeholder={searchPlaceholder ?? ''}
-              style={{ flexShrink: 0, margin: '3px 10px 4px', width: 'calc(100% - 20px)' }}
-            />
+            {listSearchable && (
+              <MenuSearchInput
+                data-side-search={listIndex + 1}
+                value={levelQueries[listIndex + 1] ?? ''}
+                onChange={(v) => setLevelQuery(listIndex + 1, v)}
+                onFocus={() => { if (focusDepth !== listIndex + 1) setFocusDepth(listIndex + 1) }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
+                placeholder={searchPlaceholder ?? ''}
+                style={{ flexShrink: 0, margin: '3px 10px 4px', width: 'calc(100% - 20px)' }}
+              />
+            )}
             <MenuListScroller
               data-side-scroll={listIndex}
               rowSelector='[data-side-idx]'
-              refreshKey={`${panel.entries.length}|${levelQueries[listIndex + 1] ?? ''}|${panel.path.join('/')}`}
+              refreshKey={`${panel.entries.length}|${effectiveQuery(panel.path, listIndex + 1)}|${panel.path.join('/')}`}
               style={{ padding: '4px 0' }}
             >
               {panel.entries.length === 0 && (
