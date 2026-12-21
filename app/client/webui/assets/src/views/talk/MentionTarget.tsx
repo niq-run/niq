@@ -8,8 +8,8 @@
 // the `@` glyph itself is rendered by the row (the header reads "sender @ target").
 import { useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
-import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
-import { chipStyle, chipKindStyle, chipNameStyle } from '../../components/placeholderChipStyle'
+import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
+import { chipKindStyle, chipNameStyle } from '../../components/talk/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { RowCtx } from './RowCtx'
 
@@ -29,7 +29,7 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
   // mentions, right-click opens the menu (which also offers mention).
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id, { selectTarget: true }); return }
+    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }
@@ -45,13 +45,16 @@ export default function MentionTarget({ id, ctx }: { id: string; ctx: RowCtx }) 
       className={(mentionable ? 'badge-mention ' : '') + 'md-ref-chip mention-chip'}
       data-ref-kind="mention"
       style={{
-        ...chipStyle(colors),
-        fontSize: fontSizes.sm,
+        // Addressee label, not a mention placeholder: plain inline text with
+        // no chip frame/background so "sender @ receiver" stays visually one
+        // phrase and never reads like an inline @mention.
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        fontSize: fontSizes.sm, lineHeight: 1.35, whiteSpace: 'nowrap',
+        color: colors.accent,
         cursor: mentionable || onOpenDetail ? 'pointer' : (hasMenu ? 'context-menu' : 'default'),
         ...contextMenuElementStyle,
       }}
     >
-      {/* The same shared placeholder chip as @-mentions in the message body. */}
       <span style={chipKindStyle}>@</span>
       <span style={chipNameStyle}>{displayName(id)}</span>
       {menu && (

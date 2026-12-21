@@ -21,7 +21,6 @@ import (
 // project can spawn is one edit to read.
 func Register(ctx builtin.BuildContext, reg *builtin.Registry) {
 	registerReason(ctx, reg)
-	registerCoding(ctx, reg)
 	registerWorkspace(ctx, reg)
 	registerHost(ctx, reg)
 	registerTimer(ctx, reg)

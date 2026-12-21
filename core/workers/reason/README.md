@@ -384,6 +384,17 @@ too: its uniqueness domain is the whole transcript, so re-minting from 0 after
 a restart would collide with ids already in history and a result would patch
 the wrong message.
 
+### Workspaces (bound workspace guides)
+
+Every reason worker can bind workspace workers (`Config.WorkspaceGuides`,
+`params.workspaces`) and mount/unmount them at runtime through
+`workspace.attach` / `workspace.detach` — advertised data-plane extensions, not
+part of the model tool list. When the bound set is non-empty, each workspace
+gets a `[bound workspace: <id>]` guide message at the front of the transcript
+(and its capability schema is preloaded when listed in `PreloadTargets`). An
+attach appends the guide at the tail immediately; a detach appends nothing. The
+next compaction re-renders the whole effective set at the head.
+
 ### Context budget and compaction
 
 After each streamed round the worker records usage from `Usage` (latest

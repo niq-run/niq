@@ -524,7 +524,7 @@ tears down the conversation, so `⌃C` still needs a second press to leave).
 | both modes | Action |
 |---|---|
 | `⌃X` | input-mode picker: default / append / interrupt / schedule |
-| `⌃T` / `⌃V` | target / view pickers, scoped like the WebUI to reason/coding/niq workers (`↑`/`↓`, `j`/`k`, `⌃P`/`⌃N`, `enter`, `esc`; each scrolls when long) |
+| `⌃T` / `⌃V` | target / view pickers, scoped like the WebUI to reason/niq workers (`↑`/`↓`, `j`/`k`, `⌃P`/`⌃N`, `enter`, `esc`; each scrolls when long) |
 | mouse wheel | scroll one line per notch |
 | mouse drag | select text; release copies it |
 | `⌃C`, `⌃Q` | leave the conversation |

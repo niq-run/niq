@@ -1,5 +1,5 @@
 import type { EventPayload } from '../../types'
-import { getRoundMeta, inputContent } from '../../components/talk-utils'
+import { getRoundMeta, inputContent } from '../../components/talk/talk-utils'
 
 // The trigger a terminal response quotes: the human/system input that opened
 // its trace. Shared by TalkRows (which renders the quote box) and

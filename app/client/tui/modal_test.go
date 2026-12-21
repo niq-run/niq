@@ -216,7 +216,7 @@ func TestQuestionMarkOpensHelpInNormalMode(t *testing.T) {
 	}
 }
 
-// TestInputModePicker pins the delivery-mode popup: its rule segment, ctrl+x, the
+// TestInputModePicker pins the delivery-mode popup: its rule segment, the
 // three rows and applying a pick.
 func TestInputModePicker(t *testing.T) {
 	c, buf := newTestChat(t)
@@ -253,13 +253,13 @@ func TestInputModePicker(t *testing.T) {
 		t.Fatalf("the rule did not update: %q", h)
 	}
 
-	c.handleKey(t.Context(), press{Kind: pressMode}, nil)
+	c.openMenu(menuMode)
 	if c.menu != menuMode {
-		t.Fatal("ctrl+x did not open the input-mode picker")
+		t.Fatal("clicking input mode did not open the picker")
 	}
-	c.handleKey(t.Context(), press{Kind: pressMode}, nil)
+	c.handleKey(t.Context(), press{Kind: pressEsc}, nil)
 	if c.menu != menuNone {
-		t.Fatal("a second ctrl+x did not close the picker")
+		t.Fatal("esc did not close the input-mode picker")
 	}
 }
 

@@ -1,18 +1,19 @@
 import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import ViewHeader from '../components/ViewHeader'
-import ViewSettingsControl from '../components/ViewSettingsControl'
-import TalkTitle from '../components/TalkTitle'
-import ApprovalPopover from '../components/ApprovalPopover'
+import ViewHeader from '../components/shell/ViewHeader'
+import ViewSettingsControl from '../components/theme/ViewSettingsControl'
+import TalkTitle from '../components/talk/TalkTitle'
+import ApprovalPopover from '../components/worker/ApprovalPopover'
 import { useTheme, fontSizes, FontScaleProvider, FullscreenFontScaleProvider, FullscreenWidthProvider } from '../theme'
 import { useI18n } from '../i18n'
-import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk-utils'
-import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type ViewSettings, type ViewSettingKey } from '../types'
+import { isToolResult, mentionSpellings as buildMentionSpellings } from '../components/talk/talk-utils'
+import { isReasonFamilyType, isTalkPartnerType, isTalkVisibleType, USER_WORKER_ID, type ApprovalEntry, type EventPayload, type WorkerDetailTab, type WorkerInfo, type ViewSettings, type ViewSettingKey } from '../types'
 import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import { isEditableTarget } from '../shortcuts'
+import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
-import LoadingDots from '../components/LoadingDots'
+import LoadingDots from '../components/ui/LoadingDots'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
@@ -37,7 +38,7 @@ interface TalkViewProps {
   // exhausted history cannot keep re-triggering a page (which flickered the
   // button and jittered the scroll position).
   hasOlder?: boolean
-  onMention?: (workerId: string, opts?: { selectTarget?: boolean }) => void
+  onMention?: (workerId: string) => void
   // Right-clicking a worker badge opens its detail page (optionally on a tab).
   onOpenDetail?: (workerId: string, tab?: WorkerDetailTab) => void
   // Talk-avatar context-menu actions: add a worker to the watched set, or focus
@@ -49,6 +50,9 @@ interface TalkViewProps {
   workerTypes?: Record<string, string>
   // Declared display names (备注名): shown in place of a worker id when set.
   workerLabels?: Record<string, string>
+  // Full roster entries for mention chip hover details (description / tags /
+  // type); workerLabels/workerTypes still drive the lightweight row lookups.
+  workers?: WorkerInfo[]
   // Workers currently working (the sidebar's "工作中" set). The jump-to-bottom
   // button animates its activity ring while any worker in this pane is here.
   workingWorkers?: Set<string>
@@ -93,6 +97,8 @@ interface TalkViewProps {
   // False while this view is cached but hidden (single mode): local state
   // stays, but overlays must not show over the visible conversation.
   active?: boolean
+  // Which pane this view is (0 | 1), for the global keyboard-focus owner.
+  paneIndex?: 0 | 1
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
   // whenever it changes, so App can e.g. only trim the event cache while the
   // live tail is being followed.
@@ -118,9 +124,10 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workerLabels, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
+  const { owner: focusOwner } = useFocusOwner()
   // The conversation column's cap, shared with the header and the composer.
   // Centered layout puts both sides in one centered column; the avatar's side
   // is what tells them apart, and the cap still follows the width setting.
@@ -128,36 +135,48 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const columnMax = talkColumnMax(viewSettings)
   // Only reason workers (the conversation partners) get a standalone avatar
   // row; other workers' events carry their worker ID inline in the block title.
-  // A reason-FAMILY check: the generic reason worker and the coding reason
-  // worker (and any future reason-family worker) all produce the reason.*
-  // stream and left-side bubbles. Comparing to 'reason' exactly would drop the
-  // others' avatars, so their replies would inherit the previous speaker's.
+  // A reason-FAMILY check: the reason worker (and any future reason-family
+  // worker) produces the reason.* stream and left-side bubbles. Comparing to
+  // 'reason' exactly would drop the others' avatars, so their replies would
+  // inherit the previous speaker's.
   const isReason = useCallback((wid: string) => isReasonFamilyType(workerTypes[wid]), [workerTypes])
   // A talk-partner check (reason / niq) gates single-click avatar
   // mention: any partner's badge can be clicked to @mention it into the input.
   const isPartner = useCallback((wid: string) => isTalkPartnerType(workerTypes[wid]), [workerTypes])
   // Everyone whose traffic this view can show: partners plus agent bridges.
   const isVisible = useCallback((wid: string) => isTalkVisibleType(workerTypes[wid]), [workerTypes])
-  // Convert the human worker's id into a friendlier "you" for display. The
-  // [webui] channel marker stays untranslated (it is a transport name): the
-  // same human also speaks through other transports (lark bridge, ...), each
-  // with its own worker id, so marking the channel tells the reader which
-  // door the message came through.
+  // The human's own worker displays as a plain role word (用户 / User): the id
+  // and transport behind it are noise in the conversation.
   const displayName = useCallback(
     (wid?: string) => {
       if (!wid) return ''
-      if (wid === humanId) return `${t('talk.you')}[webui]`
+      if (wid === humanId) return t('talk.user')
       return workerLabels?.[wid] || wid
     },
     [humanId, t, workerLabels],
   )
-  // Partner @-mention spellings for transcript chips: same labels/ids the
-  // composer and mentionsIn resolve.
-  const mentionSpellingList = useMemo(() => buildMentionSpellings(
-    Object.keys(workerTypes)
-      .filter((id) => isTalkPartnerType(workerTypes[id]))
-      .map((id) => ({ id, label: workerLabels?.[id] })),
-  ), [workerTypes, workerLabels])
+  const workerById = useMemo(() => new Map(workers.map((w) => [w.id, w])), [workers])
+  // @-mention spellings for transcript chips: same labels/ids the composer
+  // and mentionsIn resolve. Use the full roster when it has arrived so a sent
+  // worker token (including non-partner mentions) resolves its display name
+  // and hover details; fall back to the partner list while the roster loads.
+  const mentionSpellingList = useMemo(() => {
+    if (workers.length > 0) return buildMentionSpellings(workers)
+    return buildMentionSpellings(
+      Object.keys(workerTypes)
+        .filter((id) => isTalkPartnerType(workerTypes[id]))
+        .map((id) => {
+          const w = workerById.get(id)
+          return {
+            id,
+            label: workerLabels?.[id] ?? w?.label,
+            type: w?.type ?? workerTypes[id],
+            description: w?.description,
+            tags: w?.tags,
+          }
+        }),
+    )
+  }, [workers, workerTypes, workerLabels, workerById])
   // Who an event went to. A REQUEST carries no target_worker_id — the bus
   // delivers it to whichever worker serves it — so its single recipient is the
   // address: a tool call, or the request.cancel that stops one. An ANSWER
@@ -330,16 +349,39 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   }, [workingWorkers, talkWorkers, workerTypes])
 
   // A rebuilt timeline (switching the selected worker, changing the filter)
-  // fades in rather than snapping. The scroller is not remounted, so its scroll
-  // position and the rows' own state survive; the animation is just opacity.
+  // enters with an animation rather than snapping. The scroller is not
+  // remounted, so its scroll position and the rows' own state survive.
+  //
+  // The animation is CSS, not a hard-coded fade: styles.css defines the
+  // default, and a scheme's own CSS may replace it for the same class (the
+  // Terminal scheme plays a CRT power-on). The class is removed and re-added
+  // with a forced reflow so a second switch restarts it.
   // The first value is adopted quietly: the initial load has its own dots.
+  // The animation goes on the wrapper, not on the scroller: the scroller also
+  // carries the mount fade-in, and swapping its `animation` property for ours
+  // (then back) restarts that fade -- a visible blink right after the entry.
+  const scopeBoxRef = useRef<HTMLDivElement>(null)
   const lastScopeSeqRef = useRef(scopeSeq)
   useEffect(() => {
     if (scopeSeq === lastScopeSeqRef.current) return
     lastScopeSeqRef.current = scopeSeq
-    const el = scrollRef.current
-    if (!el || typeof el.animate !== 'function') return
-    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+    const el = scopeBoxRef.current
+    if (!el) return
+    el.classList.remove('talk-scope-enter')
+    void el.offsetWidth
+    el.classList.add('talk-scope-enter')
+    let timer = 0
+    const done = () => {
+      el.classList.remove('talk-scope-enter')
+      el.removeEventListener('animationend', onEnd)
+      window.clearTimeout(timer)
+    }
+    // A descendant's animation must not end the entry early.
+    const onEnd = (e: AnimationEvent) => { if (e.target === el) done() }
+    el.addEventListener('animationend', onEnd)
+    // Fallback: no animation defined (or animations disabled).
+    timer = window.setTimeout(done, 800)
+    return done
   }, [scopeSeq, scrollRef])
 
   // Shared box metrics for tool-style blocks (also read by the row components).
@@ -508,6 +550,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
+      if (focusOwner !== paneIndex) return
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey) return
       if (isEditableTarget(e.target)) return
       if (document.querySelector('[role="dialog"]')) return
@@ -554,7 +597,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active, markManual, scrollRef, scrollToBottom, jumpToInput])
+  }, [active, focusOwner, paneIndex, markManual, scrollRef, scrollToBottom, jumpToInput])
 
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
@@ -590,7 +633,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     <ViewHeader
       // Which workers this conversation is about, not a generic "Talk": in a
       // split, the two headers are then telling the panes apart.
-      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active} onOpenDetail={onOpenDetail} />}
+      title={<TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active && focusOwner === paneIndex} onOpenDetail={onOpenDetail} />}
       after={approvalPill}
       // Loading older history lives in the header's middle (overlaid, no
       // height change): a folded run can load with no free space at the top of
@@ -665,7 +708,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       {header}
       {/* Relative wrapper hosts the floating scroll-to-bottom button just
           above the input box (the input is the next sibling in App's column). */}
-      <div style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
+      <div ref={scopeBoxRef} style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
         {/* Phone gutters shrink to 12px (desktop keeps 24px) so the full-width
             bubbles really span the screen instead of losing width twice. */}
         {/* The list alone fades in when the view remounts on a conversation

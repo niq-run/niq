@@ -54,30 +54,52 @@ func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // slow remote call cost nothing but its own goroutine (the SDK multiplexes
 // concurrent requests over one session by JSON-RPC id). cfg is immutable per
 // client: mcp.server.update installs a new client instead of mutating this one.
+type clientHooks struct {
+	// onToolsChanged is called when the remote server notifies that its tool
+	// list changed (notifications/tools/list_changed). The worker uses it to
+	// invalidate and refresh its cache; nil disables the subscription.
+	onToolsChanged func()
+	// onElicit handles a server's elicitation/create (delivered through the
+	// SDK's MRTR middleware from tools/call, prompts/get or resources/read).
+	// Nil leaves elicitation unadvertised.
+	onElicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
+	// authorize returns an Authorization header value for a server with an
+	// auth config. force=true asks for refresh (oauth) or a fresh token prompt
+	// (token) after a 401/403.
+	authorize func(context.Context, bool) (string, error)
+}
+
 type serverClient struct {
 	cfg        ServerConfig
 	httpClient *http.Client
+	hooks      clientHooks
 
 	mu      sync.Mutex
 	client  *mcp.Client
 	session *mcp.ClientSession
 }
 
-func newServerClient(cfg ServerConfig, resolve func(string) string) *serverClient {
+func newServerClient(cfg ServerConfig, resolve func(string) string, hooks clientHooks) *serverClient {
 	if resolve == nil {
 		resolve = resolveEnv
 	}
 	rt := http.RoundTripper(http.DefaultTransport)
+	if hooks.authorize != nil {
+		rt = &authTransport{base: rt, authorize: hooks.authorize}
+	}
 	if len(cfg.Headers) > 0 {
 		h := http.Header{}
 		for k, v := range cfg.Headers {
 			h.Set(k, v)
 		}
-		rt = &headersTransport{base: http.DefaultTransport, headers: h, resolve: resolve}
+		// Outer wrapper: extra headers are applied first, then authTransport
+		// sets/overrides Authorization (including on its single auth retry).
+		rt = &headersTransport{base: rt, headers: h, resolve: resolve}
 	}
 	return &serverClient{
 		cfg:        cfg,
 		httpClient: &http.Client{Transport: rt},
+		hooks:      hooks,
 	}
 }
 
@@ -99,6 +121,24 @@ func (c *serverClient) connected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.session != nil
+}
+
+// status reports the live session's negotiated protocol version and server
+// identity, once connected. It never connects.
+func (c *serverClient) status() (connected bool, protocolVersion string, serverInfo *mcp.Implementation) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session == nil {
+		return false, "", nil
+	}
+	if ir := c.session.InitializeResult(); ir != nil {
+		protocolVersion = ir.ProtocolVersion
+		if ir.ServerInfo != nil {
+			cp := *ir.ServerInfo
+			serverInfo = &cp
+		}
+	}
+	return true, protocolVersion, serverInfo
 }
 
 // sessionFor returns a live session, connecting when there is none. The
@@ -123,7 +163,30 @@ func (c *serverClient) connectLocked(ctx context.Context) error {
 		c.session = nil
 	}
 	c.client = nil
-	client := mcp.NewClient(&mcp.Implementation{Name: "niq-mcp-worker", Version: "0.1.0"}, nil)
+	opts := &mcp.ClientOptions{
+		// niq is deliberately decoupled from the caller's filesystem. The SDK
+		// default still advertises the deprecated roots capability; declare
+		// only elicitation, which the worker bridges to its configured
+		// approver (no roots or sampling).
+		Capabilities: &mcp.ClientCapabilities{
+			Elicitation: &mcp.ElicitationCapabilities{
+				Form: &mcp.FormElicitationCapabilities{},
+				URL:  &mcp.URLElicitationCapabilities{},
+			},
+		},
+	}
+	if c.hooks.onToolsChanged != nil {
+		// When the server advertises tools.listChanged, the SDK opens a
+		// subscriptions/listen stream on 2026-07-28 (or the legacy standalone
+		// SSE stream) and routes notifications/tools/list_changed here.
+		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) {
+			c.hooks.onToolsChanged()
+		}
+	}
+	if c.hooks.onElicit != nil {
+		opts.ElicitationHandler = c.hooks.onElicit
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "niq-mcp-worker", Version: "0.1.0"}, opts)
 	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:   c.cfg.URL,
 		HTTPClient: c.httpClient,
@@ -139,15 +202,17 @@ func (c *serverClient) connectLocked(ctx context.Context) error {
 	return nil
 }
 
-func (c *serverClient) ListTools(ctx context.Context) ([]toolInfo, error) {
+// ListTools returns a server's tools and the server's cache TTL hint in
+// milliseconds (SEP-2549; 0 means no positive hint / immediately stale).
+func (c *serverClient) ListTools(ctx context.Context) ([]toolInfo, int, error) {
 	sess, err := c.sessionFor(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	res, err := sess.ListTools(ctx, nil)
 	if err != nil {
 		c.dropSession(sess)
-		return nil, fmt.Errorf("mcp: %s tools/list: %w", c.cfg.Name, err)
+		return nil, 0, fmt.Errorf("mcp: %s tools/list: %w", c.cfg.Name, err)
 	}
 	out := make([]toolInfo, 0, len(res.Tools))
 	for _, t := range res.Tools {
@@ -158,7 +223,23 @@ func (c *serverClient) ListTools(ctx context.Context) ([]toolInfo, error) {
 			OutputSchema: t.OutputSchema,
 		})
 	}
-	return out, nil
+	return out, res.GetTTLMs(), nil
+}
+
+// ToolExecutionError is a remote tool returning isError: true. MCP treats it
+// as a tool execution error (not a protocol error), and the bus surfaces it as
+// request.failed so the caller can tell a failed tool from a successful result.
+type ToolExecutionError struct {
+	Server string
+	Tool   string
+	Text   string
+}
+
+func (e *ToolExecutionError) Error() string {
+	if e.Text == "" {
+		return fmt.Sprintf("mcp: %s tools/call %s returned an error", e.Server, e.Tool)
+	}
+	return fmt.Sprintf("mcp: %s tools/call %s failed: %s", e.Server, e.Tool, e.Text)
 }
 
 func (c *serverClient) CallTool(ctx context.Context, name string, args map[string]any) (string, error) {
@@ -166,16 +247,26 @@ func (c *serverClient) CallTool(ctx context.Context, name string, args map[strin
 	if err != nil {
 		return "", err
 	}
+	ctx = withElicitMeta(ctx, elicitMeta{Server: c.cfg.Name, Tool: name})
 	res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		c.dropSession(sess)
 		return "", fmt.Errorf("mcp: %s tools/call %s: %w", c.cfg.Name, name, err)
+	}
+	if res == nil {
+		return "", fmt.Errorf("mcp: %s tools/call %s: empty result", c.cfg.Name, name)
+	}
+	if res.IsError {
+		return "", &ToolExecutionError{Server: c.cfg.Name, Tool: name, Text: renderResult(res)}
 	}
 	return renderResult(res), nil
 }
 
 // renderResult flattens a CallToolResult into plain text for the request.completed reply.
 func renderResult(res *mcp.CallToolResult) string {
+	if res == nil {
+		return ""
+	}
 	var sb strings.Builder
 	for _, content := range res.Content {
 		switch ct := content.(type) {

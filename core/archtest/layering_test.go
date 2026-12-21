@@ -36,10 +36,7 @@ func layer(pkg string) int {
 // an edge needs a reason recorded here — and the test fails until one is. This
 // is a declaration point, not a ban: a genuine need is expected to appear and
 // be justified, case by case, rather than be reasoned away.
-var workerEdges = map[[2]string]string{
-	{"core/workers/coding", "core/workers/reason"}:            "reason family: coding is a variant of the generic worker and reuses its engine and default toolkit",
-	{"core/workers/coding", "core/workers/reason/transcript"}: "reason family: coding builds a transcript from the shared transcript type",
-}
+var workerEdges = map[[2]string]string{}
 
 func isUnder(pkg, parent string) bool {
 	return pkg == parent || strings.HasPrefix(pkg, parent+"/")

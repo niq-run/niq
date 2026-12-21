@@ -85,15 +85,14 @@ retire it when that attention is no longer needed.
 
 | Kind | Use it for | Not for |
 |---|---|---|
-| **reason** | a distinct focus that needs reasoning and its own context | file edits, domain actions |
-| **coding** | a workspace-bound engineering task: feature, bugfix, refactor, test pass | open-ended research or chat |
+| **reason** | a distinct focus that needs reasoning and its own context; bind a workspace for workspace-bound work (feature, bugfix, refactor, test pass) | open-ended chat without a goal |
 | **capability** | one domain of action (workspace, timer, program, history, directory, mcp, niq) | natural-language reasoning |
 | **custom** | a capability the system does not have yet | work a reason worker can do |
 
-`coding` is a reason worker tuned for a workspace. It binds a workspace worker,
-seeds the workspace guide and the project's `AGENT.md`, and preserves edited files
-through compaction. Use it when the job is "change this repo/directory", not for
-general thinking.
+Bind a workspace worker to a `reason` worker (its `workspaces` param) when the
+job is "change this repo/directory". The bound workspace guide is seeded at the
+front of the transcript (and preloaded), so the worker starts knowing which
+workspace to use for file and shell actions.
 
 Capability workers are not agents: a natural-language `message` to them produces
 silence. Address them through their events.
@@ -205,7 +204,7 @@ milestone, what needs escalation, and where results go.
 5. Identify the trigger sources — user input, a timer, or events from a domain
    worker — and who receives them.
 6. Choose the smallest strategy: yourself, a temporary worker, a resident worker,
-   a coding worker, or a coordinator with task executors.
+   a workspace-bound reason worker, or a coordinator with task executors.
 7. Act on the smallest verifiable step.
 8. Report progress and blockers to your assigner; leave stable rules in programs
    and data in the workspace.

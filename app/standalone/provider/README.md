@@ -81,7 +81,7 @@ the next call without a restart. A provider or model that no longer exists is
 reported at `Use`, not buried in a request.
 
 `EnsureLLMConfigured(cfg, workers, path)` demands a provider only when a
-`reason` or `coding` worker is declared, failing with an error naming `path`;
+`reason` worker is declared, failing with an error naming `path`;
 seeding the example file is the caller's job.
 
 ## Files

@@ -70,6 +70,9 @@ func Run(opts Options) error {
 	if err := migrate.EnsureProjects(store.ProjectsRoot()); err != nil {
 		log.Printf("[gateway] migrate projects: %v", err)
 	}
+	if err := migrate.EnsureSecrets(store.SecretsDir()); err != nil {
+		log.Printf("[gateway] migrate secrets: %v", err)
+	}
 	c := New(opts.Addr)
 	for _, m := range opts.UI {
 		c.Mount(m)

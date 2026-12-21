@@ -9,7 +9,35 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/niq-run/niq/core/kit/secret"
 )
+
+// AuthConfig describes how a server obtains its Authorization bearer
+// credential. Type=token means a fixed token secret in the shared store (the
+// credential worker prompts the user if missing); type=oauth means an OAuth
+// token bundle completed by the credential worker (no callback URL: device
+// authorization grant or client credentials). Credentials are always stored in
+// the shared secret store, never in this config; client_secret_ref is a
+// credential reference (vault://, env://, file://), never a literal secret.
+type AuthConfig struct {
+	Type     string `json:"type"` // token | oauth
+	Name     string `json:"name,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	// Token prompt context (optional).
+	Scenario string `json:"scenario,omitempty"`
+	// OAuth flow configuration.
+	Resource                    string   `json:"resource,omitempty"`
+	Issuer                      string   `json:"issuer,omitempty"`
+	Grant                       string   `json:"grant,omitempty"` // device | client_credentials
+	DeviceAuthorizationEndpoint string   `json:"device_authorization_endpoint,omitempty"`
+	TokenEndpoint               string   `json:"token_endpoint,omitempty"`
+	ClientID                    string   `json:"client_id,omitempty"`
+	ClientSecretRef             string   `json:"client_secret_ref,omitempty"`
+	TokenEndpointAuthMethod     string   `json:"token_endpoint_auth_method,omitempty"`
+	Scopes                      []string `json:"scopes,omitempty"`
+}
 
 // ServerConfig describes one remote MCP endpoint to proxy.
 type ServerConfig struct {
@@ -32,6 +60,9 @@ type ServerConfig struct {
 	// these names. It is the per-server form; the worker-level AllowedTools is
 	// a legacy fallback used when a server declares none.
 	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// Auth enables credential-worker-backed Authorization headers. Nil keeps
+	// the static headers-only behavior.
+	Auth *AuthConfig `json:"auth,omitempty"`
 }
 
 // Config is the mcp worker's construction config (from params).
@@ -94,12 +125,100 @@ func ParseConfig(params map[string]any) (Config, error) {
 				sc.Headers[k] = valueString(v)
 			}
 		}
+		if rawAuth, ok := sm["auth"]; ok && rawAuth != nil {
+			auth, err := parseAuthConfig(rawAuth)
+			if err != nil {
+				return Config{}, fmt.Errorf("mcp: server[%d]: %w", i, err)
+			}
+			sc.Auth = auth
+		}
 		if sc.Name == "" || sc.URL == "" {
 			return Config{}, fmt.Errorf("mcp: server[%d] requires non-empty name and url", i)
 		}
 		cfg.Servers = append(cfg.Servers, sc)
 	}
 	return cfg, nil
+}
+
+// parseAuthConfig validates and decodes one server's auth block.
+func parseAuthConfig(raw any) (*AuthConfig, error) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("auth must be an object")
+	}
+	a := &AuthConfig{
+		Type:                        strings.ToLower(strings.TrimSpace(valueString(m["type"]))),
+		Name:                        strings.TrimSpace(valueString(m["name"])),
+		Label:                       strings.TrimSpace(valueString(m["label"])),
+		Provider:                    strings.TrimSpace(valueString(m["provider"])),
+		Scenario:                    strings.TrimSpace(valueString(m["scenario"])),
+		Resource:                    strings.TrimSpace(valueString(m["resource"])),
+		Issuer:                      strings.TrimSpace(valueString(m["issuer"])),
+		Grant:                       strings.ToLower(strings.TrimSpace(valueString(m["grant"]))),
+		DeviceAuthorizationEndpoint: strings.TrimSpace(valueString(m["device_authorization_endpoint"])),
+		TokenEndpoint:               strings.TrimSpace(valueString(m["token_endpoint"])),
+		ClientID:                    strings.TrimSpace(valueString(m["client_id"])),
+		ClientSecretRef:             strings.TrimSpace(valueString(m["client_secret_ref"])),
+		TokenEndpointAuthMethod:     strings.TrimSpace(valueString(m["token_endpoint_auth_method"])),
+		Scopes:                      stringList(m["scopes"]),
+	}
+	if a.Type != string(secret.KindToken) && a.Type != string(secret.KindOAuth) {
+		return nil, fmt.Errorf("auth.type must be token or oauth")
+	}
+	if a.ClientSecretRef != "" && !isAuthCredentialRef(a.ClientSecretRef) {
+		return nil, fmt.Errorf("auth.client_secret_ref must be a credential reference (vault://, env://, file://)")
+	}
+	if a.Type == string(secret.KindOAuth) {
+		if a.TokenEndpoint == "" || a.ClientID == "" {
+			return nil, fmt.Errorf("auth oauth requires token_endpoint and client_id")
+		}
+		if a.Grant != "" && a.Grant != "device" && a.Grant != "client_credentials" {
+			return nil, fmt.Errorf("auth.grant must be device or client_credentials")
+		}
+	}
+	return a, nil
+}
+
+func isAuthCredentialRef(v string) bool {
+	for _, p := range []string{"vault://", "env://", "file://"} {
+		if strings.HasPrefix(v, p) && len(v) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// authArg renders an AuthConfig as the params map persisted in servers[].
+func authArg(a *AuthConfig) map[string]any {
+	if a == nil {
+		return nil
+	}
+	m := map[string]any{"type": a.Type}
+	set := func(k, v string) {
+		if v != "" {
+			m[k] = v
+		}
+	}
+	set("name", a.Name)
+	set("label", a.Label)
+	set("provider", a.Provider)
+	set("scenario", a.Scenario)
+	set("resource", a.Resource)
+	set("issuer", a.Issuer)
+	set("grant", a.Grant)
+	set("device_authorization_endpoint", a.DeviceAuthorizationEndpoint)
+	set("token_endpoint", a.TokenEndpoint)
+	set("client_id", a.ClientID)
+	set("client_secret_ref", a.ClientSecretRef)
+	set("token_endpoint_auth_method", a.TokenEndpointAuthMethod)
+	if len(a.Scopes) > 0 {
+		scopes := make([]any, 0, len(a.Scopes))
+		for _, s := range a.Scopes {
+			scopes = append(scopes, s)
+		}
+		m["scopes"] = scopes
+	}
+	return m
 }
 
 func valueString(v any) string {

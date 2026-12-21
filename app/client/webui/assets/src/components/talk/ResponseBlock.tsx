@@ -1,0 +1,679 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
+import { useI18n } from '../../i18n'
+import { pushEscape } from '../ui/escapeStack'
+import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
+import TurnUsagePopover from './TurnUsagePopover'
+import FontSizeChoices from '../theme/FontSizeChoices'
+import WidthChoices from '../theme/WidthChoices'
+import TextButton from '../ui/TextButton'
+import QuickSend from './QuickSend'
+import type { UsageAnchor } from './ContextUsagePanel'
+import { makeMdComponents } from './MarkdownComponents'
+import type { EventPayload } from '../../types'
+
+// useMetaKey tracks the macOS Command key while it is held, so a reply card can
+// show a click affordance (a hover tint + pointer cursor) only while the modifier
+// is down. It resets on window blur, so Cmd+Tab away does not leave a stuck tint.
+function useMetaKey() {
+  const [down, setDown] = useState(false)
+  useEffect(() => {
+    const kd = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(true) }
+    const ku = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(false) }
+    const blur = () => setDown(false)
+    window.addEventListener('keydown', kd)
+    window.addEventListener('keyup', ku)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', kd)
+      window.removeEventListener('keyup', ku)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
+  return down
+}
+
+interface ResponseBlockProps {
+  evt: EventPayload
+  quotedText?: string | null
+  quotedWorker?: string | null
+  // When set, the quoted box is clickable and jumps to the original event.
+  quotedEvtId?: string
+  // The trigger has not loaded yet but older history may still bring it in:
+  // reserve the quote box (same height) with a loading line instead of leaving
+  // it out and shifting every row below when it finally arrives.
+  quotePending?: boolean
+  onQuoteClick?: (evtId: string) => void
+  // The trigger's accumulated cost, shown on the round that closed the turn
+  // (tool_calls == 0). See computeTurnUsage.
+  turnUsage?: TurnUsage
+  // The streaming tail is not a real event yet (its synthetic timestamp moves
+  // with every delta), so it hides the clock until the response commits.
+  showTimestamp?: boolean
+  // False while the owning conversation view is cached but hidden: the
+  // full-screen reader keeps its state but must not cover the visible view.
+  viewShown?: boolean
+  // Scrolls the conversation back to the top of this reply (its quoted trigger
+  // included). Wired by the talk rows to the scroller's event jump.
+  onScrollToTop?: () => void
+  // Sends a message from the full-screen reader's quick input (the corner
+  // button). Absent outside the talk view, where there is nowhere to send.
+  onQuickSend?: (text: string) => Promise<boolean>
+}
+
+// TurnChip is the turn's total, drawn on the quoted input (the message that set
+// it off) or just above the card when there is no quote. It opens the per-round
+// list; the totals alone are what stays visible.
+function TurnChip({ turnUsage, colors, t }: {
+  turnUsage: TurnUsage
+  colors: any
+  t: (k: any, vars?: Record<string, string | number>) => string
+}) {
+  const [anchor, setAnchor] = useState<UsageAnchor | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
+  const canOpen = turnUsage.items.length > 0
+  const open = () => {
+    const r = ref.current?.getBoundingClientRect()
+    if (!r || !canOpen) return
+    setAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+  }
+  const pct = turnUsage.input > 0 ? (turnUsage.cached / turnUsage.input) * 100 : 0
+  return (
+    <>
+      <span
+        ref={ref}
+        // Marks the opener so the popover's outside-click handler does not treat
+        // a tap on it as "dismiss".
+        data-turn-usage=""
+        role={canOpen ? 'button' : undefined}
+        className={canOpen ? 'btn-hover' : undefined}
+        onClick={canOpen ? (e) => {
+          // The quote box navigates on click (jump to the source message); the
+          // chip is a control of its own.
+          e.stopPropagation()
+          if (anchor) setAnchor(null)
+          else open()
+        } : undefined}
+        title={t('turn.tooltip', {
+          input: formatCompact(turnUsage.input),
+          cached: formatCompact(turnUsage.cached),
+          output: formatCompact(turnUsage.output),
+          elapsed: formatElapsed(turnUsage.elapsed),
+        })}
+        style={{
+          flexShrink: 0, marginLeft: 'auto', padding: '1px 4px',
+          fontSize: fontSizes.xs, color: colors.textDimmed,
+          whiteSpace: 'nowrap', fontStyle: 'normal', userSelect: 'none',
+          fontVariantNumeric: 'tabular-nums',
+          cursor: canOpen ? 'pointer' : undefined, borderRadius: 4,
+        }}
+      >
+        {t('turn.summary', {
+          spent: formatCompact(turnUsage.spent),
+          pct: formatPercent(pct),
+          elapsed: formatElapsed(turnUsage.elapsed),
+        })}
+      </span>
+      {anchor && (
+        <TurnUsagePopover turnUsage={turnUsage} anchor={anchor} onClose={() => setAnchor(null)} />
+      )}
+    </>
+  )
+}
+
+// copyText writes to the clipboard, falling back to a hidden textarea when the
+// async Clipboard API is unavailable (e.g. a non-secure context).
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+  }
+}
+
+// FullscreenSizeControl is the reader's text-size control, tucked into the
+// bottom-right corner. It mirrors the conversation's view-settings popover —
+// the same four steps, the same live percentage — because the reader has its
+// own multiplier (the reading surface can be resized without touching the
+// conversation behind it). A preset click and Cmd+wheel write the same value,
+// so the percentage is the honest readout in both cases.
+function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => string }) {
+  const scale = useFullscreenFontScale()
+  const setScale = useSetFullscreenFontScale()
+  const width = useFullscreenWidth()
+  const setWidth = useSetFullscreenWidth()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Outside click closes the choices. Registered a frame late so the click
+  // that opens them does not immediately count as one.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  // Escape closes the choices first: the reader pushed its own handler on
+  // mount and this one sits above it while the popover is open, so a second
+  // Escape still leaves full screen.
+  useEffect(() => {
+    if (!open) return
+    return pushEscape(() => setOpen(false))
+  }, [open])
+
+  // No setter means the host has no reading size to change (a reader opened
+  // outside the talk view); the corner stays clean instead of offering a
+  // control that cannot do anything.
+  if (!setScale) return null
+
+  return (
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex' }}>
+      <span
+        onClick={() => setOpen(v => !v)}
+        title={t('view.fontSize.hint')}
+        className="btn-hover"
+        style={{
+          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
+          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
+          lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
+        }}
+      >
+        {t('view.fontSize')}
+        <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>{Math.round(scale * 100)}%</span>
+      </span>
+      {open && (
+        <div style={{
+          position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 601,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+          boxShadow: 'var(--niq-popup-shadow)', padding: '10px 12px',
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
+        }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.fontSize.hint')}</span>
+            <FontSizeChoices value={scale} onChange={setScale} />
+          </div>
+          {setWidth && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, whiteSpace: 'nowrap' }}>{t('view.width.hint')}</span>
+              <WidthChoices value={width} onChange={setWidth} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// FullscreenResponse is the reading view: the response alone, on an opaque
+// full-viewport canvas, in one centered column. Everything else — sidebar,
+// conversation, its own card chrome — is gone, so a long answer is read
+// without the reply bubble squeezing its line length.
+//
+// Dismissal is Escape or the corner button; the backdrop deliberately does not
+// close it, because a click that ends a text selection would otherwise throw
+// the reader out mid-sentence.
+function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
+  text: string
+  dark: boolean
+  colors: any
+  t: (k: any) => string
+  onClose: () => void
+  // The quick message box in the corner; omitted when the reader has no way
+  // to send (it is opened outside a conversation).
+  onQuickSend?: (text: string) => Promise<boolean>
+}) {
+  // The reader's own size and measure, not the conversation's: the two are
+  // independent, so Cmd+wheel or the corner control in one leaves the other
+  // where it was.
+  const fontScale = useFullscreenFontScale()
+  const width = useFullscreenWidth()
+
+  // Push the Escape handler ONCE on mount (through a ref), so a later re-render
+  // (onClose is an inline arrow) cannot re-order it above a diagram's own full
+  // screen opened on top of this one.
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => pushEscape(() => closeRef.current()), [])
+
+  return createPortal(
+    <>
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fade-in"
+        data-font-zoom="fullscreen"
+        style={{
+          position: 'fixed', inset: 0, zIndex: 600,
+          // The page canvas, not a dim scrim: this is a place to read, so the
+          // surface matches the app's own background in both themes.
+          background: colors.bg,
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          overscrollBehavior: 'contain',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
+          {/* Line length is what the bubble never gets right in fullscreen:
+              cap the measure and let the text breathe at reading size. */}
+          <div
+            className="md-content md-fullscreen"
+            style={{
+              width: '100%', maxWidth: width + '%',
+              fontSize: Math.round(fontSizes.md * fontScale),
+              lineHeight: 1.75,
+              // The same body tone as the card: entering full screen must not
+              // change how the text reads, only how much room it has.
+              color: colors.replyText,
+            }}
+          >
+            <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+          </div>
+        </div>
+      </div>
+      {/* The reader's controls, top right: text size beside the close mark
+          (the reading surface owns its own size, so the control belongs to
+          the page chrome, not the corner). */}
+      <div style={{
+        position: 'fixed', top: 14, right: 18, zIndex: 601,
+        display: 'flex', alignItems: 'center', gap: 10,
+      }}>
+        <FullscreenSizeControl colors={colors} t={t} />
+        <span
+          onClick={onClose}
+          className="btn-hover"
+          title={t('response.fullscreen.exit')}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            border: '1px solid ' + colors.border, borderRadius: 4,
+            padding: '1px 8px', lineHeight: '20px',
+            fontSize: fontSizes.sm, color: colors.textDim,
+            background: colors.bg,
+          }}
+        >
+          {'\u2715'}
+        </span>
+      </div>
+      {onQuickSend && <QuickSend onSend={onQuickSend} />}
+    </>,
+    document.body,
+  )
+}
+
+// ResponseCard is the response body: the rendered markdown plus a small copy
+// affordance at its bottom-left. Right-clicking (or long-pressing) the card
+// opens a menu with the same copy action, so the whole response can be taken
+// without hand-selecting the rendered text.
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend }: {
+  text: string
+  // When the response landed; shown in the footer, at the end of the copy row.
+  // Undefined while streaming, when there is no final time yet.
+  timestamp?: number
+  // This round's wall clock / time-to-first-token, from reason.response meta.
+  // Zero/undefined while streaming or on older events (no meta).
+  durationMs?: number
+  ttftMs?: number
+  dark: boolean
+  colors: any
+  t: (k: any, vars?: Record<string, string | number>) => string
+  // See ResponseBlockProps.viewShown.
+  viewShown?: boolean
+  // See ResponseBlockProps.onScrollToTop.
+  onScrollToTop?: () => void
+  // See ResponseBlockProps.onQuickSend.
+  onQuickSend?: (text: string) => Promise<boolean>
+}) {
+  const [copied, setCopied] = useState(false)
+  // What the right-click menu will copy: the link under the pointer, the
+  // current selection, or (neither) the whole reply. Captured when the menu
+  // opens -- a click inside the menu can clear the selection. The anchor is
+  // kept so the menu can mark it as hit (see below).
+  const [menu, setMenu] = useState<{ x: number; y: number; link?: string; selection?: string; anchor?: HTMLElement } | null>(null)
+  // While the menu is open on a link, that link is tinted: the pointer sits
+  // over the menu, so without a mark there is nothing on the page saying which
+  // link the "copy link" row belongs to. The style is restored when the menu
+  // closes (or the card unmounts).
+  useLayoutEffect(() => {
+    const el = menu?.anchor
+    if (!el) return
+    const prev = { background: el.style.background, borderRadius: el.style.borderRadius, boxShadow: el.style.boxShadow }
+    el.style.background = colors.accentBg
+    el.style.borderRadius = '3px'
+    el.style.boxShadow = '0 0 0 2px ' + colors.accentBg
+    return () => {
+      el.style.background = prev.background
+      el.style.borderRadius = prev.borderRadius
+      el.style.boxShadow = prev.boxShadow
+    }
+  }, [menu?.anchor, colors.accentBg])
+  // Fullscreen is card state, not view state: the reader belongs to this one
+  // reply, and closing it returns to the same scroll position behind it.
+  const [full, setFull] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  const fontScale = useFontScale()
+  // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
+  // the reading view (the same fullscreen the footer link opens).
+  const cmdDown = useMetaKey()
+  const [hovering, setHovering] = useState(false)
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  const copy = async (what: string) => {
+    await copyText(what)
+    setCopied(true)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  // While Cmd is held the card is a click target: a translucent tint over the
+  // surface is the hover affordance. The tint is a background-image gradient, so
+  // the text layered above it is untouched.
+  const tint = cmdDown && hovering
+    ? (dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)')
+    : undefined
+
+  return (
+    <div
+      data-response-card=""
+      onContextMenu={(e) => {
+        e.preventDefault()
+        // What was actually pointed at wins over the whole reply: the link
+        // under the cursor, else the text the reader selected.
+        const anchor = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+        const selection = window.getSelection()?.toString().trim() || undefined
+        setMenu({ x: e.clientX, y: e.clientY, link: anchor?.href || undefined, selection, anchor: anchor ?? undefined })
+      }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onClick={(e) => {
+        // Cmd+click opens the reading view (the same fullscreen the footer
+        // link opens). The back-to-top gesture lives on the whole row, not
+        // here: it also covers the quoted trigger and the badge (see rows).
+        if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) }
+      }}
+      style={{
+        // Same message surface as the input bubbles and the composer.
+        background: colors.inputBg,
+        backgroundImage: tint ? `linear-gradient(${tint}, ${tint})` : undefined,
+        cursor: cmdDown ? 'pointer' : 'auto',
+        border: '1px solid ' + colors.border,
+        padding: '12px 16px',
+        fontSize: Math.round(fontSizes.md * fontScale),
+        lineHeight: 1.6,
+        // Body text one step below full brightness (see InputRow): the reply is
+        // the largest block of text, and full contrast glared on the bubble tone.
+        color: colors.replyText,
+      }}
+    >
+      <div className="md-content">
+        <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+      </div>
+      {/* Footer: copy + fullscreen + back-to-top on the left, when the reply
+          landed on the right. Marked so the card's shift-click gesture leaves
+          these controls alone. */}
+      <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
+        {/* No gap of its own: the buttons' 6px side padding is the spacing. */}
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <TextButton
+            size="xs"
+            tone="dim"
+            onClick={() => copy(text)}
+            title={t('response.copy.tooltip')}
+            style={copied ? { color: colors.toolCompleted } : undefined}
+          >
+            {copied ? t('response.copied') : t('response.copy')}
+          </TextButton>
+          {/* Reading actions fade in while the pointer is over the reply,
+              keeping the resting footer to the copy link; the right-click
+              menu still offers both without a hover target. */}
+          <span
+            data-response-hover-actions=""
+            aria-hidden={!hovering}
+            style={{
+              display: 'inline-flex', alignItems: 'center',
+              opacity: hovering ? 1 : 0,
+              visibility: hovering ? 'visible' : 'hidden',
+              pointerEvents: hovering ? 'auto' : 'none',
+              transition: 'opacity 0.16s ease, visibility 0.16s ease',
+            }}
+          >
+            <TextButton
+              size="xs"
+              tone="dim"
+              onClick={() => setFull(true)}
+              title={t('response.fullscreen.tooltip')}
+            >
+              {t('response.fullscreen')}
+            </TextButton>
+            {onScrollToTop && (
+              <TextButton
+                size="xs"
+                tone="dim"
+                onClick={onScrollToTop}
+                title={t('response.top.tooltip')}
+              >
+                {t('response.top')}
+              </TextButton>
+            )}
+          </span>
+        </span>
+        {timestamp !== undefined || durationMs ? (
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
+            {durationMs ? (
+              <span
+                title={t('response.duration.tooltip', {
+                  duration: formatDuration(durationMs),
+                  ttft: ttftMs && ttftMs > 0 ? formatDuration(ttftMs) : '—',
+                })}
+                style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {t('response.duration', { duration: formatDuration(durationMs) })}
+              </span>
+            ) : null}
+            {timestamp !== undefined && (
+              <span
+                title={formatDateTime(timestamp)}
+                style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap' }}
+              >
+                {formatTime(timestamp)}
+              </span>
+            )}
+          </span>
+        ) : null}
+      </div>
+      {menu && (
+        <CopyMenu
+          x={menu.x} y={menu.y} copied={copied}
+          copyLabel={menu.link
+            ? t('response.copyLink')
+            : menu.selection
+              ? t('response.copySelection')
+              : t('response.copy')}
+          onCopy={() => copy(menu.link ?? menu.selection ?? text)}
+          onFullscreen={() => setFull(true)}
+          onScrollToTop={onScrollToTop}
+          onClose={() => setMenu(null)} t={t} colors={colors}
+        />
+      )}
+      {full && viewShown && (
+        <FullscreenResponse
+          text={text} dark={dark} colors={colors} t={t}
+          onClose={() => setFull(false)}
+          onQuickSend={onQuickSend}
+        />
+      )}
+    </div>
+  )
+}
+
+// CopyMenu is the right-click menu on a response card: read full screen, or
+// copy. Rendered through a portal so it escapes the message's stacking context;
+// closes on outside click / Escape, mirroring WorkerBadgeMenu.
+function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop, onClose, t, colors }: {
+  x: number
+  y: number
+  copied: boolean
+  // What the copy row says: the whole reply, the selection, or the link.
+  copyLabel: string
+  onCopy: () => void
+  onFullscreen: () => void
+  onScrollToTop?: () => void
+  onClose: () => void
+  t: (k: any) => string
+  colors: any
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+
+  const w = typeof window !== 'undefined' ? window.innerWidth : x
+  const h = typeof window !== 'undefined' ? window.innerHeight : y
+  const rowStyle = {
+    padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
+    color: colors.text, whiteSpace: 'nowrap', userSelect: 'none',
+    display: 'flex', alignItems: 'center', gap: 8,
+  } as const
+  return createPortal(
+    <div
+      ref={ref}
+      style={{
+        position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
+        zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
+        borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+        padding: 0, overflow: 'hidden',
+      }}
+    >
+      {onScrollToTop && (
+        <div
+          className="btn-hover"
+          onClick={() => { onScrollToTop(); onClose() }}
+          style={rowStyle}
+        >
+          {t('response.top')}
+        </div>
+      )}
+      <div
+        className="btn-hover"
+        onClick={() => { onFullscreen(); onClose() }}
+        style={rowStyle}
+      >
+        {t('response.fullscreen')}
+      </div>
+      <div
+        className="btn-hover"
+        onClick={() => { onCopy(); onClose() }}
+        style={rowStyle}
+      >
+        {copied ? t('response.copied') : copyLabel}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend }: ResponseBlockProps) {
+  const { dark, colors } = useTheme()
+  const { t } = useI18n()
+  const text = getContentText(evt)
+  const round = getRoundMeta(evt)
+  const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
+  const quoted = quotedText ? splitSystemReminder(quotedText) : null
+
+  if (!quotedText && !quotePending) {
+    return (
+      <div style={{ marginBottom: 12 }}>
+        {/* No quote (a timer- or peer-triggered turn): the totals still belong
+            to this reply, so they ride just above the card instead. */}
+        {turnUsage && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
+            <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
+          </div>
+        )}
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
+      </div>
+    )
+  }
+
+	  return (
+		<div style={{ marginBottom: 12 }}>
+		  {/* Quote box — shows only the user content (strips the system-reminder),
+			  collapsed to one line. Clicking jumps to the original message when it
+			  is available in the current list. */}
+		  <div
+			onClick={quotedEvtId && onQuoteClick ? () => onQuoteClick(quotedEvtId!) : undefined}
+			title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
+			style={{
+			  // The quoted input is a message too: one surface throughout.
+			  background: colors.inputBg,
+			  border: '1px solid ' + colors.border,
+			  padding: '8px 14px',
+			  fontSize: fontSizes.sm,
+			  lineHeight: 1.5,
+			  color: colors.textDim,
+			  fontStyle: 'italic',
+			  cursor: quotedEvtId && onQuoteClick ? 'pointer' : undefined,
+			  whiteSpace: 'nowrap',
+			  overflow: 'hidden',
+			  textOverflow: 'ellipsis',
+			}}
+		  >
+			<div style={{ display: 'flex', gap: 6, alignItems: 'baseline', minWidth: 0 }}>
+			  {quotedWorker && (
+				<span style={{ color: colors.accent, fontWeight: 'bold', flexShrink: 0, fontStyle: 'normal' }}>
+				  @{quotedWorker}
+				</span>
+			  )}
+			  {/* The ellipsis must live on the text span itself: text-overflow does
+			      not reach into a flex child, so putting it on the box
+			      only clipped the quote mid-glyph with no "…". */}
+			  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+			    {quotedText
+			      ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
+			      : t('response.quote.loading')}
+			  </span>
+			  {/* What this message ended up costing, per round accounting. */}
+			  {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}
+			</div>
+		  </div>
+
+      {/* Vertical connector line */}
+      <div
+        style={{
+          marginLeft: 12,
+          width: 2,
+          height: 14,
+          background: lineColor,
+          borderRadius: 4,
+        }}
+      />
+
+      {/* Response card */}
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
+    </div>
+  )
+}

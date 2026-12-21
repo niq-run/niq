@@ -6,7 +6,7 @@ import type { CSSProperties } from 'react'
 import type { Palette } from '../../theme'
 import type { StringKey } from '../../i18n'
 import type { EventPayload, WorkerDetailTab } from '../../types'
-import type { MentionSpelling } from '../../components/talk-utils'
+import type { MentionSpelling } from '../../components/talk/talk-utils'
 
 export interface RowCtx {
   dark: boolean
@@ -38,7 +38,7 @@ export interface RowCtx {
   // composer so transcript @-mentions resolve to the same chips.
   mentionSpellings: MentionSpelling[]
   isReason: (id: string) => boolean
-  // isPartner reports whether a worker is a talk partner (reason / coding / niq) — the gate for ⌘-click avatar mention.
+  // isPartner reports whether a worker is a talk partner (reason / niq) — the gate for ⌘-click avatar mention.
   isPartner: (id: string) => boolean
   directionOf: (evt: EventPayload, alignRight?: boolean) => string
   // Who an event was aimed at: the explicit target, else — for a tool call,
@@ -52,7 +52,7 @@ export interface RowCtx {
   // only one code body is rendered/highlighted at a time.
   openToolId: string | null
   toggleTool: (key: string) => void
-  onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
+  onMention?: (id: string) => void
   // False while this conversation view is cached but hidden (single mode).
   viewShown: boolean
   // Opens the worker's detail panel, optionally landing on a tab (the Readme

@@ -106,8 +106,8 @@ defines `SkillLister` — `Skills(ctx) ([]Skill, error)` — and `EmbeddedBacken
 implements it by walking its own mounts. A substitute backend provides skill
 discovery without the worker changing. The worker side (`skills.go`) only projects
 the interface as the `skills` tool and applies the optional `query` filter.
-Discovery is agentic: nothing pre-scans or seeds the skill list at spawn. A reason or
-coding worker finds the workspace over the bus (directory → `worker.discover` →
+Discovery is agentic: nothing pre-scans or seeds the skill list at spawn. A reason
+worker finds the workspace over the bus (directory → `worker.discover` →
 `skills`), so no worker is coupled to this worker's event contract at compile time.
 
 The scan is bounded so a large mount stays cheap (depth, total directories, entries);

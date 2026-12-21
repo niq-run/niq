@@ -195,6 +195,11 @@ html, body {
    control whose inline fill is var(--btn-bg, transparent) (the shared outline
    buttons) takes the band too, without the inline style winning. */
 .btn-hover:hover { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
+/* Segmented options paint their own inline background, so the shared hover
+   band would be overridden. An inset shadow tints over whatever fill they
+   have instead, which keeps selected and unselected segments both legible. */
+.seg-tint:hover { box-shadow: inset 0 0 0 999px rgba(128, 128, 128, 0.12); }
+
 /* A control whose menu is open keeps the hover band: the pointer has left it
    for the panel, but the trigger must still read as the live one. */
 .btn-hover.is-active { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
@@ -233,10 +238,22 @@ button.btn-round { border-radius: 50% !important; }
   .digit-out { display: none; }
 }
 
-/* Plain-text action inside a row hint (the split side choice): no frame, the
-   accent on hover is the only affordance. */
-.hint-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
-.hint-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+/* The text-action convention: a word that acts, with no frame and no hover
+   band -- the accent on hover is the only affordance. Used by row hints (the
+   split side choice) and by expand/collapse or footer links inside menus, so
+   every borderless action reads the same. A real push button keeps
+   buttonStyles(); this is the quiet tier below it. */
+.text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
+.text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+
+/* The entry animation when the conversation is rebuilt (another worker
+   selected, the filter changed). A scheme may override it for the same class
+   -- the Terminal scheme plays a CRT power-on instead of this fade. */
+.talk-scope-enter { animation: talk-scope-fade 220ms ease-out; }
+@keyframes talk-scope-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
@@ -545,11 +562,13 @@ input[type='checkbox']:disabled {
   .tool-opt-usage { display: none !important; }
 }
 @container (max-width: 440px) {
-  .tool-opt-dir { display: none !important; }
-}
-@container (max-width: 360px) {
   .tool-opt-elapsed { display: none !important; }
 }
-@container (max-width: 300px) {
+@container (max-width: 360px) {
   .tool-opt-time { display: none !important; }
+}
+/* The addressee (to/from target) outranks every other optional field: keep it
+   last, since at narrow split widths it is the most useful context. */
+@container (max-width: 300px) {
+  .tool-opt-dir { display: none !important; }
 }

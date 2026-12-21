@@ -2,10 +2,10 @@ import { useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { createTemplate, fetchTemplatePreview, importTemplate } from '../services/api'
-import { formStyles, buttonStyles } from '../components/Form'
-import Dropdown from '../components/Dropdown'
-import Modal from '../components/Modal'
-import ChoicePills from '../components/ChoicePills'
+import { formStyles, buttonStyles } from '../components/ui/Form'
+import Dropdown from '../components/ui/Dropdown'
+import Modal from '../components/ui/Modal'
+import ChoicePills from '../components/ui/ChoicePills'
 
 interface CreateTemplateDialogProps {
   open: boolean

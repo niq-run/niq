@@ -49,16 +49,31 @@ func paint(code, s string) string {
 
 // ── Foreground styles ──
 
-func Bold(s string) string  { return paint("1", s) }
-func Dim(s string) string   { return paint("2", s) }
-func Green(s string) string { return paint("32", s) }
-func Red(s string) string   { return paint("31", s) }
+func Bold(s string) string { return paint("1", s) }
+func Dim(s string) string  { return paint("2", s) }
+func Green(s string) string {
+	if c := activeColors(); c != nil {
+		return c.green.plain(s)
+	}
+	return paint("32", s)
+}
+func Red(s string) string {
+	if c := activeColors(); c != nil {
+		return c.red.plain(s)
+	}
+	return paint("31", s)
+}
 
 // Underline marks the human's own messages so they stand out in the transcript;
 // Italic and Underline again are for links, and CodeText for inline/block code.
 func Underline(s string) string { return paint("4", s) }
 func Italic(s string) string    { return paint("3", s) }
-func CodeText(s string) string  { return paint("36", s) }
+func CodeText(s string) string {
+	if c := activeColors(); c != nil {
+		return c.codeText.plain(s)
+	}
+	return paint("36", s)
+}
 
 // Reverse paints s as a filled block: the terminal swaps foreground and
 // background (a selection highlight), leaving the surrounding style intact.
@@ -76,6 +91,9 @@ func Selected(s string) string {
 	if !Ansi {
 		return s
 	}
+	if c := activeColors(); c != nil {
+		return c.selected(s)
+	}
 	if Truecolor {
 		return "\x1b[48;2;" + brandRGB + ";38;2;255;255;255m" + s + "\x1b[0m"
 	}
@@ -87,14 +105,27 @@ func Selected(s string) string {
 
 // Gray is a muted foreground for thinking: readable but clearly secondary, and
 // not a colour that competes with the transcript.
-func Gray(s string) string     { return paint("90", s) }
-func GrayBold(s string) string { return paint("1;90", s) }
+func Gray(s string) string {
+	if c := activeColors(); c != nil {
+		return c.gray.plain(s)
+	}
+	return paint("90", s)
+}
+func GrayBold(s string) string {
+	if c := activeColors(); c != nil {
+		return c.grayBold.bold(s)
+	}
+	return paint("1;90", s)
+}
 
 // WarnText is the body tone for a warning row on the amber surface: a soft warm
 // grey, since plain dim would sink into the band.
 func WarnText(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.warnText.plain(s)
 	}
 	if Truecolor {
 		if lightTheme {
@@ -111,24 +142,72 @@ func WarnText(s string) string {
 // Syntax-highlighting colours for fenced code. They are deliberately plain ANSI
 // shades rather than theme-aware, so they read the same on light and dark
 // terminals: keywords bold cyan, strings green, numbers yellow, comments dim.
-func CodeKeyword(s string) string { return paint("1;36", s) }
-func CodeString(s string) string  { return paint("32", s) }
-func CodeNumber(s string) string  { return paint("33", s) }
-func CodeComment(s string) string { return paint("2", s) }
+func CodeKeyword(s string) string {
+	if c := activeColors(); c != nil {
+		return c.codeKeyword.bold(s)
+	}
+	return paint("1;36", s)
+}
+func CodeString(s string) string {
+	if c := activeColors(); c != nil {
+		return c.codeString.plain(s)
+	}
+	return paint("32", s)
+}
+func CodeNumber(s string) string {
+	if c := activeColors(); c != nil {
+		return c.codeNumber.plain(s)
+	}
+	return paint("33", s)
+}
+func CodeComment(s string) string {
+	if c := activeColors(); c != nil {
+		return c.codeComment.plain(s)
+	}
+	return paint("2", s)
+}
 
 // Speaker and event-title colours. They give each kind of line its own hue so a
 // transcript can be scanned without reading every label: the human is green, a
 // worker's answer keeps the brand blue, thinking is magenta, ordinary events are
 // cyan, warnings yellow and failures red.
-func GreenBold(s string) string    { return paint("1;32", s) }
-func MagentaBold(s string) string  { return paint("1;35", s) }
-func CyanBold(s string) string     { return paint("1;36", s) }
-func YellowBright(s string) string { return paint("1;93", s) }
-func RedBold(s string) string      { return paint("1;31", s) }
+func GreenBold(s string) string {
+	if c := activeColors(); c != nil {
+		return c.greenBold.bold(s)
+	}
+	return paint("1;32", s)
+}
+func MagentaBold(s string) string {
+	if c := activeColors(); c != nil {
+		return c.magentaBold.bold(s)
+	}
+	return paint("1;35", s)
+}
+func CyanBold(s string) string {
+	if c := activeColors(); c != nil {
+		return c.cyanBold.bold(s)
+	}
+	return paint("1;36", s)
+}
+func YellowBright(s string) string {
+	if c := activeColors(); c != nil {
+		return c.yellowBright.bold(s)
+	}
+	return paint("1;93", s)
+}
+func RedBold(s string) string {
+	if c := activeColors(); c != nil {
+		return c.redBold.bold(s)
+	}
+	return paint("1;31", s)
+}
 
 func Brand(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.brand.plain(s)
 	}
 	if Truecolor {
 		return "\x1b[38;2;" + brandRGB + "m" + s + "\x1b[0m"
@@ -139,6 +218,9 @@ func Brand(s string) string {
 func BrandBold(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.brand.bold(s)
 	}
 	if Truecolor {
 		return "\x1b[1;38;2;" + brandRGB + "m" + s + "\x1b[0m"
@@ -151,6 +233,9 @@ func BrandBold(s string) string {
 func BrandBg() string {
 	if !Ansi {
 		return ""
+	}
+	if c := activeColors(); c != nil {
+		return c.brand.bg()
 	}
 	if Truecolor {
 		return "\x1b[48;2;" + brandRGB + "m"
@@ -472,25 +557,20 @@ func BlockSurface(band BandKind) string {
 	if bg == "" || !Ansi || !Truecolor {
 		return bg
 	}
+	if c := activeColors(); c != nil {
+		s, ok := activeTheme.bands.forBand(band)
+		if !ok {
+			return bg
+		}
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm",
+			c.ink.r, c.ink.g, c.ink.b, s.r, s.g, s.b)
+	}
 	ink := darkInk
 	if lightTheme {
 		ink = lightInk
 	}
-	var s shade
-	switch band {
-	case BandUser:
-		s = themePalette.user
-	case BandTool:
-		s = themePalette.tool
-	case BandCode:
-		s = themePalette.code
-	case BandError:
-		s = themePalette.err
-	case BandWarn:
-		s = themePalette.warn
-	case BandScript:
-		s = themePalette.script
-	default:
+	s, ok := themePalette.forBand(band)
+	if !ok {
 		return bg
 	}
 	return fmt.Sprintf("\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm", ink.r, ink.g, ink.b, s.r, s.g, s.b)
@@ -534,7 +614,9 @@ func TerminalReport(text string) bool {
 	} else {
 		themePalette = darkPalette
 	}
-	return true
+	// An explicit theme (e.g. terminal) paints its own screen, so the
+	// terminal's background report changes nothing visually.
+	return activeColors() == nil
 }
 
 // ParseOSCRGB decodes an OSC colour value: "rgb:rrrr/gggg/bbbb" (1-4 hex digits
@@ -594,21 +676,8 @@ func (b BandKind) Bg() string {
 	if !Ansi {
 		return ""
 	}
-	var s shade
-	switch b {
-	case BandUser:
-		s = themePalette.user
-	case BandTool:
-		s = themePalette.tool
-	case BandCode:
-		s = themePalette.code
-	case BandError:
-		s = themePalette.err
-	case BandWarn:
-		s = themePalette.warn
-	case BandScript:
-		s = themePalette.script
-	default:
+	s, ok := bandPalette().forBand(b)
+	if !ok {
 		return ""
 	}
 	if Truecolor {
@@ -642,6 +711,24 @@ func BandLine(s string, width, padX int, bg string) string {
 	return bg + line + "\x1b[0m"
 }
 
+// PaintRow pins a rendered line to a full-width, theme-painted row: the base
+// SGR (see ScreenStyle) is applied to the whole line and re-applied after every
+// inner reset, so the theme's background and default ink survive the styled
+// spans inside it. Padding spaces fill the row to width cells.
+func PaintRow(s string, width int, base string) string {
+	if base == "" {
+		return s
+	}
+	vis := VisibleWidth(s)
+	if vis > width {
+		s = Clip(s, width)
+	} else if vis < width {
+		s += strings.Repeat(" ", width-vis)
+	}
+	s = strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+base)
+	return base + s + "\x1b[0m"
+}
+
 // ToolCall and ToolOut are the two foregrounds of a tool card, matching pi's:
 // the call line is bright so it leads, and the reply recedes to a soft tone on
 // the same green surface. Both are tuned for the surface they sit on, so they
@@ -649,6 +736,9 @@ func BandLine(s string, width, padX int, bg string) string {
 func ToolCall(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.toolCall.bold(s)
 	}
 	if Truecolor {
 		if lightTheme {
@@ -665,6 +755,9 @@ func ToolCall(s string) string {
 func ToolOut(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.toolOut.plain(s)
 	}
 	if Truecolor {
 		if lightTheme {
@@ -685,6 +778,9 @@ func ToolReply(s string) string {
 	if !Ansi {
 		return s
 	}
+	if c := activeColors(); c != nil {
+		return c.toolReply.plain(s)
+	}
 	if Truecolor {
 		if lightTheme {
 			return "\x1b[38;2;112;126;118m" + s + "\x1b[0m"
@@ -703,6 +799,9 @@ func ToolHead(s string) string {
 	if !Ansi {
 		return s
 	}
+	if c := activeColors(); c != nil {
+		return c.toolHead.fg("1;3", s)
+	}
 	if Truecolor {
 		if lightTheme {
 			return "\x1b[1;3;38;2;22;42;32m" + s + "\x1b[0m"
@@ -720,6 +819,9 @@ func ToolHead(s string) string {
 func ToolFail(s string) string {
 	if !Ansi {
 		return s
+	}
+	if c := activeColors(); c != nil {
+		return c.toolFail.plain(s)
 	}
 	if Truecolor {
 		if lightTheme {

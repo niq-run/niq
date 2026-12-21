@@ -65,6 +65,7 @@ const (
 	PressHelp
 	PressEsc
 	PressInterrupt
+	PressStop
 	PressTab
 	PressBacktab
 	PressPrevUser
@@ -150,9 +151,10 @@ func logPress(first rune, p Press) {
 
 // DecodePress maps one rune to a Press, reading the rest of an escape sequence
 // when the rune is Esc. Paging follows vim: ctrl+u/d and ctrl+b/f page, ctrl+y/e
-// scroll one line, ctrl+p/n jump between user messages; ctrl+k clears the input; ctrl+t
-// opens the worker popup; ctrl+? opens the help; ctrl+c leaves. Enter sends and
-// ctrl+j (or shift+enter, where the terminal can spell it) starts a new line.
+// scroll one line, ctrl+p/n jump between user messages; ctrl+x stops the current
+// target; ctrl+t opens the worker popup; ctrl+? opens the help; ctrl+c leaves.
+// Enter sends and ctrl+j (or shift+enter, where the terminal can spell it)
+// starts a new line.
 func DecodePress(in *bufio.Reader, r rune) Press {
 	switch r {
 	case '\r':
@@ -215,7 +217,7 @@ func ControlPress(r rune) (Press, bool) {
 	case 0x16: // Ctrl+V
 		return Press{Kind: PressView}, true
 	case 0x18: // Ctrl+X
-		return Press{Kind: PressMode}, true
+		return Press{Kind: PressStop}, true
 	case 0x1f: // Ctrl+? (also ctrl+/ and ctrl+_): the help
 		return Press{Kind: PressHelp}, true
 	}

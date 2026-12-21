@@ -67,6 +67,13 @@ type sendResult struct {
 	err   error
 }
 
+// stopResult is one /api/abort reply, delivered back to the chat loop so the
+// network call never blocks the input loop.
+type stopResult struct {
+	target string
+	err    error
+}
+
 // providerResult is an async provider fetch or model switch, delivered back to
 // the chat loop. switched distinguishes a switch reply (sw) from a list fetch
 // (list).
@@ -85,6 +92,7 @@ type chat struct {
 	client    *contract.Client
 	projectID string
 	sends     chan sendResult
+	stops     chan stopResult
 
 	width, height int
 	in            *input
@@ -119,10 +127,21 @@ type chat struct {
 	menuCur                  int
 	menuStart, menuCount     int
 	menuTopY, menuX0, menuX1 int
-	// palette is the inline slash-command list (menuNone = closed), raised under
-	// the composer by a confirmed /command; paletteCur is its highlighted row.
+	// palette is the inline option list (menuNone = closed) raised by a
+	// confirmed command; paletteCur is its highlighted row.
 	palette    menuKind
 	paletteCur int
+	// exMode is the normal-mode command line: ':' or '/' opens it, its text
+	// filters the command tree, Enter runs the highlighted row.
+	exMode bool
+	exText string
+	// cmdAt records that the open command list is the composer's '@' reference
+	// list (workers + experience) rather than the ':' command line.
+	cmdAt bool
+	// brief folds every process run into one summary row (count, plus the last
+	// block only while the run has not been answered yet); detail is the full
+	// transcript.
+	brief bool
 	// cmdCur is the highlighted row of the live command menu (the list shown while
 	// the draft is a /command), an index into the filtered command list. cmdPath is
 	// the open branch of the command tree: nil at the root, ["experience"], then
@@ -204,7 +223,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	}
 	partners := talkPartners(workers)
 	if len(partners) == 0 {
-		return fmt.Errorf("project %s has no talk partner (a reason, coding or niq worker)", projectID)
+		return fmt.Errorf("project %s has no talk partner (a reason or niq worker)", projectID)
 	}
 
 	state, err := term.MakeRaw(fd)
@@ -212,6 +231,8 @@ func RunChat(cl *contract.Client, projectID string) error {
 		return err
 	}
 	defer term.Restore(fd, state)
+
+	loadThemePreference()
 
 	scr := screen.NewScreen(os.Stdout, fd)
 	scr.Start()
@@ -245,6 +266,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	notes := make(chan string, 16)
 	histories := make(chan historyResult, 4)
 	c.sends = make(chan sendResult, 4)
+	c.stops = make(chan stopResult, 4)
 	c.provResults = make(chan providerResult, 8)
 	c.refResults = make(chan refResult, 8)
 	keys := make(chan press, 32)
@@ -285,6 +307,9 @@ loop:
 			c.render()
 		case res := <-c.sends:
 			c.applySend(res)
+			c.render()
+		case res := <-c.stops:
+			c.applyStop(res)
 			c.render()
 		case res := <-c.provResults:
 			c.applyProviderResult(res)
@@ -475,6 +500,43 @@ func (c *chat) applySend(res sendResult) {
 	if c.in.empty() {
 		c.in.setDraft(res.text)
 	}
+}
+
+// stopTarget sends the same worker.abort signal as the WebUI's Stop button to
+// the current target. The HTTP call runs in the background so the composer
+// stays responsive; its result flashes in the rule when it returns.
+func (c *chat) stopTarget(ctx context.Context) {
+	target := c.target
+	if target == "" {
+		c.flash("no target to stop")
+		return
+	}
+	if c.client == nil {
+		c.flash("stop → " + target)
+		return
+	}
+	client, projectID := c.client, c.projectID
+	c.flash("stopping " + target + "…")
+	go func() {
+		err := client.Abort(projectID, target)
+		res := stopResult{target: target, err: err}
+		if c.stops == nil {
+			return
+		}
+		select {
+		case c.stops <- res:
+		case <-ctx.Done():
+		}
+	}()
+}
+
+// applyStop folds an abort reply into the rule's status line.
+func (c *chat) applyStop(res stopResult) {
+	if res.err != nil {
+		c.flash("stop failed: " + res.err.Error())
+		return
+	}
+	c.flash("stop → " + res.target)
 }
 
 // syncProviders starts a fetch for the dock's bound worker when its providers
@@ -691,7 +753,7 @@ func orStr(s, fallback string) string {
 // talkPartnerTypes are the worker types a terminal can converse with — the ones
 // that consume worker.input and answer in the conversation. This mirrors the
 // WebUI's TALK_PARTNER_TYPES so both interfaces agree on who is addressable.
-var talkPartnerTypes = map[string]bool{"reason": true, "coding": true, "niq": true}
+var talkPartnerTypes = map[string]bool{"reason": true, "niq": true}
 
 // talkPartners keeps the workers a message can be addressed to, in listing order.
 func talkPartners(workers []contract.Worker) []contract.Worker {

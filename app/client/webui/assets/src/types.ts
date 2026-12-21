@@ -114,14 +114,12 @@ export interface WorkerInfo {
 export const USER_WORKER_ID = 'user'
 
 // The set of worker types that can be a talk conversation partner: ones that
-// consume worker.input. Beyond the reason worker (which reasons), the coding
-// reason worker is a reason-family worker that also consumes worker.input and
-// publishes reason.response; a niq worker accepts worker.input
-// and bridges it to another niq instance; on the far side such a link is
-// registered as a niq worker (the local side of a niq link), which is
-// likewise a valid talk partner. This is the single gate the mention component
-// and the talk worker selector use.
-export const TALK_PARTNER_TYPES = ['reason', 'coding', 'niq'] as const
+// consume worker.input. The reason worker reasons and answers in the
+// conversation; a niq worker accepts worker.input and bridges it to another
+// niq instance; on the far side such a link is registered as a niq worker (the
+// local side of a niq link), which is likewise a valid talk partner. This is
+// the single gate the mention component and the talk worker selector use.
+export const TALK_PARTNER_TYPES = ['reason', 'niq'] as const
 
 // TALK_OBSERVER_TYPES are workers whose traffic is worth reading in talk even
 // though they are not conversation partners: coding-agent bridges (pi / codex)
@@ -132,7 +130,7 @@ export const TALK_OBSERVER_TYPES = ['pi', 'codex'] as const
 // The reason FAMILY: workers built on the shared reasoning mechanism. They all
 // emit the reason.* event stream and produce left-side conversation bubbles, so
 // talk-view layout (avatars, alignment, direction) must treat them alike.
-export const REASON_FAMILY_TYPES = ['reason', 'coding'] as const
+export const REASON_FAMILY_TYPES = ['reason'] as const
 
 // isReasonFamilyType reports whether a worker type is a reasoning worker.
 export function isReasonFamilyType(type: string): boolean {
@@ -462,9 +460,9 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting, 'model' its
 // model/provider configuration and 'programs' the programs mounted on it; all
-// three are only offered for reason-family workers; 'workspaces' (mounted
-// workspace workers, workspace.attach / workspace.detach) is offered for
-// coding workers. 'io' is the input/output history of an agent-bridge worker
+// three are only offered for reason workers; 'workspaces' (mounted workspace
+// workers, workspace.attach / workspace.detach) is likewise offered for reason
+// workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
 export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
 

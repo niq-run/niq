@@ -28,13 +28,10 @@ packages or 50 internal edges, it fails rather than reporting zero violations.
 A cross-family worker import needs one line in the `workerEdges`
 `map[[2]string]string`, keyed `{importer, imported}` with its reason. It is a
 declaration point, not a ban — a genuine need is expected to appear and be
-justified, not reasoned away. Today it holds only the reason family: `coding →
-reason` (reuses the engine and default toolkit) and `coding → reason/transcript`
-(builds a transcript from the shared type).
+justified, not reasoned away. Today it is empty.
 
 ```go
 var workerEdges = map[[2]string]string{
-	{"core/workers/coding", "core/workers/reason"}:            "reason family: ...",
-	{"core/workers/coding", "core/workers/reason/transcript"}: "reason family: ...",
+	{"some/worker", "some/other"}: "reason this cross-family import is real",
 }
 ```

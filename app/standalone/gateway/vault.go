@@ -14,6 +14,8 @@ import (
 // job (Resolve), not the browser's.
 type vaultEntry struct {
 	Name      string `json:"name"`
+	Kind      string `json:"kind,omitempty"`
+	Schema    string `json:"schema,omitempty"`
 	Size      int64  `json:"size"`
 	UpdatedAt string `json:"updated_at"`
 }
@@ -33,6 +35,8 @@ func (c *Gateway) handleListVault(w stdhttp.ResponseWriter, _ *stdhttp.Request) 
 	for _, e := range entries {
 		out = append(out, vaultEntry{
 			Name:      e.Name,
+			Kind:      string(e.Kind),
+			Schema:    e.Schema,
 			Size:      e.Size,
 			UpdatedAt: e.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
 		})

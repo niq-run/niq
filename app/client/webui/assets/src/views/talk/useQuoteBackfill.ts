@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { EventPayload } from '../../types'
-import { inputContent } from '../../components/talk-utils'
+import { inputContent } from '../../components/talk/talk-utils'
 import { resolveQuotes, type QuotedTrigger } from './quotes'
 
 // useQuoteBackfill resolves the trigger for terminal responses whose input sits

@@ -20,7 +20,7 @@ import (
 // behind a pointer so BaseWorker stays copyable by value and copies share one
 // stamp.
 //
-// TODO(activity): reason is the only caller today (coding inherits it). The
+// TODO(activity): reason is the only caller today. The
 // remaining built-ins — timer, program, directory, host, mcp, history — can call
 // TouchActive from their event loops with no further machinery; each still
 // decides which events count as use.

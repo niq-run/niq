@@ -45,11 +45,11 @@ announces a fixed type on the bus and peers call it by name, it is a product.
 If a worker seems to need another worker's Go package, prefer one of:
 
 1. **inject it** — the assembly layer (in `app/`) reads both and passes a value
-   or an event type into the worker's `Config` (this is how `coding` gets the
+   or an event type into the worker's `Config` (this is how `reason` gets the
    workspace guide and how `program` gets the roster probe event);
 2. **go over the bus** — the peer's contract is discovered, not imported;
 3. **declare the edge** — only when the two workers are one family and share
-   more than a contract (today: `coding` → `reason`).
+   more than a contract (today none).
 
 ## What lives where
 
@@ -65,7 +65,7 @@ If a worker seems to need another worker's Go package, prefer one of:
 | `runtime/workerctl` | live instances: build/spawn/snapshot/suspend/resume/restart/destroy |
 | `runtime/busctl` | bus identity control plane (Store injected by the form) |
 | `workers/reason` (+ `transcript`, `requesttracker`) | the reasoning engine + the generic reason worker |
-| `workers/*` | `coding`, `workspace`, `program` (+ `quickjsexec`, `pgbackend`), `directory`, `history`, `host`, `user`, `mcp`, `niq`, `timer` |
+| `workers/*` | `reason`, `workspace`, `program` (+ `quickjsexec`, `pgbackend`), `directory`, `history`, `host`, `user`, `mcp`, `niq`, `timer` |
 
 Each package carries its own README for the detail; `doc/directory-layout.md`
 (and its Chinese counterpart) has the full tree and the `app/` side.

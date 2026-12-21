@@ -13,7 +13,6 @@ know a single type name.
 ```
 Register(ctx, reg)
    ├── registerReason     → reg.RegisterType("reason", spawnParamsReason, ctx, buildReasonSpec)
-   ├── registerCoding     → …
    ├── registerWorkspace  → …
    └── …  host, timer, niq, program, history, directory, mcp
 ```
@@ -41,12 +40,11 @@ type is adding a file here and a line in `Register`.
 assembly injects, which no manifest can describe, so there is nothing to
 construct. `Registry.Validate` reports `no builder for type` for it.
 
-## The ten
+## The nine
 
 | type | what its builder wires |
 |---|---|
-| `reason` | the reasoning worker: provider and model resolution, programs, event converters, budgets, a checkpoint hook for a runtime provider switch |
-| `coding` | the same family plus a bound workspace / `AGENT.md` seed and the coding compaction addendum |
+| `reason` | the reasoning worker: provider and model resolution, programs, event converters, budgets, bound workspaces (guides + preload), a checkpoint hook for a runtime provider switch |
 | `workspace` | a filesystem backend over its mounts; derives its id from the first mount when none is given |
 | `program` | the filesystem `Store` plus the in-process QuickJS `Executor` for a project's programs |
 | `host` | the lifecycle control plane itself — its backend is this control plane |
@@ -66,7 +64,7 @@ the rest of the fleet addresses by tool name.
 | `workers.go` | The package doc and `Register`: the explicit list of types this form ships. |
 | `connect.go` | `specConnect` / `aclFor`: the connect closure and bus grants every builder returns, including the identity it ensures. |
 | `params.go` | The readers builders share: `ParsePrograms` (exported — the template tooling checks the same projection), `parseMountsParam` (home expansion, absolute paths), `parseEvents`, `pStrings`, `pInt`. |
-| `reason_family.go` | The one construction path `reason` and `coding` share: provider resolution through the injected loader, program seeding, budgets, event converters. |
+| `reason_family.go` | The reason worker's construction inputs: provider resolution through the injected loader, program seeding, budgets, event converters. |
 
 ## Files, then
 
@@ -75,9 +73,8 @@ the rest of the fleet addresses by tool name.
 | `workers.go` | package doc + `Register`. |
 | `connect.go` | `specConnect`, `aclFor`. |
 | `params.go` | param readers. |
-| `reason_family.go` | shared reason/coding inputs. |
+| `reason_family.go` | shared reason inputs. |
 | `reason.go` | `buildReasonSpec` + `spawnParamsReason` + `registerReason`. |
-| `coding.go` | `buildCodingSpec` + contract + registration. |
 | `workspace.go` | `buildWorkspaceSpec` (mounts, approver). |
 | `program.go` | `buildProgramSpec` (filesystem + QuickJS). |
 | `host.go` | `buildHostSpec` (the lifecycle worker). |

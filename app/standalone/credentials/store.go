@@ -5,17 +5,22 @@
 // a file (`file://///path`) — behind one Resolve/Check pair, so callers never
 // branch on the scheme.
 //
-// The vault backend lives at <root>/common/secret, next to providers/. It is a
+// The vault backend lives at <root>/common/vault, next to providers/. It is a
 // user resource, not a project one: a project only names an entry, and the value
 // is shared by every project on the machine. One file per entry, mode 0600 —
 // a storage detail, not part of the abstraction; a keychain or database backend
 // can replace it without touching a caller.
+//
+// Entries are versioned structured secrets (`niq.secret.v1`): kind=token for a
+// fixed token/API key, kind=oauth for an OAuth token bundle. Legacy raw-string
+// files remain readable until the one-time migrate.EnsureSecrets rewrite.
 //
 // Plaintext at rest, deliberately for now: the file is 0600 under the user's own
 // root, the same trust level as provider.json.
 package credentials
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +30,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/niq-run/niq/core/kit/secret"
 )
 
 // Reference schemes. A credential-bearing value either IS one of these
@@ -55,9 +62,11 @@ type Resolver interface {
 // Entry is one credential's metadata. It deliberately carries no value: a list
 // is for management UIs, and a UI must never receive the secret itself.
 type Entry struct {
-	Name      string    `json:"name"`
-	Size      int64     `json:"size"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Name      string      `json:"name"`
+	Kind      secret.Kind `json:"kind,omitempty"`
+	Schema    string      `json:"schema,omitempty"`
+	Size      int64       `json:"size"`
+	UpdatedAt time.Time   `json:"updated_at"`
 }
 
 var (
@@ -67,15 +76,18 @@ var (
 	ErrBadName = errors.New("credentials: invalid credential name")
 )
 
-// Store is the file-backed credential store implementing Resolver. Its entries
-// are what a `vault://NAME` reference names; the env and file schemes are
-// resolved without it.
+// Store is the file-backed credential store implementing Resolver and
+// secret.Store. Its entries are what a `vault://NAME` reference names; the env
+// and file schemes are resolved without it.
 type Store struct {
 	dir      string
 	fallback Fallback
 }
 
-var _ Resolver = (*Store)(nil)
+var (
+	_ Resolver     = (*Store)(nil)
+	_ secret.Store = (*Store)(nil)
+)
 
 // New opens the vault rooted at dir. The directory is created on first write.
 func New(dir string) *Store {
@@ -174,11 +186,14 @@ func (v *Store) Check(value string) error {
 func (v *Store) resolveRef(scheme, name, original string) string {
 	switch scheme {
 	case SchemeVault:
-		b, err := os.ReadFile(v.path(name))
+		entry, err := v.GetEntry(name)
 		if err != nil {
 			return original
 		}
-		return strings.TrimSpace(string(b))
+		if value, ok := secretValue(entry); ok {
+			return value
+		}
+		return original
 	case SchemeEnv:
 		return os.Getenv(name)
 	case SchemeFile:
@@ -191,32 +206,45 @@ func (v *Store) resolveRef(scheme, name, original string) string {
 	return original
 }
 
-// Put writes (or overwrites) one entry, mode 0600. It is the management surface
-// (UI/API), not something a worker does.
-func (v *Store) Put(name, value string) error {
-	path, err := v.pathE(name)
-	if err != nil {
-		return err
+// secretValue is the string a legacy vault:// reference resolves to: the token
+// value for kind=token, or the current access token for kind=oauth.
+func secretValue(s *secret.Secret) (string, bool) {
+	if s == nil {
+		return "", false
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("credentials: create %s: %w", filepath.Dir(path), err)
+	if v, ok := secret.TokenValue(s); ok {
+		return v, true
 	}
-	if err := os.WriteFile(path, []byte(strings.TrimSpace(value)+"\n"), 0o600); err != nil {
-		return fmt.Errorf("credentials: write %s: %w", name, err)
+	if tok, _, ok := secret.OAuthAccessToken(s); ok {
+		return tok, true
 	}
-	return nil
+	return "", false
 }
 
-// Get returns one entry's value.
+// Put writes (or overwrites) one fixed token entry through the structured
+// schema. It is the management surface (UI/API).
+func (v *Store) Put(name, value string) error {
+	return v.PutEntry(name, &secret.Secret{
+		Schema: secret.SchemaV1,
+		Kind:   secret.KindToken,
+		Data:   map[string]any{"value": strings.TrimSpace(value)},
+	})
+}
+
+// Get returns the string value for a legacy caller: token value for kind=token,
+// current access token for kind=oauth (prefer GetEntry for structured reads).
 func (v *Store) Get(name string) (string, error) {
-	b, err := os.ReadFile(v.path(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", ErrNotFound
-	}
+	entry, err := v.GetEntry(name)
 	if err != nil {
-		return "", fmt.Errorf("credentials: read %s: %w", name, err)
+		if errors.Is(err, secret.ErrNotFound) {
+			return "", ErrNotFound
+		}
+		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	if val, ok := secretValue(entry); ok {
+		return val, nil
+	}
+	return "", fmt.Errorf("credentials: %s carries no usable token value", name)
 }
 
 // Has reports whether an entry exists.
@@ -225,9 +253,141 @@ func (v *Store) Has(name string) bool {
 	return err == nil
 }
 
+// HasEntry implements secret.Reader.
+func (v *Store) HasEntry(name string) bool { return v.Has(name) }
+
+// GetEntry reads and parses one structured secret. Raw legacy files are
+// returned as kind=token with data.value set to their trimmed contents, so the
+// store keeps working before and during the one-time migration.
+func (v *Store) GetEntry(name string) (*secret.Secret, error) {
+	path := v.path(name)
+	if path == "" {
+		return nil, secret.ErrNotFound
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, secret.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("credentials: read %s: %w", name, err)
+	}
+	if entry, ok, perr := decodeSecret(raw); ok {
+		if perr != nil {
+			return nil, fmt.Errorf("credentials: %s: %w", name, perr)
+		}
+		return entry, nil
+	}
+	// Legacy raw string: every pre-schema entry is a fixed token.
+	return &secret.Secret{
+		Schema: secret.SchemaV1,
+		Kind:   secret.KindToken,
+		Data:   map[string]any{"value": strings.TrimSpace(string(raw))},
+	}, nil
+}
+
+// decodeSecret reports (entry, recognized, err). An unrecognized payload is a
+// legacy raw string, never an error: a user's secret may itself be JSON, so
+// only an explicit niq.secret.v1 envelope is treated as structured.
+func decodeSecret(raw []byte) (*secret.Secret, bool, error) {
+	var probe struct {
+		Schema string `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil || probe.Schema != secret.SchemaV1 {
+		return nil, false, nil
+	}
+	var entry secret.Secret
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return nil, true, err
+	}
+	if !entry.Valid() {
+		return nil, true, secret.ErrBadKind
+	}
+	if entry.Data == nil {
+		entry.Data = map[string]any{}
+	}
+	return &entry, true, nil
+}
+
+// PutEntry writes one structured secret atomically (mode 0600). updated_at is
+// filled when absent; data is stored verbatim.
+func (v *Store) PutEntry(name string, s *secret.Secret) error {
+	if s == nil {
+		return fmt.Errorf("credentials: %s: nil secret", name)
+	}
+	if s.Schema == "" {
+		s.Schema = secret.SchemaV1
+	}
+	if s.Schema != secret.SchemaV1 {
+		return fmt.Errorf("credentials: %s: unsupported schema %q", name, s.Schema)
+	}
+	if s.Kind != secret.KindToken && s.Kind != secret.KindOAuth {
+		return fmt.Errorf("credentials: %s: %w %q", name, secret.ErrBadKind, s.Kind)
+	}
+	if s.Data == nil {
+		s.Data = map[string]any{}
+	}
+	if s.UpdatedAt.IsZero() {
+		s.UpdatedAt = time.Now().UTC()
+	}
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("credentials: encode %s: %w", name, err)
+	}
+	raw = append(raw, '\n')
+	path, err := v.pathE(name)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("credentials: create %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".niq-secret-*")
+	if err != nil {
+		return fmt.Errorf("credentials: temp %s: %w", name, err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return fmt.Errorf("credentials: chmod %s: %w", name, err)
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		cleanup()
+		return fmt.Errorf("credentials: write %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("credentials: close %s: %w", name, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("credentials: rename %s: %w", name, err)
+	}
+	return nil
+}
+
 // List returns every entry's metadata (never its value), sorted by name.
 func (v *Store) List() ([]Entry, error) {
-	var out []Entry
+	metas, err := v.ListEntries()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(metas))
+	for _, m := range metas {
+		out = append(out, Entry{
+			Name: m.Name, Kind: m.Kind, Schema: m.Schema, Size: m.Size, UpdatedAt: m.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+// ListEntries implements secret.Store: metadata only, including kind/schema.
+func (v *Store) ListEntries() ([]secret.Meta, error) {
+	var out []secret.Meta
 	err := filepath.WalkDir(v.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -238,6 +398,10 @@ func (v *Store) List() ([]Entry, error) {
 		if d.IsDir() {
 			return nil
 		}
+		// Temp files from in-flight writes are not entries.
+		if strings.HasPrefix(d.Name(), ".niq-secret-") {
+			return nil
+		}
 		rel, relErr := filepath.Rel(v.dir, path)
 		if relErr != nil {
 			return relErr
@@ -246,11 +410,21 @@ func (v *Store) List() ([]Entry, error) {
 		if infoErr != nil {
 			return nil // raced with a delete; skip
 		}
-		out = append(out, Entry{
+		meta := secret.Meta{
 			Name:      filepath.ToSlash(rel),
 			Size:      info.Size(),
 			UpdatedAt: info.ModTime().UTC(),
-		})
+		}
+		if raw, rerr := os.ReadFile(path); rerr == nil {
+			if entry, ok, perr := decodeSecret(raw); ok && perr == nil && entry != nil {
+				meta.Kind = entry.Kind
+				meta.Schema = entry.Schema
+			} else if !ok {
+				// Legacy raw entry: all pre-schema values are fixed tokens.
+				meta.Kind = secret.KindToken
+			}
+		}
+		out = append(out, meta)
 		return nil
 	})
 	if err != nil {

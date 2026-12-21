@@ -232,7 +232,7 @@ func (w *DirectoryWorker) registerExtensions() {
 			"types": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Only workers of these types (e.g. [\"workspace\", \"program\"]). Case-insensitive; combines with exclude_types."},
 			"exclude_types": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Drop workers of these types (e.g. [\"reason\", \"coding\"]). Useful when looking for a capability and the other thinkers are noise."},
+				"description": "Drop workers of these types (e.g. [\"reason\"]). Useful when looking for a capability and the other thinkers are noise."},
 		}),
 	}, func(evt event.Event) {
 		tc := baseworker.ParseToolCall(evt)

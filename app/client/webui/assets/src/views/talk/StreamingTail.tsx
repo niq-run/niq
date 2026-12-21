@@ -2,8 +2,8 @@
 // accumulators (see streaming.ts) as synthetic Thinking/Response blocks.
 import type { ReactNode } from 'react'
 import { fontSizes } from '../../theme'
-import ThinkingBlock from '../../components/ThinkingBlock'
-import ResponseBlock from '../../components/ResponseBlock'
+import ThinkingBlock from '../../components/talk/ThinkingBlock'
+import ResponseBlock from '../../components/talk/ResponseBlock'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import type { RowCtx } from './RowCtx'

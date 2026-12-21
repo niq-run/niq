@@ -8,7 +8,7 @@
 // run's first process event. That keeps the block's DOM node, open state, and
 // scroll anchor stable while its member events change.
 import type { EventPayload } from '../../types'
-import { getRoundMeta, isAgentResponseType } from '../../components/talk-utils'
+import { getRoundMeta, isAgentResponseType } from '../../components/talk/talk-utils'
 
 export interface BlockRowFact {
   evt: EventPayload

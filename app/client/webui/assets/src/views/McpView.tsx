@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type WorkerInfo } from '../types'
-import { mcpDeclared } from '../components/mcp-utils'
-import { Chip } from '../components/mcp-ui'
-import TextButton from '../components/TextButton'
+import { mcpDeclared } from '../components/mcp/mcp-utils'
+import { Chip } from '../components/mcp/mcp-ui'
+import TextButton from '../components/ui/TextButton'
 import CreateMcpWorkerDialog from './CreateMcpWorkerDialog'
 import McpWorkerPanel from './McpWorkerPanel'
-import ViewHeader from '../components/ViewHeader'
+import ViewHeader from '../components/shell/ViewHeader'
 
 interface McpViewProps {
   workers: WorkerInfo[]

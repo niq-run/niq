@@ -145,7 +145,7 @@ func (w *WorkspaceWorker) skillSummary() string {
 }
 
 // skillSchemaEntry is the SchemaDump entry for the skills capability, so a
-// coding worker seeding the workspace contract knows the tool exists.
+// reason worker seeding the workspace contract knows the tool exists.
 func skillSchemaEntry() map[string]any {
 	entry := map[string]any{"event": string(TypeSkillList), "desc": skillListSpec.desc}
 	if len(skillListSpec.params) > 0 {

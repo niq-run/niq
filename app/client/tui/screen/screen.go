@@ -118,8 +118,16 @@ func (s *Screen) Render(lines []string, curRow, curCol int) {
 		s.Measure()
 	}
 	rows := make([]string, s.H)
-	for i := 0; i < s.H && i < len(lines); i++ {
-		rows[i] = term.Clip(lines[i], s.W)
+	base := term.ScreenStyle()
+	for i := 0; i < s.H; i++ {
+		var line string
+		if i < len(lines) {
+			line = term.Clip(lines[i], s.W)
+		}
+		if base != "" {
+			line = term.PaintRow(line, s.W, base)
+		}
+		rows[i] = line
 	}
 
 	full := s.prev == nil || len(s.prev) != s.H

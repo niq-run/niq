@@ -825,14 +825,14 @@ func renderEvents(events []contract.Event, filter string, width int) []string {
 // it is live-only text, so it is drawn as one more block at the end rather than
 // stored in the event list.
 func renderTranscript(events []contract.Event, filter string, width int, liveThinking, liveWorker string) ([]string, []int) {
-	lines, userLines, _ := renderTranscriptState(events, filter, width, liveThinking, liveWorker, nil)
+	lines, userLines, _ := renderTranscriptState(events, filter, width, liveThinking, liveWorker, nil, false)
 	return lines, userLines
 }
 
 // renderTranscriptState is renderTranscript plus the set of expanded run cards (by
 // event id). It also returns the transcript line index of each expand/collapse
 // hint, so a mouse click can find the card it belongs to.
-func renderTranscriptState(events []contract.Event, filter string, width int, liveThinking, liveWorker string, expanded map[string]bool) ([]string, []int, map[int]string) {
+func renderTranscriptState(events []contract.Event, filter string, width int, liveThinking, liveWorker string, expanded map[string]bool, brief bool) ([]string, []int, map[int]string) {
 	// Index calls and answers by request id so a card is assembled in one pass.
 	calls := map[string]contract.Event{}
 	answers := map[string]contract.Event{}
@@ -898,6 +898,41 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 	if liveThinking != "" && (filter == "" || filter == liveWorker) {
 		r := thinkingBlock(liveThinking, width)
 		blocks = append(blocks, block{lines: r.body, band: r.band})
+	}
+
+	// Brief mode folds every run of process blocks (everything that is not the
+	// conversation itself) into one summary row. While a run is still in flight
+	// -- nothing has answered it yet -- the last block stays visible so the
+	// reader keeps the shape of what is happening; once the final reply lands,
+	// the last block is folded away too and only the count remains.
+	if brief {
+		var folded []block
+		run := 0
+		var last block
+		flush := func(keepLast bool) {
+			if run == 0 {
+				return
+			}
+			folded = append(folded, block{lines: []string{dim(fmt.Sprintf("⋯ %d process events", run))}})
+			if keepLast {
+				folded = append(folded, last)
+			}
+			run = 0
+		}
+		for _, b := range blocks {
+			if b.chat || b.user {
+				// A final reply (a chat block that is not the human's message)
+				// closes the run: its last process block joins the fold.
+				flush(!(b.chat && !b.user))
+				folded = append(folded, b)
+				continue
+			}
+			run++
+			last = b
+		}
+		// A trailing run has not been replied to yet: keep its last block.
+		flush(true)
+		blocks = folded
 	}
 
 	var out []string
