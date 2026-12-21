@@ -67,9 +67,10 @@ export default function TalkTitle({ ids, labels, accent, onOpenDetail }: {
         className="btn-hover"
         title={t('talk.title.workers')}
         style={{
-          // No left inset: the title text must sit on the conversation
-          // column's left border line (the card edge below), not 6px inside it.
-          cursor: 'pointer', padding: '2px 6px 2px 0', borderRadius: 4, userSelect: 'none',
+          // Keep the title text on the conversation column's left border line
+          // (the card edge below) while still giving the hover band its 6px
+          // inner inset: the padding is paired with an equal negative margin.
+          cursor: 'pointer', padding: '2px 6px', marginLeft: -6, borderRadius: 4, userSelect: 'none',
           maxWidth: 'min(42vw, 420px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           color: accent ? colors.accent : undefined,
         }}
