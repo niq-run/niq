@@ -1502,12 +1502,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
       .map((x) => x.g)
   })()
-  // The section is a talk-partner picker in the conversation view and the
-  // project's full unit list (a plain selector) in the events view, so the
-  // title says which one it is.
-  const selectorTitle = view === 'talk'
-    ? t('sidebar.workerSelector')
-    : t('sidebar.workerSelector.all')
+  // The section is the reason-worker picker in the conversation view, and the
+  // other views keep the same title around their "back to Talk" link. Only the
+  // events view swaps in the project's full unit list, so only it is "workers".
+  const selectorTitle = view === 'events'
+    ? t('sidebar.workerSelector.all')
+    : t('sidebar.workerSelector')
   // While a query is active every group opens: a folded group would hide the
   // very rows the search matched.
   const searchActive = workerFilter.query.trim() !== ''
