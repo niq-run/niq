@@ -13,6 +13,7 @@ import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
 import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
+import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
 import LoadingDots from '../components/ui/LoadingDots'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
@@ -347,6 +348,17 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     }
     return false
   }, [workingWorkers, talkWorkers, workerTypes])
+
+  // Live state for a mounted full-screen reader: the same working verdict as
+  // the jump-to-bottom cue, the existing unread flag, and the relevant tail id
+  // so a reader opened before a quick send/response can flag arrivals itself.
+  const liveTailId = relevantEvents[relevantEvents.length - 1]?.id
+  const fullscreenLive = useMemo(() => ({
+    active: paneWorking,
+    unread,
+    tailId: liveTailId,
+    returnToLatest: scrollToBottom,
+  }), [paneWorking, unread, liveTailId, scrollToBottom])
 
   // A rebuilt timeline (switching the selected worker, changing the filter)
   // enters with an animation rather than snapping. The scroller is not
@@ -782,6 +794,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               </span>
             </div>
           )}
+          <FullscreenLiveContext.Provider value={fullscreenLive}>
           <FontScaleProvider scale={fontScale}>
             <FullscreenFontScaleProvider scale={fullscreenFontScale} onChange={onFullscreenFontScale}>
             <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
@@ -802,6 +815,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             </FullscreenWidthProvider>
             </FullscreenFontScaleProvider>
           </FontScaleProvider>
+          </FullscreenLiveContext.Provider>
         </div>
         {/* Empty state, drawn over the scroller rather than replacing it: the
             list keeps its ref and scroll bookkeeping while there is nothing in

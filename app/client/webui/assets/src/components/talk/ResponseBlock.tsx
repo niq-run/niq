@@ -11,6 +11,7 @@ import FontSizeChoices from '../theme/FontSizeChoices'
 import WidthChoices from '../theme/WidthChoices'
 import TextButton from '../ui/TextButton'
 import QuickSend from './QuickSend'
+import { useFullscreenLive } from './fullscreenLive'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../../types'
@@ -251,6 +252,71 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
   closeRef.current = onClose
   useEffect(() => pushEscape(() => closeRef.current()), [])
 
+  // Live cues from the conversation behind the reader. A reader opened while
+  // the conversation has events remembers the tail it opened on; any later
+  // relevant event (a quick-sent message, a response, a tool activity) becomes
+  // an unread cue until the reader leaves. Worker activity reuses the same
+  // breathing accent / accent-border language as the jump-to-bottom button.
+  const live = useFullscreenLive()
+  const openingTailRef = useRef(live.tailId)
+  const [newSinceOpen, setNewSinceOpen] = useState(false)
+  useEffect(() => {
+    const tail = live.tailId
+    if (!tail) return
+    if (openingTailRef.current === undefined) {
+      openingTailRef.current = tail
+      return
+    }
+    if (tail !== openingTailRef.current) setNewSinceOpen(true)
+  }, [live.tailId])
+  const active = live.active
+  const unread = live.unread || newSinceOpen
+  // Working wins while the worker is active; once it finishes, an unread
+  // result turns the same button into the "view new messages" action.
+  const liveLabel = active
+    ? t('response.fullscreen.live.working')
+    : unread
+      ? t('response.fullscreen.live.unread')
+      : ''
+  const liveTitle = active
+    ? t('response.fullscreen.live.workingTitle')
+    : t('response.fullscreen.live.unreadTitle')
+  const returnToLatest = () => { onClose(); live.returnToLatest?.() }
+  const liveStatus = liveLabel ? (
+    <span
+      role="button"
+      tabIndex={0}
+      className={'btn-hover fullscreen-live-btn' + (active ? ' is-active' : '')}
+      data-fullscreen-live=""
+      data-state={active ? 'working' : 'unread'}
+      data-active={active ? '' : undefined}
+      data-unread={unread ? '' : undefined}
+      title={liveTitle}
+      aria-label={liveTitle}
+      onClick={returnToLatest}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          returnToLatest()
+        }
+      }}
+      style={{
+        // Same rectangular action-button language as the nearby quick-send
+        // button, so the corner reads as one control group rather than a round
+        // badge floating next to a pill.
+        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: colors.bg,
+        border: '1px solid ' + colors.accent,
+        color: colors.accent,
+        fontSize: fontSizes.sm, whiteSpace: 'nowrap',
+        boxShadow: '0 2px 8px rgba(0,0,0,0.15)', userSelect: 'none',
+      }}
+    >
+      <span className="fullscreen-live-label">{liveLabel}</span>
+    </span>
+  ) : null
+
   return createPortal(
     <>
       <div
@@ -309,7 +375,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
           {'\u2715'}
         </span>
       </div>
-      {onQuickSend && <QuickSend onSend={onQuickSend} />}
+      {onQuickSend && <QuickSend onSend={onQuickSend} status={liveStatus} />}
     </>,
     document.body,
   )

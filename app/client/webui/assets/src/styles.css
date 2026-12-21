@@ -518,6 +518,25 @@ input[type='checkbox']:disabled {
   .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
 }
 
+/* Rectangular full-screen live button ("工作中"): the same soft accent
+   breathing fill as the jump-to-bottom button, clipped to the button box so
+   the label stays crisp above it. The unread-only state has no animation. */
+.fullscreen-live-btn { position: relative; overflow: hidden; isolation: isolate; }
+.fullscreen-live-btn.is-active::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--niq-accent, rgb(60, 120, 180));
+  pointer-events: none;
+  z-index: 0;
+  animation: niq-scroll-breathe 2.4s ease-in-out infinite;
+}
+.fullscreen-live-label { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .fullscreen-live-btn.is-active::before { animation: none; opacity: 0.16; }
+}
+
 /* ── Theme drawers (right-side slide-in) ── */
 @keyframes niq-drawer-in {
   from { transform: translateX(100%); }

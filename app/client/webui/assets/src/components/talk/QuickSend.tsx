@@ -2,16 +2,18 @@
 // a small message box over the page, so a reply can be sent without leaving
 // what you were reading. Sending hides the box again and the reader stays
 // where it was -- this is a quick aside, not a trip back to the conversation.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import TextButton from '../ui/TextButton'
 
-export default function QuickSend({ onSend }: {
+export default function QuickSend({ onSend, status }: {
   // Resolves true when the message went out: the box then clears and closes.
   // False keeps the text (no addressee, or the send failed).
   onSend: (text: string) => Promise<boolean>
+  // Optional live cue (working / unread) rendered beside the send button.
+  status?: ReactNode
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -115,26 +117,29 @@ export default function QuickSend({ onSend }: {
           </div>
         </div>
       )}
-      <span
-        role="button"
-        aria-label={t('response.quick.tooltip')}
-        title={t('response.quick.tooltip')}
-        onClick={() => setOpen(v => !v)}
-        className="btn-hover"
-        style={{
-          // A word button rather than a bare icon dot: a frame big enough to
-          // hit, sized like the other small controls (32px tall), with the
-          // label saying what it does.
-          cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
-          display: 'inline-flex', alignItems: 'center',
-          background: colors.bg, border: '1px solid ' + colors.border,
-          color: open ? colors.accent : colors.textMuted,
-          fontSize: fontSizes.sm, whiteSpace: 'nowrap',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.15)', userSelect: 'none',
-        }}
-      >
-        {t('response.quick.tooltip')}
-      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {status}
+        <span
+          role="button"
+          aria-label={t('response.quick.tooltip')}
+          title={t('response.quick.tooltip')}
+          onClick={() => setOpen(v => !v)}
+          className="btn-hover"
+          style={{
+            // A word button rather than a bare icon dot: a frame big enough to
+            // hit, sized like the other small controls (32px tall), with the
+            // label saying what it does.
+            cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+            display: 'inline-flex', alignItems: 'center',
+            background: colors.bg, border: '1px solid ' + colors.border,
+            color: open ? colors.accent : colors.textMuted,
+            fontSize: fontSizes.sm, whiteSpace: 'nowrap',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.15)', userSelect: 'none',
+          }}
+        >
+          {t('response.quick.tooltip')}
+        </span>
+      </div>
     </div>
   )
 }

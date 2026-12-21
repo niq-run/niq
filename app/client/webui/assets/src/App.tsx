@@ -1598,6 +1598,11 @@ export default function App() {
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {
       await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
+      // The full-screen reader's live cue comes from the workers poll; nudge
+      // it now (and once more after the worker had a moment to pick the input
+      // up) so the reader sees the worker start working promptly.
+      void refreshWorkers()
+      window.setTimeout(() => { void refreshWorkers() }, 700)
       return true
     } catch {
       return false
