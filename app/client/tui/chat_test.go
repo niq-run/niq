@@ -868,3 +868,120 @@ func TestJumpUserMessages(t *testing.T) {
 		t.Fatalf("next past the end moved to %d", got)
 	}
 }
+
+// TestTalkScopeMirrorsWebUI pins the transcript's event scope: like the WebUI's
+// talk view, an event belongs to the conversation when a reason/niq partner
+// sent it, was targeted, or received it. Bus housekeeping between non-partner
+// workers (credential polling, workspace internals, UI panel queries) stays
+// out, and history paging asks for the same partner scope.
+func TestTalkScopeMirrorsWebUI(t *testing.T) {
+	workers := []contract.Worker{
+		{ID: "niq", Type: "reason"},
+		{ID: "ws", Type: "workspace"},
+		{ID: "cred", Type: "credential"},
+	}
+	c := &chat{seen: map[string]bool{}, workers: workers}
+	keep := []contract.Event{
+		{ID: "resp", Type: "reason.response", WorkerID: "niq"},
+		{ID: "in", Type: "worker.input", WorkerID: userWorkerID, TargetWorkerID: "niq", Recipients: []string{"niq"}},
+		{ID: "call", Type: "tool.call", WorkerID: "niq", TargetWorkerID: "ws", Recipients: []string{"ws"}},
+		{ID: "reply", Type: "request.completed", WorkerID: "ws", RequestID: "call", Recipients: []string{"niq"}},
+		{ID: "ok-user", Type: "approval.request", WorkerID: userWorkerID, Recipients: []string{"cred"}},
+		{ID: "ok-origin", Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "niq"}},
+	}
+	drop := []contract.Event{
+		{ID: "cred-poll", Type: "credential.prompts.list", WorkerID: userWorkerID, Recipients: []string{"cred"}},
+		{ID: "cred-reply", Type: "request.completed", WorkerID: "cred", Recipients: []string{userWorkerID}},
+		{ID: "ui-discover", Type: "worker.discover", WorkerID: userWorkerID, Recipients: []string{"ws"}},
+		{ID: "ui-readme", Type: "worker.readme", WorkerID: userWorkerID, Recipients: []string{"ws"}},
+		{ID: "ws-internal", Type: "workspace.internal", WorkerID: "ws", TargetWorkerID: "ws"},
+		{ID: "drop-approval", Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "ws"}},
+	}
+	for _, ev := range keep {
+		if !c.addLive(ev) {
+			t.Errorf("live %s was dropped from the talk scope", ev.ID)
+		}
+	}
+	for _, ev := range drop {
+		if c.addLive(ev) {
+			t.Errorf("live %s leaked into the talk scope", ev.ID)
+		}
+	}
+	if len(c.events) != len(keep) {
+		t.Fatalf("kept %d events, want %d", len(c.events), len(keep))
+	}
+
+	// Paging asks the server for the same scope, on top of the noise blacklist.
+	q := c.scopeQuery()
+	if len(q.Workers) != 1 || q.Workers[0] != "niq" {
+		t.Fatalf("history workers = %v, want [niq]", q.Workers)
+	}
+	if len(q.Exclude) == 0 {
+		t.Fatal("history query lost its noise blacklist")
+	}
+
+	// History applies the same scope and still dedupes by id.
+	var h chat
+	h.seen = map[string]bool{}
+	h.workers = workers
+	if n := h.mergeHistory([]contract.Event{{ID: "cred-reply", Type: "request.completed", WorkerID: "cred", Recipients: []string{userWorkerID}}}); n != 0 {
+		t.Fatalf("history merged %d housekeeping events, want 0", n)
+	}
+	if n := h.mergeHistory([]contract.Event{{ID: "resp", Type: "reason.response", WorkerID: "niq"}}); n != 1 {
+		t.Fatalf("history merged %d conversation events, want 1", n)
+	}
+}
+
+// TestHumanHousekeepingQueriesAreNoise pins the WebUI's panel-housekeeping
+// rule: the human's discover/readme queries are never conversation rows, while
+// an agent reading a peer's readme still renders.
+func TestHumanHousekeepingQueriesAreNoise(t *testing.T) {
+	for _, typ := range []string{"worker.discover", "worker.readme"} {
+		if !noisyEvent(contract.Event{Type: typ, WorkerID: userWorkerID}) {
+			t.Errorf("human %s was not treated as noise", typ)
+		}
+		if noisyEvent(contract.Event{Type: typ, WorkerID: "niq"}) {
+			t.Errorf("agent %s was dropped as noise", typ)
+		}
+	}
+}
+
+// TestApprovalMatchesScope pins the WebUI's approval rule inside one worker's
+// view: the human's own requests always belong to the conversation, and a
+// worker chain belongs to its originating caller.
+func TestApprovalMatchesScope(t *testing.T) {
+	human := contract.Event{Type: "approval.request", WorkerID: userWorkerID, TargetWorkerID: "other"}
+	if !matchesFilter(human, "niq") {
+		t.Fatal("human approval was hidden in a scoped view")
+	}
+	origin := contract.Event{Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "niq"}}
+	if !matchesFilter(origin, "niq") {
+		t.Fatal("approval with origin niq was hidden in niq's view")
+	}
+	if matchesFilter(origin, "atlas") {
+		t.Fatal("approval with origin niq leaked into another worker's view")
+	}
+}
+
+// TestUIHousekeepingRepliesAreDropped pins the WebUI's uiQueryIds rule: a
+// transient/discover/readme query from the human interface and its reply are
+// both hidden, while an agent's own discover/readme traffic stays visible.
+func TestUIHousekeepingRepliesAreDropped(t *testing.T) {
+	c := &chat{
+		seen: map[string]bool{},
+		workers: []contract.Worker{
+			{ID: "niq", Type: "reason"},
+			{ID: "ws", Type: "workspace"},
+		},
+	}
+	query := contract.Event{ID: "q1", Type: "worker.discover", WorkerID: userWorkerID, RequestID: "req-1", Recipients: []string{"niq"}}
+	reply := contract.Event{ID: "r1", Type: "request.completed", WorkerID: "niq", RequestID: "req-1", Recipients: []string{userWorkerID}}
+	if c.addLive(query) || c.addLive(reply) {
+		t.Fatal("human housekeeping query or its reply entered the transcript")
+	}
+	agentQuery := contract.Event{ID: "q2", Type: "worker.discover", WorkerID: "niq", RequestID: "req-2", Recipients: []string{"ws"}}
+	agentReply := contract.Event{ID: "r2", Type: "request.completed", WorkerID: "ws", RequestID: "req-2", Recipients: []string{"niq"}}
+	if !c.addLive(agentQuery) || !c.addLive(agentReply) {
+		t.Fatal("agent discover traffic was dropped as UI housekeeping")
+	}
+}

@@ -131,6 +131,12 @@ func noisyEvent(ev contract.Event) bool {
 		"reason.thinking_delta", "reason.text_delta", "request.progressed":
 		return true
 	}
+	// Detail-panel housekeeping the human's interface sends to fill a panel
+	// (the contract discover, a readme) is not conversation, matching the
+	// WebUI's talk filter. An agent reading a peer's readme is kept.
+	if ev.WorkerID == userWorkerID && (ev.Type == "worker.discover" || ev.Type == "worker.readme") {
+		return true
+	}
 	return false
 }
 
