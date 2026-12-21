@@ -266,7 +266,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
                     remote worker (connects on its own) is shown as external. */}
                 <td style={cell}>
                   {w.managed ? (
-                    <span style={tag} title={t('worker.managed.tooltip')}>{t('worker.managed')}</span>
+                    <span style={tag} title={w.builtin ? t('worker.builtin.tooltip') : t('worker.managed.tooltip')}>{w.builtin ? t('worker.builtin') : t('worker.managed')}</span>
                   ) : w.unmanaged && !w.remote ? (
                     <span style={tag} title={t('worker.subprocess.tooltip')}>{t('worker.subprocess')}</span>
                   ) : (

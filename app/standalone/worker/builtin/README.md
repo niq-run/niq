@@ -61,10 +61,11 @@ this package does not ship, and their builders need the same path.
 | File | Responsibility |
 |---|---|
 | `registry.go` | The package doc, and `Registry`, `NewRegistry`, `RegisterType`, `RegisterBuilder`, `Build`, `Validate`, `Types`, `Accepted`, plus the `SpecFunc` signature a type's builder has. |
-| `names.go` | The three names the assembly references (`TypeInterface`, `DefaultWebUIID`, `DefaultHostWorkerID`). |
+| `names.go` | Fixed worker ids/types and the direct-builtin type predicate (`IsDirectBuiltinType` / `IsDirectBuiltinID`) shared by migration and the assembly. |
+| `direct.go` | `Direct` descriptor and `RefreshIdentity`: code-owned identity/ACL refresh for assembly-injected builtins (declarative workers keep `EnsureIdentity`'s first-seed-only rule). |
 | `context.go` | `BuildContext`: what the assembly injects into a builder — the bus control plane and in-process listener it connects through, the instance manager for checkpoints, the provider loader, the programs root, the event store, and the lifecycle backend the host worker drives. A field is here only if some builder reads it. |
 | `params.go` | `CheckSpawnParams`, `ValidateProcessParams`. |
-| `identity.go` | `EnsureIdentity`. |
+| `identity.go` | `EnsureIdentity` (seed-once for declarative workers) and `RefreshIdentity` in `direct.go` (authoritative for builtins). |
 | `identity_test.go` | Seeding vs. an edited grant, and the restore path. |
 
 ## Invariants

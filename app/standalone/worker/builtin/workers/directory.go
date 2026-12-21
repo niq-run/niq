@@ -8,44 +8,37 @@ import (
 	"github.com/niq-run/niq/core/workers/directory"
 )
 
-// ── directory ──
-
-func buildDirectorySpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
-	p := cfg.Params
-	id := cfg.ID
-	if id == "" {
-		id = "directory"
+// directDirectory builds the read-only fleet-roster worker. It learns presence
+// from worker.ready/worker.gone, probes existing workers with worker.health,
+// publishes its own health probe, and never touches lifecycle.
+func directDirectory(ctx builtin.BuildContext) builtin.Direct {
+	id := builtin.DefaultDirectoryWorkerID
+	pub := []event.PublishPattern{
+		event.NewPublishPattern("request.*"),
+		event.NewPublishPattern("worker.ready"),
+		event.NewPublishPattern("worker.health"),
 	}
-	// The directory LEARNS the fleet from worker.ready/gone broadcasts and
-	// serves search as a callable tool to peers. It never touches lifecycle
-	// (no WorkerService): a neutral observer.
-	// PublishAllow: replies + presence + the health probe. SubscribeAllow:
-	// worker.ready/worker.gone to build the roster.
-	connect := specConnect(ctx, id, "directory", cfg,
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("worker.health"),
-		},
-		[]event.EventPattern{
-			event.NewPattern("worker.ready"),
-			event.NewPattern("worker.gone"),
-		})
+	sub := []event.EventPattern{
+		event.NewPattern("worker.ready"),
+		event.NewPattern("worker.gone"),
+	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return directory.New(directory.Config{ID: id, Bus: ch, Params: p})
+		return directory.New(directory.Config{ID: id, Bus: ch, Params: nil})
 	}
-	cfg.ID = id
-	cfg.Type = "directory"
-	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
-	}, nil
-}
-
-// ── spawn contract ──
-var spawnParamsDirectory = []builtin.ParamSpec{{Name: "readme"}, {Name: "readme_append"}}
-
-func registerDirectory(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("directory", spawnParamsDirectory, ctx, buildDirectorySpec)
+	return builtin.Direct{
+		ID:             id,
+		Type:           "directory",
+		Protected:      true,
+		PublishAllow:   pub,
+		SubscribeAllow: sub,
+		Spec: coreworker.SpawnSpec{
+			Config: coreworker.WorkerConfig{
+				ID:          id,
+				Type:        "directory",
+				Description: "Read-only fleet roster: search workers by id, type, description and announced contract.",
+			},
+			Connect: directConnect(ctx, id),
+			Build:   build,
+		},
+	}
 }

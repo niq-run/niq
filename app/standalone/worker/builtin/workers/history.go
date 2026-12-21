@@ -8,50 +8,37 @@ import (
 	"github.com/niq-run/niq/core/workers/history"
 )
 
-// ── history ──
-
-func buildHistorySpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
-	p := cfg.Params
-	id := cfg.ID
-	if id == "" {
-		id = "history"
+// directHistory builds the project event-history worker around the injected
+// event store. Its list-size knobs use the worker defaults; project history is
+// an infrastructure singleton rather than a per-project declaration.
+func directHistory(ctx builtin.BuildContext) builtin.Direct {
+	id := builtin.DefaultHistoryWorkerID
+	pub := []event.PublishPattern{
+		event.NewPublishPattern("request.*"),
+		event.NewPublishPattern("worker.ready"),
 	}
-	// PublishAllow: replies (request.*) and presence (worker.ready). Its tool
-	// events (history.list / history.get) are directed calls — no broadcast
-	// subscription is needed to serve them. SubscribeAllow: worker.discover,
-	// so the history worker re-announces its tools to joiners (late reason
-	// workers, search refresh).
-	connect := specConnect(ctx, id, "history", cfg,
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-		},
-		[]event.EventPattern{event.NewPattern("worker.health")})
+	sub := []event.EventPattern{event.NewPattern("worker.health")}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return history.New(history.Config{
-			ID:               id,
-			Bus:              ch,
-			Store:            ctx.EventStore,
-			MaxListEvents:    pInt(p, "max_list_events"),
-			MaxListItemBytes: pInt(p, "max_list_item_bytes"),
-			Params:           p,
+			ID:    id,
+			Bus:   ch,
+			Store: ctx.EventStore,
 		})
 	}
-	cfg.ID = id
-	cfg.Type = "history"
-	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
-	}, nil
-}
-
-// ── spawn contract ──
-var spawnParamsHistory = []builtin.ParamSpec{
-	{Name: "max_list_events"}, {Name: "max_list_item_bytes"},
-	{Name: "readme"}, {Name: "readme_append"},
-}
-
-func registerHistory(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("history", spawnParamsHistory, ctx, buildHistorySpec)
+	return builtin.Direct{
+		ID:             id,
+		Type:           "history",
+		Protected:      true,
+		PublishAllow:   pub,
+		SubscribeAllow: sub,
+		Spec: coreworker.SpawnSpec{
+			Config: coreworker.WorkerConfig{
+				ID:          id,
+				Type:        "history",
+				Description: "Project event history: query and read persisted events from the bus store.",
+			},
+			Connect: directConnect(ctx, id),
+			Build:   build,
+		},
+	}
 }

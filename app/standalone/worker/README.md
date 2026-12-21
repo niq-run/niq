@@ -49,15 +49,32 @@ listed in [Plane composition](#plane-composition) and [Files](#files).
 | `process.Supervisor` | OS child lifecycle: launch, crash restart with backoff, stop, shutdown kill-tree | `process/` |
 | identity provisioning | mint credentials, register identities with the bus control plane | `process/provision.go` |
 | `builtin.Registry` | which types exist, how each is built, which params each reads | `builtin/registry.go` |
-| `ControlPlane` | owns the above, recovers the manifest set, exposes the exits | `controlplane.go` |
+| `ControlPlane` | owns the above, registers/recover direct builtins and the declared manifest set, exposes the exits | `controlplane.go` |
 
 Neither library knows about placements. The control plane is what maps a
 placement to mechanisms: `in-process` uses the manager, `managed-process` uses
 the supervisor plus provisioning, `unmanaged-process` uses provisioning only.
 
+## Direct builtins vs declarative manifests
+
+Two kinds of worker meet in this package:
+
+- **Direct builtins** (`host`, `directory`, `history`, `timer`, `program`) are
+  injected by the assembly through `RegisterBuiltins` from the code-owned table
+  in `builtin/workers/direct.go`. They have no manifest, fixed id/type and
+  code-owned ACLs refreshed on every start; their state directory still lives
+  under `workers/<id>/`, so the timer snapshot survives the transition. They
+  appear in the roster as read-only `builtin` + `protected` entries and every
+  host lifecycle/edit verb refuses them. App-hosted `credential` and `user`
+  workers join the same synthetic roster through `RegisterHostedBuiltin`.
+- **Declarative workers** (`reason`, `workspace`, `niq`, `mcp`) own the
+  project's `workers.json` / `workers.archived.json` declarations and remain
+  fully editable/spawnable. Templates only seed these types; migration removes
+  legacy direct-builtin declarations from projects and templates.
+
 ## Manifest model
 
-A manifest is one worker's persisted definition (`workers.json` /
+A manifest is one declarative worker's persisted definition (`workers.json` /
 `workers.archived.json`):
 
 ```go
@@ -98,9 +115,9 @@ and recovered, what a manifest is, and what happens to one.
 
 | File | Responsibility |
 |---|---|
-| `controlplane.go` | `Config` / `ControlPlane`: `New`, `Recover`, `Stop`, `HostBackend`, `Manifest`, the type table (`RegisterBuilders`, `RegisterBuilder`, `Types`), `Manager`, app-hosted state helpers. |
-| `manifest.go` | The model and its storage boundary: `Definition` / `Manifest`, `Placement` / `PlacementOf`, display metadata validation, `SanitizeID`, `Instantiate` / `InstantiateForm`, the lowering to `WorkerConfig` / `WorkerSpec` (`Params`, `SpawnConfig`, `Spec`, `ManifestFromSpec`), and the `ManifestStore` interface. |
-| `backend.go` | `worker.Backend`: placement routing, lifecycle verbs, manifest edits, archive, protected ids, per-id serialization. |
+| `controlplane.go` | `Config` / `ControlPlane`: `New`, `RegisterBuiltins`, `RegisterHostedBuiltin`, `Recover`, `Stop`, `HostBackend`, `Manifest`, the declarative type table (`RegisterBuilders`, `RegisterBuilder`, `Types`), `Manager`, app-hosted state helpers. |
+| `manifest.go` | The model and its storage boundary: `Definition` / `Manifest` for declarative workers, `Placement` / `PlacementOf`, display metadata validation, `SanitizeID`, `Instantiate` / `InstantiateForm`, the lowering to `WorkerConfig` / `WorkerSpec`, and the `ManifestStore` interface. |
+| `backend.go` | `worker.Backend`: placement routing, lifecycle verbs, manifest edits, archive, protected ids, per-id serialization, and the read-only synthetic builtin roster. |
 | `builtin/` | The type-table framework: the registry, the assembly context, the spawn-parameter contract machinery and the identity a builder ensures. See [its README](builtin/README.md). |
 | `builtin/workers/` | The entries: one file per built-in type (contract + builder + registration). See [its README](builtin/workers/README.md). |
 | `process/` | Third-party process runtime: its own input contract (`spec.go`), provisioning (`provision.go`), supervision (`supervisor.go`), log/state dir naming (`ids.go`), platform shims (unix/windows). |
@@ -119,12 +136,14 @@ what it cannot, the assembly injects.**
 
 | backend | source | why |
 |---|---|---|
-| `reason`, `workspace`, `program`, `mcp`, `timer`, `history`, `directory` | builder, from `params` (goal, mounts, roots, servers, …) | derivable from the manifest |
-| `host` (lifecycle), `niq` (far-side link) | builder, from `params` + ambient services (`WorkerBackend`, `Manager`) | params are the input; the rest is process infrastructure |
-| user worker (`user`, type `user`) | **assembly**, through `user.New` | it is a process-local worker holding the app as its surface, which no manifest can express |
+| `reason`, `workspace`, `mcp`, `niq` | declarative builder from `params` + ambient services | project-owned, configurable, spawnable |
+| `host`, `directory`, `history`, `timer`, `program` | **assembly direct injection** via `workers.Direct` + `ControlPlane.RegisterBuiltins` | fixed infrastructure singletons; no declaration, state still under `workers/<id>/` |
+| `credential`, `user` (hosted) | **assembly** through `credential.New` / `user.New`, plus `RegisterHostedBuiltin` for the roster | process-local workers with no manifest or builder |
 
-Those nine are exactly what `workers.Register` registers. `type: interface` is the
-tenth label: no builder, not spawnable.
+Those four declarative types are what `workers.Register` registers; the five
+direct infrastructure types are returned by `workers.Direct` only. `type:
+interface` and the hosted workers have no declarative builder, so they are not
+spawnable.
 
 ## Flow
 
@@ -176,8 +195,10 @@ control plane's, so they never touch a lifecycle backend.
 - **The resolved manifest wins.** A builder may derive an id (workspace from its
   path); the manager records what the builder produced.
 - **Identity is the bus control plane's.** Grants and credentials live in the
-  bus identity store. The control plane only seeds a grant on first connect and
-  never overwrites an existing one.
+  bus identity store. Declarative workers seed a grant on first connect and
+  never overwrite an existing one; direct/hosted builtins refresh their
+  code-owned ACL on every start (`builtin.RefreshIdentity`) and the API refuses
+  ACL edits for them.
 - **Local process credentials are ephemeral.** managed-process tokens are minted
   per launch and never persisted; unmanaged-process credentials are durable.
 - **Validation at the spawn boundary only.** Recovery deliberately skips the

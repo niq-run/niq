@@ -51,6 +51,18 @@ conflicting duplicate is an error rather than a silent override. `managed` /
 keeps no `params`, and only `unmanaged-process` keeps a credential. Identities
 that belong to no worker are dropped and reported, not carried along.
 
+## Assembly-injected builtins
+
+`host`, `directory`, `history`, `timer` and `program` are no longer declarative
+worker types: the assembler injects them directly with fixed ids and code-owned
+ACLs. Migration therefore strips legacy declarations of those types from both
+`workers.json` and `workers.archived.json`, from converted projects and from
+on-disk templates (including legacy template bodies). Their state directories
+under `workers/<id>/` are kept so snapshots such as armed timers survive the
+transition. Identities for fixed builtin ids are left for the assembly to
+refresh at boot; identities of removed custom ids (e.g. `timer2`) are retired.
+The step is idempotent; `CompatibilityVersion` 5 gates its one-time run.
+
 ## Convert once, with a marker
 
 The legacy conversion gate is `schema_version >= 2` plus a `workers.json` on
@@ -80,7 +92,7 @@ already present keep their kind/data; no content sniffing is done.
 
 | File | Responsibility |
 |---|---|
-| `migrate.go` | `CompatibilityVersion` / `.compatibility` marker, `EnsureProject`, `EnsureProjects`, `EnsureTemplates`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, and the retired type/id renaming (including the app-hosted WebUI declaration that is dropped rather than renamed). |
+| `migrate.go` | `CompatibilityVersion` / `.compatibility` marker, `EnsureProject`, `EnsureProjects`, `EnsureTemplates`, `convertWorker`, placement and identity conversion, `migrateInlineIdentities`, retired type/id renaming, and direct-builtin declaration/identity cleanup. |
 | `migrate_test.go` | The full legacy-project conversion, template conversion, marker fast path, startup directory scan, unreadable-state retry, and the idempotence of name normalization. |
 
 ## Invariants

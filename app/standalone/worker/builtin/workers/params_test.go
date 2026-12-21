@@ -27,11 +27,6 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 		"workspace": {
 			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "user",
 		},
-		"program":   {"mounts": []any{"/tmp/programs"}},
-		"timer":     {"readme": "custom", "readme_append": "more"},
-		"host":      {},
-		"directory": {},
-		"history":   {"max_list_events": 10, "max_list_item_bytes": 1024},
 		"mcp": {
 			"servers":       []any{map[string]any{"name": "gh", "url": "https://x"}},
 			"allowed_tools": []any{"search"},

@@ -25,4 +25,38 @@ const (
 	TypeCredential = "credential"
 	// DefaultHostWorkerID is the lifecycle control plane.
 	DefaultHostWorkerID = "host"
+	// DefaultDirectoryWorkerID is the read-only fleet roster.
+	DefaultDirectoryWorkerID = "directory"
+	// DefaultHistoryWorkerID is the project event-history service.
+	DefaultHistoryWorkerID = "history"
+	// DefaultTimerWorkerID is the singleton scheduling service.
+	DefaultTimerWorkerID = "timer"
+	// DefaultProgramWorkerID is the project programs service.
+	DefaultProgramWorkerID = "program"
 )
+
+// directBuiltinTypes are the infrastructure workers the assembly injects
+// directly instead of spawning them from a project manifest. They keep fixed
+// ids, grants and construction. Migration uses this set to drop legacy
+// declarations and templates use it to stay declarative-only.
+var directBuiltinTypes = map[string]bool{
+	"host":      true,
+	"directory": true,
+	"history":   true,
+	"timer":     true,
+	"program":   true,
+}
+
+// IsDirectBuiltinType reports whether typ is one of the assembly-injected
+// infrastructure worker types.
+func IsDirectBuiltinType(typ string) bool { return directBuiltinTypes[typ] }
+
+// IsDirectBuiltinID reports whether id is one of the fixed assembly-injected
+// infrastructure worker ids.
+func IsDirectBuiltinID(id string) bool {
+	switch id {
+	case DefaultHostWorkerID, DefaultDirectoryWorkerID, DefaultHistoryWorkerID, DefaultTimerWorkerID, DefaultProgramWorkerID:
+		return true
+	}
+	return false
+}

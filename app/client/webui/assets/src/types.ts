@@ -85,6 +85,11 @@ export interface WorkerInfo {
   // issued its credential but does not launch any process, so there is no
   // unmanaged start/stop. Shown for the connect configuration to copy.
   remote?: boolean
+  // builtin = an assembly-injected worker with no declaration. Its id, type,
+  // grants and construction are code-owned, so the detail view is read-only.
+  builtin?: boolean
+  // protected = its lifecycle cannot be suspended, restarted or deleted.
+  protected?: boolean
   // Display metadata from the worker declaration: tags form a slash-path
   // hierarchy used to group workers in the target picker, description is a
   // short purpose note shown as a dimmed second line, and label is the

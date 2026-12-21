@@ -27,6 +27,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
+	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 )
@@ -51,7 +52,7 @@ const SecretsCompatibilityVersion = 1
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 4
+const CompatibilityVersion = 5
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -306,9 +307,19 @@ func ensureProjectLocked(dir string) (bool, error) {
 			if err := stripMCPModes(dir); err != nil {
 				return false, err
 			}
+			// host/directory/history/timer/program are assembly-injected
+			// builtins now. Drop their legacy declarations; migration keeps
+			// their state directories so the direct timer restores armed timers.
+			removedBuiltins, err := stripDirectBuiltinManifests(dir)
+			if err != nil {
+				return false, err
+			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			if err := migrateInlineIdentities(dir); err != nil {
+				return false, err
+			}
+			if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
 				return false, err
 			}
 			// Old defaults gave presence workers worker.discover instead of
@@ -330,6 +341,13 @@ func ensureProjectLocked(dir string) (bool, error) {
 		if err := writeJSON(workersPath, map[string]any{"schema_version": schemaVersion, "workers": []any{}}); err != nil {
 			return false, err
 		}
+		removedBuiltins, err := stripDirectBuiltinManifests(dir)
+		if err != nil {
+			return false, err
+		}
+		if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
+			return false, err
+		}
 		return true, nil
 	}
 
@@ -342,11 +360,20 @@ func ensureProjectLocked(dir string) (bool, error) {
 	archived := make([]*projworker.Manifest, 0)
 	var identitiesOut []corebus.Identity
 	var orphans []string
+	var removedBuiltins []string
 	known := map[string]bool{}
 
 	for _, rawWorker := range legacyWorkers {
 		wm, ok := rawWorker.(map[string]any)
 		if !ok {
+			continue
+		}
+		if projbuiltin.IsDirectBuiltinType(stringValue(wm["type"])) {
+			id := stringValue(wm["id"])
+			if id != "" {
+				removedBuiltins = append(removedBuiltins, id)
+			}
+			log.Printf("[migrate] %s: dropping direct builtin declaration %s (type %s)", dir, id, stringValue(wm["type"]))
 			continue
 		}
 		var legacy *legacyIdentity
@@ -401,6 +428,9 @@ func ensureProjectLocked(dir string) (bool, error) {
 	}
 	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
 		return false, fmt.Errorf("migrate: write identities: %w", err)
+	}
+	if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
+		return false, err
 	}
 	complete := true
 	if err := migrateCodingWorkers(dir); err != nil {
@@ -524,6 +554,9 @@ func ensureTemplatesLocked(dir string) error {
 		if migrateCodingWorkersSet(tmpl) {
 			changed = true
 		}
+		if stripDirectBuiltinTemplate(tmpl) {
+			changed = true
+		}
 		if changed {
 			if err := writeJSON(path, tmpl); err != nil {
 				return err
@@ -558,6 +591,115 @@ func ensureTemplatesLocked(dir string) error {
 		}
 	}
 	return nil
+}
+
+// stripDirectBuiltinManifests removes declarations for assembly-injected
+// infrastructure types from a project's active and archived worker files. The
+// declarations are no longer spawnable; standard direct ids are recreated by
+// the assembly, while custom ids (e.g. a user-added timer2) are retired. State
+// directories are deliberately kept so snapshots (armed timers, etc.) survive.
+func stripDirectBuiltinManifests(dir string) ([]string, error) {
+	var removed []string
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		raw, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("migrate: read %s: %w", name, err)
+		}
+		var file map[string]any
+		if err := json.Unmarshal(raw, &file); err != nil {
+			return nil, fmt.Errorf("migrate: parse %s: %w", name, err)
+		}
+		workers, _ := file["workers"].([]any)
+		kept := make([]any, 0, len(workers))
+		changed := false
+		for _, item := range workers {
+			wm, _ := item.(map[string]any)
+			typ := stringValue(wm["type"])
+			if wm != nil && projbuiltin.IsDirectBuiltinType(typ) {
+				id := stringValue(wm["id"])
+				if id != "" {
+					removed = append(removed, id)
+				}
+				log.Printf("[migrate] %s: %s: dropping direct builtin declaration %s (type %s)", dir, name, id, typ)
+				changed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if changed {
+			file["workers"] = kept
+			if err := writeJSON(path, file); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return removed, nil
+}
+
+// removeRemovedBuiltinIdentities retires identities of custom direct-builtin
+// declarations that migration dropped. Fixed builtin ids are left for the
+// assembly to refresh their code-owned grants on boot.
+func removeRemovedBuiltinIdentities(dir string, removedIDs []string) error {
+	if len(removedIDs) == 0 {
+		return nil
+	}
+	path := filepath.Join(dir, "identities.json")
+	if !fileExists(path) {
+		return nil
+	}
+	remove := map[string]bool{}
+	for _, id := range removedIDs {
+		if id != "" && !projbuiltin.IsDirectBuiltinID(id) {
+			remove[id] = true
+		}
+	}
+	if len(remove) == 0 {
+		return nil
+	}
+	store, err := identity.New(path)
+	if err != nil {
+		return err
+	}
+	all, err := store.All()
+	if err != nil {
+		return err
+	}
+	for _, idt := range all {
+		if !remove[idt.WorkerID] {
+			continue
+		}
+		if err := store.Delete(idt.WorkerID); err != nil {
+			return fmt.Errorf("migrate: retire builtin identity %s: %w", idt.WorkerID, err)
+		}
+		log.Printf("[migrate] %s: retired direct builtin identity %s (%s)", dir, idt.WorkerID, idt.Type)
+	}
+	return nil
+}
+
+// stripDirectBuiltinTemplate removes direct-builtin declarations from a
+// template map (both schema 2 and pre-conversion), so new projects seeded from
+// an upgraded on-disk template also declare only project-owned workers.
+func stripDirectBuiltinTemplate(tmpl map[string]any) bool {
+	workers, _ := tmpl["workers"].([]any)
+	kept := make([]any, 0, len(workers))
+	changed := false
+	for _, item := range workers {
+		wm, _ := item.(map[string]any)
+		typ := stringValue(wm["type"])
+		if wm != nil && projbuiltin.IsDirectBuiltinType(typ) {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if changed {
+		tmpl["workers"] = kept
+	}
+	return changed
 }
 
 // convertWorker turns one legacy worker map into a schema-2 manifest, plus the

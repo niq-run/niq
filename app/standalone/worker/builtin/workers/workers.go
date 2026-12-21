@@ -22,11 +22,6 @@ import (
 func Register(ctx builtin.BuildContext, reg *builtin.Registry) {
 	registerReason(ctx, reg)
 	registerWorkspace(ctx, reg)
-	registerHost(ctx, reg)
-	registerTimer(ctx, reg)
 	registerNiq(ctx, reg)
-	registerProgram(ctx, reg)
-	registerHistory(ctx, reg)
-	registerDirectory(ctx, reg)
 	registerMCP(ctx, reg)
 }

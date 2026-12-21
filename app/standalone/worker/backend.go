@@ -78,6 +78,20 @@ type workerHostBackend struct {
 	// locks serializes lifecycle operations per worker id, so a create/destroy
 	// race cannot leave two live instances or resurrect a deleted worker.
 	locks map[string]*sync.Mutex
+
+	// Assembly-injected builtins are read-only roster entries, not manifests.
+	builtinsMu  sync.RWMutex
+	builtinList []string
+	builtins    map[string]builtinEntry
+}
+
+// builtinEntry is one synthetic roster record. Hosted builtins (credential,
+// user) are started by the assembly outside the instance manager, so their
+// state is reported as running; managed direct builtins report the manager's
+// live state.
+type builtinEntry struct {
+	info   coreworker.WorkerInfo
+	hosted bool
 }
 
 // newBackend wires a lifecycle backend.
@@ -104,6 +118,7 @@ func newBackend(cfg backendConfig) *workerHostBackend {
 		secrets:    secrets,
 		protected:  map[string]bool{},
 		locks:      map[string]*sync.Mutex{},
+		builtins:   map[string]builtinEntry{},
 	}
 }
 
@@ -136,6 +151,68 @@ func (b *workerHostBackend) isProtected(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.protected[id]
+}
+
+// addBuiltin records a synthetic roster entry for an assembly-provided worker.
+// A protected builtin is also added to the backend's protected set, so host
+// lifecycle verbs refuse it even before the first recovery pass.
+func (b *workerHostBackend) addBuiltin(info coreworker.WorkerInfo, hosted bool) {
+	info.Builtin = true
+	info.Placement = coreworker.PlacementInProcess
+	b.builtinsMu.Lock()
+	if _, exists := b.builtins[info.ID]; !exists {
+		b.builtinList = append(b.builtinList, info.ID)
+	}
+	b.builtins[info.ID] = builtinEntry{info: info, hosted: hosted}
+	b.builtinsMu.Unlock()
+	if info.Protected {
+		b.markProtected([]string{info.ID})
+	}
+}
+
+func (b *workerHostBackend) builtin(id string) (builtinEntry, bool) {
+	b.builtinsMu.RLock()
+	defer b.builtinsMu.RUnlock()
+	e, ok := b.builtins[id]
+	return e, ok
+}
+
+func (b *workerHostBackend) isBuiltin(id string) bool {
+	_, ok := b.builtin(id)
+	return ok
+}
+
+func (b *workerHostBackend) builtinInfo(e builtinEntry) coreworker.WorkerInfo {
+	vi := e.info
+	vi.Builtin = true
+	vi.Placement = coreworker.PlacementInProcess
+	if e.hosted {
+		vi.State = string(coreworker.StateRunning)
+		return vi
+	}
+	vi.State = "stopped"
+	if b.manager != nil {
+		for _, wi := range b.manager.List("") {
+			if wi.ID == vi.ID {
+				vi.State = wi.State
+				break
+			}
+		}
+	}
+	return vi
+}
+
+func (b *workerHostBackend) builtinInfos() []coreworker.WorkerInfo {
+	b.builtinsMu.RLock()
+	list := append([]string(nil), b.builtinList...)
+	b.builtinsMu.RUnlock()
+	out := make([]coreworker.WorkerInfo, 0, len(list))
+	for _, id := range list {
+		if e, ok := b.builtin(id); ok {
+			out = append(out, b.builtinInfo(e))
+		}
+	}
+	return out
 }
 
 // placementOfSpec resolves a spec's placement, defaulting to in-process.
@@ -198,6 +275,9 @@ func (b *workerHostBackend) validateCreate(spec coreworker.WorkerSpec, placement
 	if spec.Type == "" {
 		return fmt.Errorf("type is required")
 	}
+	if builtin.IsDirectBuiltinType(spec.Type) {
+		return fmt.Errorf("type %q is a built-in infrastructure worker provided by the assembly and cannot be declared", spec.Type)
+	}
 	// An explicit id must be usable as a bus identity and an event map key. An
 	// empty one is only legal where a builder can derive it (a workspace from its
 	// path), so the non-in-process placements — which have no builder — require
@@ -209,6 +289,9 @@ func (b *workerHostBackend) validateCreate(spec coreworker.WorkerSpec, placement
 		}
 	} else if err := validateWorkerID(spec.ID); err != nil {
 		return err
+	}
+	if spec.ID != "" && b.isBuiltin(spec.ID) {
+		return fmt.Errorf("worker %s is a built-in worker provided by the assembly", spec.ID)
 	}
 	if err := ValidateMeta(Manifest{Label: spec.Label, Tags: spec.Tags, Description: spec.Description}); err != nil {
 		return err
@@ -382,6 +465,9 @@ func (b *workerHostBackend) Update(_ context.Context, id string, patch coreworke
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
+	if b.isBuiltin(id) {
+		return coreworker.WorkerInfo{}, fmt.Errorf("worker %s is a built-in worker and cannot be modified", id)
+	}
 
 	m, err := b.manifest(id)
 	if err != nil {
@@ -668,6 +754,9 @@ func (b *workerHostBackend) Resume(ctx context.Context, id string) error {
 	l := b.idLock(id)
 	l.Lock()
 	defer l.Unlock()
+	if b.isBuiltin(id) {
+		return fmt.Errorf("worker %s is a built-in worker and is managed by the assembly", id)
+	}
 	return b.resume(ctx, id)
 }
 
@@ -754,6 +843,7 @@ func (b *workerHostBackend) infoFor(m *Manifest) coreworker.WorkerInfo {
 		Tags:        m.Tags,
 		Description: m.Description,
 		Params:      m.Params,
+		Protected:   b.isProtected(m.ID),
 	}
 	switch vi.Placement {
 	case coreworker.PlacementManagedProcess:
@@ -780,6 +870,9 @@ func (b *workerHostBackend) infoFor(m *Manifest) coreworker.WorkerInfo {
 // Get returns one active worker's view. An archived worker is not part of the
 // active set and reports ok=false; restore it through Archive(id, false).
 func (b *workerHostBackend) Get(id string) (coreworker.WorkerInfo, bool, error) {
+	if e, ok := b.builtin(id); ok {
+		return b.builtinInfo(e), true, nil
+	}
 	m, ok, err := b.manifests.Get(id)
 	if err != nil {
 		return coreworker.WorkerInfo{}, false, err
@@ -827,7 +920,16 @@ func (b *workerHostBackend) List(archived bool) []coreworker.WorkerInfo {
 	}
 	seen := make(map[string]bool, len(manifests))
 	out := make([]coreworker.WorkerInfo, 0, len(manifests))
+	if !archived {
+		for _, vi := range b.builtinInfos() {
+			seen[vi.ID] = true
+			out = append(out, vi)
+		}
+	}
 	for _, m := range manifests {
+		if seen[m.ID] {
+			continue
+		}
 		seen[m.ID] = true
 		vi := b.infoFor(m)
 		vi.Archived = archived

@@ -23,6 +23,7 @@ import (
 	"github.com/niq-run/niq/app/standalone/store/migrate"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
+	projworkers "github.com/niq-run/niq/app/standalone/worker/builtin/workers"
 	projprocess "github.com/niq-run/niq/app/standalone/worker/process"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
@@ -79,10 +80,6 @@ func RunProject(opts ProjectRunOptions) error {
 		return err
 	}
 	projDir := store.ProjectDir(opts.ProjectID)
-	workerSet, err := store.LoadWorkers(projDir)
-	if err != nil {
-		return err
-	}
 
 	// Ports are stable: reuse the project's persisted bus/WebUI ports across runs
 	// so a restarted project lands on the same addresses. Only fall back to an
@@ -153,7 +150,6 @@ func RunProject(opts ProjectRunOptions) error {
 		ProgramsRoot: store.ProgramsDir(projDir),
 		ProjDir:      projDir,
 		UploadDir:    p.UploadDir,
-		Workers:      workerSet.Workers,
 		BusAddr:      busAddr,
 		WebUIAddr:    webUIAddr,
 		WebUIAuth:    opts.WebUIAuth,
@@ -173,21 +169,16 @@ func RunProject(opts ProjectRunOptions) error {
 type assemblyOptions struct {
 	StateDir     string
 	ProgramsRoot string
-	ProjDir      string         // ~/.niq/projects/<id>; anchors the webui upload dir
-	UploadDir    string         // optional upload_dir override from the project config
-	Workers      []WorkerConfig // the declared worker set: recovery + spawn input
-	BusAddr      string         // "" disables the HTTP bus
-	WebUIAddr    string         // "" disables the WebUI
-	WebUIAuth    string         // optional user:pass basic-auth spec for the WebUI ("" = disabled)
+	ProjDir      string // ~/.niq/projects/<id>; anchors the webui upload dir
+	UploadDir    string // optional upload_dir override from the project config
+	BusAddr      string // "" disables the HTTP bus
+	WebUIAddr    string // "" disables the WebUI
+	WebUIAuth    string // optional user:pass basic-auth spec for the WebUI ("" = disabled)
 	Banner       string
 	OnResolved   func(bus, webui string)
 	ContextInfo  api.ContextInfo
 	EventsDB     string // SQLite event store path (empty = in-memory)
 }
-
-// hostWorkerID is the lifecycle control plane. It is protected: nothing may
-// suspend, restart or destroy it.
-const hostWorkerID = projbuiltin.DefaultHostWorkerID
 
 // retiredUserWorkerID is the id the user worker used while it was WebUI-only.
 // The assembly revokes it on start so an existing project does not keep a
@@ -320,12 +311,9 @@ func runAssembly(opts assemblyOptions) error {
 	}
 
 	// The worker control plane: ONE owner of every placement and of the
-	// manifest. The host worker drives it over the bus; this assembly only
-	// injects the providers and starts/stops it.
-	protected := []string{hostWorkerID, projbuiltin.DefaultCredentialWorkerID}
-	if opts.WebUIAddr != "" {
-		protected = append(protected, projbuiltin.DefaultUserWorkerID)
-	}
+	// manifest. The host worker drives it over the bus; this assembly injects
+	// the providers and the assembly-owned direct builtins (host, directory,
+	// history, timer, program) that no project declares.
 	// One secret provider for the whole assembly: the control plane validates
 	// references and expands them into a process environment, and every worker
 	// reads through the same handle. It is global (a user resource shared across
@@ -347,7 +335,6 @@ func runAssembly(opts assemblyOptions) error {
 		Signer:     signer,
 		Engine:     engine,
 		Supervisor: supervisor,
-		Protect:    protected,
 		Secrets:    creds,
 	})
 
@@ -387,6 +374,27 @@ func runAssembly(opts assemblyOptions) error {
 		},
 	}
 	cp.RegisterBuilders(buildCtx)
+
+	// Direct builtins are injected here, not declared in workers.json: the
+	// table and their code-owned ACLs travel with the binary, so upgrades add
+	// or remove infrastructure without rewriting any project or template.
+	direct, err := projworkers.Direct(buildCtx)
+	if err != nil {
+		return fmt.Errorf("project: build builtin workers: %w", err)
+	}
+	if err := cp.RegisterBuiltins(direct); err != nil {
+		return fmt.Errorf("project: register builtin workers: %w", err)
+	}
+	if err := cp.RegisterHostedBuiltin(projbuiltin.DefaultCredentialWorkerID, projbuiltin.TypeCredential,
+		"Credential broker: completes generic OAuth/token acquisition flows and stores structured secrets."); err != nil {
+		return fmt.Errorf("project: register credential worker: %w", err)
+	}
+	if opts.WebUIAddr != "" {
+		if err := cp.RegisterHostedBuiltin(projbuiltin.DefaultUserWorkerID, projbuiltin.TypeUser,
+			"Human interface worker: WebUI input, approvals, and conversation."); err != nil {
+			return fmt.Errorf("project: register user worker: %w", err)
+		}
+	}
 
 	// Gate startup on an LLM provider when any declared in-process worker needs
 	// one. This is a preflight check, not a control-plane concern, so it reads
@@ -569,12 +577,8 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *
 		},
 		SubscribeAllow: []event.EventPattern{event.NewPattern("worker.health")},
 	}
-	if _, ok := bus.Lookup(id); ok {
-		if err := bus.UpdateACL(id, identity.PublishAllow, identity.SubscribeAllow); err != nil {
-			return nil, fmt.Errorf("refresh identity: %w", err)
-		}
-	} else if err := bus.Register(identity); err != nil {
-		return nil, fmt.Errorf("register identity: %w", err)
+	if err := projbuiltin.RefreshIdentity(bus, identity); err != nil {
+		return nil, fmt.Errorf("refresh identity: %w", err)
 	}
 	ch := inprocess.NewWorkerSide(id, listener)
 	if err := ch.Connect(ctx, "inproc://credential"); err != nil {
@@ -624,14 +628,9 @@ func joinWebUIWorker(
 			event.NewPattern("worker.discover"),
 		},
 	}
-	// Grants are declared in code, so they are authoritative on every start:
-	// create the identity on first run, refresh its grants afterwards.
-	if _, ok := bus.Lookup(id); ok {
-		if err := bus.UpdateACL(id, identity.PublishAllow, identity.SubscribeAllow); err != nil {
-			return nil, fmt.Errorf("refresh identity: %w", err)
-		}
-	} else if err := bus.Register(identity); err != nil {
-		return nil, fmt.Errorf("register identity: %w", err)
+	// Grants are declared in code, so they are authoritative on every start.
+	if err := projbuiltin.RefreshIdentity(bus, identity); err != nil {
+		return nil, fmt.Errorf("refresh identity: %w", err)
 	}
 	// Retire the old identity of this worker (it was called "webui" while it was
 	// WebUI-only). Its grants are re-declared above under the new id, so leaving

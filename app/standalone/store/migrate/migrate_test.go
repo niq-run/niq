@@ -177,10 +177,12 @@ func TestEnsureProjectLegacy(t *testing.T) {
 		t.Fatalf("remote identity = %+v, want the durable credential", remoteIDT)
 	}
 
+	// The legacy timer declarations are retired by direct injection rather than
+	// migrated: timer is now an assembly-injected builtin.
 	arch := readMap(t, filepath.Join(dir, "workers.archived.json"))
 	archWorkers := arch["workers"].([]any)
-	if len(archWorkers) != 2 { // old, retired
-		t.Fatalf("archived = %d", len(archWorkers))
+	if len(archWorkers) != 0 { // old and retired were both direct-builtin types
+		t.Fatalf("archived = %d, want 0 after stripping direct builtins", len(archWorkers))
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, "root_secret")); err != nil {
@@ -1270,5 +1272,130 @@ func TestMigrateCodingWorkersTemplate(t *testing.T) {
 	r1 := workers[1].(map[string]any)
 	if r1["type"] != "reason" || r1["params"] != nil {
 		t.Fatalf("template reason worker changed: %#v", r1)
+	}
+}
+
+// TestEnsureProjectStripsDirectBuiltinDeclarations verifies the migration to
+// the assembly-injected builtins: active and archived declarations of
+// host/directory/history/timer/program disappear, custom builtin identities
+// are retired while fixed ids survive for code-owned ACL refresh, and state
+// directories (armed timers) are deliberately kept.
+func TestEnsureProjectStripsDirectBuiltinDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "host", "type": "host"},
+			map[string]any{"id": "timer2", "type": "timer"},
+			map[string]any{"id": "ws", "type": "workspace"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers.archived.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "dir2", "type": "directory"},
+			map[string]any{"id": "old-reason", "type": "reason"},
+		},
+	})
+	write(t, filepath.Join(dir, "identities.json"), map[string]any{
+		"schema_version": 1,
+		"identities": []any{
+			map[string]any{"worker_id": "host", "type": "host", "publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "timer2", "type": "timer",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "dir2", "type": "directory",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "r1", "type": "reason"},
+		},
+	})
+	statePath := filepath.Join(dir, "workers", "timer", "state.json")
+	write(t, statePath, map[string]any{"snapshot": map[string]any{"timer": "armed"}})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	ids := func(path string) []string {
+		t.Helper()
+		m := readMap(t, path)
+		var out []string
+		for _, raw := range m["workers"].([]any) {
+			out = append(out, raw.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	if got := strings.Join(ids(filepath.Join(dir, "workers.json")), ","); got != "r1,ws" {
+		t.Fatalf("active workers = %q, want r1,ws (direct builtins stripped)", got)
+	}
+	if got := strings.Join(ids(filepath.Join(dir, "workers.archived.json")), ","); got != "old-reason" {
+		t.Fatalf("archived workers = %q, want old-reason only", got)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("timer state removed by declaration cleanup: %v", err)
+	}
+	if identityOf(t, dir, "timer2") != nil || identityOf(t, dir, "dir2") != nil {
+		t.Fatal("custom direct-builtin identities survived migration")
+	}
+	if identityOf(t, dir, "host") == nil || identityOf(t, dir, "r1") == nil {
+		t.Fatal("fixed builtin or declarative identity was removed")
+	}
+	requireCompatible(t, dir)
+
+	// Idempotent second pass with the marker removed.
+	first, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
+	dropCompatibility(t, dir)
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("second EnsureProject: %v", err)
+	}
+	second, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if string(first) != string(second) {
+		t.Fatal("direct-builtin migration is not idempotent")
+	}
+}
+
+// TestEnsureTemplatesStripsDirectBuiltins verifies upgraded on-disk templates
+// stop seeding infrastructure declarations into new projects, for both schema-2
+// and legacy template bodies.
+func TestEnsureTemplatesStripsDirectBuiltins(t *testing.T) {
+	dir := t.TempDir()
+	schema2 := filepath.Join(dir, "a", "template.json")
+	write(t, schema2, map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "timer", "type": "timer"},
+			map[string]any{"id": "program", "type": "program"},
+			map[string]any{"id": "ws", "type": "workspace"},
+		},
+	})
+	legacy := filepath.Join(dir, "b", "template.json")
+	write(t, legacy, map[string]any{
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "host", "type": "host"},
+		},
+	})
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates: %v", err)
+	}
+	idsOf := func(path string) string {
+		t.Helper()
+		m := readMap(t, path)
+		var ids []string
+		for _, raw := range m["workers"].([]any) {
+			ids = append(ids, raw.(map[string]any)["id"].(string))
+		}
+		return strings.Join(ids, ",")
+	}
+	if got := idsOf(schema2); got != "r1,ws" {
+		t.Fatalf("schema-2 template workers = %q, want r1,ws", got)
+	}
+	if got := idsOf(legacy); got != "r1" {
+		t.Fatalf("legacy template workers = %q, want r1", got)
+	}
+	if _, err := os.Stat(compatibilityPath(dir)); err != nil {
+		t.Fatalf("templates marker missing: %v", err)
 	}
 }

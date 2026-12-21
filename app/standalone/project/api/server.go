@@ -981,6 +981,11 @@ type WorkerView struct {
 	PublishAllow   []event.PublishPattern `json:"publish_allow,omitempty"`
 	SubscribeAllow []event.EventPattern   `json:"subscribe_allow,omitempty"`
 	Online         bool                   `json:"online"`
+	// Builtin marks an assembly-injected worker with no declaration. Its id,
+	// type, grants and construction are code-owned, so the UI renders it
+	// read-only. Protected additionally refuses lifecycle/ACL edits.
+	Builtin   bool `json:"builtin,omitempty"`
+	Protected bool `json:"protected,omitempty"`
 	// Placement is where the worker runs: in-process, managed-process or
 	// unmanaged-process. Managed/Unmanaged below are the UI's older spelling of
 	// the same distinction and stay for the existing frontend.
@@ -1132,6 +1137,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.Label, v.Tags, v.Description = info.Label, info.Tags, info.Description
+		v.Builtin, v.Protected = info.Builtin, info.Protected
 		if v.Params == nil {
 			v.Params = info.Params
 		}
@@ -1234,6 +1240,12 @@ func (s *Server) handleUpdateAllow(w http.ResponseWriter, r *http.Request) {
 	if !online && (s.catalog == nil || !declaredIn(s.catalog, id)) {
 		http.Error(w, "worker not found", http.StatusNotFound)
 		return
+	}
+	if s.catalog != nil {
+		if info, ok, err := s.catalog.Get(id); err == nil && ok && (info.Builtin || info.Protected) {
+			http.Error(w, "worker "+id+" is assembly-managed; its grants are read-only", http.StatusForbidden)
+			return
+		}
 	}
 	var req struct {
 		PublishAllow   []event.PublishPattern `json:"publish_allow"`
