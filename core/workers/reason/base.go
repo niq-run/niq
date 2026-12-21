@@ -236,6 +236,24 @@ func sessionIDFor(cfg Config) string {
 	return helper.SessionID("", cfg.ID)
 }
 
+// reasonNeedsRestore decides whether an inbound event must load the persisted
+// snapshot before running. Durable stateful events already say yes; the extra
+// cases are transient read-only/write requests that still depend on restored
+// state. worker.activity.status is deliberately absent: activity is live-only
+// and intentionally does not force every lazy worker to restore.
+func reasonNeedsRestore(evt event.Event) bool {
+	if baseworker.NeedsRestore(evt) {
+		return true
+	}
+	switch evt.Type {
+	case TypeContextStatus,
+		TypeProviderList, TypeProviderCurrent, TypeProviderSwitch,
+		event.TypeWorkerReadme, TypeReadmeUpdate:
+		return true
+	}
+	return false
+}
+
 // NewBaseReasonWorker assembles a BaseReasonWorker from a Config: applies
 // budget defaults, initializes the empty tool-call tracker, and seeds the
 // transcript with any handover brief.
@@ -305,6 +323,12 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleSetLLMProvider).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	// Lazy restore normally skips transient events because they never reach
+	// durable history. Read-only queries are transient but several of them
+	// still read persisted reason state (context accounting, effort, readme);
+	// they must restore the snapshot first, or after a restart context.status
+	// answers from a blank worker and the detail panel loses its last round.
+	w.SetNeedsRestore(reasonNeedsRestore)
 	if cfg.PatchConfig != nil {
 		w.SetConfigPatcher(cfg.PatchConfig)
 	}
