@@ -401,7 +401,9 @@ fn show_webui(app: &AppHandle, label: &str, url: String) {
         Some(token) => set_gateway_cookie(&window, &url, &token),
         None => clear_gateway_cookie(&window, &url),
     }
-    let _ = window.eval(&format!("window.location.replace({url:?})"));
+    if let Err(error) = window.eval(&format!("window.location.replace({url:?})")) {
+        gateway::log(&format!("show webui {url}: {error}"));
+    }
 }
 
 /// Spawn the bundled CLI as a sidecar (`bundle.externalBin` → `binaries/niq`).
@@ -966,6 +968,9 @@ fn build_tray_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = build_tray_menu(app.handle())?;
 
+    // Menu events for the tray (like every menu in the app) are delivered to
+    // the app-level `on_menu_event`; adding one here too would run each action
+    // twice — a toggle would cancel itself out.
     let tray = tauri::tray::TrayIconBuilder::with_id("main")
         .icon_templated(
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
@@ -974,7 +979,6 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
         .tooltip("niq")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| handle_menu(app, event.id().0.as_str()))
         .build(app)?;
     app.manage(Tray(tray));
     Ok(())
@@ -1012,7 +1016,9 @@ fn handle_menu(app: &AppHandle, id: &str) {
         }
         "reload" | "tray-reload" => {
             if let Some(window) = target_window(app) {
-                let _ = window.eval("window.location.reload()");
+                if let Err(error) = window.reload() {
+                    gateway::log(&format!("reload: {error}"));
+                }
             }
         }
         "open" | "tray-open" => {
