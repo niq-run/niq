@@ -1,6 +1,6 @@
 // The speaker badge shown on rows and as the trailing run marker. Lives apart
 // from rows.tsx because both rows and TalkView/StreamingTail use it directly.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
@@ -11,7 +11,7 @@ import type { WorkerDetailTab } from '../../types'
 // says which one this platform actually accepts.
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
-export default function WorkerBadge({ id, show, humanId, isReason, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, small }: {
+export default function WorkerBadge({ id, show, humanId, isReason, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, small, alignRight }: {
   id: string
   show: boolean
   humanId: string
@@ -27,6 +27,11 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // small renders a compact trailing marker (font ~sm) instead of the big
   // speaker badge — used for the bottom-right run footer.
   small?: boolean
+  // The badge sits on the right side of its row (an outgoing message), so its
+  // hover hint opens left. Left-side badges always open right: a split pane's
+  // right pane is still all to the right of its left edge, even though it is
+  // past the window's midpoint.
+  alignRight?: boolean
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -73,14 +78,8 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // through a short fade-out so leaving the pointer does not snap it away.
   const [tipMounted, setTipMounted] = useState(false)
   const [tipVisible, setTipVisible] = useState(false)
-  // Which side of a big badge the hint opens on: the right of a left-side
-  // speaker, the left of a right-side one, so it never runs off the window.
-  const [tipLeft, setTipLeft] = useState(false)
-  const badgeRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (hover && tip) {
-      const r = badgeRef.current?.getBoundingClientRect()
-      if (r) setTipLeft(r.left + r.width / 2 > window.innerWidth / 2)
       setTipMounted(true)
       const raf = requestAnimationFrame(() => setTipVisible(true))
       return () => cancelAnimationFrame(raf)
@@ -102,7 +101,6 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   }
   return (
     <span
-      ref={badgeRef}
       onClick={onClick}
       onContextMenu={(e) => { e.stopPropagation(); contextMenu.onContextMenu(e) }}
       onTouchStart={contextMenu.onTouchStart}
@@ -133,7 +131,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
             position: 'absolute',
             ...(small
               ? { top: '100%', right: 0, marginTop: 6 }
-              : tipLeft
+              : alignRight
                 ? { right: '100%', top: '50%', transform: 'translateY(-50%)', marginRight: 8 }
                 : { left: '100%', top: '50%', transform: 'translateY(-50%)', marginLeft: 8 }),
             zIndex: 320,
