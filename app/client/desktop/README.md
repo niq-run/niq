@@ -97,6 +97,24 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 Quitting the shell does **not** stop the gateway: it is the CLI's daemon and the
 user's terminal (bare `niq`, `niq -p <project>`) shares it. 停止网关 is explicit.
 
+## Development mode
+
+In the installed shell, **视图 → 开发模式 (Vite :5173)** (View → Development
+Mode) toggles the current window between the gateway-served WebUI and the local
+Vite dev server without restarting the shell or the gateway. The gateway is
+already running, and Vite proxies the WebUI's `/api` and `/p/<id>/api` traffic to
+`:9527`, so edits under `app/client/webui/assets/src` hot-reload inside the Tauri
+window. The menu item is a checkmark; switching back restores the same project
+path from the gateway. Any window can toggle independently, and new windows
+start in normal mode.
+
+Start Vite first (`cd app/client/webui/assets && npm run dev`). If it is not
+running when 开发模式 is enabled, the splash reports the error with a retry
+button; the mode stays selected so retry picks it up once Vite is up.
+Development mode requires the local gateway — with a remote gateway selected the
+splash reports that instead of loading a Vite page whose proxy could not reach
+it. 在浏览器中打开 follows the URL currently shown, and 重新加载 reloads it.
+
 ## Layout
 
 ```

@@ -85,6 +85,7 @@ struct Strings {
     new_window: &'static str,
     reload: &'static str,
     open_browser: &'static str,
+    dev_mode: &'static str,
     gateways: &'static str,
     stop_gateway: &'static str,
     edit: &'static str,
@@ -113,6 +114,7 @@ fn strings(lang: Lang) -> Strings {
             new_window: "新建窗口",
             reload: "重新加载",
             open_browser: "在浏览器中打开",
+            dev_mode: "开发模式 (Vite :5173)",
             gateways: "添加或管理网关…",
             stop_gateway: "停止网关",
             edit: "编辑",
@@ -138,6 +140,7 @@ fn strings(lang: Lang) -> Strings {
             new_window: "New Window",
             reload: "Reload",
             open_browser: "Open in Browser",
+            dev_mode: "Development Mode (Vite :5173)",
             gateways: "Add or Manage Gateways…",
             stop_gateway: "Stop Gateway",
             edit: "Edit",
@@ -181,6 +184,11 @@ struct MenuSignature(Mutex<String>);
 #[derive(Default)]
 struct WindowState {
     url: Option<String>,
+    /// The gateway the window resolved to, kept while 开发模式 points `url` at
+    /// the local Vite server so toggling back needs no new gateway probe.
+    gateway_url: Option<String>,
+    /// Whether this window currently loads its WebUI from the Vite dev server.
+    dev_mode: bool,
     token: Option<String>,
     error: Option<String>,
     ui_ready: bool,
@@ -302,6 +310,21 @@ fn clear_gateway_cookie(window: &tauri::WebviewWindow, url: &str) {
     let _ = window.delete_cookie(builder.build());
 }
 
+fn same_origin(a: &tauri::Url, b: &tauri::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// The splash (`ui/index.html`, with or without `#gateways`) has its own
+/// origin, different from every gateway and from Vite.
+fn on_shell_page(window: &WebviewWindow, base: &str) -> bool {
+    let (Ok(current), Ok(base)) = (window.url(), tauri::Url::parse(base)) else {
+        return false;
+    };
+    same_origin(&current, &base)
+}
+
 fn flush(app: &AppHandle, label: &str) {
     let (ready, error, url, token) = with_window(app, label, |st| {
         (st.ui_ready, st.error.clone(), st.url.clone(), st.token.clone())
@@ -313,7 +336,19 @@ fn flush(app: &AppHandle, label: &str) {
         return;
     };
     if let Some(error) = error {
-        // `window.niqFailed` is defined by the splash page.
+        // `window.niqFailed` is defined by the splash page. A failure caught
+        // while the window is showing a WebUI (e.g. a menu action) returns to
+        // the splash first; its `ui_ready` re-enters here and paints the error.
+        let base = with_window(app, label, |st| st.base.clone());
+        if let Some(base) = base {
+            if !on_shell_page(&window, &base) {
+                with_window(app, label, |st| st.ui_ready = false);
+                if let Ok(url) = tauri::Url::parse(&base) {
+                    let _ = window.navigate(url);
+                }
+                return;
+            }
+        }
         let _ = window.eval(&format!("window.niqFailed({error:?})"));
         return;
     }
@@ -324,6 +359,49 @@ fn flush(app: &AppHandle, label: &str) {
         }
         let _ = window.eval(&format!("window.location.replace({url:?})"));
     }
+}
+
+/// Re-express the current WebUI page on another base URL: switching between
+/// the gateway and Vite keeps the project path (and query/hash) the reader was
+/// on. A splash or any other origin starts at the new base's root.
+fn switched_webui_url(
+    current: Option<&tauri::Url>,
+    from_base: &str,
+    to_base: &str,
+) -> String {
+    let Ok(from) = tauri::Url::parse(from_base) else {
+        return to_base.to_string();
+    };
+    let Ok(mut target) = tauri::Url::parse(to_base) else {
+        return to_base.to_string();
+    };
+    if let Some(current) = current {
+        if same_origin(current, &from) {
+            target.set_path(current.path());
+            target.set_query(current.query());
+            target.set_fragment(current.fragment());
+        }
+    }
+    target.to_string()
+}
+
+/// Navigate a booted window to a WebUI page right now (the 开发模式 toggle).
+fn show_webui(app: &AppHandle, label: &str, url: String) {
+    let token = with_window(app, label, |st| {
+        st.error = None;
+        st.url = Some(url.clone());
+        st.ui_ready = true;
+        st.token.clone()
+    });
+    allow_gateway_origin(app, label, &url);
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    match token {
+        Some(token) => set_gateway_cookie(&window, &url, &token),
+        None => clear_gateway_cookie(&window, &url),
+    }
+    let _ = window.eval(&format!("window.location.replace({url:?})"));
 }
 
 /// Spawn the bundled CLI as a sidecar (`bundle.externalBin` → `binaries/niq`).
@@ -364,6 +442,7 @@ fn boot(app: AppHandle, label: String) {
     with_window(&app, &label, |st| {
         st.error = None;
         st.url = None;
+        st.gateway_url = None;
         st.token = None;
     });
     std::thread::spawn(move || {
@@ -373,11 +452,28 @@ fn boot(app: AppHandle, label: String) {
         let result = gateway::ensure_running(move || spawn_sidecar(&sidecar_app));
         match result {
             Ok(live) => {
-                allow_gateway_origin(&app, &label, &live.url);
-                with_window(&app, &label, |st| {
-                    st.url = Some(live.url);
-                    st.token = live.token;
-                });
+                let gateway_url = live.url;
+                let dev_mode = with_window(&app, &label, |st| st.dev_mode);
+                let destination = if dev_mode {
+                    gateway::dev_webui_url(&gateway_url)
+                } else {
+                    Ok(gateway_url.clone())
+                };
+                match destination {
+                    Ok(url) => {
+                        allow_gateway_origin(&app, &label, &url);
+                        with_window(&app, &label, |st| {
+                            st.gateway_url = Some(gateway_url);
+                            st.url = Some(url);
+                            st.token = live.token;
+                        });
+                    }
+                    Err(error) => with_window(&app, &label, |st| {
+                        st.gateway_url = Some(gateway_url);
+                        st.token = live.token;
+                        st.error = Some(error);
+                    }),
+                }
             }
             Err(error) => with_window(&app, &label, |st| st.error = Some(error)),
         }
@@ -723,10 +819,95 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
             &select_all,
         ],
     )?;
-    let view = Submenu::with_items(app, text.view, true, &[&reload, &open])?;
+    let view_sep = PredefinedMenuItem::separator(app)?;
+    let dev_mode = CheckMenuItem::with_id(
+        app,
+        "dev-mode",
+        text.dev_mode,
+        true,
+        dev_mode_for(app),
+        None::<&str>,
+    )?;
+    let view = Submenu::with_items(
+        app,
+        text.view,
+        true,
+        &[&reload, &open, &view_sep, &dev_mode],
+    )?;
     let gateway_menu = Submenu::with_items(app, text.gateway_menu, true, &gateway_rows)?;
     let app_menu = Submenu::with_items(app, "niq", true, &app_rows)?;
     Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
+}
+
+/// Whether the window the menu currently acts on is showing the Vite dev
+/// server. The checkmark follows the focused window; each window keeps its own
+/// choice.
+fn dev_mode_for(app: &impl tauri::Manager<tauri::Wry>) -> bool {
+    let window = app
+        .webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .or_else(|| app.get_webview_window("main"));
+    let Some(window) = window else {
+        return false;
+    };
+    app.state::<Shell>()
+        .windows
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .map(|state| state.dev_mode)
+        .unwrap_or(false)
+}
+
+/// Update the View menu's checkmark after a toggle or a focus change, without
+/// rebuilding the whole menu.
+fn sync_dev_menu(app: &AppHandle) {
+    let Some(menu) = app.menu() else { return };
+    let Some(item) = menu.get("dev-mode") else {
+        return;
+    };
+    let Some(check) = item.as_check_menuitem() else {
+        return;
+    };
+    if let Err(error) = check.set_checked(dev_mode_for(app)) {
+        gateway::log(&format!("sync dev menu: {error}"));
+    }
+}
+
+/// Flip one window between the gateway-served WebUI and the local Vite dev
+/// server without restarting anything. The gateway is already running; only
+/// the page origin changes, preserving the current project path.
+fn toggle_dev_mode(app: &AppHandle, label: &str) {
+    let (enabled, gateway_url) = with_window(app, label, |st| {
+        st.dev_mode = !st.dev_mode;
+        (st.dev_mode, st.gateway_url.clone())
+    });
+    let Some(gateway_url) = gateway_url else {
+        // Still booting: boot() reads `dev_mode` when the gateway answers.
+        sync_dev_menu(app);
+        return;
+    };
+    let current = app.get_webview_window(label).and_then(|w| w.url().ok());
+    if enabled {
+        match gateway::dev_webui_url(&gateway_url) {
+            Ok(dev_url) => {
+                let url = switched_webui_url(current.as_ref(), &gateway_url, &dev_url);
+                show_webui(app, label, url);
+            }
+            Err(error) => {
+                // Keep the mode selected so 重试 (and the menu toggle) can
+                // pick it up once the Vite server is running; show the error
+                // on the splash rather than silently leaving the old page.
+                with_window(app, label, |st| st.error = Some(error));
+                flush(app, label);
+            }
+        }
+    } else {
+        let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gateway_url);
+        show_webui(app, label, url);
+    }
+    sync_dev_menu(app);
 }
 
 fn install_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -840,6 +1021,11 @@ fn handle_menu(app: &AppHandle, id: &str) {
                 if let Some(url) = url {
                     open_external(&url);
                 }
+            }
+        }
+        "dev-mode" => {
+            if let Some(window) = target_window(app) {
+                toggle_dev_mode(app, window.label());
             }
         }
         id if id.starts_with("gw:") => {
@@ -1124,6 +1310,7 @@ fn main() {
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {}
+                tauri::WindowEvent::Focused(true) => sync_dev_menu(window.app_handle()),
                 tauri::WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
                 _ => {}
             }
@@ -1166,5 +1353,34 @@ mod plist_tests {
         let plist = include_str!("../Info.plist");
         assert!(plist.contains("<key>NSAppTransportSecurity</key>"));
         assert!(plist.contains("<key>NSAllowsArbitraryLoadsInWebContent</key>"));
+    }
+}
+
+#[cfg(test)]
+mod webui_tests {
+    use super::*;
+
+    #[test]
+    fn switching_origin_keeps_the_project_page() {
+        let current =
+            tauri::Url::parse("http://127.0.0.1:9527/p/demo/?x=1#chat").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&current), gateway::DEFAULT_URL, gateway::DEV_WEBUI_URL),
+            "http://localhost:5173/p/demo/?x=1#chat"
+        );
+        let on_dev = tauri::Url::parse("http://localhost:5173/p/demo/?x=1#chat").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&on_dev), gateway::DEV_WEBUI_URL, gateway::DEFAULT_URL),
+            "http://127.0.0.1:9527/p/demo/?x=1#chat"
+        );
+    }
+
+    #[test]
+    fn switching_from_the_splash_starts_at_the_new_root() {
+        let splash = tauri::Url::parse("tauri://localhost/index.html").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&splash), gateway::DEFAULT_URL, gateway::DEV_WEBUI_URL),
+            "http://localhost:5173/"
+        );
     }
 }
