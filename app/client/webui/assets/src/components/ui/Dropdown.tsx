@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
@@ -147,6 +147,7 @@ export default function Dropdown<T extends string = string>({
   // The search box's text. Reset on every open so a closed panel never
   // remembers a filter the user cannot see.
   const [query, setQuery] = useState('')
+  const dropdownId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
   const trigRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -347,6 +348,7 @@ export default function Dropdown<T extends string = string>({
   const panel = open && pos && createPortal(
     <div
       ref={panelRef}
+      data-dropdown-panel={dropdownId}
       role={panelContent ? 'dialog' : 'listbox'}
       aria-multiselectable={panelContent ? undefined : multiple || undefined}
       style={{
@@ -370,7 +372,7 @@ export default function Dropdown<T extends string = string>({
       {panelContent ? panelContent(() => setOpen(false)) : (
         <>
       {searchable && (
-        <div style={{ padding: 6, borderBottom: '1px solid ' + colors.border, flexShrink: 0 }}>
+        <div style={{ flexShrink: 0 }}>
           <MenuSearchInput
             inputRef={searchRef}
             autoFocus
@@ -399,7 +401,7 @@ export default function Dropdown<T extends string = string>({
             }}
             placeholder={searchPlaceholder ?? t('dropdown.search')}
             aria-label={searchPlaceholder ?? t('dropdown.search')}
-            style={{ background: colors.inputBg, padding: '5px 8px' }}
+            style={{ padding: '8px 12px' }}
           />
         </div>
       )}
@@ -484,7 +486,7 @@ export default function Dropdown<T extends string = string>({
   )
 
   return (
-    <div ref={wrapRef} style={{ position: 'relative', width: '100%', ...containerStyle }}>
+    <div ref={wrapRef} data-dropdown-id={dropdownId} style={{ position: 'relative', width: '100%', ...containerStyle }}>
       <div
         ref={trigRef}
         role="button"

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
 import TextButton from '../ui/TextButton'
 import { TextInput } from '../ui/Form'
+import { searchFieldStyle } from '../ui/MenuSearchInput'
 import { fetchVault, type VaultEntry } from '../../services/api'
 import { useI18n } from '../../i18n'
 import { fontSizes, useTheme } from '../../theme'
@@ -64,6 +65,8 @@ export default function SecretChooser({ onPick, autoFocus = true }: {
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('secret.picker.search')}
             autoFocus={autoFocus}
+            className="niq-search-input"
+            style={searchFieldStyle(colors, { padding: '8px 11px', fontSize: fontSizes.md })}
           />
           {loadError && <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>{loadError}</span>}
           {!loadError && entries.length === 0 && (

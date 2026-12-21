@@ -311,10 +311,10 @@ export default function PickerDropdown({
       </div>
       )}
       {hasSearch && (
-        /* Search and expand share one pinned row, the way the sidebar's worker
-           selector pairs them: neither scrolls away with the option list. A
-           headerless picker keeps its top breathing room here instead. */
-        <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', flexShrink: 0, padding: header !== '' ? (isMobile ? '6px 12px 8px 12px' : '4px 10px 6px 10px') : (isMobile ? '12px 12px 10px 12px' : '10px 10px 6px 10px') }}>
+        /* The search is a full-bleed band at the top of the panel: its padding
+           lines the typed text up with the option rows below. An optional
+           expand/back action sits at the right end of the same band. */
+        <div style={{ display: 'flex', alignItems: 'stretch', flexShrink: 0, background: colors.inputBg }}>
           <div style={{ flex: '1 1 0', minWidth: 0 }}>
             <MenuSearchInput
               inputRef={searchRef}
@@ -323,10 +323,21 @@ export default function PickerDropdown({
               onFocus={onSearchFocus}
               onKeyDown={handlePanelKeyDown}
               placeholder={searchPlaceholder ?? ''}
+              style={{ padding: isMobile ? '10px 12px' : '8px 12px' }}
             />
           </div>
           {onExpand && (
-            <span role="button" className="btn-hover" onMouseDown={(e) => e.preventDefault()} onClick={onExpand} style={expandStyle}>
+            <span
+              role="button"
+              className="btn-hover"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onExpand}
+              style={{
+                ...expandStyle,
+                border: 'none', borderRadius: 0, background: 'transparent',
+                padding: '0 12px', color: colors.textDim,
+              }}
+            >
               {expandLabel}
             </span>
           )}

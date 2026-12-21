@@ -243,8 +243,14 @@ func (c *Gateway) Start(ctx context.Context) error {
 	// set and reports back "done" or "skipped".
 	mux.HandleFunc("GET /api/onboarding", c.handleGetOnboarding)
 	mux.HandleFunc("PUT /api/onboarding", c.handleUpdateOnboarding)
-	// Local theme configuration + uploaded background images: stored as files
-	// under store.ThemeDir() (<root>/common/theme), shared across projects.
+	// Generic WebUI file storage: path + content, owned by the frontend.
+	mux.HandleFunc("GET /api/storage", c.handleListStorage)
+	mux.HandleFunc("GET /api/storage/{path...}", c.handleGetStorage)
+	mux.HandleFunc("PUT /api/storage/{path...}", c.handlePutStorage)
+	mux.HandleFunc("DELETE /api/storage/{path...}", c.handleDeleteStorage)
+	// Legacy theme endpoints kept as compatibility shims over the same storage
+	// paths (theme/config.json + theme/backgrounds/*), so old WebUI bundles and
+	// existing bookmarks keep working during the migration.
 	mux.HandleFunc("GET /api/themes", c.handleGetThemeConfig)
 	mux.HandleFunc("PUT /api/themes", c.handlePutThemeConfig)
 	mux.HandleFunc("POST /api/themes/background", c.handleUploadThemeBackground)

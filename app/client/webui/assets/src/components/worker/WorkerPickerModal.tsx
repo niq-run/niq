@@ -295,11 +295,10 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
         )}
         subHeader={(
           <>
-          {/* Search, tag filter, and the group-by-tag toggle share one row. The
-              search fills the middle; the tag dropdown sits before the toggle
-              and shrinks to leave room. The toggle reads as a peer chip — an
-              accent border + chip fill when on, muted when off. */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {/* Full-bleed search band, then the filter controls below it. The
+              search's horizontal padding lines its text up with the title and
+              group headings (16px). */}
+          <div style={{ background: colors.inputBg }}>
             <MenuSearchInput
               inputRef={inputRef}
               autoFocus
@@ -314,17 +313,21 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                 if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
               }}
               placeholder={t('workerPicker.search')}
-              style={{ flex: '1 1 0', width: 'auto', minWidth: 0, height: COMPACT_CONTROL_H, padding: '4px 9px', fontSize: fontSizes.base }}
+              style={{ padding: '9px 16px', fontSize: fontSizes.base }}
             />
+          </div>
+          <div style={{ padding: '8px 16px 0' }}>
+          {/* Tag filter and the group-by-tag toggle share one row. The tag
+              dropdown sits before the toggle and shrinks to leave room. The
+              toggle reads as a peer chip — an accent border + chip fill when
+              on, muted when off. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ flex: '1 1 0', minWidth: 100, maxWidth: '46%' }}>
               <TagFilterDropdown
                 tags={availableTags}
                 selected={selectedTags}
                 onToggle={toggleTag}
                 onClear={() => setSelectedTags([])}
-                // The compact trigger is already the same height as the search
-                // box beside it and the group-by chip after it; its label states
-                // the selection, so no extra border override is needed.
               />
             </div>
             <span
@@ -394,8 +397,10 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
               ))}
             </div>
           )}
+          </div>
           </>
         )}
+        subHeaderStyle={{ padding: 0 }}
         width={560}
         maxHeight="82vh"
         zIndex={200}

@@ -6,7 +6,7 @@ import { getWorkerTypeColor } from '../components/talk/talk-utils'
 import SelectDropdown from '../components/ui/SelectDropdown'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import Dropdown from '../components/ui/Dropdown'
-import { TextInput } from '../components/ui/Form'
+import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import CreateWorkerDialog from './CreateWorkerDialog'
 import ViewHeader from '../components/shell/ViewHeader'
 
@@ -159,14 +159,21 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           dropdowns, online status as a three-way switch). Renders above the
           table on desktop and mobile and stays put while the table scrolls;
           spacing separates it from the table, not a rule. */}
-      {workers.length > 0 && (
-        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <TextInput
+      {workers.length > 0 && (<>
+        <div style={{ flexShrink: 0, background: colors.inputBg }}>
+          <input
+            data-search-input=""
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('worker.filter.search')}
-            style={{ width: 'auto', flex: '1 1 200px', minWidth: 160, maxWidth: 320 }}
+            className="niq-input niq-search-input"
+            style={searchFieldStyle(colors, {
+              padding: isMobile ? '10px 24px' : '9px 24px',
+              fontSize: isMobile ? fontSizes.base : fontSizes.md,
+            })}
           />
+        </div>
+        <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <TypeFilter value={typeFilter} types={availableTypes} onChange={setTypeFilter} colors={colors} />
             <FilterField label={t('worker.filter.tag')} colors={colors}>
@@ -185,7 +192,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
             </FilterField>
           </div>
         </div>
-      )}
+      </>)}
       <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
 
       {/* min-width lets the fixed columns scroll horizontally on narrow

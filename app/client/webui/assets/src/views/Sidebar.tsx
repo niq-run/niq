@@ -2,8 +2,8 @@ import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type 
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
-import WorkerPickerModal from '../components/worker/WorkerPickerModal'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
+import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
 import CheckBox from '../components/CheckBox'
@@ -21,7 +21,8 @@ import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, parseSavedWorkerViews, cloneWorkerFilter, WORKER_VIEWS_STORAGE_PATH, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 
@@ -690,8 +691,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [schemeQuery, setSchemeQuery] = useState('')
   const schemeSearchRef = useRef<HTMLInputElement>(null)
   const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
-  // Expanded picker modal for the worker selector (open from the view menu).
-  const [showWorkerPicker, setShowWorkerPicker] = useState(false)
   // The merged "view" popover: selection mode + filter rules in one place.
   const [viewMenuAnchor, setViewMenuAnchor] = useState<DOMRect | null>(null)
   // The header's magnifier: the free-text filter lives on its own row under the
@@ -863,6 +862,76 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // the expanded picker edits the same filter object the inline list renders.
   const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
   useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
+  const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
+  const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
+  const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
+  const [savedViewsLoaded, setSavedViewsLoaded] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    readWebUIStorage(WORKER_VIEWS_STORAGE_PATH)
+      .then((text) => {
+        if (cancelled) return
+        if (text !== null) {
+          const parsed = parseSavedWorkerViews(text)
+          setSavedViews(parsed)
+          saveSavedWorkerViews(parsed)
+        } else {
+          const legacy = loadSavedWorkerViews()
+          setSavedViews(legacy)
+          if (legacy.length > 0) void writeWebUIStorage(WORKER_VIEWS_STORAGE_PATH, JSON.stringify(legacy)).catch(() => {})
+        }
+        setSavedViewsLoaded(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSavedViews(loadSavedWorkerViews())
+        setSavedViewsLoaded(true)
+      })
+    return () => { cancelled = true }
+  }, [])
+  useEffect(() => {
+    if (!savedViewsLoaded) return
+    saveSavedWorkerViews(savedViews)
+    void writeWebUIStorage(WORKER_VIEWS_STORAGE_PATH, JSON.stringify(savedViews)).catch(() => {})
+  }, [savedViews, savedViewsLoaded])
+  const saveCurrentView = (name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const snapshot = { filter: cloneWorkerFilter(workerFilter), mode: workerSelectMode }
+    const existing = savedViews.find((v) => v.name.trim().toLowerCase() === trimmed.toLowerCase())
+    const id = existing?.id ?? 'view-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+    if (existing) {
+      setSavedViews((prev) => prev.map((v) => v.id === existing.id ? { ...v, name: trimmed, ...snapshot } : v))
+    } else {
+      setSavedViews((prev) => [...prev, { id, name: trimmed, ...snapshot }])
+    }
+    setSelectedSavedViewId(id)
+    setSelectedPreset(null)
+  }
+  const updateSavedView = (id: string) => {
+    const snapshot = { filter: cloneWorkerFilter(workerFilter), mode: workerSelectMode }
+    setSavedViews((prev) => prev.map((v) => v.id === id ? { ...v, ...snapshot } : v))
+    setSelectedSavedViewId(id)
+    setSelectedPreset(null)
+  }
+  const applySavedView = (v: SavedWorkerView) => {
+    setWorkerFilter(cloneWorkerFilter(v.filter))
+    onWorkerSelectModeChange(v.mode)
+    setSelectedSavedViewId(v.id)
+    setSelectedPreset(null)
+    setSearchOpen(v.filter.query.trim() !== '')
+    // Picking a view keeps the popover open so another can be compared or
+    // adjusted without reopening it.
+  }
+  const selectPresetView = (grouping: WorkerGrouping) => {
+    setSelectedPreset(grouping)
+    setSelectedSavedViewId(null)
+    setWorkerFilter((prev) => ({ ...prev, groupBy: grouping }))
+  }
+  const deleteSavedView = (id: string) => {
+    setSavedViews((prev) => prev.filter((v) => v.id !== id))
+    setSelectedSavedViewId((prev) => prev === id ? null : prev)
+  }
   // Collapsible sections: clicking a section title hides its body so a long
   // sidebar can be folded down to the parts in use. The set persists across
   // reloads (see loadCollapsedSections).
@@ -2735,9 +2804,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           {/* Free-text filter: one full-width line under the title. Closing it
               (the magnifier again, or Escape) clears the query. */}
           {searchOpen && selectorIsPicker && (
-            <div style={{ flexShrink: 0, padding: '0 0 8px' }}>
+            <div style={{ flexShrink: 0, margin: `0 -${contentPadX}px 8px` }}>
               <input
                 ref={searchRef}
+                data-search-input=""
                 value={workerFilter.query}
                 onChange={(e) => setWorkerFilter({ ...workerFilter, query: e.target.value })}
                 onKeyDown={(e) => {
@@ -2750,13 +2820,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   }
                 }}
                 placeholder={t('workerPicker.search')}
-                className="niq-input"
-                style={{
-                  width: '100%', boxSizing: 'border-box',
-                  background: colors.inputBg, border: '1px solid ' + colors.border,
-                  borderRadius: 4, padding: '6px 10px',
-                  color: colors.text, fontSize: fontSizes.sm, outline: 'none',
-                }}
+                className="niq-input niq-search-input"
+                style={searchFieldStyle(colors, { padding: `8px ${contentPadX}px` })}
               />
             </div>
           )}
@@ -3076,21 +3141,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     }}>
                       {/* Search across every scheme; the list scrolls inside
                           the popup so many presets stay reachable. */}
-                      <div style={{ padding: '8px 10px 7px', flexShrink: 0, borderBottom: '1px solid ' + colors.border }}>
+                      <div style={{ flexShrink: 0 }}>
                         <input
                           ref={schemeSearchRef}
                           autoFocus
+                          data-search-input=""
                           value={schemeQuery}
                           onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
                           onClick={(e) => e.stopPropagation()}
                           placeholder={t('theme.scheme.search')}
                           aria-label={t('theme.scheme.search')}
-                          style={{
-                            width: '100%', boxSizing: 'border-box',
-                            background: colors.inputBg, color: colors.text,
-                            border: '1px solid ' + colors.border, borderRadius: 4,
-                            padding: '5px 8px', fontSize: fontSizes.sm, outline: 'none',
-                          }}
+                          className="niq-input niq-search-input"
+                          style={searchFieldStyle(colors, { padding: '8px 12px' })}
                         />
                       </div>
                       <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
@@ -3235,10 +3297,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           mode={workerSelectMode}
           onModeChange={onWorkerSelectModeChange}
           tags={selectorTags}
-          onOpenPicker={() => {
-            setViewMenuAnchor(null)
-            setShowWorkerPicker(true)
-          }}
+          savedViews={savedViews}
+          selectedSavedViewId={selectedSavedViewId}
+          selectedPreset={selectedPreset}
+          onSelectPreset={selectPresetView}
+          onSaveView={saveCurrentView}
+          onUpdateView={updateSavedView}
+          onApplyView={applySavedView}
+          onDeleteView={deleteSavedView}
           onClose={() => setViewMenuAnchor(null)}
         />
       )}
@@ -3313,29 +3379,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         }}
       />
 
-      {/* Expanded worker picker: searchable, tag-grouped modal opened from the
-          view menu. It toggles the same selection as the inline checklist and
-          still surfaces hibernated workers. */}
-      {showWorkerPicker && (
-        <WorkerPickerModal
-          title={selectorTitle}
-          // The same filter rules as the inline list: this dialog is their
-          // configurator, and closing it leaves the rules applied to the
-          // sidebar. Selection behaves like the inline rows (single or multi).
-          workers={selectorWorkers}
-          selected={selectorSelected}
-          onToggle={(id) => pickWorker(id, false)}
-          onClear={view === 'talk' ? onClearTalkWorkers : onClearFilterWorkers}
-          filter={workerFilter}
-          onFilterChange={setWorkerFilter}
-          selectMode={workerSelectMode}
-          onSelectModeChange={onWorkerSelectModeChange}
-          onMention={onMention}
-          onOpenDetail={onOpenDetail}
-          onClose={() => setShowWorkerPicker(false)}
-          isMobile={isMobile}
-        />
-      )}
       {rowMenu && (
         <WorkerRowMenu
           x={rowMenu.x}

@@ -30,6 +30,8 @@ export interface ModalProps {
   // Extra fixed band between the header and the scrolling body (the picker's
   // search + filter rows). It does not scroll.
   subHeader?: ReactNode
+  // Override the subHeader wrapper padding (e.g. a full-bleed search band).
+  subHeaderStyle?: CSSProperties
   // Action row pinned under the scrolling body.
   footer?: ReactNode
   // Body padding: on by default (the standard form inset), off when the body
@@ -62,6 +64,7 @@ export default function Modal({
   zIndex,
   headerBorder = false,
   subHeader,
+  subHeaderStyle,
   footer,
   padded = true,
   bare = false,
@@ -151,7 +154,7 @@ export default function Modal({
         {subHeader && (
           // The header's own bottom padding is the gap above this row; a little
           // of its own keeps the title from crowding the filters.
-          <div style={{ flexShrink: 0, padding: '8px 16px 12px' }}>{subHeader}</div>
+          <div style={{ flexShrink: 0, padding: '8px 16px 12px', ...subHeaderStyle }}>{subHeader}</div>
         )}
 
         {bare ? (

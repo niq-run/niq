@@ -127,11 +127,13 @@ export default function CommandPalette({ open, workers, selected, onClose, onPic
           }}
           placeholder={t('palette.placeholder')}
           spellCheck={false}
+          className="niq-input niq-search-input"
+          data-search-input=""
           style={{
-            flexShrink: 0, width: '100%', boxSizing: 'border-box',
-            background: 'transparent', border: 'none', outline: 'none',
+            flexShrink: 0, width: '100%', boxSizing: 'border-box', margin: 0,
+            background: colors.inputBg, border: 'none', borderRadius: 0, outline: 'none',
             color: colors.text, fontSize: fontSizes.md,
-            padding: '14px 16px', borderBottom: '1px solid ' + colors.border,
+            padding: '14px 16px',
           }}
         />
         <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 6 }}>

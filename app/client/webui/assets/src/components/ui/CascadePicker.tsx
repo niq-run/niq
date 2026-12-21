@@ -739,7 +739,7 @@ export default function CascadePicker({
                 onMouseDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
                 placeholder={searchPlaceholder ?? ''}
-                style={{ flexShrink: 0, margin: '3px 10px 4px', width: 'calc(100% - 20px)' }}
+                style={{ flexShrink: 0, padding: '8px 12px' }}
               />
             )}
             <MenuListScroller

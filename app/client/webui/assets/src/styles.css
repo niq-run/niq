@@ -323,6 +323,9 @@ button.btn-round { border-radius: 50% !important; }
    composer sets its placeholder from the palette in MarkdownComposer. ── */
 [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
 [data-theme="light"] .niq-input::placeholder { color: #8c8c8c; }
+/* Search fields are full-bleed bands; the global input radius rule would round
+   their bleed corners, so square them off. */
+.niq-search-input { border-radius: 0 !important; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */

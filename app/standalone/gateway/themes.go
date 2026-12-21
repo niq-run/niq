@@ -4,36 +4,30 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	stdhttp "net/http"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/niq-run/niq/app/standalone/store"
 )
 
-// Theme configuration lives on disk in the local theme directory
-// (<root>/common/theme by default):
-//
-//	theme.json              all theme settings (mode, selected schemes, custom
-//	                        palettes, background image config)
-//	backgrounds/<name>      uploaded background images referenced by theme.json
-//
-// The SPA owns the JSON schema; the gateway only validates that it is a JSON
-// object, writes it atomically and serves uploaded background files.
+// Theme data lives in the generic WebUI storage under theme/config.json and
+// theme/backgrounds/<name>. The old /api/themes* handlers remain as
+// compatibility shims over those same storage files.
 
 const maxThemeConfigBytes = 4 << 20
 const maxThemeBackgroundBytes = 16 << 20
-
-func themeConfigPath() string     { return filepath.Join(store.ThemeDir(), "theme.json") }
-func themeBackgroundsDir() string { return filepath.Join(store.ThemeDir(), "backgrounds") }
+const (
+	themeStorageConfigPath     = "theme/config.json"
+	themeStorageBackgroundsDir = "theme/backgrounds"
+)
 
 func (c *Gateway) handleGetThemeConfig(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-	raw, err := os.ReadFile(themeConfigPath())
+	body, err := readWebUIStorage(themeStorageConfigPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("{}"))
 			return
@@ -41,13 +35,11 @@ func (c *Gateway) handleGetThemeConfig(w stdhttp.ResponseWriter, r *stdhttp.Requ
 		stdhttp.Error(w, err.Error(), 500)
 		return
 	}
-	if !json.Valid(raw) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("{}"))
-		return
+	if !json.Valid(body) {
+		body = []byte("{}")
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(raw)
+	_, _ = w.Write(body)
 }
 
 func (c *Gateway) handlePutThemeConfig(w stdhttp.ResponseWriter, r *stdhttp.Request) {
@@ -65,30 +57,7 @@ func (c *Gateway) handlePutThemeConfig(w stdhttp.ResponseWriter, r *stdhttp.Requ
 		stdhttp.Error(w, "theme config must be a JSON object", 400)
 		return
 	}
-	dir := store.ThemeDir()
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		stdhttp.Error(w, err.Error(), 500)
-		return
-	}
-	tmp, err := os.CreateTemp(dir, ".theme-*.tmp")
-	if err != nil {
-		stdhttp.Error(w, err.Error(), 500)
-		return
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(body); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		stdhttp.Error(w, err.Error(), 500)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		stdhttp.Error(w, err.Error(), 500)
-		return
-	}
-	if err := os.Rename(tmpName, themeConfigPath()); err != nil {
-		os.Remove(tmpName)
+	if err := writeWebUIStorage(themeStorageConfigPath, body); err != nil {
 		stdhttp.Error(w, err.Error(), 500)
 		return
 	}
@@ -126,39 +95,25 @@ func (c *Gateway) handleUploadThemeBackground(w stdhttp.ResponseWriter, r *stdht
 		stdhttp.Error(w, "unsupported image type", 400)
 		return
 	}
-	dir := themeBackgroundsDir()
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		stdhttp.Error(w, err.Error(), 500)
+	data, err := io.ReadAll(io.LimitReader(file, maxThemeBackgroundBytes+1))
+	if err != nil {
+		stdhttp.Error(w, "failed to read background image", 500)
+		return
+	}
+	if len(data) > maxThemeBackgroundBytes {
+		stdhttp.Error(w, "background image too large", stdhttp.StatusRequestEntityTooLarge)
 		return
 	}
 	var nb [8]byte
 	_, _ = rand.Read(nb[:])
 	name := "bg-" + hex.EncodeToString(nb[:]) + ext
-	dest := filepath.Join(dir, name)
-	tmp, err := os.CreateTemp(dir, ".bg-*.tmp")
-	if err != nil {
-		stdhttp.Error(w, err.Error(), 500)
-		return
-	}
-	tmpName := tmp.Name()
-	written, copyErr := io.Copy(tmp, io.LimitReader(file, maxThemeBackgroundBytes+1))
-	closeErr := tmp.Close()
-	if copyErr != nil || closeErr != nil || written > maxThemeBackgroundBytes {
-		os.Remove(tmpName)
-		if written > maxThemeBackgroundBytes {
-			stdhttp.Error(w, "background image too large", stdhttp.StatusRequestEntityTooLarge)
-		} else {
-			stdhttp.Error(w, "failed to save background image", 500)
-		}
-		return
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
-		stdhttp.Error(w, err.Error(), 500)
+	rel := themeStorageBackgroundsDir + "/" + name
+	if err := writeWebUIStorage(rel, data); err != nil {
+		stdhttp.Error(w, "failed to save background image", 500)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"url": "/api/themes/background/" + name})
+	_ = json.NewEncoder(w).Encode(map[string]string{"url": storagePublicURL(rel)})
 }
 
 func (c *Gateway) handleGetThemeBackground(w stdhttp.ResponseWriter, r *stdhttp.Request) {
@@ -167,15 +122,19 @@ func (c *Gateway) handleGetThemeBackground(w stdhttp.ResponseWriter, r *stdhttp.
 		stdhttp.NotFound(w, r)
 		return
 	}
-	path := filepath.Join(themeBackgroundsDir(), name)
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
-		stdhttp.NotFound(w, r)
+	rel := themeStorageBackgroundsDir + "/" + name
+	body, err := readWebUIStorage(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			stdhttp.NotFound(w, r)
+			return
+		}
+		stdhttp.Error(w, err.Error(), 500)
 		return
 	}
 	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	stdhttp.ServeFile(w, r, path)
+	_, _ = w.Write(body)
 }

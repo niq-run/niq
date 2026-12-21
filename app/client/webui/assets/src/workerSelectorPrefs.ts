@@ -52,6 +52,7 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
 const MODE_KEY = 'niq-sidebar-worker-select-mode'
+const SAVED_VIEWS_KEY = 'niq-sidebar-saved-views'
 const COLLAPSED_WS_KEY = 'niq-sidebar-collapsed-workspaces'
 const GROUP_ORDER_KEY = 'niq-sidebar-group-order'
 
@@ -63,27 +64,53 @@ function emptyFilter(): WorkerFilter {
   return { ...DEFAULT_WORKER_FILTER, tags: [] }
 }
 
+/** Normalize any parsed/persisted filter object into a complete WorkerFilter. */
+export function normalizeWorkerFilter(parsed: Partial<WorkerFilter> | null | undefined): WorkerFilter {
+  if (!parsed || typeof parsed !== 'object') return emptyFilter()
+  return {
+    query: typeof parsed.query === 'string' ? parsed.query : '',
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [],
+    online: isOnlineFilter(parsed.online) ? parsed.online : DEFAULT_WORKER_FILTER.online,
+    groupByTag: typeof parsed.groupByTag === 'boolean' ? parsed.groupByTag : true,
+    // `groupBy` replaced the old boolean flag; a saved boolean still migrates.
+    groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
+      ? parsed.groupBy
+      : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
+    rowAux: parsed.rowAux === 'id' || parsed.rowAux === 'active'
+      ? parsed.rowAux
+      : parsed.showId === true ? 'id' : 'none',
+    sortBy: parsed.sortBy === 'active' ? 'active' : 'manual',
+  }
+}
+
+export function cloneWorkerFilter(filter: WorkerFilter): WorkerFilter {
+  return normalizeWorkerFilter(filter)
+}
+
+export function workerFiltersEqual(a: WorkerFilter, b: WorkerFilter): boolean {
+  const x = normalizeWorkerFilter(a)
+  const y = normalizeWorkerFilter(b)
+  const ax = [...x.tags].sort()
+  const ay = [...y.tags].sort()
+  return (
+    x.query === y.query &&
+    x.online === y.online &&
+    x.groupByTag === y.groupByTag &&
+    x.groupBy === y.groupBy &&
+    x.rowAux === y.rowAux &&
+    x.sortBy === y.sortBy &&
+    ax.length === ay.length &&
+    ax.every((tag, i) => tag === ay[i])
+  )
+}
+
 export function loadWorkerFilter(): WorkerFilter {
   try {
     const raw = globalThis.localStorage?.getItem(FILTER_KEY)
     if (!raw) return emptyFilter()
-    const parsed = JSON.parse(raw) as Partial<WorkerFilter>
-    return {
-      query: typeof parsed.query === 'string' ? parsed.query : '',
-      tags: Array.isArray(parsed.tags)
-        ? parsed.tags.filter((tag): tag is string => typeof tag === 'string')
-        : [],
-      online: isOnlineFilter(parsed.online) ? parsed.online : DEFAULT_WORKER_FILTER.online,
-      groupByTag: typeof parsed.groupByTag === 'boolean' ? parsed.groupByTag : true,
-      // `groupBy` replaced the old boolean flag; a saved boolean still migrates.
-      groupBy: parsed.groupBy === 'workspace' || parsed.groupBy === 'tag' || parsed.groupBy === 'none'
-        ? parsed.groupBy
-        : (parsed as { groupByWorkspace?: unknown }).groupByWorkspace === true ? 'workspace' : 'none',
-      rowAux: parsed.rowAux === 'id' || parsed.rowAux === 'active'
-        ? parsed.rowAux
-        : parsed.showId === true ? 'id' : 'none',
-      sortBy: parsed.sortBy === 'active' ? 'active' : 'manual',
-    }
+    return normalizeWorkerFilter(JSON.parse(raw) as Partial<WorkerFilter>)
   } catch {
     return emptyFilter()
   }
@@ -94,6 +121,59 @@ export function saveWorkerFilter(filter: WorkerFilter): void {
     globalThis.localStorage?.setItem(FILTER_KEY, JSON.stringify(filter))
   } catch {
     // Storage can be unavailable (private mode); the in-memory state still works.
+  }
+}
+
+/** A named snapshot of the sidebar selector's whole view configuration. */
+export interface SavedWorkerView {
+  id: string
+  name: string
+  filter: WorkerFilter
+  mode: WorkerSelectMode
+}
+
+export const WORKER_VIEWS_STORAGE_PATH = 'views/worker-selector.json'
+
+export function parseSavedWorkerViews(raw: string | null | undefined): SavedWorkerView[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: SavedWorkerView[] = []
+    const seen = new Set<string>()
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const name = typeof item.name === 'string' ? item.name.trim() : ''
+      if (!name) continue
+      let id = typeof item.id === 'string' && item.id ? item.id : ''
+      if (!id || seen.has(id)) id = 'view-' + Date.now().toString(36) + '-' + out.length
+      seen.add(id)
+      out.push({
+        id,
+        name,
+        filter: normalizeWorkerFilter(item.filter),
+        mode: item.mode === 'single' ? 'single' : 'multi',
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export function loadSavedWorkerViews(): SavedWorkerView[] {
+  try {
+    return parseSavedWorkerViews(globalThis.localStorage?.getItem(SAVED_VIEWS_KEY))
+  } catch {
+    return []
+  }
+}
+
+export function saveSavedWorkerViews(views: SavedWorkerView[]): void {
+  try {
+    globalThis.localStorage?.setItem(SAVED_VIEWS_KEY, JSON.stringify(views))
+  } catch {
+    // See saveWorkerFilter.
   }
 }
 

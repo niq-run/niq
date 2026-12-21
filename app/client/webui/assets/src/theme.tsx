@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode, useRef } from 'react'
+import { readWebUIStorage, writeWebUIStorage, writeWebUIStorageBlob, webUIStorageURL } from './services/webuiStorage'
 
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
@@ -874,7 +875,7 @@ export interface ThemeBackground {
   // Master switch: temporarily disable this scheme's background while keeping
   // its image/scope/opacity settings for later re-enabling.
   enabled: boolean
-  // URL returned by POST /api/themes/background (or an external image URL).
+  // Storage URL for an uploaded background image (or an external image URL).
   image: string
   // 'app' paints the whole viewport behind the UI; 'talk' paints only the
   // conversation area.
@@ -901,28 +902,49 @@ const clampOpacity = (n: unknown, fallback = 0.85): number => {
   return Math.min(1, Math.max(0.05, v))
 }
 
+const THEME_CONFIG_STORAGE_PATH = 'theme/config.json'
+const THEME_BACKGROUNDS_PREFIX = 'theme/backgrounds/'
+
+function normalizeBackgroundImageUrl(url: string): string {
+  const legacy = '/api/themes/background/'
+  if (url.startsWith(legacy)) {
+    const name = url.slice(legacy.length)
+    if (name && !name.includes('/')) return webUIStorageURL(THEME_BACKGROUNDS_PREFIX + name)
+  }
+  return url
+}
+
 function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   const next = { ...DEFAULT_THEME_BACKGROUND, ...bg }
   if (next.scope !== 'talk') next.scope = 'app'
   next.enabled = next.enabled !== false
-  next.image = typeof next.image === 'string' ? next.image : ''
+  next.image = typeof next.image === 'string' ? normalizeBackgroundImageUrl(next.image) : ''
   next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
   next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
   return next
 }
 
-// Upload one background image into the local theme directory; returns the URL
-// to store in a scheme's background config. Shared by the per-scheme drawer and
-// the new-custom-scheme drawer's live preview.
+// Upload one background image into the generic WebUI storage (theme/backgrounds/);
+// returns the storage URL to store in the background config.
+const THEME_BG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'])
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp',
+  'image/gif': '.gif', 'image/avif': '.avif', 'image/svg+xml': '.svg',
+}
+
 export async function uploadThemeBackground(file: File): Promise<string> {
-  const fd = new FormData()
-  fd.append('file', file)
-  const res = await fetch('/api/themes/background', { method: 'POST', body: fd })
-  if (!res.ok) throw new Error((await res.text()).trim() || `background upload failed: ${res.status}`)
-  const data = await res.json().catch(() => null)
-  const url = typeof data?.url === 'string' ? data.url : ''
-  if (!url) throw new Error('background upload failed')
-  return url
+  const dot = file.name.lastIndexOf('.')
+  let ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : ''
+  if (ext === '.jpe') ext = '.jpg'
+  if (!THEME_BG_EXTS.has(ext)) ext = MIME_TO_EXT[file.type.toLowerCase()] || ''
+  if (!THEME_BG_EXTS.has(ext)) throw new Error('unsupported image type')
+  const bytes = new Uint8Array(8)
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  const name = 'bg-' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') + ext
+  const path = THEME_BACKGROUNDS_PREFIX + name
+  await writeWebUIStorageBlob(path, file)
+  return webUIStorageURL(path)
 }
 
 export function parseColorRgb(color: string): [number, number, number] | null {
@@ -1021,14 +1043,14 @@ function orderSchemes<T extends { id: string }>(items: T[], order: string[]): T[
   return out
 }
 
-// parseThemeConfig reads the JSON written by PUT /api/themes (server disk
-// shape uses snake_case; older copies may use camelCase) into the runtime
-// state. Unknown or malformed pieces fall back to defaults.
+// parseThemeConfig reads the JSON stored at theme/config.json through the
+// generic WebUI storage API (snake_case; older copies may use camelCase) into
+// the runtime state. Unknown or malformed pieces fall back to defaults.
 function parseBackground(raw: any): ThemeBackground {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
     enabled: src.enabled !== false,
-    image: typeof src.image === 'string' ? src.image : '',
+    image: typeof src.image === 'string' ? normalizeBackgroundImageUrl(src.image) : '',
     scope: src.scope === 'talk' ? 'talk' : 'app',
     // Legacy content_opacity is read as image opacity for old saved configs.
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
@@ -1309,10 +1331,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
-  // Whether this deployment serves the theme API at all. A project WebUI on its
-  // own port does not (the gateway owns /api/themes), so it keeps the in-memory
-  // defaults instead of retrying forever.
-  const themeApiRef = useRef(true)
   // The last payload known to be on disk. The persist effect only writes a
   // CHANGE, so a tab that merely loaded the config can never overwrite another
   // tab's or the user's saved theme with what it happens to hold.
@@ -1322,29 +1340,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // palette follows this, and the two pinned modes simply ignore it.
   const [osDark, setOsDark] = useState(systemIsDark)
 
-  // Theme configuration is stored in the local theme directory on the host
-  // (<niq root>/common/theme/theme.json) behind GET/PUT /api/themes.
+  // Theme configuration is stored through the gateway's generic WebUI storage
+  // at theme/config.json (legacy common/theme/theme.json is migrated by the
+  // gateway on startup).
   //
   // A failed read is retried, never treated as "no theme": falling back to the
   // defaults and then persisting them is what made a remembered theme revert
-  // when the page loaded while the gateway was restarting. A 404 means this
-  // deployment has no theme API at all (a project WebUI on its own port), so
-  // there is nothing to retry and nothing to save.
+  // when the page loaded while the gateway was restarting.
   useEffect(() => {
     let cancelled = false
     let timer = 0
     const load = async () => {
       try {
-        const res = await fetch('/api/themes')
+        const text = await readWebUIStorage(THEME_CONFIG_STORAGE_PATH)
         if (cancelled) return
-        if (res.status === 404) {
-          themeApiRef.current = false
-          setConfigLoaded(true)
-          return
+        let raw: any = {}
+        if (text) {
+          try { raw = JSON.parse(text) } catch { raw = {} }
         }
-        if (!res.ok) throw new Error('themes: ' + res.status)
-        const raw = await res.json().catch(() => ({}))
-        if (cancelled) return
         const parsed = parseThemeConfig(raw && typeof raw === 'object' ? raw : {})
         if (parsed.mode) setModeState(parsed.mode)
         setSchemeState(parsed.schemes)
@@ -1376,14 +1389,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Persist the whole theme configuration (mode, selected schemes, custom
-  // palettes, background settings) to the local theme directory. Debounced so
+  // palettes, background settings) through generic WebUI storage. Debounced so
   // dragging the opacity slider or typing a hex value does not flood the API.
   //
   // Only a change is written: the first run after loading adopts the loaded
   // payload as the on-disk one, and a failed PUT leaves the last known payload
   // in place so the next change retries instead of silently claiming success.
   useEffect(() => {
-    if (!configLoaded || !themeApiRef.current) return
+    if (!configLoaded) return
     const payload = JSON.stringify({
       schema_version: 1,
       mode,
@@ -1412,13 +1425,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
     if (payload === savedThemeRef.current) return
     const timer = window.setTimeout(() => {
-      fetch('/api/themes', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-      })
-        .then((res) => { if (res.ok) savedThemeRef.current = payload })
-        .catch(() => { /* theme directory unavailable: keep in-memory config */ })
+      writeWebUIStorage(THEME_CONFIG_STORAGE_PATH, payload)
+        .then(() => { savedThemeRef.current = payload })
+        .catch(() => { /* storage unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
   }, [configLoaded, mode, schemeState, background])

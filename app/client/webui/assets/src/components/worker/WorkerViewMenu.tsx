@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
-import type { WorkerFilter, WorkerSelectMode } from '../../workerSelectorPrefs'
+import { workerFiltersEqual, type WorkerFilter, type WorkerSelectMode, type SavedWorkerView } from '../../workerSelectorPrefs'
 import TagFilterDropdown from '../ui/TagFilterDropdown'
 import SegmentedControl from '../ui/SegmentedControl'
 import type { WorkerGrouping, WorkerRowAux, WorkerSortMode } from '../../workerSelectorPrefs'
@@ -17,16 +17,23 @@ interface WorkerViewMenuProps {
   onModeChange: (mode: WorkerSelectMode) => void
   // All distinct tags in the current selectable set.
   tags: string[]
-  // Opens the expanded picker. It still owns the full list (including slept
-  // workers), so the compact view menu keeps a door to it.
-  onOpenPicker?: () => void
+  // Named snapshots of the filter + mode, persisted by the sidebar.
+  savedViews: SavedWorkerView[]
+  selectedSavedViewId: string | null
+  selectedPreset: WorkerGrouping | null
+  onSelectPreset: (grouping: WorkerGrouping) => void
+  onSaveView: (name: string) => void
+  // Overwrite the chosen saved view with the current filter/mode.
+  onUpdateView: (id: string) => void
+  onApplyView: (view: SavedWorkerView) => void
+  onDeleteView: (id: string) => void
   onClose: () => void
 }
 
 // WorkerViewMenu is the sidebar's "view" popover: the single place that holds
 // the selection mode and the filter rules. The inline worker list applies the
 // same rules live, so this is a configurator, not a second picker.
-export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, onModeChange, tags, onOpenPicker, onClose }: WorkerViewMenuProps) {
+export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, onModeChange, tags, savedViews, selectedSavedViewId, selectedPreset, onSelectPreset, onSaveView, onUpdateView, onApplyView, onDeleteView, onClose }: WorkerViewMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
@@ -38,8 +45,48 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
   // The fold's text button brightens on hover, like the create dialogs'
   // advanced-options line — no background band.
   const [moreHover, setMoreHover] = useState(false)
-  // The grouping currently in force, and the two shortcuts onto it.
+  // Saving the current filter/mode as a named view lives at the bottom of the
+  // folded options.
+  const [savingView, setSavingView] = useState(false)
+  const [updatingView, setUpdatingView] = useState(false)
+  const [viewName, setViewName] = useState('')
+  // Brief inline confirmation after a view is saved or updated.
+  const [saveNotice, setSaveNotice] = useState<'saved' | 'updated' | null>(null)
+  const saveNoticeTimer = useRef(0)
+  const showSaveNotice = (kind: 'saved' | 'updated') => {
+    setSaveNotice(kind)
+    window.clearTimeout(saveNoticeTimer.current)
+    saveNoticeTimer.current = window.setTimeout(() => setSaveNotice(null), 2000)
+  }
+  useEffect(() => () => window.clearTimeout(saveNoticeTimer.current), [])
+  const viewNameRef = useRef<HTMLInputElement>(null)
+  // Every view in the popover (the two presets and the saved views) is one
+  // mutually exclusive choice. An explicit selection survives later option
+  // tweaks as a dirty copy; with no explicit selection, fall back to whatever
+  // matches the current filter/mode.
+  const matchingSavedView = savedViews.find((v) => v.mode === mode && workerFiltersEqual(v.filter, filter))
+  const selectedSavedView = savedViews.find((v) => v.id === selectedSavedViewId)
+  const activeSavedView = selectedSavedView ?? (selectedPreset ? undefined : matchingSavedView)
   const grouping: WorkerGrouping = filter.groupBy ?? 'none'
+  const fallbackPreset: WorkerGrouping | null = grouping === 'workspace' || grouping === 'none' ? grouping : null
+  const activePreset: WorkerGrouping | null = activeSavedView ? null : (selectedPreset ?? fallbackPreset)
+  useEffect(() => {
+    if (!savingView) return
+    const id = window.setTimeout(() => {
+      viewNameRef.current?.focus()
+      viewNameRef.current?.select()
+    }, 0)
+    return () => window.clearTimeout(id)
+  }, [savingView])
+  const submitViewSave = () => {
+    const name = viewName.trim()
+    if (!name) return
+    onSaveView(name)
+    showSaveNotice('saved')
+    setSavingView(false)
+    setViewName('')
+  }
+  // The grouping currently in force, and the two shortcuts onto it.
   const sortBy: WorkerSortMode = filter.sortBy === 'active' ? 'active' : 'manual'
   const rowAux: WorkerRowAux = filter.rowAux === 'id' || filter.rowAux === 'active' ? filter.rowAux : 'none'
   const bigCards: { value: WorkerGrouping; label: string; hint: string }[] = [
@@ -74,16 +121,29 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
     const onClick = (e: MouseEvent) => {
       const target = e.target as Element | null
       if (target?.closest?.('[data-worker-view-trigger]')) return
-      if (panelRef.current && !panelRef.current.contains(target as Node)) onClose()
+      if (panelRef.current && panelRef.current.contains(target as Node)) return
+      // A Dropdown opened from inside this popover portals its panel to the
+      // body, so the click target is DOM-outside the view popover even though
+      // it belongs to a control inside it (the tag filter). Match the portaled
+      // panel back to its trigger by id instead of dismissing the popover.
+      const dropdownPanel = target?.closest?.('[data-dropdown-panel]') as HTMLElement | null
+      const dropdownId = dropdownPanel?.getAttribute('data-dropdown-panel')
+      if (dropdownId && panelRef.current?.querySelector(`[data-dropdown-id="${CSS.escape(dropdownId)}"]`)) return
+      onClose()
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (savingView) { setSavingView(false); setViewName(''); return }
+      if (updatingView) { setUpdatingView(false); return }
+      onClose()
+    }
     window.addEventListener('click', onClick, true)
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, savingView, updatingView])
 
   const sectionLabel: CSSProperties = {
     display: 'block',
@@ -118,19 +178,22 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
       }}
     >
       <div style={{ color: colors.text, fontSize: fontSizes.md, fontWeight: 600, marginBottom: 10 }}>
-        {t('sidebar.workerSelector.view')}
+        {t('sidebar.workerSelector.presets')}
       </div>
 
       {/* The two ways to read the project, as big shortcut cards. Each one
           states what it is for while it is hovered or current, so picking a
-          mode never needs a leap of imagination. */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          mode never needs a leap of imagination. Custom saved views are the
+          same kind of option bundle, so they sit right below the built-in
+          presets with no extra section heading. */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: savedViews.length > 0 ? 8 : 12 }}>
         {bigCards.map((card) => {
-          const on = grouping === card.value
+          const on = activePreset === card.value
           return (
             <div
               key={card.value}
-              onClick={() => onFilterChange({ ...filter, groupBy: card.value })}
+              data-preset-view={card.value}
+              onClick={() => onSelectPreset(card.value)}
               style={{
                 flex: '1 1 0', minWidth: 0, boxSizing: 'border-box',
                 minHeight: 78, padding: '10px 10px',
@@ -158,21 +221,102 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
         })}
       </div>
 
-      {/* Everything else, folded away: the big cards are the everyday choice,
-          the rest is configuration. */}
-      <div
-        onClick={() => setMore((v) => !v)}
-        onMouseEnter={() => setMoreHover(true)}
-        onMouseLeave={() => setMoreHover(false)}
-        style={{
-          cursor: 'pointer', userSelect: 'none',
-          display: 'flex', alignItems: 'center', gap: 6,
-          padding: '2px 0', fontSize: fontSizes.sm,
-          color: moreHover ? colors.accent : colors.textDim,
-          transition: 'color 0.12s',
-        }}
-      >
-        {more ? t('sidebar.workerSelector.more.collapse') : t('sidebar.workerSelector.more')}
+      {savedViews.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12, maxHeight: 190, overflowY: 'auto' }}>
+          {savedViews.map((v) => {
+            const selected = activeSavedView?.id === v.id
+            return (
+              <div
+                key={v.id}
+                data-saved-view={v.id}
+                className={selected ? 'btn-hover is-active' : 'btn-hover'}
+                onClick={() => onApplyView(v)}
+                title={v.name}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8,
+                  padding: '6px 8px', cursor: 'pointer', userSelect: 'none',
+                  border: '1px solid ' + (selected ? colors.accent : colors.border),
+                  borderRadius: 4,
+                  background: selected ? colors.selectedBg : colors.trackBg,
+                  fontSize: fontSizes.sm, color: selected ? colors.accent : colors.text,
+                }}
+              >
+                <span style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {v.name}
+                </span>
+                <span
+                  role="button"
+                  aria-label={t('sidebar.workerSelector.savedViews.delete')}
+                  title={t('sidebar.workerSelector.savedViews.delete')}
+                  className="btn-hover"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => { e.stopPropagation(); onDeleteView(v.id) }}
+                  style={{
+                    flexShrink: 0, width: 18, height: 18, borderRadius: 4,
+                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    color: colors.textDimmed, cursor: 'pointer', fontSize: fontSizes.sm,
+                  }}
+                >
+                  {'\u2715'}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Same-level section heading as the view list above; folded by default
+          with an arrow, and the reset action only shows once it is expanded. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div
+          role="button"
+          aria-expanded={more}
+          onClick={() => setMore((v) => !v)}
+          onMouseEnter={() => setMoreHover(true)}
+          onMouseLeave={() => setMoreHover(false)}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '2px 0', fontSize: fontSizes.md, fontWeight: 600,
+            color: moreHover ? colors.accent : colors.text,
+            transition: 'color 0.12s',
+            flex: 1, minWidth: 0,
+          }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {t('sidebar.workerSelector.more')}
+          </span>
+          {/* Light polyline chevron, matching the other fold affordances. */}
+          <svg
+            aria-hidden
+            width="12" height="12" viewBox="0 0 12 12" fill="none"
+            style={{
+              flexShrink: 0, color: colors.textDimmed,
+              transform: more ? 'rotate(90deg)' : 'none',
+              transition: 'transform 0.12s',
+            }}
+          >
+            <path
+              d="M4.5 2.5 8 6l-3.5 3.5"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+        {more && (
+          <span
+            onClick={(e) => {
+              e.stopPropagation()
+              onFilterChange({ ...filter, query: '', tags: [], online: 'online' })
+            }}
+            className="text-action"
+            style={{ color: colors.textDim, fontSize: fontSizes.sm, flexShrink: 0 }}
+          >
+            {t('sidebar.workerSelector.view.reset')}
+          </span>
+        )}
       </div>
 
       {more && (
@@ -278,25 +422,120 @@ export default function WorkerViewMenu({ anchor, filter, onFilterChange, mode, o
             />
           </div>
 
-          <div style={{ borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-            {onOpenPicker && (
+          {updatingView ? (
+            <div style={{
+              borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0',
+              display: 'flex', flexDirection: 'column', gap: 6,
+            }}>
+              <div style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                {t('sidebar.workerSelector.savedViews.updatePick')}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 150, overflowY: 'auto' }}>
+                {savedViews.map((v) => (
+                  <div
+                    key={v.id}
+                    data-update-view={v.id}
+                    className="btn-hover"
+                    onClick={() => { onUpdateView(v.id); setUpdatingView(false); showSaveNotice('updated') }}
+                    title={v.name}
+                    style={{
+                      padding: '4px 8px', cursor: 'pointer', userSelect: 'none',
+                      border: '1px solid ' + (activeSavedView?.id === v.id ? colors.accent : colors.border),
+                      borderRadius: 4,
+                      background: colors.trackBg,
+                      fontSize: fontSizes.sm,
+                      color: activeSavedView?.id === v.id ? colors.accent : colors.text,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {v.name}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ flex: 1 }} />
+                <span
+                  onClick={() => setUpdatingView(false)}
+                  className="text-action"
+                  style={{ color: colors.textDim, fontSize: fontSizes.sm }}
+                >
+                  {t('sidebar.workerSelector.savedViews.cancel')}
+                </span>
+              </div>
+            </div>
+          ) : savingView ? (
+            <div style={{
+              borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0',
+              display: 'flex', flexDirection: 'column', gap: 6,
+            }}>
+              <input
+                ref={viewNameRef}
+                value={viewName}
+                onChange={(e) => setViewName(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation()
+                  if (e.key === 'Enter') { e.preventDefault(); submitViewSave() }
+                  else if (e.key === 'Escape') { e.preventDefault(); setSavingView(false); setViewName('') }
+                }}
+                placeholder={t('sidebar.workerSelector.savedViews.namePlaceholder')}
+                maxLength={40}
+                className="niq-input"
+                style={{
+                  width: '100%', boxSizing: 'border-box', padding: '5px 8px',
+                  background: colors.inputBg, border: '1px solid ' + colors.border,
+                  borderRadius: 4, color: colors.text, fontSize: fontSizes.sm, outline: 'none',
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span
+                  onClick={submitViewSave}
+                  className="text-action"
+                  style={{ color: viewName.trim() ? colors.accent : colors.textDimmed, fontSize: fontSizes.sm }}
+                >
+                  {t('sidebar.workerSelector.savedViews.saveConfirm')}
+                </span>
+                <span style={{ flex: 1 }} />
+                <span
+                  onClick={() => { setSavingView(false); setViewName('') }}
+                  className="text-action"
+                  style={{ color: colors.textDim, fontSize: fontSizes.sm }}
+                >
+                  {t('sidebar.workerSelector.savedViews.cancel')}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div style={{ borderTop: '1px solid ' + colors.border, margin: '8px -12px 0', padding: '8px 12px 0', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              {savedViews.length > 0 && (
+                <span
+                  onClick={() => { setUpdatingView(true); setSavingView(false); setViewName(''); setSaveNotice(null) }}
+                  className="text-action"
+                  style={{ color: colors.accent, fontSize: fontSizes.sm }}
+                >
+                  {t('sidebar.workerSelector.savedViews.update')}
+                </span>
+              )}
               <span
-                onClick={onOpenPicker}
+                onClick={() => { setViewName(''); setSavingView(true); setUpdatingView(false); setSaveNotice(null) }}
                 className="text-action"
                 style={{ color: colors.accent, fontSize: fontSizes.sm }}
               >
-                {t('sidebar.workerSelector.view.openPicker')}
+                {activeSavedView
+                  ? t('sidebar.workerSelector.savedViews.saveNew')
+                  : t('sidebar.workerSelector.savedViews.save')}
               </span>
-            )}
-            <span style={{ flex: 1 }} />
-            <span
-              onClick={() => onFilterChange({ ...filter, query: '', tags: [], online: 'online' })}
-              className="text-action"
-              style={{ color: colors.textDim, fontSize: fontSizes.sm }}
-            >
-              {t('sidebar.workerSelector.view.reset')}
-            </span>
-          </div>
+              {saveNotice && (
+                <span
+                  data-save-notice={saveNotice}
+                  style={{ color: colors.accent, fontSize: fontSizes.sm }}
+                >
+                  {'✓'} {t(saveNotice === 'updated'
+                    ? 'sidebar.workerSelector.savedViews.updated'
+                    : 'sidebar.workerSelector.savedViews.saved')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>,
