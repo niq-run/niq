@@ -12,12 +12,13 @@ import (
 // and after destruction the bus refuses to route to it.
 func TestE2EHostLifecycleSuspendsResumesAndDestroys(t *testing.T) {
 	t.Parallel()
-	_, g, project := newProject(t)
+	s, g, project := newProject(t)
 
 	code, body := g.PostJSON(t, "/p/"+project+"/api/workers/create", map[string]any{
 		"id":        "t2",
-		"type":      "timer",
+		"type":      "workspace",
 		"placement": "in-process",
+		"params":    map[string]any{"mounts": []any{mountPath(s, "lifecycle")}},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("create: %d %s", code, body)
@@ -31,7 +32,7 @@ func TestE2EHostLifecycleSuspendsResumesAndDestroys(t *testing.T) {
 	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/suspend", nil); code != http.StatusAccepted {
 		t.Fatalf("suspend: %d %s", code, body)
 	}
-	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "list"}); code != http.StatusServiceUnavailable {
+	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "mount.list"}); code != http.StatusServiceUnavailable {
 		t.Fatalf("a suspended worker still answered an event: %d", code)
 	}
 
@@ -39,7 +40,7 @@ func TestE2EHostLifecycleSuspendsResumesAndDestroys(t *testing.T) {
 	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/resume", nil); code != http.StatusAccepted {
 		t.Fatalf("resume: %d %s", code, body)
 	}
-	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "list"}); code != http.StatusOK {
+	if code, body := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "mount.list"}); code != http.StatusOK {
 		t.Fatalf("the resumed worker does not answer: %d %s", code, body)
 	}
 
@@ -47,7 +48,7 @@ func TestE2EHostLifecycleSuspendsResumesAndDestroys(t *testing.T) {
 	if code, body := g.Delete(t, "/p/"+project+"/api/workers/t2"); code != http.StatusNoContent {
 		t.Fatalf("destroy: %d %s", code, body)
 	}
-	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "list"}); code != http.StatusServiceUnavailable {
+	if code, _ := g.PostJSON(t, "/p/"+project+"/api/workers/t2/event", map[string]any{"type": "mount.list"}); code != http.StatusServiceUnavailable {
 		t.Fatalf("a destroyed worker still answered an event: %d", code)
 	}
 }
