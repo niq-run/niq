@@ -7,6 +7,7 @@
 // bubble's right edge, where the badge's floating tip would hang off-screen, and
 // the arrow between them is drawn inline here (the header reads "sender → target").
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../../theme'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { chipNameStyle } from '../../components/talk/placeholderChipStyle'
@@ -59,12 +60,23 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
     : mentionable ? t('talk.badge.tip.mention', { mod: modLabel }) : ''
   const [tipMounted, setTipMounted] = useState(false)
   const [tipVisible, setTipVisible] = useState(false)
-  const [tipAlignRight, setTipAlignRight] = useState(false)
+  // The tip is portaled to the viewport: inside a split pane its ancestor
+  // scroller clips horizontal overflow at the pane edge, so a left-opening
+  // hint on the right pane was cut off by the left pane instead of floating
+  // above it. Fixed positioning also keeps it clear of stacking contexts.
+  const [tipAt, setTipAt] = useState<{ top: number; left?: number; right?: number } | null>(null)
   const labelRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (hover && tip) {
       const r = labelRef.current?.getBoundingClientRect()
-      if (r) setTipAlignRight(r.left + r.width / 2 > window.innerWidth / 2)
+      if (r) {
+        setTipAt({
+          top: r.bottom + 6,
+          ...(r.left + r.width / 2 > window.innerWidth / 2
+            ? { right: window.innerWidth - r.right }
+            : { left: r.left }),
+        })
+      }
       setTipMounted(true)
       const raf = requestAnimationFrame(() => setTipVisible(true))
       return () => cancelAnimationFrame(raf)
@@ -73,6 +85,20 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
     if (!tip) { setTipMounted(false); return }
     const id = window.setTimeout(() => setTipMounted(false), 160)
     return () => window.clearTimeout(id)
+  }, [hover, tip])
+  // A fixed tip would otherwise stay pinned while the transcript scrolls
+  // under it; close it on the same gestures that move its anchor.
+  useEffect(() => {
+    if (!(hover && tip)) return
+    const close = () => setHover(false)
+    window.addEventListener('wheel', close, { passive: true })
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('wheel', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
   }, [hover, tip])
   // Same mapping as the sender badge: click opens details, ⌘/Ctrl+click
   // mentions, right-click opens the menu (which also offers mention).
@@ -137,13 +163,13 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
         </span>
       )}
       <span style={{ ...chipNameStyle, lineHeight: 'inherit' }}>{displayName(id)}</span>
-      {tip && tipMounted && (
+      {tip && tipMounted && tipAt && createPortal(
         <span
           aria-hidden
           style={{
-            position: 'absolute', top: '100%', marginTop: 6,
-            ...(tipAlignRight ? { right: 0 } : { left: 0 }),
-            zIndex: 320,
+            position: 'fixed', top: tipAt.top,
+            ...(tipAt.right != null ? { right: tipAt.right } : { left: tipAt.left }),
+            zIndex: 500,
             padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
             background: colors.overlayBg, border: '1px solid ' + colors.border,
             boxShadow: 'var(--niq-popup-shadow)',
@@ -154,7 +180,8 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
           }}
         >
           {tip}
-        </span>
+        </span>,
+        document.body,
       )}
       {menu && (
         <WorkerBadgeMenu
