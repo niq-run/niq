@@ -1,9 +1,11 @@
-// Shared localStorage-backed worker list preferences for the worker pickers
+import { getProjectStorage, setProjectStorage } from './services/projectStorage'
+
+// Shared project-scoped localStorage preferences for the worker pickers
 // (sidebar selector and the expanded worker modal), plus ordering helpers.
 // Pinning sticks a worker to the top of the picker list; sleeping hides it from
 // the sidebar's quick inline list (it still surfaces in the modal's slept group
 // so it stays reversible). Both persist as ordered id arrays under their own
-// localStorage keys.
+// storage keys, scoped to the current project.
 const PINNED_KEY = 'niq.pinned-workers'
 const SLEPT_KEY = 'niq.slept-workers'
 // The user's display order for worker rows (a flat id list, drag-reorderable).
@@ -13,7 +15,7 @@ const ORDER_KEY = 'niq.worker-order'
 
 function readSet(key: string): string[] {
   try {
-    const raw = localStorage.getItem(key)
+    const raw = getProjectStorage(key)
     if (!raw) return []
     const arr = JSON.parse(raw)
     if (!Array.isArray(arr)) return []
@@ -27,9 +29,7 @@ function readSet(key: string): string[] {
 function toggleInSet(key: string, id: string, on: boolean): string[] {
   const cur = readSet(key)
   const next = on ? (cur.includes(id) ? cur : [...cur, id]) : cur.filter(x => x !== id)
-  try {
-    localStorage.setItem(key, JSON.stringify(next))
-  } catch { /* quota / disabled storage — the pref just won't persist */ }
+  setProjectStorage(key, JSON.stringify(next))
   return next
 }
 
@@ -95,8 +95,6 @@ export function moveWorkerOrder(
   } else {
     next.splice(before ? targetIdx : targetIdx + 1, 0, dragId)
   }
-  try {
-    localStorage.setItem(ORDER_KEY, JSON.stringify(next))
-  } catch { /* quota / disabled storage */ }
+  setProjectStorage(ORDER_KEY, JSON.stringify(next))
   return next
 }

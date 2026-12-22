@@ -18,6 +18,7 @@ import { prefetchWorkerSkills, skillEntry, useSkillsVersion } from '../../servic
 import { prefetchPrograms, programEntry, useProgramsVersion } from '../../services/programs'
 import { registerReference, type ReferenceInfo } from '../../services/references'
 import { isDesktopShell, readDesktopPaste } from '../../services/desktop'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
@@ -36,6 +37,16 @@ const IMAGE_JPEG_QUALITY = 0.85
 // Where the user's chosen input-box height is kept, so it survives reloads
 // and the conversation switches that remount the talk view's input.
 const BOX_HEIGHT_KEY = 'niq-talk-input-height'
+function readBoxState(project?: string): BoxState {
+  try {
+    const raw = getProjectStorage(BOX_HEIGHT_KEY, project)
+    const s = raw ? JSON.parse(raw) as BoxState : null
+    if (s && (s.h === null || (Number.isFinite(s.h) && s.h > 0))) {
+      return { h: s.h, expanded: !!s.expanded }
+    }
+  } catch { /* ignore: unreadable or private-mode storage */ }
+  return { h: null, expanded: false }
+}
 // The input box's size: the height the user settled on (null = the
 // textarea's natural 3-row size) and whether the tall expand preset is on.
 interface BoxState {
@@ -334,22 +345,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // The user's adjustment is the default from then on: it is persisted, so
   // the box keeps the height they chose across reloads and across the
   // conversation switches that remount the talk view's input.
-  const [boxState, setBoxState] = useState<BoxState>(() => {
-    try {
-      const raw = localStorage.getItem(BOX_HEIGHT_KEY)
-      const s = raw ? JSON.parse(raw) as BoxState : null
-      if (s && (s.h === null || (Number.isFinite(s.h) && s.h > 0))) {
-        return { h: s.h, expanded: !!s.expanded }
-      }
-    } catch { /* ignore: unreadable or private-mode storage */ }
-    return { h: null, expanded: false }
-  })
+  const projectScope = useProjectScope()
+  const [boxState, setBoxState] = useState<BoxState>(() => readBoxState(projectScope))
+  useEffect(() => {
+    setBoxState(readBoxState(projectScope))
+  }, [projectScope])
   // Persist on every change but a drag: a drag writes to localStorage only
   // once, when the pointer is released.
   const saveBox = (s: BoxState, persist = true) => {
     setBoxState(s)
     if (!persist) return
-    try { localStorage.setItem(BOX_HEIGHT_KEY, JSON.stringify(s)) } catch { /* ignore */ }
+    setProjectStorage(BOX_HEIGHT_KEY, JSON.stringify(s), projectScope)
   }
   // Double-click collapses the composer to the sidebar-aligned default even
   // when the draft is long (the content then scrolls). The flag lasts until

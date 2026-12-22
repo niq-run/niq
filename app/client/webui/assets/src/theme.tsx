@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode, useRef } from 'react'
 import { readWebUIStorage, writeWebUIStorage, writeWebUIStorageBlob, webUIStorageURL } from './services/webuiStorage'
+import { currentProjectScope, getProjectStorage, setProjectStorage, useProjectScope } from './services/projectStorage'
 
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
@@ -911,14 +912,22 @@ const clampOpacity = (n: unknown, fallback = 0.85): number => {
   return Math.min(1, Math.max(0.05, v))
 }
 
-const THEME_CONFIG_STORAGE_PATH = 'theme/config.json'
-const THEME_BACKGROUNDS_PREFIX = 'theme/backgrounds/'
+// Theme config and uploaded backgrounds are stored in the gateway's common
+// WebUI storage; include the project id so projects do not share a theme.
+function themeConfigStoragePath(project?: string): string {
+  const scope = project !== undefined ? project : currentProjectScope()
+  return scope ? `theme/${scope}/config.json` : 'theme/config.json'
+}
+function themeBackgroundsPrefix(project?: string): string {
+  const scope = project !== undefined ? project : currentProjectScope()
+  return scope ? `theme/${scope}/backgrounds/` : 'theme/backgrounds/'
+}
 
 function normalizeBackgroundImageUrl(url: string): string {
   const legacy = '/api/themes/background/'
   if (url.startsWith(legacy)) {
     const name = url.slice(legacy.length)
-    if (name && !name.includes('/')) return webUIStorageURL(THEME_BACKGROUNDS_PREFIX + name)
+    if (name && !name.includes('/')) return webUIStorageURL(themeBackgroundsPrefix() + name)
   }
   return url
 }
@@ -951,7 +960,7 @@ export async function uploadThemeBackground(file: File): Promise<string> {
   if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
   else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
   const name = 'bg-' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') + ext
-  const path = THEME_BACKGROUNDS_PREFIX + name
+  const path = themeBackgroundsPrefix() + name
   await writeWebUIStorageBlob(path, file)
   return webUIStorageURL(path)
 }
@@ -1327,19 +1336,20 @@ function systemIsDark(): boolean {
 
 // A stored value is only trusted for the two pinned modes; anything else
 // (including an old key we no longer understand) means "follow the OS".
-function getInitialMode(): ThemeMode {
-  let stored: string | null = null
-  try { stored = globalThis.localStorage?.getItem('niq-theme') ?? null } catch { /* ignore */ }
+function getInitialMode(project?: string): ThemeMode {
+  const stored = getProjectStorage('niq-theme', project)
   return stored === 'dark' || stored === 'light' ? stored : 'auto'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>(getInitialMode)
+  const projectScope = useProjectScope()
+  const [mode, setModeState] = useState<ThemeMode>(() => getInitialMode(projectScope))
   const [schemeState, setSchemeState] = useState<StoredSchemes>(defaultStoredSchemes)
-  // One global background configuration, shared by all color schemes.
+  // One background configuration per project, shared by that project's schemes.
   const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
+  const [loadedThemeScope, setLoadedThemeScope] = useState<string | null>(null)
   // The last payload known to be on disk. The persist effect only writes a
   // CHANGE, so a tab that merely loaded the config can never overwrite another
   // tab's or the user's saved theme with what it happens to hold.
@@ -1350,8 +1360,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [osDark, setOsDark] = useState(systemIsDark)
 
   // Theme configuration is stored through the gateway's generic WebUI storage
-  // at theme/config.json (legacy common/theme/theme.json is migrated by the
-  // gateway on startup).
+  // at theme/<project>/config.json (theme/config.json on the control surface).
   //
   // A failed read is retried, never treated as "no theme": falling back to the
   // defaults and then persisting them is what made a remembered theme revert
@@ -1359,9 +1368,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false
     let timer = 0
+    const storagePath = themeConfigStoragePath(projectScope)
+    // Reload everything for the target project; never keep showing (or later
+    // persisting) the previous project's palette while its config is fetched.
+    setConfigLoaded(false)
+    setLoadedThemeScope(null)
+    firstSaveRef.current = true
+    savedThemeRef.current = null
+    setModeState(getInitialMode(projectScope))
+    setSchemeState(defaultStoredSchemes())
+    setBackgroundState(DEFAULT_THEME_BACKGROUND)
     const load = async () => {
       try {
-        const text = await readWebUIStorage(THEME_CONFIG_STORAGE_PATH)
+        const text = await readWebUIStorage(storagePath)
         if (cancelled) return
         let raw: any = {}
         if (text) {
@@ -1371,6 +1390,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         if (parsed.mode) setModeState(parsed.mode)
         setSchemeState(parsed.schemes)
         setBackgroundState(parsed.background)
+        setLoadedThemeScope(projectScope)
         setConfigLoaded(true)
       } catch {
         if (!cancelled) timer = window.setTimeout(load, 1500)
@@ -1378,7 +1398,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
     load()
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [])
+  }, [projectScope])
 
   useEffect(() => {
     if (!globalThis.matchMedia) return
@@ -1393,9 +1413,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // still a choice, and keeping it in storage means a later OS switch is
   // followed without the app having to guess whether the user opted in.
   const setMode = useCallback((next: ThemeMode) => {
-    try { globalThis.localStorage?.setItem('niq-theme', next) } catch { /* ignore */ }
+    setProjectStorage('niq-theme', next, projectScope)
     setModeState(next)
-  }, [])
+  }, [projectScope])
 
   // Persist the whole theme configuration (mode, selected schemes, custom
   // palettes, background settings) through generic WebUI storage. Debounced so
@@ -1405,7 +1425,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // payload as the on-disk one, and a failed PUT leaves the last known payload
   // in place so the next change retries instead of silently claiming success.
   useEffect(() => {
-    if (!configLoaded) return
+    if (!configLoaded || loadedThemeScope !== projectScope) return
     const payload = JSON.stringify({
       schema_version: 1,
       mode,
@@ -1434,12 +1454,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
     if (payload === savedThemeRef.current) return
     const timer = window.setTimeout(() => {
-      writeWebUIStorage(THEME_CONFIG_STORAGE_PATH, payload)
+      writeWebUIStorage(themeConfigStoragePath(projectScope), payload)
         .then(() => { savedThemeRef.current = payload })
         .catch(() => { /* storage unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [configLoaded, mode, schemeState, background])
+  }, [configLoaded, loadedThemeScope, projectScope, mode, schemeState, background])
 
   const schemes = useMemo(() => {
     const all = orderSchemes([...BUILTIN_SCHEMES, ...schemeState.custom], schemeState.order)

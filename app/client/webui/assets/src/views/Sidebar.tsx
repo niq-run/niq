@@ -21,7 +21,8 @@ import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, parseSavedWorkerViews, cloneWorkerFilter, WORKER_VIEWS_STORAGE_PATH, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, parseSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
@@ -145,7 +146,7 @@ interface SidebarProps {
 const DEFAULT_SIDEBAR_WIDTH = 258
 const MIN_SIDEBAR_WIDTH = 180
 function loadSidebarWidth(): number {
-  const v = parseInt(globalThis.localStorage?.getItem('niq-sidebar-width') ?? '', 10)
+  const v = parseInt(getProjectStorage('niq-sidebar-width') ?? '', 10)
   if (Number.isNaN(v)) return DEFAULT_SIDEBAR_WIDTH
   return Math.min(Math.max(v, MIN_SIDEBAR_WIDTH), Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) * 0.5))
 }
@@ -156,7 +157,7 @@ const COLLAPSED_SECTIONS_KEY = 'niq-sidebar-collapsed-sections'
 
 function loadCollapsedSections(): Set<string> {
   try {
-    const raw = globalThis.localStorage?.getItem(COLLAPSED_SECTIONS_KEY)
+    const raw = getProjectStorage(COLLAPSED_SECTIONS_KEY)
     const arr = raw ? JSON.parse(raw) : []
     return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [])
   } catch {
@@ -169,15 +170,11 @@ function loadCollapsedSections(): Set<string> {
 // preference in localStorage, like the width and the collapsed sections.
 const SECTION_ORDER_KEY = 'niq-sidebar-section-order'
 function loadWorkersFirst(): boolean {
-  try {
-    const v = globalThis.localStorage?.getItem(SECTION_ORDER_KEY)
-    // No stored choice yet → default to the worker selector on top. An
-    // explicit past choice ("projects-first") is still honored.
-    if (v == null) return true
-    return v === 'workers-first'
-  } catch {
-    return true
-  }
+  const v = getProjectStorage(SECTION_ORDER_KEY)
+  // No stored choice yet → default to the worker selector on top. An
+  // explicit past choice ("projects-first") is still honored.
+  if (v == null) return true
+  return v === 'workers-first'
 }
 
 // The divider between the project nav and the worker selector, carrying the
@@ -242,6 +239,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
+  const projectScope = useProjectScope()
   const { owner: focusOwner, targetPane, focusPane, focusSidebar } = useFocusOwner()
   const keyboardFocused = focusOwner === 'sidebar'
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
@@ -864,23 +862,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // same state so a project switch renders the new project's filter in the
   // same commit (and never writes the old filter under the new project key).
   const [filterState, setFilterState] = useState<{ project?: string; filter: WorkerFilter }>(
-    () => ({ project, filter: loadWorkerFilter(project) }),
+    () => ({ project: projectScope, filter: loadWorkerFilter(projectScope) }),
   )
-  const workerFilter = filterState.project === project ? filterState.filter : loadWorkerFilter(project)
+  const workerFilter = filterState.project === projectScope ? filterState.filter : loadWorkerFilter(projectScope)
   const setWorkerFilter = (updater: WorkerFilter | ((prev: WorkerFilter) => WorkerFilter)) => {
     setFilterState((prev) => {
-      const base = prev.project === project ? prev.filter : loadWorkerFilter(project)
-      return { project, filter: typeof updater === 'function' ? updater(base) : updater }
+      const base = prev.project === projectScope ? prev.filter : loadWorkerFilter(projectScope)
+      return { project: projectScope, filter: typeof updater === 'function' ? updater(base) : updater }
     })
   }
   useEffect(() => {
-    if (filterState.project === project) return
-    setFilterState({ project, filter: loadWorkerFilter(project) })
-  }, [project, filterState.project])
+    if (filterState.project === projectScope) return
+    setFilterState({ project: projectScope, filter: loadWorkerFilter(projectScope) })
+  }, [projectScope, filterState.project])
   useEffect(() => {
-    if (filterState.project !== project) return
-    saveWorkerFilter(filterState.filter, project)
-  }, [filterState, project])
+    if (filterState.project !== projectScope) return
+    saveWorkerFilter(filterState.filter, projectScope)
+  }, [filterState, projectScope])
   // A project switch also resets any saved-view/form selection and an open
   // sidebar search; those are views of one project's worker set.
   useEffect(() => {
@@ -888,39 +886,40 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     setSelectedPreset(null)
     setSelectedQuickCustom(false)
     setSearchOpen(false)
-  }, [project])
+  }, [projectScope])
   const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
   const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
   const [selectedQuickCustom, setSelectedQuickCustom] = useState(false)
   const [savedViewsLoaded, setSavedViewsLoaded] = useState(false)
+  const viewsStoragePath = workerViewsStoragePath(projectScope)
   useEffect(() => {
     let cancelled = false
-    readWebUIStorage(WORKER_VIEWS_STORAGE_PATH)
+    readWebUIStorage(viewsStoragePath)
       .then((text) => {
         if (cancelled) return
         if (text !== null) {
           const parsed = parseSavedWorkerViews(text)
           setSavedViews(parsed)
-          saveSavedWorkerViews(parsed)
+          saveSavedWorkerViews(parsed, projectScope)
         } else {
-          const legacy = loadSavedWorkerViews()
+          const legacy = loadSavedWorkerViews(projectScope)
           setSavedViews(legacy)
-          if (legacy.length > 0) void writeWebUIStorage(WORKER_VIEWS_STORAGE_PATH, JSON.stringify(legacy)).catch(() => {})
+          if (legacy.length > 0) void writeWebUIStorage(viewsStoragePath, JSON.stringify(legacy)).catch(() => {})
         }
         setSavedViewsLoaded(true)
       })
       .catch(() => {
         if (cancelled) return
-        setSavedViews(loadSavedWorkerViews())
+        setSavedViews(loadSavedWorkerViews(projectScope))
         setSavedViewsLoaded(true)
       })
     return () => { cancelled = true }
   }, [])
   useEffect(() => {
     if (!savedViewsLoaded) return
-    saveSavedWorkerViews(savedViews)
-    void writeWebUIStorage(WORKER_VIEWS_STORAGE_PATH, JSON.stringify(savedViews)).catch(() => {})
+    saveSavedWorkerViews(savedViews, projectScope)
+    void writeWebUIStorage(viewsStoragePath, JSON.stringify(savedViews)).catch(() => {})
   }, [savedViews, savedViewsLoaded])
   const createSavedView = (name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
     const trimmed = name.trim()
@@ -985,11 +984,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       if (!prev.has('projectViews')) return prev
       const next = new Set(prev)
       next.delete('projectViews')
-      try {
-        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
-      } catch {
-        // ignore persistence failure (e.g. private mode)
-      }
+      setProjectStorage(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
       return next
     })
   }, [view])
@@ -998,11 +993,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      try {
-        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
-      } catch {
-        // ignore persistence failure (e.g. private mode)
-      }
+      setProjectStorage(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
       return next
     })
   }
@@ -1194,9 +1185,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [projectHover, setProjectHover] = useState(false)
   const toggleSectionOrder = () => setWorkersFirst(v => {
     const next = !v
-    try {
-      globalThis.localStorage?.setItem(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
-    } catch { /* ignore persistence failure (private mode) */ }
+    setProjectStorage(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
     return next
   })
   const sidebarWidthRef = useRef(sidebarWidth)
@@ -1209,7 +1198,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       const clamped = Math.min(Math.max(next, MIN_SIDEBAR_WIDTH), Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) * 0.5))
       sidebarWidthRef.current = clamped
       setSidebarWidth(clamped)
-      globalThis.localStorage?.setItem('niq-sidebar-width', String(clamped))
+      setProjectStorage('niq-sidebar-width', String(clamped))
     }
     const onUp = () => {
       window.removeEventListener('mousemove', onMove)
@@ -1223,7 +1212,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const handleResizeReset = () => {
     sidebarWidthRef.current = DEFAULT_SIDEBAR_WIDTH
     setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
-    globalThis.localStorage?.setItem('niq-sidebar-width', String(DEFAULT_SIDEBAR_WIDTH))
+    setProjectStorage('niq-sidebar-width', String(DEFAULT_SIDEBAR_WIDTH))
   }
   // Logo motion. Two separate timings:
   //  - durFor: the single-click round trip (out to the apex and back), which

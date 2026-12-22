@@ -1,3 +1,5 @@
+import { currentProjectScope, getProjectStorage, projectStorageKey, setProjectStorage } from './services/projectStorage'
+
 // Persisted preferences for the sidebar's worker selector.
 //
 // The filter rules are shared by the inline list and the expanded picker: the
@@ -111,13 +113,13 @@ export function workerFiltersEqual(a: WorkerFilter, b: WorkerFilter): boolean {
 // switch to another (localStorage is shared by every /p/<id>/ page). The
 // unkeyed legacy key is deliberately left behind rather than migrated, since it
 // carries no project identity.
-function filterStorageKey(project?: string): string {
-  return project ? `${FILTER_KEY}:${project}` : FILTER_KEY
+export function workerFilterStorageKey(project?: string): string {
+  return projectStorageKey(FILTER_KEY, project)
 }
 
 export function loadWorkerFilter(project?: string): WorkerFilter {
   try {
-    const raw = globalThis.localStorage?.getItem(filterStorageKey(project))
+    const raw = getProjectStorage(FILTER_KEY, project)
     if (!raw) return emptyFilter()
     return normalizeWorkerFilter(JSON.parse(raw) as Partial<WorkerFilter>)
   } catch {
@@ -126,11 +128,7 @@ export function loadWorkerFilter(project?: string): WorkerFilter {
 }
 
 export function saveWorkerFilter(filter: WorkerFilter, project?: string): void {
-  try {
-    globalThis.localStorage?.setItem(filterStorageKey(project), JSON.stringify(filter))
-  } catch {
-    // Storage can be unavailable (private mode); the in-memory state still works.
-  }
+  setProjectStorage(FILTER_KEY, JSON.stringify(filter), project)
 }
 
 /** A named snapshot of the sidebar selector's whole view configuration. */
@@ -141,7 +139,12 @@ export interface SavedWorkerView {
   mode: WorkerSelectMode
 }
 
-export const WORKER_VIEWS_STORAGE_PATH = 'views/worker-selector.json'
+// Saved views live in the gateway's common WebUI storage, so the path carries
+// the project id too: filters and tag names are project-specific.
+export function workerViewsStoragePath(project?: string): string {
+  const scope = project !== undefined ? project : currentProjectScope()
+  return scope ? `views/${scope}/worker-selector.json` : 'views/worker-selector.json'
+}
 
 export function parseSavedWorkerViews(raw: string | null | undefined): SavedWorkerView[] {
   if (!raw) return []
@@ -170,20 +173,12 @@ export function parseSavedWorkerViews(raw: string | null | undefined): SavedWork
   }
 }
 
-export function loadSavedWorkerViews(): SavedWorkerView[] {
-  try {
-    return parseSavedWorkerViews(globalThis.localStorage?.getItem(SAVED_VIEWS_KEY))
-  } catch {
-    return []
-  }
+export function loadSavedWorkerViews(project?: string): SavedWorkerView[] {
+  return parseSavedWorkerViews(getProjectStorage(SAVED_VIEWS_KEY, project))
 }
 
-export function saveSavedWorkerViews(views: SavedWorkerView[]): void {
-  try {
-    globalThis.localStorage?.setItem(SAVED_VIEWS_KEY, JSON.stringify(views))
-  } catch {
-    // See saveWorkerFilter.
-  }
+export function saveSavedWorkerViews(views: SavedWorkerView[], project?: string): void {
+  setProjectStorage(SAVED_VIEWS_KEY, JSON.stringify(views), project)
 }
 
 /** Whether any rule differs from the default (online-only, no query/tags). */
@@ -195,28 +190,20 @@ export function workerFilterActive(filter: WorkerFilter): boolean {
   )
 }
 
-export function loadWorkerSelectMode(): WorkerSelectMode {
-  try {
-    return globalThis.localStorage?.getItem(MODE_KEY) === 'single' ? 'single' : 'multi'
-  } catch {
-    return 'multi'
-  }
+export function loadWorkerSelectMode(project?: string): WorkerSelectMode {
+  return getProjectStorage(MODE_KEY, project) === 'single' ? 'single' : 'multi'
 }
 
-export function saveWorkerSelectMode(mode: WorkerSelectMode): void {
-  try {
-    globalThis.localStorage?.setItem(MODE_KEY, mode)
-  } catch {
-    // See saveWorkerFilter.
-  }
+export function saveWorkerSelectMode(mode: WorkerSelectMode, project?: string): void {
+  setProjectStorage(MODE_KEY, mode, project)
 }
 
 /** The folded groups in the selector's grouped view (workspace id, `tag:<name>`
  *  or the untagged/unbound sentinel). A display preference like the section
  *  folds, so it survives a reload. */
-export function loadCollapsedWorkspaceGroups(): Set<string> {
+export function loadCollapsedWorkspaceGroups(project?: string): Set<string> {
   try {
-    const raw = globalThis.localStorage?.getItem(COLLAPSED_WS_KEY)
+    const raw = getProjectStorage(COLLAPSED_WS_KEY, project)
     if (!raw) return new Set()
     const parsed = JSON.parse(raw)
     return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
@@ -225,19 +212,15 @@ export function loadCollapsedWorkspaceGroups(): Set<string> {
   }
 }
 
-export function saveCollapsedWorkspaceGroups(ids: Set<string>): void {
-  try {
-    globalThis.localStorage?.setItem(COLLAPSED_WS_KEY, JSON.stringify([...ids]))
-  } catch {
-    // See saveWorkerFilter.
-  }
+export function saveCollapsedWorkspaceGroups(ids: Set<string>, project?: string): void {
+  setProjectStorage(COLLAPSED_WS_KEY, JSON.stringify([...ids]), project)
 }
 
 /** The user's drag order for the selector's groups. Same ids as the fold set:
  *  workspace id, `tag:<name>`, or a sentinel for the trailing catch-all group. */
-export function loadGroupOrder(): string[] {
+export function loadGroupOrder(project?: string): string[] {
   try {
-    const raw = globalThis.localStorage?.getItem(GROUP_ORDER_KEY)
+    const raw = getProjectStorage(GROUP_ORDER_KEY, project)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
@@ -249,12 +232,8 @@ export function loadGroupOrder(): string[] {
 /** Record that `dragId` now sits immediately before (or after) `targetId` and
  *  persist the result. `visible` is the on-screen group order: it seeds the
  *  stored list so the first drag cannot shuffle groups the user never touched. */
-export function saveGroupOrder(order: string[]): void {
-  try {
-    globalThis.localStorage?.setItem(GROUP_ORDER_KEY, JSON.stringify(order))
-  } catch {
-    // See saveWorkerFilter.
-  }
+export function saveGroupOrder(order: string[], project?: string): void {
+  setProjectStorage(GROUP_ORDER_KEY, JSON.stringify(order), project)
 }
 
 export function moveGroupOrder(

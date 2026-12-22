@@ -43,6 +43,7 @@ import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isDesktopShell, readDesktopPaste } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
+import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
 import CredentialPromptModal from './views/CredentialPromptModal'
 import { parseWorkerJson } from './components/worker/workerJson'
@@ -71,7 +72,7 @@ const TARGET_MEMORY_KEY = 'niq-target-memory'
 interface TargetMemory { targets: string[]; dismissed: boolean }
 function loadTargetMemory(): TargetMemory {
   try {
-    const raw = localStorage.getItem(TARGET_MEMORY_KEY)
+    const raw = getProjectStorage(TARGET_MEMORY_KEY)
     if (!raw) return { targets: [], dismissed: false }
     const d = JSON.parse(raw)
     return {
@@ -80,6 +81,14 @@ function loadTargetMemory(): TargetMemory {
     }
   } catch {
     return { targets: [], dismissed: false }
+  }
+}
+function loadInputModes(): Record<string, string> {
+  try {
+    const raw = getProjectStorage(INPUT_MODES_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
   }
 }
 
@@ -155,7 +164,7 @@ function readViewSettings(key: string): ViewSettings | null {
   // control can still narrow it, and a stored choice always wins.
   const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   try {
-    const raw = localStorage.getItem(key)
+    const raw = getProjectStorage(key)
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ViewSettings>
       // An older build stored the width as a percentage; normalizeTalkWidth
@@ -182,7 +191,7 @@ function loadRightViewSettings(left: ViewSettings): ViewSettings {
   return readViewSettings(RIGHT_VIEW_SETTINGS_KEY) ?? { ...left }
 }
 function saveViewSettings(pi: 0 | 1, value: ViewSettings) {
-  try { localStorage.setItem(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value)) } catch { /* ignore */ }
+  setProjectStorage(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value))
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
@@ -257,13 +266,10 @@ function workerIsWorking(w: WorkerInfo): boolean {
   if (!a || w.online === false) return false
   return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0 || a.compacting || a.rate_limit_pending
 }
-function unreadWorkersKey(): string {
-  const m = window.location.pathname.match(/^\/p\/([^/]+)/)
-  return 'niq-unread-workers:' + (m ? decodeURIComponent(m[1]) : '')
-}
+const UNREAD_WORKERS_KEY = 'niq-unread-workers'
 function loadUnreadWorkers(): Set<string> {
   try {
-    const raw = JSON.parse(localStorage.getItem(unreadWorkersKey()) || '[]')
+    const raw = JSON.parse(getProjectStorage(UNREAD_WORKERS_KEY) || '[]')
     return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [])
   } catch { return new Set() }
 }
@@ -289,14 +295,11 @@ function clampSplitRatio(v: number | undefined): number {
 // workers) is project-local: worker ids only exist in one project, and the
 // localStorage origin is shared by every /p/<id>/ page. The unkeyed legacy key
 // is ignored for the same reason as the worker filter: it carries no project.
-function splitStorageKey(projectBase: string): string {
-  return `${SPLIT_KEY}:${projectBase}`
-}
 function loadSplitState(projectBase: string): SavedSplit {
   const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [], ratio: 0.5 }
   if (!projectBase) return empty
   try {
-    const raw = localStorage.getItem(splitStorageKey(projectBase))
+    const raw = getProjectStorage(SPLIT_KEY, projectBase)
     if (!raw) return empty
     const v = JSON.parse(raw) as Partial<SavedSplit>
     return {
@@ -310,7 +313,7 @@ function loadSplitState(projectBase: string): SavedSplit {
 }
 function saveSplitState(v: SavedSplit, projectBase: string) {
   if (!projectBase) return
-  try { localStorage.setItem(splitStorageKey(projectBase), JSON.stringify(v)) } catch { /* ignore */ }
+  setProjectStorage(SPLIT_KEY, JSON.stringify(v), projectBase)
 }
 // Local date-time stamp for the per-send timestamp reminder, e.g.
 // "2026-09-17 15:30:05". Kept locale-independent so the reason worker can
@@ -537,6 +540,7 @@ export default function App() {
       viewRef.current = nextView
       setPanel(panelFromLocation())
       setView(nextView)
+      notifyProjectScopeChanged()
       refreshContext()
     }
     window.addEventListener('popstate', onPop)
@@ -545,9 +549,7 @@ export default function App() {
   const [archived, setArchived] = useState<Set<string>>(new Set())
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
-  const [inputModes, setInputModes] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem(INPUT_MODES_KEY) || '{}') } catch { return {} }
-  })
+  const [inputModes, setInputModes] = useState<Record<string, string>>(loadInputModes)
   // Set while the live event stream is down / auto-reconnecting, so we can
   // surface a visible "grab the logs" banner instead of silently missing new
   // messages.
@@ -688,7 +690,7 @@ export default function App() {
   // currently open in the visible conversation) gets marked until clicked.
   const [unreadWorkers, setUnreadWorkers] = useState<Set<string>>(loadUnreadWorkers)
   useEffect(() => {
-    try { localStorage.setItem(unreadWorkersKey(), JSON.stringify([...unreadWorkers])) } catch { /* ignore */ }
+    setProjectStorage(UNREAD_WORKERS_KEY, JSON.stringify([...unreadWorkers]))
   }, [unreadWorkers])
   const clearWorkerUnread = useCallback((id: string) => {
     setUnreadWorkers(prev => {
@@ -781,16 +783,15 @@ export default function App() {
     setTargets(next)
     const mem = { targets: next, dismissed: true }
     setTargetMemory(mem)
-    try { localStorage.setItem(TARGET_MEMORY_KEY, JSON.stringify(mem)) } catch { /* ignore */ }
+    setProjectStorage(TARGET_MEMORY_KEY, JSON.stringify(mem))
   }, [targets, setTargets])
   const setAttachments = useCallback((v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(paneRef.current.activePane, v), [setPaneAttachments])
   const setMentionTarget = useCallback((v: string) => patchComposer(paneRef.current.activePane, { mentionTarget: v }), [patchComposer])
   const setSending = useCallback((v: boolean) => patchComposer(paneRef.current.activePane, { sending: v }), [patchComposer])
   // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
   // left button restores it). Persisted like the other UI prefs.
-  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
-    try { return globalThis.localStorage?.getItem('niq-sidebar-hidden') === '1' } catch { return false }
-  })
+  const loadSidebarHidden = (): boolean => getProjectStorage('niq-sidebar-hidden') === '1'
+  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(loadSidebarHidden)
   // Collapsing and revealing are slides, not mounts: the panel is pulled out of
   // the flex row by its own width (negative margin) and dropped once it is
   // off-screen. Revealing mounts it displaced, then releases it on the next
@@ -805,7 +806,7 @@ export default function App() {
   const setSidebarHidden = (v: boolean) => {
     const wasHidden = sidebarHidden
     setSidebarHiddenState(v)
-    try { globalThis.localStorage?.setItem('niq-sidebar-hidden', v ? '1' : '0') } catch { /* ignore */ }
+    setProjectStorage('niq-sidebar-hidden', v ? '1' : '0')
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
     if (v) {
@@ -1090,10 +1091,9 @@ export default function App() {
   const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
   const finishOnboarding = async (viewMode: 'resident' | 'task', projectId?: string) => {
     try {
-      const filterKey = projectId ? 'niq-sidebar-worker-filter:' + projectId : 'niq-sidebar-worker-filter'
-      const raw = localStorage.getItem(filterKey)
+      const raw = getProjectStorage('niq-sidebar-worker-filter', projectId ?? '')
       const f = raw ? JSON.parse(raw) : {}
-      localStorage.setItem(filterKey, JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
+      setProjectStorage('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }), projectId)
     } catch { /* ignore storage failure */ }
     const next: OnboardingState = { done: true, skipped: false }
     setOnboarding(next)
@@ -1130,12 +1130,14 @@ export default function App() {
     setBackToTalk(false)
     setFocusedElicitationId(null)
     window.history.pushState({ spa: true }, '', CONTROL + '/' + from)
+    notifyProjectScopeChanged()
     setPanel(null)
     refreshContext()
   }, [refreshContext, projectName])
 
   const openProject = useCallback((id: string) => {
     window.history.pushState({ spa: true }, '', projectPath(id))
+    notifyProjectScopeChanged()
     setBackToTalk(false)
     setFocusedElicitationId(null)
     setPanel(null)
@@ -1619,6 +1621,17 @@ export default function App() {
     setFocusOwner(saved.split && !isMobile ? nextActive : 0)
     splitSaveProjectRef.current = projectBase
     writeTalkWorkersToUrl(saved.split && nextActive === 1 ? nextRight : nextLeft)
+    // Reload every cached project-scoped preference for the target project.
+    setTargetMemory(loadTargetMemory())
+    setInputModes(loadInputModes())
+    setUnreadWorkers(loadUnreadWorkers())
+    setSidebarHiddenState(loadSidebarHidden())
+    const leftVS = loadViewSettings()
+    setPaneViewSettings([leftVS, loadRightViewSettings(leftVS)])
+    setWorkerSelectMode(loadWorkerSelectMode())
+    setTargetPromptPane(null)
+    prevWorkingRef.current = null
+    setComposers([emptyComposer(), emptyComposer()])
     setMentionTarget('')
     setOpenTalkViews([])
     talkDraftsRef.current = {}
@@ -1646,7 +1659,7 @@ export default function App() {
   const handleInputModeChange = useCallback((m: string) => {
     setInputModes(prev => {
       const next = { ...prev, [activeWorker]: m }
-      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch {}
+      setProjectStorage(INPUT_MODES_KEY, JSON.stringify(next))
       return next
     })
   }, [activeWorker])
@@ -2286,7 +2299,7 @@ export default function App() {
   const setModeFor = (workerId: string, m: string) => {
     setInputModes((prev) => {
       const next = { ...prev, [workerId]: m }
-      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      setProjectStorage(INPUT_MODES_KEY, JSON.stringify(next))
       return next
     })
   }
@@ -2302,13 +2315,14 @@ export default function App() {
   // restored after it.
   const enterSplit = useCallback(() => {
     const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
-    try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
+    setProjectStorage(SINGLE_WIDTH_KEY, String(single))
     setTalkWidthFor(0, TALK_WIDTH_FULL)
     setSplit(true)
   }, [paneViewSettings])
   const leaveSplit = useCallback(() => {
     let single: number | null = null
-    try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
+    const raw = getProjectStorage(SINGLE_WIDTH_KEY)
+    if (raw) single = normalizeTalkWidth(Number(raw))
     if (single !== null) setTalkWidthFor(0, single)
     setSplit(false)
   }, [])
@@ -2868,6 +2882,7 @@ export default function App() {
     >
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
+        key={'sidebar:' + projectBase}
         view={view}
         setView={selectView}
         workerSelectMode={workerSelectMode}

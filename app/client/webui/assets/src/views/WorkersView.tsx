@@ -12,6 +12,7 @@ import CreateWorkerDialog from './CreateWorkerDialog'
 import WorkerJsonImportDialog from '../components/worker/WorkerJsonImportDialog'
 import PopupMenu from '../components/ui/PopupMenu'
 import ViewHeader from '../components/shell/ViewHeader'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 
 // Type-filter values beyond a concrete worker type. NUL-prefixed so they can
 // never collide with a real type name.
@@ -21,6 +22,12 @@ const TYPE_NONE = '\u0000none'
 
 type GroupBy = 'none' | 'type' | 'tag' | 'status' | 'lifecycle' | 'hosting'
 const GROUP_BY_KEY = 'niq.workers.group-by'
+
+function readGroupBy(project?: string): GroupBy {
+  const saved = getProjectStorage(GROUP_BY_KEY, project)
+  if (saved === 'type' || saved === 'tag' || saved === 'status' || saved === 'lifecycle' || saved === 'hosting' || saved === 'none') return saved
+  return 'none'
+}
 
 interface WorkerGroup {
   key: string
@@ -217,15 +224,14 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
   // Default to ONLINE: the worker list is an at-a-glance roster of who is
   // live right now; offline declarations are one dropdown step away.
   const [onlineFilter, setOnlineFilter] = useState<'' | 'online' | 'offline'>('online')
-  const [groupBy, setGroupBy] = useState<GroupBy>(() => {
-    try {
-      const saved = localStorage.getItem(GROUP_BY_KEY)
-      if (saved === 'type' || saved === 'tag' || saved === 'status' || saved === 'lifecycle' || saved === 'hosting') return saved
-    } catch { /* ignore */ }
-    return 'none'
-  })
+  const projectScope = useProjectScope()
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => readGroupBy(projectScope))
   useEffect(() => {
-    try { localStorage.setItem(GROUP_BY_KEY, groupBy) } catch { /* ignore */ }
+    // This UI preference is per project like every other configuration.
+    setGroupBy(readGroupBy(projectScope))
+  }, [projectScope])
+  useEffect(() => {
+    setProjectStorage(GROUP_BY_KEY, groupBy, projectScope)
   }, [groupBy])
 
   const availableTypes = useMemo(() => {
