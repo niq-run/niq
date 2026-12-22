@@ -40,18 +40,11 @@ export default function WorkerViewMenu({
   const [draftDescription, setDraftDescription] = useState('')
   const [draftFilter, setDraftFilter] = useState<WorkerFilter>(() => cloneWorkerFilter(filter))
   const [draftMode, setDraftMode] = useState<WorkerSelectMode>(mode)
-  const draftNameRef = useRef<HTMLInputElement>(null)
 
   const matchingSavedView = savedViews.find((v) => v.mode === mode && workerFiltersEqual(v.filter, filter))
   const selectedSavedView = savedViews.find((v) => v.id === selectedSavedViewId)
   const activeSavedView = selectedSavedView ?? matchingSavedView
   const editingView = editingId ? savedViews.find((v) => v.id === editingId) : undefined
-
-  useEffect(() => {
-    if (!editingId) return
-    const id = window.setTimeout(() => { draftNameRef.current?.focus(); draftNameRef.current?.select() }, 0)
-    return () => window.clearTimeout(id)
-  }, [editingId])
 
   useLayoutEffect(() => {
     const margin = 8
@@ -89,7 +82,12 @@ export default function WorkerViewMenu({
     }
   }, [onClose, editingId])
 
+  const clearFocus = () => {
+    const active = document.activeElement as HTMLElement | null
+    active?.blur?.()
+  }
   const startNewView = () => {
+    clearFocus()
     const base = t('sidebar.workerSelector.savedViews.defaultName')
     const used = new Set(savedViews.map((v) => v.name.trim().toLowerCase()))
     let name = base
@@ -105,6 +103,7 @@ export default function WorkerViewMenu({
     setDraftMode(mode)
   }
   const startEditView = (v: SavedWorkerView) => {
+    clearFocus()
     setEditingId(v.id)
     setDraftName(v.name)
     setDraftDescription(v.description)
@@ -371,7 +370,6 @@ export default function WorkerViewMenu({
       {editingId && editingView && (
         <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 10, paddingTop: 12 }}>
           <input
-            ref={draftNameRef}
             value={draftName}
             onChange={(e) => {
               const next = e.target.value
