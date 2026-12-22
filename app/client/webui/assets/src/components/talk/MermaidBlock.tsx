@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
+import { isMacPlatform } from '../../shortcuts'
 import { copySvgAsPng } from './mermaidExport'
 
 interface MermaidBlockProps {
@@ -154,6 +155,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [dragging, setDragging] = useState(false)
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || e.pointerType === 'touch') return
+    // Cmd/Ctrl+click is the open-fullscreen gesture, not a pan start.
+    if (isMacPlatform() ? e.metaKey : e.ctrlKey) return
     const vp = e.currentTarget
     dragRef.current = { vp, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop }
     setDragging(true)
@@ -389,9 +392,20 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     ...btn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: 24, height: 20, padding: 0,
   }
+  // Cmd+click (macOS; Ctrl+click elsewhere) on the diagram opens the same
+  // full-screen layer as the toolbar button. Ignore clicks on links inside the
+  // SVG so external links keep working.
+  const openFullscreenFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
+    if (!mod || (e.target as Element | null)?.closest?.('a')) return
+    e.preventDefault()
+    e.stopPropagation()
+    setFull(true)
+  }
   const diagram = (
     <div
       className="niq-mermaid"
+      onClick={openFullscreenFromClick}
       style={{ width: `${zoom * 100}%`, margin: zoom <= 1 ? '0 auto' : 0 }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
