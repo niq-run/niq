@@ -250,16 +250,6 @@ export default function WorkerViewMenu({
     transition: 'border-color 0.12s, background 0.12s',
   })
 
-  const viewSummary = (v: SavedWorkerView): { tags: string[]; rest: string } => {
-    const modeLabel = t(v.mode === 'single' ? 'sidebar.workerSelector.mode.single' : 'sidebar.workerSelector.mode.multi')
-    const grp = v.filter.groupBy === 'workspace' ? 'workspace' : v.filter.groupBy === 'tag' ? 'tag' : 'flat'
-    const groupLabel = t(`sidebar.workerSelector.groupBy.${grp}`)
-    return {
-      tags: v.filter.tags ?? [],
-      rest: `${modeLabel} · ${groupLabel}`,
-    }
-  }
-
   return (<>
     {createPortal(
     <div
@@ -332,7 +322,6 @@ export default function WorkerViewMenu({
       {/* User saved views: same full-row taller cards, stacked below. */}
       {savedViews.map((v) => {
         const selected = activeSavedView?.id === v.id
-        const summary = viewSummary(v)
         return (
           <div
             key={v.id}
@@ -349,22 +338,6 @@ export default function WorkerViewMenu({
             <div style={{ flex: '1 1 auto', minWidth: 0 }}>
               <div style={{ fontSize: fontSizes.md, fontWeight: 600, color: selected ? colors.accent : colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {v.name}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fontSizes.xs, lineHeight: 1.4, color: colors.textDimmed, marginTop: 3, overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                {summary.tags.length > 0 && (
-                  <>
-                    <span
-                      title={summary.tags.map((tag) => '#' + tag).join(' ')}
-                      style={{ color: colors.textDim, flexShrink: 0, maxWidth: '72%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {summary.tags.map((tag) => '#' + tag).join(' ')}
-                    </span>
-                    <span style={{ flexShrink: 0 }}>·</span>
-                  </>
-                )}
-                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {summary.rest}
-                </span>
               </div>
             </div>
             <span
@@ -402,7 +375,7 @@ export default function WorkerViewMenu({
           width: '100%', boxSizing: 'border-box', height: 32, marginBottom: 8,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           border: '1px dashed ' + colors.border, borderRadius: 4,
-          color: colors.accent, fontSize: fontSizes.sm, cursor: 'pointer', userSelect: 'none',
+          color: colors.textDim, fontSize: fontSizes.sm, cursor: 'pointer', userSelect: 'none',
         }}
       >
         {t('sidebar.workerSelector.savedViews.add')}
