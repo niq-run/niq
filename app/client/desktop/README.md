@@ -194,6 +194,19 @@ app/client/desktop/
   running with the window put away, and the WebUI keeps its state. Quitting is
   explicit: ⌘Q or 退出 in the menu bar item. The window comes back from 显示窗口
   or by clicking the Dock icon (`RunEvent::Reopen`, macOS only).
+- **Dock menu (macOS).** Right-clicking the Dock icon carries a 新建窗口 / New
+  Window item. Tauri 2 / Tao does not expose `applicationDockMenu:`, so the
+  shell adds that method (and its action) to Tao's application delegate class at
+  runtime with `objc2`, and builds the `NSMenu` directly; the action goes through
+  the same `handle_menu("new-window")` path as the menu bar and tray. The item
+  follows the shell's language when 设置 → 语言 changes.
+- **Last project after quit.** The main window writes `window.json` in the app
+  config directory on close and on exit: its size plus the current project page
+  (`/p/<id>/...`, including query and fragment) and the gateway URL that served
+  it. On launch the main window restores that page only when the same gateway is
+  active; choosing another gateway in the same session starts at that gateway's
+  root. The gateway manager/splash and an unreadable file never block startup,
+  and extra windows always start at the root.
 - A release build needs code signing + notarisation on macOS and signing on
   Windows; the config here is unsigned for local use.
 - **Size.** The release profile optimises the shell for size (`lto`, one codegen
