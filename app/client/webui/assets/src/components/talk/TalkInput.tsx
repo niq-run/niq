@@ -2594,7 +2594,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             style={{
               background: 'none',
               color: canSend ? colors.text : colors.textDimmed,
-              border: '1px solid ' + colors.border,
+              // Keep the sides as longhands: a border shorthand re-applied on
+              // a theme colour change would reset borderRight to 1px (the
+              // inline borderRight:'none' is unchanged in React's diff), making
+              // the split control's hairline read as a thick double seam.
+              borderTop: '1px solid ' + colors.border,
+              borderBottom: '1px solid ' + colors.border,
+              borderLeft: '1px solid ' + colors.border,
               borderRight: 'none',
               padding: '4px 10px',
               cursor: canSend ? 'pointer' : 'default',
@@ -2628,7 +2634,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             style={{
               background: modeOpen ? colors.bgLight : 'none',
               color: modeOpen ? colors.text : colors.textDim,
-              border: '1px solid ' + colors.border,
+              borderTop: '1px solid ' + colors.border,
+              borderBottom: '1px solid ' + colors.border,
+              borderRight: '1px solid ' + colors.border,
               borderLeft: 'none',
               padding: '0 7px',
               display: 'inline-flex',

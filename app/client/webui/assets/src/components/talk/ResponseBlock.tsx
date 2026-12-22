@@ -265,6 +265,7 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
   const returnToLatest = () => { onClose(); live.returnToLatest?.() }
   const liveStatus = liveLabel ? (
     <span
+      key={`${colors.bg}|${colors.accent}`}
       role="button"
       tabIndex={0}
       className={'btn-hover fullscreen-live-btn' + (active ? ' is-active' : '')}

@@ -372,7 +372,10 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
         style={{
           flex: mobile ? 1 : undefined, textAlign: mobile ? 'center' : undefined,
           cursor: 'pointer', fontSize: fontSizes.sm, color: colors.accent,
-          border: '1px solid ' + colors.accent, borderRight: 'none',
+          borderTop: '1px solid ' + colors.accent,
+          borderBottom: '1px solid ' + colors.accent,
+          borderLeft: '1px solid ' + colors.accent,
+          borderRight: 'none',
           borderRadius: '4px 0 0 4px',
           padding: mobile ? '10px 14px' : '3px 10px',
           userSelect: 'none', whiteSpace: 'nowrap',
@@ -395,7 +398,10 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
         className="btn-hover"
         style={{
           cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          border: '1px solid ' + colors.accent, borderLeft: 'none',
+          borderTop: '1px solid ' + colors.accent,
+          borderBottom: '1px solid ' + colors.accent,
+          borderRight: '1px solid ' + colors.accent,
+          borderLeft: 'none',
           borderRadius: '0 4px 4px 0',
           padding: mobile ? '0 12px' : '0 7px',
           color: colors.accent, background: createMenu ? colors.bgLight : undefined,

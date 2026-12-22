@@ -492,7 +492,11 @@ input[type='checkbox']:disabled {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: var(--niq-accent, rgb(60, 120, 180));
+  /* currentColor (set to the active accent on the button) keeps the breathing
+     fill in sync with theme switches without depending on the inherited
+     --niq-accent custom property, which WebKit can fail to repaint an
+     already-running pseudo-element animation against. */
+  background: currentColor;
   pointer-events: none;
   z-index: 0;
   animation: niq-scroll-breathe 2.4s ease-in-out infinite;
@@ -530,7 +534,7 @@ input[type='checkbox']:disabled {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--niq-accent, rgb(60, 120, 180));
+  background: currentColor;
   pointer-events: none;
   z-index: 0;
   animation: niq-scroll-breathe 2.4s ease-in-out infinite;
