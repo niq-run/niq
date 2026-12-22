@@ -520,7 +520,6 @@ func (h stubHandler) Broadcast(_ context.Context, evt event.Event) error {
 func (h stubHandler) Request(context.Context, string, event.Event) (event.Event, error) {
 	return event.Event{}, nil
 }
-func (h stubHandler) Inbox() baseworker.Inbox { return nil }
 
 func postInput(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -1346,5 +1345,81 @@ func TestProviderSwitchRequiresSomething(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("empty switch status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// TestHandleWorkersSurfacesBuiltinFlags verifies assembly-injected builtins are
+// visible in GET /api/workers as builtin+protected read-only roster entries.
+func TestHandleWorkersSurfacesBuiltinFlags(t *testing.T) {
+	registry, err := eventbus.NewFileIdentityRegistry(filepath.Join(t.TempDir(), "identities.json"))
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	if err := registry.Register(corebus.Identity{WorkerID: "credential", Type: "credential"}); err != nil {
+		t.Fatalf("register credential: %v", err)
+	}
+	engine := eventbus.NewEngine(registry, eventbus.NewMemoryEventStore())
+	s := New(nil, engine, &stubCatalog{infos: []worker.WorkerInfo{{
+		ID:          "credential",
+		Type:        "credential",
+		Placement:   worker.PlacementInProcess,
+		State:       "running",
+		Builtin:     true,
+		Protected:   true,
+		Description: "Credential broker",
+	}}}, registry, ":0", false)
+	addr, err := s.Bind()
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Start(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	resp, err := http.Get("http://" + addr + "/api/workers")
+	if err != nil {
+		t.Fatalf("GET workers: %v", err)
+	}
+	defer resp.Body.Close()
+	var views []WorkerView
+	if err := json.NewDecoder(resp.Body).Decode(&views); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(views) != 1 {
+		t.Fatalf("views = %+v, want one builtin", views)
+	}
+	v := views[0]
+	if v.ID != "credential" || !v.Builtin || !v.Protected || !v.Managed || v.State != "running" {
+		t.Fatalf("builtin view = %+v, want builtin/protected/managed/running", v)
+	}
+}
+
+// TestBuiltinGrantsAreReadOnly verifies the bus ACL control endpoint refuses
+// to edit an assembly-managed builtin's code-owned grants.
+func TestBuiltinGrantsAreReadOnly(t *testing.T) {
+	rig := newLifecycleRig(t)
+	rig.server.catalog = &stubCatalog{infos: []worker.WorkerInfo{{
+		ID: "host", Type: "host", Placement: worker.PlacementInProcess, State: "running",
+		Builtin: true, Protected: true,
+	}}}
+	before, _ := rig.bus.Lookup("host")
+
+	req, err := http.NewRequest("PUT", "http://"+rig.addr+"/api/workers/host/allow",
+		strings.NewReader(`{"publish_allow":[{"type":"*"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PUT allow: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("builtin allow status = %d, want 403", resp.StatusCode)
+	}
+	after, _ := rig.bus.Lookup("host")
+	if len(after.PublishAllow) != len(before.PublishAllow) {
+		t.Fatalf("builtin ACL changed: before=%+v after=%+v", before.PublishAllow, after.PublishAllow)
 	}
 }

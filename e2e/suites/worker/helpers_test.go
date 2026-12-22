@@ -13,7 +13,9 @@ import (
 )
 
 // newProject brings up an isolated installation with one project running the
-// default template: reason, timer, host, directory, history, program.
+// default template: declarative reason (niq) and workspace (ws), plus the
+// assembly-injected host, directory, history, timer, program, credential and
+// user builtins.
 func newProject(t *testing.T) (*harness.Sandbox, *harness.Gateway, string) {
 	t.Helper()
 	s := harness.NewSandbox(t)

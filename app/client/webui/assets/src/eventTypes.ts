@@ -14,6 +14,10 @@ export const BUILTIN_EVENT_TYPES = [
   'request.rejected',
   'request.progressed',
   'request.cancel',
+  'elicitation.request',
+  'elicitation.response',
+  'elicitation.dismiss',
+  // Legacy names kept for reading old logs and hand-written contracts.
   'approval.request',
   'approval.decision',
 ] as const

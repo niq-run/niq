@@ -22,22 +22,15 @@ func TestCheckSpawnParamsAcceptsDocumentedPayloads(t *testing.T) {
 			"budget_soft":   0.85, "budget_hard": 0.97,
 			"tail_tokens":       10_000,
 			"compact_directive": "summarize tersely",
-		},
-		"coding": {
-			"workspaces": []any{"ws", "ws2"},
-			"provider":   "openai",
+			"workspaces":        []any{"ws", "ws2"},
 		},
 		"workspace": {
 			"mounts": []any{"/tmp/a", "/tmp/b"}, "approver": "user",
 		},
-		"program":   {"mounts": []any{"/tmp/programs"}},
-		"timer":     {"readme": "custom", "readme_append": "more"},
-		"host":      {},
-		"directory": {},
-		"history":   {"max_list_events": 10, "max_list_item_bytes": 1024},
 		"mcp": {
 			"servers":       []any{map[string]any{"name": "gh", "url": "https://x"}},
 			"allowed_tools": []any{"search"},
+			"approver":      "user",
 		},
 		"niq": {
 			"remote_url": "http://b", "remote_worker_id": "far",

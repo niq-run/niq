@@ -1,3 +1,5 @@
+/* One shadow for every floating menu / dropdown / popover / tooltip card. */
+:root { --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38); }
 /* ── Disable the mobile whole-page overscroll "rubber band" ──
    The app is a fixed full-height layout where only internal panes scroll. A
    swipe in a non-scrollable area (header, dead space) would otherwise fall
@@ -138,8 +140,9 @@ html, body {
 /* ── Shared option dropdown rows ── */
 /* Every dropdown option row (the shared Dropdown, and the picker lists that
    render their own rows): one hover band, in both themes. An inline background
-   on a row would override this, so rows never paint one. */
-.dd-row { transition: background 0.12s; }
+   on a row would override this, so rows never paint one. Hover deliberately
+   has no background transition: fast pointer moves would otherwise leave a
+   fading old row and paint two highlights at once. */
 .dd-row:hover { background: rgba(128,128,128,0.15); }
 .dd-row[aria-disabled="true"]:hover { background: transparent; }
 
@@ -193,6 +196,11 @@ html, body {
    control whose inline fill is var(--btn-bg, transparent) (the shared outline
    buttons) takes the band too, without the inline style winning. */
 .btn-hover:hover { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
+/* Segmented options paint their own inline background, so the shared hover
+   band would be overridden. An inset shadow tints over whatever fill they
+   have instead, which keeps selected and unselected segments both legible. */
+.seg-tint:hover { box-shadow: inset 0 0 0 999px rgba(128, 128, 128, 0.12); }
+
 /* A control whose menu is open keeps the hover band: the pointer has left it
    for the panel, but the trigger must still read as the live one. */
 .btn-hover.is-active { --btn-bg: rgba(128,128,128,0.12); background: rgba(128,128,128,0.12); }
@@ -231,10 +239,22 @@ button.btn-round { border-radius: 50% !important; }
   .digit-out { display: none; }
 }
 
-/* Plain-text action inside a row hint (the split side choice): no frame, the
-   accent on hover is the only affordance. */
-.hint-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
-.hint-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+/* The text-action convention: a word that acts, with no frame and no hover
+   band -- the accent on hover is the only affordance. Used by row hints (the
+   split side choice) and by expand/collapse or footer links inside menus, so
+   every borderless action reads the same. A real push button keeps
+   buttonStyles(); this is the quiet tier below it. */
+.text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
+.text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
+
+/* The entry animation when the conversation is rebuilt (another worker
+   selected, the filter changed). A scheme may override it for the same class
+   -- the Terminal scheme plays a CRT power-on instead of this fade. */
+.talk-scope-enter { animation: talk-scope-fade 220ms ease-out; }
+@keyframes talk-scope-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 /* ── Spinner (project start / restart loading) ── */
 @keyframes niq-spin { to { transform: rotate(360deg); } }
@@ -264,7 +284,7 @@ button.btn-round { border-radius: 50% !important; }
 @media (prefers-reduced-motion: reduce) {
   .niq-loading-dot { animation-duration: 2.4s; }
 }
-/* Worker activity: a short static state label at the right edge of the row
+/* Worker activity: a short themed pill marker at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on
    the left truncates first when a row is tight. */
 /* Unread completion marker at the row's far right: a small static dot,
@@ -288,7 +308,6 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
-  color: rgb(60, 120, 180);
 }
 
 /* ── Event table row hover / selected ──
@@ -304,6 +323,9 @@ button.btn-round { border-radius: 50% !important; }
    composer sets its placeholder from the palette in MarkdownComposer. ── */
 [data-theme="dark"] .niq-input::placeholder { color: #5c5c5c; }
 [data-theme="light"] .niq-input::placeholder { color: #8c8c8c; }
+/* Search fields are full-bleed bands; the global input radius rule would round
+   their bleed corners, so square them off. */
+.niq-search-input { border-radius: 0 !important; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */
@@ -470,7 +492,11 @@ input[type='checkbox']:disabled {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: var(--niq-accent, rgb(60, 120, 180));
+  /* currentColor (set to the active accent on the button) keeps the breathing
+     fill in sync with theme switches without depending on the inherited
+     --niq-accent custom property, which WebKit can fail to repaint an
+     already-running pseudo-element animation against. */
+  background: currentColor;
   pointer-events: none;
   z-index: 0;
   animation: niq-scroll-breathe 2.4s ease-in-out infinite;
@@ -499,6 +525,25 @@ input[type='checkbox']:disabled {
   .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
 }
 
+/* Rectangular full-screen live button ("工作中"): the same soft accent
+   breathing fill as the jump-to-bottom button, clipped to the button box so
+   the label stays crisp above it. The unread-only state has no animation. */
+.fullscreen-live-btn { position: relative; overflow: hidden; isolation: isolate; }
+.fullscreen-live-btn.is-active::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  pointer-events: none;
+  z-index: 0;
+  animation: niq-scroll-breathe 2.4s ease-in-out infinite;
+}
+.fullscreen-live-label { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .fullscreen-live-btn.is-active::before { animation: none; opacity: 0.16; }
+}
+
 /* ── Theme drawers (right-side slide-in) ── */
 @keyframes niq-drawer-in {
   from { transform: translateX(100%); }
@@ -522,8 +567,8 @@ input[type='checkbox']:disabled {
     bottom: 100% !important;
     padding-left: 0 !important;
     padding-bottom: 6px;
-    max-height: calc(100vh - 24px);
-    overflow-y: auto;
+    max-height: none;
+    overflow: visible;
   }
 }
 
@@ -543,11 +588,19 @@ input[type='checkbox']:disabled {
   .tool-opt-usage { display: none !important; }
 }
 @container (max-width: 440px) {
-  .tool-opt-dir { display: none !important; }
-}
-@container (max-width: 360px) {
   .tool-opt-elapsed { display: none !important; }
 }
-@container (max-width: 300px) {
+@container (max-width: 360px) {
   .tool-opt-time { display: none !important; }
 }
+/* The addressee (to/from target) outranks every other optional field: keep it
+   last, since at narrow split widths it is the most useful context. */
+@container (max-width: 300px) {
+  .tool-opt-dir { display: none !important; }
+}
+
+/* The user-view overflow "..." button appears on hover/focus. */
+.saved-view-row .saved-view-menu-btn { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.saved-view-row:hover .saved-view-menu-btn,
+.saved-view-row:focus-within .saved-view-menu-btn,
+.saved-view-row .saved-view-menu-btn.is-active { opacity: 1; pointer-events: auto; }

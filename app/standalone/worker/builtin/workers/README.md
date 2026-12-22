@@ -1,101 +1,64 @@
-# builtin/workers — one file per built-in worker type
+# builtin/workers — declarative types + direct builtin table
 
-Each file in this directory is one type this deployment form can spawn: the
-parameters it accepts, the constructor that turns them into a `SpawnSpec`, and
-the registration that pairs the two. `Register` is the explicit list of what
-ships.
+This directory has two tables over the worker implementations:
 
-The framework these register into — `Registry`, `BuildContext`, the contract
-machinery, `EnsureIdentity` — is [`builtin`](../README.md) one directory up.
-This package depends on it, never the other way round: the registry does not
-know a single type name.
+- `Register(ctx, reg)` registers the **declarative types a project may spawn**:
+  `reason`, `workspace`, `niq`, `mcp`. Each has one file holding its spawn
+  contract (`ParamSpec` list) and builder. The spawn contract and builder are
+  registered together so `TestSpawnParamsCoverEveryBuilder` can verify in both
+  directions.
+- `Direct(ctx)` returns the **assembly-injected infrastructure builtins** in
+  startup order: `host`, `directory`, `history`, `timer`, `program`. They have
+  fixed ids/types, no manifest, no spawn contract and no project-editable ACL.
+  The assembly calls `ControlPlane.RegisterBuiltins` with the result; migration
+  removes legacy declarations of these types from projects and templates.
 
-```
-Register(ctx, reg)
-   ├── registerReason     → reg.RegisterType("reason", spawnParamsReason, ctx, buildReasonSpec)
-   ├── registerCoding     → …
-   ├── registerWorkspace  → …
-   └── …  host, timer, niq, program, history, directory, mcp
-```
+App-hosted `credential` and `user` workers are not built here: the project
+assembly joins them directly and adds them to the read-only roster with
+`RegisterHostedBuiltin`.
 
-## A type is three things in one file
+## Declarative types (`Register`)
 
-```go
-// reason.go (abridged)
-var spawnParamsReason = []string{"instruction", "goal", /* … */}
-
-func registerReason(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("reason", spawnParamsReason, ctx, buildReasonSpec)
-}
-
-func buildReasonSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error)
-```
-
-The contract and the builder are registered in one call on purpose: what the
-builder reads and what the check allows are one edit, and
-`TestSpawnParamsCoverEveryBuilder` walks the registry in both directions — a
-registered type with no contract, or a contract with no builder, fails. Adding a
-type is adding a file here and a line in `Register`.
-
-`type: interface` has no file: its backend is a process-local object the
-assembly injects, which no manifest can describe, so there is nothing to
-construct. `Registry.Validate` reports `no builder for type` for it.
-
-## The ten
-
-| type | what its builder wires |
+| type | builder wires |
 |---|---|
-| `reason` | the reasoning worker: provider and model resolution, programs, event converters, budgets, a checkpoint hook for a runtime provider switch |
-| `coding` | the same family plus a bound workspace / `AGENT.md` seed and the coding compaction addendum |
-| `workspace` | a filesystem backend over its mounts; derives its id from the first mount when none is given |
-| `program` | the filesystem `Store` plus the in-process QuickJS `Executor` for a project's programs |
-| `host` | the lifecycle control plane itself — its backend is this control plane |
-| `timer` | reminders and scheduling back to the caller |
-| `mcp` | MCP servers, exposed or fixed, with per-server tool allowlists |
-| `niq` | a peer niq instance reached over the HTTP transport |
-| `history` | the event store, with list-size knobs |
-| `directory` | the read-only fleet roster that answers who is here and what they offer |
+| `reason` | provider/model resolution, programs, event converters, budgets, bound workspaces (guides + preload), checkpoint hook |
+| `workspace` | filesystem backend over its mounts; derives its id from the first mount when none is given |
+| `mcp` | remote MCP servers with per-server tool allowlists and credential auth |
+| `niq` | peer niq instance reached over HTTP |
 
-Two of them are not conversation peers: `host` and `directory` are infrastructure
-the rest of the fleet addresses by tool name.
+## Direct builtins (`Direct`)
 
-## Shared plumbing
+| id / type | builder wires |
+|---|---|
+| `host` | lifecycle control plane over the injected `WorkerBackend`; spawn contracts cover declarative types only |
+| `directory` | read-only fleet roster (presence + health probes) |
+| `history` | event store query worker |
+| `timer` | scheduling worker; durable state checkpoints through the injected manager |
+| `program` | project programs from `BuildContext.ProgramsRoot` (filesystem Store + QuickJS) |
+
+All direct entries are protected; the control plane refreshes their bus
+identities and ACLs from `Direct.Identity()` before starting them. `Connect` is
+just the in-process channel (`directConnect`); no identity seeding happens in a
+connect closure.
+
+## Shared plumbing & files
 
 | File | Responsibility |
 |---|---|
-| `workers.go` | The package doc and `Register`: the explicit list of types this form ships. |
-| `connect.go` | `specConnect` / `aclFor`: the connect closure and bus grants every builder returns, including the identity it ensures. |
-| `params.go` | The readers builders share: `ParsePrograms` (exported — the template tooling checks the same projection), `parseMountsParam` (home expansion, absolute paths), `parseEvents`, `pStrings`, `pInt`. |
-| `reason_family.go` | The one construction path `reason` and `coding` share: provider resolution through the injected loader, program seeding, budgets, event converters. |
-
-## Files, then
-
-| File | Responsibility |
-|---|---|
-| `workers.go` | package doc + `Register`. |
-| `connect.go` | `specConnect`, `aclFor`. |
-| `params.go` | param readers. |
-| `reason_family.go` | shared reason/coding inputs. |
-| `reason.go` | `buildReasonSpec` + `spawnParamsReason` + `registerReason`. |
-| `coding.go` | `buildCodingSpec` + contract + registration. |
-| `workspace.go` | `buildWorkspaceSpec` (mounts, approver). |
-| `program.go` | `buildProgramSpec` (filesystem + QuickJS). |
-| `host.go` | `buildHostSpec` (the lifecycle worker). |
-| `timer.go` | `buildTimerSpec`. |
-| `mcp.go` | `buildMCPSpec` (servers, allowlists). |
-| `niq.go` | `buildNIQSpec` (peer instance over HTTP). |
-| `history.go` | `buildHistorySpec` (list knobs over the event store). |
-| `directory.go` | `buildDirectorySpec` (the roster). |
-| `*_test.go` | Documented payloads accepted, unread/cross-type/identity keys rejected, the coverage invariant, mount parsing, and the builders driven through a real manager. |
+| `workers.go` | package doc + declarative `Register`. |
+| `direct.go` | `Direct(ctx)` table in startup order. |
+| `connect.go` | `specConnect`/`aclFor` for declarative workers and `directConnect` for builtins. |
+| `params.go` | shared param readers (`ParsePrograms`, `parseMountsParam`, `parseEvents`, `pStrings`, `pInt`). |
+| `reason_family.go` | reason provider/program/event inputs. |
+| `reason.go`, `workspace.go`, `mcp.go`, `niq.go` | declarative contracts + builders. |
+| `host.go`, `directory.go`, `history.go`, `timer.go`, `program.go` | direct builtin descriptors + builders (no spawn contracts). |
+| `*_test.go` | documented declarative payloads / rejection, contract coverage, mount parsing, builder lifecycle, direct table coverage. |
 
 ## Invariants
 
-- **No manifest, no store.** A builder reads `WorkerConfig.Params` and returns a
-  `SpawnSpec`; it never loads a manifest and never resolves a path it was not
-  handed (`ProgramsRoot`, `StateDir`, mounts).
-- **One type, one file.** Contract, builder and registration together.
-- **The id may be derived, and the builder owns it.** `workspace` resolves an id
-  from its path; the manager records what the builder produced, not what the
-  caller passed.
-- **The identity is the type's default**, never an override: an edited grant on
-  disk wins.
+- **No manifest, no store.** Builders read only injected `BuildContext` and
+  their passed config; they never load a manifest themselves.
+- **Direct builtins are not spawnable.** They do not appear in the registry,
+  template or `workers.json`; removing/adding one is one table/code edit.
+- **Declarative identity is seed-once; builtin identity is code-authoritative.**
+  Editing a declarative grant persists, while builtin ACLs refresh every start.

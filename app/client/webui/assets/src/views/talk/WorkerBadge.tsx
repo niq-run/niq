@@ -1,9 +1,9 @@
 // The speaker badge shown on rows and as the trailing run marker. Lives apart
 // from rows.tsx because both rows and TalkView/StreamingTail use it directly.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
-import WorkerBadgeMenu from '../../components/WorkerBadgeMenu'
+import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import type { WorkerDetailTab } from '../../types'
 
@@ -11,15 +11,15 @@ import type { WorkerDetailTab } from '../../types'
 // says which one this platform actually accepts.
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
-export default function WorkerBadge({ id, show, humanId, isReason, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, small }: {
+export default function WorkerBadge({ id, show, humanId, isReason, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, small, alignRight }: {
   id: string
   show: boolean
   humanId: string
   isReason: (id: string) => boolean
-  // isPartner (talk partner: reason / coding / niq) gates single-click
+  // isPartner (talk partner: reason / niq) gates single-click
   // mention. Falls back to isReason when absent (older callers).
   isPartner?: (id: string) => boolean
-  onMention?: (id: string, opts?: { selectTarget?: boolean }) => void
+  onMention?: (id: string) => void
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
   onAddFilter?: (id: string) => void
   onFocusWorker?: (id: string) => void
@@ -27,6 +27,11 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // small renders a compact trailing marker (font ~sm) instead of the big
   // speaker badge — used for the bottom-right run footer.
   small?: boolean
+  // The badge sits on the right side of its row (an outgoing message), so its
+  // hover hint opens left. Left-side badges always open right: a split pane's
+  // right pane is still all to the right of its left edge, even though it is
+  // past the window's midpoint.
+  alignRight?: boolean
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -73,14 +78,8 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // through a short fade-out so leaving the pointer does not snap it away.
   const [tipMounted, setTipMounted] = useState(false)
   const [tipVisible, setTipVisible] = useState(false)
-  // Which side of a big badge the hint opens on: the right of a left-side
-  // speaker, the left of a right-side one, so it never runs off the window.
-  const [tipLeft, setTipLeft] = useState(false)
-  const badgeRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (hover && tip) {
-      const r = badgeRef.current?.getBoundingClientRect()
-      if (r) setTipLeft(r.left + r.width / 2 > window.innerWidth / 2)
       setTipMounted(true)
       const raf = requestAnimationFrame(() => setTipVisible(true))
       return () => cancelAnimationFrame(raf)
@@ -96,13 +95,12 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // wires mention keeps the old affordance.
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id, { selectTarget: true }); return }
+    if ((e.metaKey || e.ctrlKey) && mentionable) { onMention?.(id); return }
     if (onOpenDetail) { onOpenDetail(id); return }
     if (mentionable) onMention?.(id)
   }
   return (
     <span
-      ref={badgeRef}
       onClick={onClick}
       onContextMenu={(e) => { e.stopPropagation(); contextMenu.onContextMenu(e) }}
       onTouchStart={contextMenu.onTouchStart}
@@ -133,13 +131,13 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
             position: 'absolute',
             ...(small
               ? { top: '100%', right: 0, marginTop: 6 }
-              : tipLeft
+              : alignRight
                 ? { right: '100%', top: '50%', transform: 'translateY(-50%)', marginRight: 8 }
                 : { left: '100%', top: '50%', transform: 'translateY(-50%)', marginLeft: 8 }),
             zIndex: 320,
             padding: '3px 8px', borderRadius: 4, whiteSpace: 'nowrap', pointerEvents: 'none',
             background: colors.overlayBg, border: '1px solid ' + colors.border,
-            boxShadow: '0 6px 18px rgba(0,0,0,0.3)',
+            boxShadow: 'var(--niq-popup-shadow)',
             color: colors.textDim, fontSize: fontSizes.xs, fontWeight: 'normal',
             fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
             // Faded in on mount and out before unmount: hover reads as a

@@ -53,7 +53,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 	cfg.Params = params
 
 	// PublishAllow: the workspace replies to tool calls (request.*), asks its
-	// approver to expand the boundary (approval.request), and announces
+	// approver to expand the boundary (elicitation.request), and announces
 	// presence. SubscribeAllow: worker.discover, so the workspace re-announces
 	// its tools to joiners. Tool calls arrive directed; the workspace consumes
 	// no other broadcasts.
@@ -61,7 +61,7 @@ func buildWorkspaceSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
-			event.NewPublishPattern("approval.request"),
+			event.NewPublishPattern(event.TypeElicitationRequest),
 		},
 		[]event.EventPattern{event.NewPattern("worker.health")})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {

@@ -44,15 +44,15 @@ func TestApproverSetDelegatesToReasonWorker(t *testing.T) {
 	// A new escape asks the new approver, and its decision completes the call.
 	h.ch.reset()
 	h.w.dispatchHandler(context.Background(), toolCall("read", "caller-1", map[string]any{"path": h.outsideFile}))
-	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeApprovalRequest {
+	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeElicitationRequest {
 		t.Fatalf("sent = %+v, want one approval.request", h.ch.sent)
 	}
 	if len(h.ch.targets[0]) != 1 || h.ch.targets[0][0] != "reason-auto" {
 		t.Fatalf("targets = %v, want [reason-auto]", h.ch.targets[0])
 	}
-	decision := event.New(event.TypeApprovalDecision, "reason-auto", map[string]any{"approved": true})
+	decision := event.New(event.TypeElicitationResponse, "reason-auto", map[string]any{"action": "accept"})
 	decision.RequestId = h.ch.sent[0].RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 	if !h.ch.waitForReplyType(event.TypeRequestCompleted, testTimeout) {
 		t.Fatalf("no request.completed after the new approver approved")
 	}
@@ -189,9 +189,9 @@ func TestDecisionFromNonApproverIgnored(t *testing.T) {
 	h.w.dispatchHandler(context.Background(), toolCall("read", "caller-1", map[string]any{"path": h.outsideFile}))
 	req := h.ch.sent[0]
 
-	intruder := event.New(event.TypeApprovalDecision, "intruder", map[string]any{"approved": true})
+	intruder := event.New(event.TypeElicitationResponse, "intruder", map[string]any{"action": "accept"})
 	intruder.RequestId = req.RequestId
-	h.w.handleApprovalDecision(intruder)
+	h.w.handleElicitationResponse(intruder)
 
 	if len(h.w.parkedApprovals()) != 1 {
 		t.Fatalf("pending approvals = %d, want the call still parked", len(h.w.parkedApprovals()))
@@ -204,9 +204,9 @@ func TestDecisionFromNonApproverIgnored(t *testing.T) {
 	}
 
 	// The recorded approver still resolves it.
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": true})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "accept"})
 	decision.RequestId = req.RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 	if !h.ch.waitForReplyType(event.TypeRequestCompleted, testTimeout) {
 		t.Fatalf("no request.completed after the approver decided")
 	}
@@ -240,9 +240,9 @@ func TestPreviousApproverStillDecidesAfterHandover(t *testing.T) {
 		{"approver-w", first},   // parked before the handover
 		{"reason-auto", second}, // parked after it
 	} {
-		decision := event.New(event.TypeApprovalDecision, d.sender, map[string]any{"approved": true})
+		decision := event.New(event.TypeElicitationResponse, d.sender, map[string]any{"action": "accept"})
 		decision.RequestId = d.req.RequestId
-		h.w.handleApprovalDecision(decision)
+		h.w.handleElicitationResponse(decision)
 	}
 	if len(h.w.parkedApprovals()) != 0 {
 		t.Fatalf("pending approvals = %d, want 0", len(h.w.parkedApprovals()))

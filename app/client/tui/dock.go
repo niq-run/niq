@@ -31,7 +31,7 @@ func (c *chat) viewHeight() int {
 // It is the only place that walks the event list, so live events and filter
 // changes cost one render rather than one per event.
 func (c *chat) rebuild() {
-	c.lines, c.userLines, c.toggles = renderTranscriptState(c.events, c.filter, c.width, c.liveThinking, c.liveThinkingWorker, c.expanded)
+	c.lines, c.userLines, c.toggles = renderTranscriptState(c.events, c.filter, c.width, c.liveThinking, c.liveThinkingWorker, c.expanded, c.brief)
 	c.linesDirty = false
 	c.vp.Resize(c.viewHeight())
 	c.vp.SetTotal(len(c.lines))
@@ -174,6 +174,9 @@ type hintSpan struct {
 type stateHint struct {
 	text string
 	vim  bool
+	// modeW is the width of the leading mode word, so the click target covers
+	// exactly it (insert / normal / command differ in length).
+	modeW int
 }
 
 // hint is the status rule. Every segment is a click target: target, view, input
@@ -282,7 +285,11 @@ func (c *chat) hintLine(l string, leftSpans []hintSpan, right stateHint) (string
 	rightStart := used + fill + 2
 	end := rightStart + rw
 	if right.vim {
-		c.spans = append(c.spans, hintSpan{x0: rightStart, x1: rightStart + displayWidth("insert"), act: hintVimPick})
+		w := right.modeW
+		if w <= 0 {
+			w = displayWidth("insert")
+		}
+		c.spans = append(c.spans, hintSpan{x0: rightStart, x1: rightStart + w, act: hintVimPick})
 	}
 	helpW := displayWidth("help")
 	c.spans = append(c.spans, hintSpan{x0: end - helpW, x1: end, act: hintHelp})
@@ -480,10 +487,16 @@ func (c *chat) contextLine() string {
 // stateHints is the rule's right side, most detailed first: the vim state, then
 // any status, then the help entry. It always ends with the help entry.
 func (c *chat) stateHints() []stateHint {
-	mode := brandBold("insert")
+	modeWord := "insert"
 	if c.normal {
-		mode = brandBold("normal")
+		modeWord = "normal"
 	}
+	if c.exMode {
+		// The command line is its own mode, and the rule says which one you
+		// are in -- 'normal' while typing ':' would be a lie.
+		modeWord = "command"
+	}
+	mode := brandBold(modeWord)
 	help := brand("help")
 	bits := c.statusBits()
 	out := make([]stateHint, 0, len(bits)+2)
@@ -494,7 +507,7 @@ func (c *chat) stateHints() []stateHint {
 			b.WriteString(dim(" · " + bit))
 		}
 		b.WriteString(dim(" · ") + help)
-		out = append(out, stateHint{text: b.String(), vim: true})
+		out = append(out, stateHint{text: b.String(), vim: true, modeW: displayWidth(modeWord)})
 	}
 	return append(out, stateHint{text: help})
 }
@@ -534,6 +547,12 @@ func (c *chat) rule() string {
 // inputRows is the dock's composer rows. The pickers are popups drawn over the
 // frame, not dock rows, so this stays the input's own layout.
 func (c *chat) inputRows() (rows []string, curRow, curCol int) {
+	if c.exMode {
+		// Command mode replaces the composer with the command line itself: the
+		// ':' prompt where the '›' was, and the typed command after it -- not an
+		// extra row above the composer.
+		return []string{":" + c.exText}, 0, 1 + len([]rune(c.exText))
+	}
 	if c.in == nil {
 		return []string{brand("› ")}, 0, 2
 	}

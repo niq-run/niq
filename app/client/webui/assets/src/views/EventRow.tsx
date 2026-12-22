@@ -1,7 +1,7 @@
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type EventPayload } from '../types'
-import { getTypeColor, summaryText, formatTime } from '../components/talk-utils'
+import { getTypeColor, summaryText, formatTime } from '../components/talk/talk-utils'
 
 interface EventRowProps {
   evt: EventPayload;

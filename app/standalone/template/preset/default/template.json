@@ -15,31 +15,6 @@
       }
     },
     {
-      "type": "timer",
-      "id": "timer"
-    },
-    {
-      "type": "host",
-      "id": "host"
-    },
-    {
-      "type": "directory",
-      "id": "directory"
-    },
-    {
-      "type": "history",
-      "id": "history"
-    },
-    {
-      "type": "program",
-      "id": "program",
-      "params": {
-        "mounts": [
-          "~/.niq/projects/{project}/programs"
-        ]
-      }
-    },
-    {
       "type": "workspace",
       "id": "ws",
       "params": {

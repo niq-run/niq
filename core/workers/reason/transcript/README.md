@@ -5,9 +5,8 @@ state of a reason node is "the workbench notes", and this package holds them: a
 `Transcript` that folds lifecycle facts into a message list and renders it for
 the next LLM round. It is provider-agnostic and knows no bus, no worker identity
 and no IO — the reason worker translates its events into the sealed
-`TranscriptPatch` variants declared here, then reads back messages. It is used by
-`core/workers/reason` (`BaseReasonWorker`) and, via the declared family edge, by
-`core/workers/coding`.
+`TranscriptPatch` variants declared here, then reads back messages. It is used
+by `core/workers/reason` (`BaseReasonWorker`).
 
 ## The shape — the interface and the patch algebra
 

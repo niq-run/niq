@@ -53,7 +53,7 @@ tells you WHY a worker surfaced.
 - limit — max hits, query mode only (default 20, max 100). Ignored for the
   roster: the roster is never truncated, it is already minimal.
 - types — only these worker types, e.g. ["workspace"]. Empty means any.
-- exclude_types — drop these types, e.g. ["reason", "coding"] when you are
+- exclude_types — drop these types, e.g. ["reason"] when you are
   looking for a capability and the other thinkers are noise.
 
 types and exclude_types combine, and exclusion wins: a type in both lists is

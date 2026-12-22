@@ -30,8 +30,7 @@ niq/
 │   │   ├── workerctl/            #   活实例：build/spawn/snapshot/suspend/resume/restart/destroy
 │   │   └── busctl/               #   总线身份控制面（Store 注入，Store 适配在形态里）
 │   ├── workers/                  # 成品层：自己就是一个会干活的工人
-│   │   ├── reason/               #   推理引擎 + 通用 reason worker（transcript/、requesttracker/ 子包）
-│   │   ├── coding/               #   reason 族变体（复用引擎与默认工具集）
+│   │   ├── reason/               #   推理引擎 + reason worker（transcript/、requesttracker/ 子包）
 │   │   ├── workspace/            #   文件 / 命令 / 读图
 │   │   ├── program/              #   脚本 program（quickjsexec/、pgbackend/）
 │   │   ├── directory/            #   名册观察者（只听总线）

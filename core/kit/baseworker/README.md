@@ -5,7 +5,7 @@ the repetitive plumbing for free: an id, its announcement (`Presence`), the
 tool-request reply helpers, argument readers, the extension registry, the
 catalog/readme conventions, the durable-change signal, and the last-active
 stamp. The contracts it partially implements (`Worker` / `ManagedWorker`) stay in
-`core/worker`; workers like `coding`, `directory`, `host`, `mcp`, `program` hold
+`core/worker`; workers like `reason`, `directory`, `host`, `mcp`, `program` hold
 it and add their own event loop on top.
 
 ## The shape: identity, presence, replies, extensions

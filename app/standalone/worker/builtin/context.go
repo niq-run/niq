@@ -9,6 +9,7 @@ import (
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	coreworker "github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/secret"
 	"github.com/niq-run/niq/core/runtime/transport/inprocess"
 	"github.com/niq-run/niq/core/runtime/workerctl"
 )
@@ -52,6 +53,10 @@ type BuildContext struct {
 	// across projects), and there is no per-worker scoping yet. A worker reads on
 	// its own timing and never sees the store itself.
 	Credentials baseworker.Credentials
+	// Secrets is the structured secret store view (same underlying store as
+	// Credentials). Workers that need token/oauth entries read through the
+	// secret.Reader view; only the credential worker and management APIs write.
+	Secrets secret.Store
 	// RecordActivity persists a worker's "last active" stamp — a small index
 	// write, not a state snapshot. Any worker type may call it when it considers
 	// itself used; nil means the stamp stays in memory until some other snapshot

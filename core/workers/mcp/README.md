@@ -1,10 +1,16 @@
 # mcp — built-in remote MCP proxy worker
 
 `mcp` is a built-in Go worker that connects to remote **MCP** servers (Streamable
-HTTP, via the official `modelcontextprotocol/go-sdk`) and proxies their tools
-onto the niq bus. It is the HTTP counterpart of the host's ephemeral stdio MCP
-processes: here the servers are already deployed elsewhere, and niq acts as the
-client.
+HTTP, via the official `modelcontextprotocol/go-sdk` v1.9.x) and proxies their
+tools onto the niq bus: the servers are already deployed elsewhere, and niq acts
+as the client. Local/stdio MCP servers are deliberately out of scope — niq is
+decoupled from the filesystem, and local tooling belongs in a workspace (for
+example as a workspace skill), not in this worker.
+
+The client is dual-era: it negotiates **stateless MCP** (`2026-07-28`) through
+`server/discover` and per-request `_meta` (no `initialize` handshake, no
+`Mcp-Session-Id`), and falls back to the legacy `initialize` handshake
+(`2025-11-25` and earlier) for existing remote servers.
 
 A remote tool is invoked through the same request/response convention as any
 other capability: the caller names the tool, the worker forwards the call to the
@@ -15,14 +21,57 @@ remote session, and the result comes back as `request.completed` /
 
 | Event | Purpose |
 |---|---|
-| `mcp.server.list` | List the effective servers (name, url, protocol, status, cached tool count). |
+| `mcp.server.list` | List the effective servers (name, url, protocol, status, cached tool count; once connected also `protocol_version` and `server_info` from `initialize`/`server/discover`). |
 | `mcp.tool.list` | List one server's tools (`{ server }`): name and one-line description only. |
 | `mcp.tool.desc` | Describe tools (`{ server, tools: [...] }`): an array in request order of each tool's input schema and, when declared, output schema. |
 | `mcp.tool.call` | Call a remote tool (`{ server, tool, arguments }`). |
 | `mcp.server.add` | Add a server at runtime, prime its tools (connect + list), persist (`{ name, url, headers?, protocol?, allowed_tools? }`). |
 | `mcp.server.remove` | Remove a server, disconnect, withdraw its tools, persist (`{ name }`). |
 | `mcp.server.update` | Change a server's url/headers/protocol/allowed_tools, drop the old session, re-list (async), persist (`{ name, ... }`). |
+| `mcp.event.list` | List one server's MCP Events types (`{ server }`). Requires protocol `2026-07-28+` and `io.modelcontextprotocol/events`. |
+| `mcp.event.subscribe` | Subscribe the CALLING worker to one remote event using **poll** delivery (`{ server, event, arguments?, cursor?, max_age_ms?, max_events? }`), returning `subscription_id`. |
+| `mcp.event.unsubscribe` | Cancel one of your subscriptions and stop its poll loop (`{ subscription_id }`). |
+| `mcp.event.subscriptions` | List active subscriptions and their poll state (`{ server? }`). |
+| `approver.set` | Hand the MCP elicitation approver role to another worker, persisted in `params.approver` (`{ approver }`; empty disables). |
+| `elicitation.response` | The responder's answer to a pending MCP elicitation (`{ request_id, action: accept|decline|cancel, note?, content? }`). |
 | `worker.readme` | Return this worker's usage guide plus a snapshot of its servers (the agent-facing "skill card"). |
+
+### MCP Events (poll)
+
+When a server advertises `io.modelcontextprotocol/events`, subscriptions are
+bound to one server and one subscriber worker:
+
+- Poll loop follows `nextPollMs` (floor 1s, default 30s), drains immediately on
+  `hasMore`, backs off on errors, deduplicates `eventId` (bounded window), and
+  advances the opaque cursor. `truncated` is reported in status and on events.
+- Each occurrence is a **directed** `mcp.event` notification to the subscribing
+  worker — never a broadcast — with payload
+  `{ server, subscription_id, event_id, name, timestamp, data, cursor }`.
+- Only poll delivery is implemented (push/webhook are future work).
+  Subscriptions are runtime state (not persisted; a restart starts from now).
+  `worker.gone`, `mcp.server.update/remove`, unsubscribe and `Stop` cancel the
+  poll loops.
+
+### Elicitation approval (approver)
+
+MCP `elicitation/create` (MRTR `InputRequiredResult.inputRequests` on
+`2026-07-28`, or the legacy server request) is bridged to the approval events
+the user worker serves and WebUI renders — niq has no separate approval kernel:
+
+- `params.approver` mirrors workspace: absent defaults to the user worker
+  (`builtin.DefaultUserWorkerID`), explicit `""` disables the flow (immediate
+  `decline`). `approver.set` hands the role over with the same rules
+  (current-approver-gated, cannot self-assign, persisted through `PatchConfig`).
+- On elicitation, the worker sends `elicitation.request` to the responder with
+  `{ action:"mcp.elicitation", server, tool, mode, message, origin,
+  requested_schema|url, request_id, reply }`, keeps the remote call parked
+  (async, does not block the loop), and waits for `elicitation.response` from the
+  approver that received it or the current approver.
+- `approved:true` returns `ElicitResult{action:"accept"}` (form `content` is
+  forwarded when supplied), `false` returns `decline`; the SDK MRTR middleware
+  then retries the original request with `inputResponses` + `requestState`.
+  Unauthorized/unknown decisions are ignored (and rejected when invoked as a
+  capability call).
 
 Discovery is always progressive: `mcp.server.list` → `mcp.tool.list(server)` →
 `mcp.tool.desc(server, tools)` → `mcp.tool.call(server, tool, args)`. The list
@@ -53,7 +102,8 @@ Config lives in the worker's `params` map (flat, like the other workers):
         "headers": { "Authorization": "Bearer ${env://GITHUB_TOKEN}" },
         "allowed_tools": ["search", "create_issue"]   // optional, per server
       }
-    ]
+    ],
+    "approver": "user"   // optional; absent defaults to the user worker, "" disables elicitation approval
   }
 }
 ```
@@ -78,6 +128,75 @@ Config lives in the worker's `params` map (flat, like the other workers):
   write-path side effect). Removing a server does not delete a credential: a
   value may be shared, and a worker does not own what it merely references.
 
+### Per-server auth (`auth`) and the credential worker
+
+Instead of static `headers.Authorization`, a server may declare:
+
+```jsonc
+{
+  "name": "notion", "url": "https://mcp.example.com/mcp",
+  "auth": {
+    "type": "token",                    // fixed token: prompt when missing
+    "name": "token/notion",             // secret name; default token/<server>
+    "label": "Notion",
+    "scenario": "MCP server auth"
+  }
+}
+```
+
+```jsonc
+{
+  "name": "demo", "url": "https://mcp.example.com/mcp",
+  "auth": {
+    "type": "oauth",                    // no callback URL: device flow or client_credentials
+    "name": "oauth/demo",               // default oauth/<server>
+    "provider": "demo", "resource": "https://mcp.example.com/mcp",
+    "issuer": "https://as.example",
+    "grant": "device",                  // device | client_credentials
+    "device_authorization_endpoint": "https://as.example/device",
+    "token_endpoint": "https://as.example/token",
+    "client_id": "client-123",
+    "client_secret_ref": "vault://oauth/demo/client-secret", // REFERENCE only
+    "scopes": ["read", "write"]
+  }
+}
+```
+
+- The authorization header is resolved dynamically by `authTransport`:
+  - read the structured secret (`kind=token` value, or `kind=oauth`
+    `tokens.access_token`) from the shared secret store locally;
+  - if missing/expired, call the credential worker's `credential.ensure` over
+    the bus with non-secret metadata only;
+  - on 401/403, ask once for refresh/reauth (`force_refresh`) and replay the
+    request with the refreshed header.
+- Credential values never cross the bus. `credential.ensure` returns only
+  `status` + `secret_ref` (`vault://NAME`) / pending prompt metadata. Token
+  entry prompts and OAuth device-code prompts are shown in the WebUI; token
+  submission writes directly to the secret store through the project API.
+- Pending token/oauth errors fail the current tool call with instructions
+  (flow id, verification URL/user code); after the user completes the prompt,
+  the next request succeeds.
+- `client_secret_ref` must be a credential reference (`vault://`, `env://`,
+  `file://`); a literal is rejected so it cannot leak on the bus.
+- `mcp.server.add` / `mcp.server.update` accept and persist `auth` (a `null`
+  auth clears it on update).
+
+### Secret kinds and migration
+
+Secrets in `~/.niq/common/vault` are versioned structured entries
+(`niq.secret.v1`):
+
+- `kind: "token"` — fixed token/API key/static secret (`data.value`);
+  `vault://NAME` resolves to this value as before.
+- `kind: "oauth"` — credential worker-managed bundle:
+  provider/resource/issuer/client/tokens/expires_at/scope. `vault://NAME`
+  resolves to the current access token for legacy header use; structured auth
+  reads `data.tokens`.
+
+`migrate.EnsureSecrets` converts every legacy raw vault file to a `kind=token`
+envelope once at startup (gateway/project), keeping names/values (`vault://`
+compatible), with a marker next to the vault directory; no content sniffing.
+
 - `servers[].allowed_tools`, when set, restricts that server's tool surface to
   those names: others are dropped from `mcp.tool.list` and `mcp.tool.call`
   rejects them. Unset or empty = all tools on that server. The legacy
@@ -92,7 +211,8 @@ Config lives in the worker's `params` map (flat, like the other workers):
   accepted; flat keys win on a conflict. Retired `expose` / `fixed` keys are
   ignored (and stripped by the project migration).
 - `protocol` is carried through and shown by `mcp.server.list`, but the client
-  always speaks **Streamable HTTP** today.
+  always speaks **Streamable HTTP** today (the deprecated HTTP+SSE transport is
+  not supported).
 
 ## Persistence
 
@@ -139,15 +259,27 @@ demand.
 - One `serverClient` per server, created from config; the session is established
   lazily on the first list/call (`EnsureConnected`).
 - The transport is the official SDK's Streamable HTTP client; `protocol` is
-  informational for now.
+  informational for now. The SDK negotiates `2026-07-28` stateless mode first
+  (per-request `_meta`, required `MCP-Protocol-Version`/`Mcp-Method`/`Mcp-Name`
+  headers, `subscriptions/listen`, `ttlMs` cache hints) and transparently falls
+  back to legacy `initialize`.
+- The client declares an **empty capability set** instead of the SDK default:
+  niq does not advertise the deprecated `roots` capability (nor sampling or
+  elicitation), matching its filesystem-decoupled design.
 - Header values are credential references resolved **per request** by the
   transport (`headersTransport.resolve`), so a rotated secret reaches the next
   call without reconnecting the session — this is why the resolver is injected
   (`WorkerConfig.Resolve`) rather than baked in at parse time.
 - A failed list/call drops the session; the next call reconnects.
 - `ListTools` caches `toolInfo` (name, description, input schema) per server.
+  The cache honors the server's `ttlMs` hint when positive, and is invalidated
+  and refreshed in the background on `notifications/tools/list_changed`
+  (subscribed through the SDK; `subscriptions/listen` on `2026-07-28`, the
+  legacy standalone SSE stream otherwise).
 - `CallTool` renders the result as text (`TextContent`, falling back to
-  marshaled structured content).
+  marshaled structured content). A remote result with `isError: true` is
+  surfaced as a tool failure (`request.failed`) rather than a successful text
+  reply.
 
 ## Files
 
@@ -159,6 +291,10 @@ demand.
 | `worker_test.go` | lifecycle, snapshot/restore, declaration writes, allowlist filtering, async dispatch |
 | `config_test.go` | flat/legacy parsing, defaults, validation |
 | `client_test.go` | the SDK client wrapper against a local test server |
+| `events_client.go` | stateless Streamable HTTP JSON-RPC for MCP Events (`events/list`, `events/poll`) with per-request `_meta`/headers and `x-mcp-header` args |
+| `events.go` | `mcp.event.*` extensions, poll loops, cursor/dedupe/backoff, directed `mcp.event` delivery and cleanup |
+| `elicitation.go` | responder config role, `approver.set`, `elicitation.request`/`elicitation.response`, SDK `ElicitationHandler` bridge |
+| `events_test.go` / `elicitation_test.go` | fake stateless events server, directed delivery/dedupe/cancel tests, approver flow and MRTR round-trip tests |
 
 ## Notes
 
@@ -169,6 +305,8 @@ demand.
   resolved per request through the host's shared secret rule. Nothing is
   rewritten on write: a reference is validated (a missing vault entry fails the
   declaration) and a literal is stored as given until the user converts it.
-- **Naming**: dynamic tool events are `mcp.<sanitized-server>.<sanitized-tool>`;
-  sanitization is lossy, so distinct names can theoretically collide (the last
-  registration wins within a server).
+- **Not proxied yet**: MCP resources/prompts, the Events push/webhook delivery
+  modes (`events/stream`, `events/subscribe`), the **Tasks** extension
+  (`io.modelcontextprotocol/tasks`), and OAuth flows (only credential-reference
+  headers are supported). The Go SDK covers the 2026-07-28 core; Events poll is
+  worker-side stateless JSON-RPC, and Tasks would need the same raw RPC layer.

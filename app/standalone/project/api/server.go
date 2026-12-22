@@ -31,10 +31,12 @@ import (
 
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/secret"
 	"github.com/niq-run/niq/core/runtime/eventbus"
 	eventbusapi "github.com/niq-run/niq/core/runtime/eventbus/api"
 	programBase "github.com/niq-run/niq/core/workers/program"
@@ -147,6 +149,12 @@ type Server struct {
 	// The default upload directory is projectDir/uploads.
 	projectDir   string
 	uploadDirCfg string // project.json upload_dir override
+
+	// secrets is the shared structured credential store. It is used only to
+	// write token entries submitted from the credential prompt modal and to
+	// validate chosen references; secret values never cross the bus here.
+	secretsMu sync.RWMutex
+	secrets   secret.Store
 }
 
 // New creates a WebUI Server.
@@ -242,11 +250,22 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	// payload. The bus ACL still applies (HIW must be granted the type).
 	mux.HandleFunc("POST /api/workers/{id}/event", s.handleWorkerEvent)
 
-	// Approvals: the HIW owns the approval state (it receives the
-	// approval.request events); the server is a thin view — list what HIW
-	// tracks, and forward the user's decision through the user worker.
+	// Legacy approval projection: pending/decided decision elicitations owned by
+	// the user worker. The server is a thin view and forwards the verdict.
 	mux.HandleFunc("GET /api/approvals", s.handleApprovals)
 	mux.HandleFunc("POST /api/approvals/{id}/decision", s.handleApprovalDecision)
+
+	// Legacy credential-prompt projection over ephemeral form/url elicitations
+	// owned by the user worker. Token values are written directly to the shared
+	// secret store here; only the secret reference goes back over the bus.
+	mux.HandleFunc("GET /api/credentials/prompts", s.handleCredentialPrompts)
+	mux.HandleFunc("POST /api/credentials/prompts/{id}/submit", s.handleCredentialPromptSubmit)
+	mux.HandleFunc("POST /api/credentials/prompts/{id}/cancel", s.handleCredentialPromptCancel)
+
+	// Unified elicitation inbox: pending/decided requests plus generic response
+	// (credential token prompts stay on the secret-writing endpoint above).
+	mux.HandleFunc("GET /api/elicitations", s.handleElicitations)
+	mux.HandleFunc("POST /api/elicitations/{id}/respond", s.handleElicitationRespond)
 
 	// Mode context: tells the single SPA whether this WebUI is a control plane
 	// or a project instance, and where the control plane lives.
@@ -337,6 +356,20 @@ func (s *Server) SetProjectDir(dir string) {
 // Without it the list keeps its previous stable ID order.
 func (s *Server) SetActivity(a WorkerActivity) {
 	s.activity = a
+}
+
+// SetSecrets installs the shared structured secret store used by the secret
+// prompt modal's submit endpoint.
+func (s *Server) SetSecrets(st secret.Store) {
+	s.secretsMu.Lock()
+	s.secrets = st
+	s.secretsMu.Unlock()
+}
+
+func (s *Server) secretStore() secret.Store {
+	s.secretsMu.RLock()
+	defer s.secretsMu.RUnlock()
+	return s.secrets
 }
 
 // SetUploadDir overrides the upload directory (project.json upload_dir).
@@ -952,6 +985,11 @@ type WorkerView struct {
 	PublishAllow   []event.PublishPattern `json:"publish_allow,omitempty"`
 	SubscribeAllow []event.EventPattern   `json:"subscribe_allow,omitempty"`
 	Online         bool                   `json:"online"`
+	// Builtin marks an assembly-injected worker with no declaration. Its id,
+	// type, grants and construction are code-owned, so the UI renders it
+	// read-only. Protected additionally refuses lifecycle/ACL edits.
+	Builtin   bool `json:"builtin,omitempty"`
+	Protected bool `json:"protected,omitempty"`
 	// Placement is where the worker runs: in-process, managed-process or
 	// unmanaged-process. Managed/Unmanaged below are the UI's older spelling of
 	// the same distinction and stay for the existing frontend.
@@ -1103,6 +1141,7 @@ func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.Label, v.Tags, v.Description = info.Label, info.Tags, info.Description
+		v.Builtin, v.Protected = info.Builtin, info.Protected
 		if v.Params == nil {
 			v.Params = info.Params
 		}
@@ -1205,6 +1244,12 @@ func (s *Server) handleUpdateAllow(w http.ResponseWriter, r *http.Request) {
 	if !online && (s.catalog == nil || !declaredIn(s.catalog, id)) {
 		http.Error(w, "worker not found", http.StatusNotFound)
 		return
+	}
+	if s.catalog != nil {
+		if info, ok, err := s.catalog.Get(id); err == nil && ok && (info.Builtin || info.Protected) {
+			http.Error(w, "worker "+id+" is assembly-managed; its grants are read-only", http.StatusForbidden)
+			return
+		}
 	}
 	var req struct {
 		PublishAllow   []event.PublishPattern `json:"publish_allow"`
@@ -1360,14 +1405,9 @@ func (s *Server) workerOnline(id string) (online bool, wtype string) {
 }
 
 // isReasonFamilyType reports whether a worker runs on the shared reasoning
-// mechanism and therefore exposes provider.* management: the generic reason
-// worker and the coding reason worker.
+// mechanism and therefore exposes provider.* management: the reason worker.
 func isReasonFamilyType(workerType string) bool {
-	switch workerType {
-	case "reason", "coding":
-		return true
-	}
-	return false
+	return workerType == "reason"
 }
 
 // providerListResult is the worker.query provider.list answer, reshaped for the
@@ -1986,9 +2026,214 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"approvals": entries})
 }
 
+// handleCredentialPrompts serves GET /api/credentials/prompts: pending token
+// entry and OAuth device-flow prompts from the credential worker (safe display
+// metadata only). When the worker is offline the list is empty.
+func (s *Server) handleCredentialPrompts(w http.ResponseWriter, r *http.Request) {
+	prompts, _ := s.credentialPrompts(r.Context())
+	if prompts == nil {
+		prompts = []map[string]any{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"prompts": prompts})
+}
+
+// credentialPrompts projects credential-owned elicitations from the user
+// worker's local inbox into the legacy WebUI modal shape. Like approvals, this
+// is an in-process read: polling the HTTP endpoint never generates bus traffic.
+func (s *Server) credentialPrompts(context.Context) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, 2)
+	for _, e := range s.pendingElicitations() {
+		if e.Purpose != elicitation.PurposeCredentialToken && e.Purpose != elicitation.PurposeCredentialOAuthDevice {
+			continue
+		}
+		m := map[string]any{"flow_id": e.ID}
+		kind := "token"
+		if e.Purpose == elicitation.PurposeCredentialOAuthDevice {
+			kind = "oauth"
+		}
+		m["kind"] = kind
+		for _, k := range []string{
+			"name", "label", "provider", "resource", "issuer", "reason", "message",
+			"verification_uri", "verification_uri_complete", "user_code", "expires_at",
+		} {
+			if v, ok := e.Context[k]; ok {
+				m[k] = v
+			}
+		}
+		for _, k := range []string{"verification_uri", "verification_uri_complete", "user_code", "expires_at"} {
+			if v, ok := e.Presentation[k]; ok && v != nil && v != "" {
+				m[k] = v
+			}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (s *Server) handleElicitations(w http.ResponseWriter, r *http.Request) {
+	pending := s.pendingElicitations()
+	if pending == nil {
+		pending = []*elicitation.Entry{}
+	}
+	decided := s.decidedElicitations()
+	if decided == nil {
+		decided = []*elicitation.Entry{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"pending": pending, "decided": decided})
+}
+
+func (s *Server) handleElicitationRespond(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Action  string         `json:"action"`
+		Content map[string]any `json:"content,omitempty"`
+		Note    string         `json:"note,omitempty"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	owner, err := s.elicitationOwner()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	entry, ok := owner.ElicitationByID(id)
+	if !ok {
+		http.Error(w, "unknown elicitation "+id, http.StatusNotFound)
+		return
+	}
+	if entry.Purpose == elicitation.PurposeCredentialToken {
+		http.Error(w, "credential token prompts must be submitted through /api/credentials/prompts/{id}/submit", http.StatusBadRequest)
+		return
+	}
+	if err := owner.RespondElicitation(r.Context(), id, elicitation.Response{
+		Action: body.Action, Content: body.Content, Note: body.Note,
+	}); err != nil {
+		http.Error(w, "respond elicitation: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"done": true})
+}
+
+func replyFailedErr(evt event.Event) error {
+	if evt.Type == event.TypeRequestCompleted {
+		return nil
+	}
+	if msg, _ := evt.Payload["error"].(string); msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	if msg, _ := evt.Payload["reason"].(string); msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return fmt.Errorf("credential worker rejected the request")
+}
+
+func (s *Server) findCredentialPrompt(ctx context.Context, id string) (map[string]any, error) {
+	prompts, err := s.credentialPrompts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range prompts {
+		if fid, _ := p["flow_id"].(string); fid == id {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown credential prompt %s", id)
+}
+
+// handleCredentialPromptSubmit serves POST /api/credentials/prompts/{id}/submit.
+// The body may carry a new token value (written directly to the secret store
+// under the prompt's target name) or an existing secret_ref to reuse. Only the
+// resulting secret reference is published to the credential worker.
+func (s *Server) handleCredentialPromptSubmit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Value     string `json:"value"`
+		SecretRef string `json:"secret_ref"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	prompt, err := s.findCredentialPrompt(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if kind, _ := prompt["kind"].(string); kind != string(secret.KindToken) {
+		http.Error(w, "this prompt does not accept a pasted secret", http.StatusBadRequest)
+		return
+	}
+	store := s.secretStore()
+	if store == nil {
+		http.Error(w, "secret store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var secretRef string
+	switch {
+	case strings.TrimSpace(body.Value) != "":
+		name, _ := prompt["name"].(string)
+		if name == "" {
+			http.Error(w, "credential prompt has no target name", http.StatusBadRequest)
+			return
+		}
+		entry := &secret.Secret{
+			Schema: secret.SchemaV1,
+			Kind:   secret.KindToken,
+			Data:   map[string]any{"value": strings.TrimSpace(body.Value)},
+		}
+		if err := store.PutEntry(name, entry); err != nil {
+			http.Error(w, "save secret: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		secretRef = secret.Ref(name)
+	case strings.TrimSpace(body.SecretRef) != "":
+		name := secret.NameFromRef(body.SecretRef)
+		entry, err := store.GetEntry(name)
+		if err != nil {
+			http.Error(w, "secret_ref does not exist", http.StatusBadRequest)
+			return
+		}
+		if _, ok := secret.TokenValue(entry); !ok {
+			http.Error(w, "secret_ref must point to a kind=token secret", http.StatusBadRequest)
+			return
+		}
+		secretRef = secret.Ref(name)
+	default:
+		http.Error(w, "value or secret_ref is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.respondElicitation(r.Context(), id, elicitation.Response{
+		Action:  elicitation.ActionAccept,
+		Content: map[string]any{"secret_ref": secretRef},
+	}); err != nil {
+		http.Error(w, "complete credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"flow_id": id, "secret_ref": secretRef})
+}
+
+// handleCredentialPromptCancel cancels one pending credential prompt/flow.
+func (s *Server) handleCredentialPromptCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.respondElicitation(r.Context(), id, elicitation.Response{
+		Action: elicitation.ActionCancel,
+	}); err != nil {
+		http.Error(w, "cancel credential prompt: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"flow_id": id, "cancelled": true})
+}
+
 // handleApprovalDecision serves POST /api/approvals/{id}/decision: forward the
 // user's verdict through the user worker to the requesting worker. The entry is looked up
-// by its approval.request event id; the requester must still be online.
+// by its elicitation id; the requester must still be online.
 func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {

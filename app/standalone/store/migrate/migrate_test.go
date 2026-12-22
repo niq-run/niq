@@ -9,7 +9,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
+	"github.com/niq-run/niq/core/kit/secret"
 )
 
 func requireCompatible(t *testing.T, dir string) {
@@ -175,10 +177,12 @@ func TestEnsureProjectLegacy(t *testing.T) {
 		t.Fatalf("remote identity = %+v, want the durable credential", remoteIDT)
 	}
 
+	// The legacy timer declarations are retired by direct injection rather than
+	// migrated: timer is now an assembly-injected builtin.
 	arch := readMap(t, filepath.Join(dir, "workers.archived.json"))
 	archWorkers := arch["workers"].([]any)
-	if len(archWorkers) != 2 { // old, retired
-		t.Fatalf("archived = %d", len(archWorkers))
+	if len(archWorkers) != 0 { // old and retired were both direct-builtin types
+		t.Fatalf("archived = %d, want 0 after stripping direct builtins", len(archWorkers))
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, "root_secret")); err != nil {
@@ -206,6 +210,102 @@ func TestEnsureProjectLegacy(t *testing.T) {
 		t.Fatalf("second EnsureProject: %v", err)
 	}
 	requireCompatible(t, dir)
+}
+
+func TestEnsureSecretsMigratesLegacyOnce(t *testing.T) {
+	root := t.TempDir()
+	vaultDir := filepath.Join(root, "common", "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "group"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "token-a"), []byte("sk-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "group", "json-ish"), []byte(`{"api_key":"abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An already-structured entry must keep its kind/data through the migration.
+	store := credentials.New(vaultDir)
+	if err := store.PutEntry("oauth/keep", &secret.Secret{
+		Kind: secret.KindOAuth,
+		Data: map[string]any{
+			"provider": "demo",
+			"tokens":   map[string]any{"access_token": "a1", "refresh_token": "r1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("EnsureSecrets: %v", err)
+	}
+	marker := filepath.Join(root, "common", ".vault.compatibility")
+	raw, err := os.ReadFile(marker)
+	if err != nil || strings.TrimSpace(string(raw)) != strconv.Itoa(SecretsCompatibilityVersion) {
+		t.Fatalf("secrets marker = %q, %v", raw, err)
+	}
+	// Marker is outside the vault and never appears in the credential list.
+	if _, err := os.Stat(filepath.Join(vaultDir, ".vault.compatibility")); !os.IsNotExist(err) {
+		t.Fatalf("marker leaked into vault dir: %v", err)
+	}
+
+	envA, err := store.GetEntry("token-a")
+	if err != nil || envA.Kind != secret.KindToken || envA.Data["value"] != "sk-a" {
+		t.Fatalf("token-a = %#v, %v", envA, err)
+	}
+	envJSON, err := store.GetEntry("group/json-ish")
+	if err != nil || envJSON.Kind != secret.KindToken || envJSON.Data["value"] != `{"api_key":"abc"}` {
+		t.Fatalf("json-ish = %#v, %v", envJSON, err)
+	}
+	envOAuth, err := store.GetEntry("oauth/keep")
+	if err != nil || envOAuth.Kind != secret.KindOAuth {
+		t.Fatalf("oauth/keep = %#v, %v", envOAuth, err)
+	}
+	tokens, _ := secret.OAuthTokens(envOAuth)
+	if tokens["access_token"] != "a1" || tokens["refresh_token"] != "r1" {
+		t.Fatalf("oauth/keep tokens = %#v", tokens)
+	}
+	// File is now a structured envelope and keeps 0600.
+	fileRaw, err := os.ReadFile(filepath.Join(vaultDir, "token-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fileRaw), `"schema": "niq.secret.v1"`) {
+		t.Fatalf("token-a file = %s, want structured envelope", fileRaw)
+	}
+	info, err := os.Stat(filepath.Join(vaultDir, "token-a"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token-a mode = %v, %v", info, err)
+	}
+
+	// Fast path: touching a file after the marker is written is not migrated.
+	if err := os.WriteFile(filepath.Join(vaultDir, "late-raw"), []byte("late"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("second EnsureSecrets: %v", err)
+	}
+	lateRaw, _ := os.ReadFile(filepath.Join(vaultDir, "late-raw"))
+	if string(lateRaw) != "late" {
+		t.Fatalf("marker fast path rewrote late-raw: %q", lateRaw)
+	}
+
+	// Removing the marker forces an idempotent pass that still preserves data.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSecrets(vaultDir); err != nil {
+		t.Fatalf("EnsureSecrets after marker drop: %v", err)
+	}
+	again, err := store.GetEntry("token-a")
+	if err != nil || again.Data["value"] != "sk-a" {
+		t.Fatalf("token-a after re-run = %#v, %v", again, err)
+	}
+	// late-raw was a legacy raw string on this forced pass and became a token.
+	lateEntry, err := store.GetEntry("late-raw")
+	if err != nil || lateEntry.Kind != secret.KindToken || lateEntry.Data["value"] != "late" {
+		t.Fatalf("late-raw after forced pass = %#v, %v", lateEntry, err)
+	}
 }
 
 func TestEnsureTemplates(t *testing.T) {
@@ -394,6 +494,48 @@ func grantKeys(t *testing.T, idt map[string]any, field, targetKey string) []stri
 		out = append(out, m["type"].(string)+"|"+target)
 	}
 	return out
+}
+
+func TestRepairMCPCredentialGrant(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "identities.json"), map[string]any{
+		"schema_version": 1,
+		"identities": []any{
+			map[string]any{"worker_id": "mcp", "type": "mcp",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}}},
+			map[string]any{"worker_id": "mcp2", "type": "mcp",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "mcp-v4", "type": "mcp",
+				"publish_allow": []any{
+					map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"},
+					map[string]any{"type": "approval.request", "target": "*"}, map[string]any{"type": "mcp.event", "target": "*"},
+					map[string]any{"type": "credential.ensure", "target": "*"},
+				}},
+			map[string]any{"worker_id": "ws", "type": "workspace",
+				"publish_allow": []any{
+					map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"},
+					map[string]any{"type": "approval.request", "target": "*"},
+				}},
+		},
+	})
+	for run := 0; run < 2; run++ {
+		if err := repairMCPCredentialGrant(dir); err != nil {
+			t.Fatalf("repairMCPCredentialGrant run %d: %v", run, err)
+		}
+	}
+	for _, id := range []string{"mcp", "mcp-v4"} {
+		idt := identityOf(t, dir, id)
+		if got := strings.Join(grantKeys(t, idt, "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,elicitation.request|*,mcp.event|*,credential.ensure|*" {
+			t.Fatalf("%s publish = %v, want unified elicitation grant", id, got)
+		}
+	}
+	if got := strings.Join(grantKeys(t, identityOf(t, dir, "ws"), "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,elicitation.request|*" {
+		t.Fatalf("workspace publish = %v, want elicitation.request", got)
+	}
+	custom := identityOf(t, dir, "mcp2")
+	if got := strings.Join(grantKeys(t, custom, "publish_allow", "target"), ","); got != "request.*|*" {
+		t.Fatalf("customized mcp grant changed: %v", got)
+	}
 }
 
 // TestPresenceGrantRepair pins the upgrade path for projects whose presence
@@ -992,10 +1134,11 @@ func TestEnsureTemplatesMarkerSkipsWork(t *testing.T) {
 	}
 }
 
-// TestMigrateCodingWorkspaces: the retired single params.workspace folds into
-// the ordered params.workspaces list, and the retired cwd / workspace_cwds
-// fields are dropped (mounts/cwd belong to the workspace workers).
-func TestMigrateCodingWorkspaces(t *testing.T) {
+// TestMigrateCodingWorkers: the retired coding type becomes reason, the
+// legacy single params.workspace folds into the ordered params.workspaces
+// list, the retired cwd / workspace_cwds fields are dropped (mounts/cwd belong
+// to the workspace workers), and allow_label_update is carried over true.
+func TestMigrateCodingWorkers(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
 	write(t, filepath.Join(dir, "workers.json"), map[string]any{
@@ -1011,27 +1154,50 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 			map[string]any{"id": "c3", "type": "coding", "params": map[string]any{
 				"workspaces": []any{"ws-x"},
 			}},
+			map[string]any{"id": "c4", "type": "coding"},
 			map[string]any{"id": "r1", "type": "reason", "params": map[string]any{
 				"cwd": "/keep", "whoami": "x",
+			}},
+		},
+	})
+	write(t, filepath.Join(dir, "workers.archived.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "old-c", "type": "coding", "params": map[string]any{
+				"workspace": "ws-old",
 			}},
 		},
 	})
 	if err := EnsureProject(dir); err != nil {
 		t.Fatalf("EnsureProject: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "workers.json"))
-	if err != nil {
-		t.Fatal(err)
+	workersByID := func(path string) map[string]map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var set struct {
+			Workers []map[string]any `json:"workers"`
+		}
+		if err := json.Unmarshal(raw, &set); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, w := range set.Workers {
+			out[w["id"].(string)] = w
+		}
+		return out
 	}
-	var set struct {
-		Workers []map[string]any `json:"workers"`
-	}
-	if err := json.Unmarshal(raw, &set); err != nil {
-		t.Fatal(err)
+	active := workersByID(filepath.Join(dir, "workers.json"))
+	for _, id := range []string{"c1", "c2", "c3", "c4"} {
+		if got := active[id]["type"]; got != "reason" {
+			t.Fatalf("%s type = %v, want reason", id, got)
+		}
 	}
 	params := map[string]map[string]any{}
-	for _, w := range set.Workers {
-		params[w["id"].(string)], _ = w["params"].(map[string]any)
+	for id, w := range active {
+		params[id], _ = w["params"].(map[string]any)
 	}
 	c1 := params["c1"]
 	if ws, _ := c1["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-a" {
@@ -1045,6 +1211,9 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 	if c1["provider"] != "openai" {
 		t.Fatalf("c1 lost unrelated params: %#v", c1)
 	}
+	if c1["allow_label_update"] != true {
+		t.Fatalf("c1 allow_label_update = %v, want true", c1["allow_label_update"])
+	}
 	c2 := params["c2"]
 	if ws, _ := c2["workspaces"].([]any); len(ws) != 2 || ws[0] != "ws-b" || ws[1] != "ws-c" {
 		t.Fatalf("c2 workspaces = %#v, want [ws-b ws-c]", c2["workspaces"])
@@ -1054,10 +1223,195 @@ func TestMigrateCodingWorkspaces(t *testing.T) {
 			t.Fatalf("c2 still carries %q: %#v", retired, c2)
 		}
 	}
-	if c3 := params["c3"]; len(c3) != 1 {
-		t.Fatalf("c3 should stay untouched: %#v", c3)
+	if c2["allow_label_update"] != true {
+		t.Fatalf("c2 allow_label_update = %v, want true", c2["allow_label_update"])
 	}
-	if got := params["r1"]["cwd"]; got != "/keep" {
-		t.Fatalf("reason worker cwd must stay untouched: %#v", params["r1"])
+	c3 := params["c3"]
+	if ws, _ := c3["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-x" {
+		t.Fatalf("c3 workspaces = %#v, want [ws-x]", c3["workspaces"])
+	}
+	if c3["allow_label_update"] != true || len(c3) != 2 {
+		t.Fatalf("c3 params = %#v, want workspaces + allow_label_update", c3)
+	}
+	if c4 := params["c4"]; c4["allow_label_update"] != true {
+		t.Fatalf("c4 params = %#v, want allow_label_update true", c4)
+	}
+	r1 := params["r1"]
+	if r1["cwd"] != "/keep" || r1["whoami"] != "x" || len(r1) != 2 {
+		t.Fatalf("reason worker must stay untouched: %#v", r1)
+	}
+
+	archived := workersByID(filepath.Join(dir, "workers.archived.json"))
+	oldC := archived["old-c"]
+	if oldC["type"] != "reason" {
+		t.Fatalf("archived type = %v, want reason", oldC["type"])
+	}
+	oldParams, _ := oldC["params"].(map[string]any)
+	if ws, _ := oldParams["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-old" {
+		t.Fatalf("archived workspaces = %#v, want [ws-old]", oldParams["workspaces"])
+	}
+	if oldParams["allow_label_update"] != true {
+		t.Fatalf("archived allow_label_update = %v, want true", oldParams["allow_label_update"])
+	}
+}
+
+// TestMigrateCodingWorkersTemplate verifies template.json declarations get
+// the same coding → reason rewrite as project workers.
+func TestMigrateCodingWorkersTemplate(t *testing.T) {
+	dir := t.TempDir()
+	tmplPath := filepath.Join(dir, "t1", "template.json")
+	write(t, tmplPath, map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "c1", "type": "coding", "params": map[string]any{
+				"workspaces": []any{"ws-a"},
+			}},
+			map[string]any{"id": "r1", "type": "reason"},
+		},
+	})
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates: %v", err)
+	}
+	tmpl := readMap(t, tmplPath)
+	workers := tmpl["workers"].([]any)
+	c1 := workers[0].(map[string]any)
+	if c1["type"] != "reason" {
+		t.Fatalf("template coding type = %v, want reason", c1["type"])
+	}
+	params, _ := c1["params"].(map[string]any)
+	if params["allow_label_update"] != true {
+		t.Fatalf("template allow_label_update = %v, want true", params["allow_label_update"])
+	}
+	if ws, _ := params["workspaces"].([]any); len(ws) != 1 || ws[0] != "ws-a" {
+		t.Fatalf("template workspaces = %#v, want [ws-a]", params["workspaces"])
+	}
+	r1 := workers[1].(map[string]any)
+	if r1["type"] != "reason" || r1["params"] != nil {
+		t.Fatalf("template reason worker changed: %#v", r1)
+	}
+}
+
+// TestEnsureProjectStripsDirectBuiltinDeclarations verifies the migration to
+// the assembly-injected builtins: active and archived declarations of
+// host/directory/history/timer/program disappear, custom builtin identities
+// are retired while fixed ids survive for code-owned ACL refresh, and state
+// directories (armed timers) are deliberately kept.
+func TestEnsureProjectStripsDirectBuiltinDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "project.json"), map[string]any{"schema_version": 2, "id": "p"})
+	write(t, filepath.Join(dir, "workers.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "host", "type": "host"},
+			map[string]any{"id": "timer2", "type": "timer"},
+			map[string]any{"id": "ws", "type": "workspace"},
+		},
+	})
+	write(t, filepath.Join(dir, "workers.archived.json"), map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "dir2", "type": "directory"},
+			map[string]any{"id": "old-reason", "type": "reason"},
+		},
+	})
+	write(t, filepath.Join(dir, "identities.json"), map[string]any{
+		"schema_version": 1,
+		"identities": []any{
+			map[string]any{"worker_id": "host", "type": "host", "publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "timer2", "type": "timer",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "dir2", "type": "directory",
+				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "r1", "type": "reason"},
+		},
+	})
+	statePath := filepath.Join(dir, "workers", "timer", "state.json")
+	write(t, statePath, map[string]any{"snapshot": map[string]any{"timer": "armed"}})
+
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+
+	ids := func(path string) []string {
+		t.Helper()
+		m := readMap(t, path)
+		var out []string
+		for _, raw := range m["workers"].([]any) {
+			out = append(out, raw.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	if got := strings.Join(ids(filepath.Join(dir, "workers.json")), ","); got != "r1,ws" {
+		t.Fatalf("active workers = %q, want r1,ws (direct builtins stripped)", got)
+	}
+	if got := strings.Join(ids(filepath.Join(dir, "workers.archived.json")), ","); got != "old-reason" {
+		t.Fatalf("archived workers = %q, want old-reason only", got)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("timer state removed by declaration cleanup: %v", err)
+	}
+	if identityOf(t, dir, "timer2") != nil || identityOf(t, dir, "dir2") != nil {
+		t.Fatal("custom direct-builtin identities survived migration")
+	}
+	if identityOf(t, dir, "host") == nil || identityOf(t, dir, "r1") == nil {
+		t.Fatal("fixed builtin or declarative identity was removed")
+	}
+	requireCompatible(t, dir)
+
+	// Idempotent second pass with the marker removed.
+	first, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
+	dropCompatibility(t, dir)
+	if err := EnsureProject(dir); err != nil {
+		t.Fatalf("second EnsureProject: %v", err)
+	}
+	second, _ := os.ReadFile(filepath.Join(dir, "workers.json"))
+	if string(first) != string(second) {
+		t.Fatal("direct-builtin migration is not idempotent")
+	}
+}
+
+// TestEnsureTemplatesStripsDirectBuiltins verifies upgraded on-disk templates
+// stop seeding infrastructure declarations into new projects, for both schema-2
+// and legacy template bodies.
+func TestEnsureTemplatesStripsDirectBuiltins(t *testing.T) {
+	dir := t.TempDir()
+	schema2 := filepath.Join(dir, "a", "template.json")
+	write(t, schema2, map[string]any{
+		"schema_version": 2,
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "timer", "type": "timer"},
+			map[string]any{"id": "program", "type": "program"},
+			map[string]any{"id": "ws", "type": "workspace"},
+		},
+	})
+	legacy := filepath.Join(dir, "b", "template.json")
+	write(t, legacy, map[string]any{
+		"workers": []any{
+			map[string]any{"id": "r1", "type": "reason"},
+			map[string]any{"id": "host", "type": "host"},
+		},
+	})
+	if err := EnsureTemplates(dir); err != nil {
+		t.Fatalf("EnsureTemplates: %v", err)
+	}
+	idsOf := func(path string) string {
+		t.Helper()
+		m := readMap(t, path)
+		var ids []string
+		for _, raw := range m["workers"].([]any) {
+			ids = append(ids, raw.(map[string]any)["id"].(string))
+		}
+		return strings.Join(ids, ",")
+	}
+	if got := idsOf(schema2); got != "r1,ws" {
+		t.Fatalf("schema-2 template workers = %q, want r1,ws", got)
+	}
+	if got := idsOf(legacy); got != "r1" {
+		t.Fatalf("legacy template workers = %q, want r1", got)
+	}
+	if _, err := os.Stat(compatibilityPath(dir)); err != nil {
+		t.Fatalf("templates marker missing: %v", err)
 	}
 }

@@ -24,6 +24,9 @@ export default function ScrollToBottomButton({ onClick, title, colors, bottom = 
     + (unread ? ' is-unread' : '')
   return (
     <button
+      // Restart the breathing pseudo-animation when the palette changes: a
+      // theme switch recolours the button while the animation is running.
+      key={`${colors.bg}|${colors.accent}`}
       onClick={onClick}
       title={title}
       aria-label={title}

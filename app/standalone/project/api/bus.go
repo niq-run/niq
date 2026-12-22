@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
-	"github.com/niq-run/niq/core/kit/baseworker"
 )
 
 // This file is the api package's half on the bus: every WRITE the app makes goes
@@ -16,14 +16,23 @@ import (
 // event stream, the identity table) stay on the app's own bus handles, because
 // routing them through the worker would add a hop and hide what they are.
 
-// BusHandle is the part of the user worker the app uses: sending input,
-// asking a worker a question, and the approval inbox.
+// BusHandle is the part of the user worker the app uses: sending input, asking
+// a worker a question, and serving as the human's voice for responses.
 type BusHandle interface {
 	ID() string
 	Send(ctx context.Context, evt event.Event, targets ...string) error
 	Broadcast(ctx context.Context, evt event.Event) error
 	Request(ctx context.Context, target string, evt event.Event) (event.Event, error)
-	Inbox() baseworker.Inbox
+}
+
+// ElicitationOwner is the user worker's local human-action inbox. The API reads
+// and answers it in-process, exactly like approvals always have: polling never
+// generates bus traffic.
+type ElicitationOwner interface {
+	PendingElicitations() []*elicitation.Entry
+	DecidedElicitations() []*elicitation.Entry
+	ElicitationByID(id string) (*elicitation.Entry, bool)
+	RespondElicitation(ctx context.Context, id string, resp elicitation.Response) error
 }
 
 // SetWorker installs the human's worker as this app's bus handle. It is called
@@ -46,6 +55,42 @@ func (s *Server) busHandler() (BusHandle, error) {
 		return nil, fmt.Errorf("the webui worker is not on the bus; retry once it is back")
 	}
 	return s.bus, nil
+}
+
+func (s *Server) elicitationOwner() (ElicitationOwner, error) {
+	h, err := s.busHandler()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := h.(ElicitationOwner)
+	if !ok {
+		return nil, fmt.Errorf("this worker does not serve elicitations")
+	}
+	return owner, nil
+}
+
+func (s *Server) pendingElicitations() []*elicitation.Entry {
+	owner, err := s.elicitationOwner()
+	if err != nil {
+		return nil
+	}
+	return owner.PendingElicitations()
+}
+
+func (s *Server) decidedElicitations() []*elicitation.Entry {
+	owner, err := s.elicitationOwner()
+	if err != nil {
+		return nil
+	}
+	return owner.DecidedElicitations()
+}
+
+func (s *Server) respondElicitation(ctx context.Context, id string, resp elicitation.Response) error {
+	owner, err := s.elicitationOwner()
+	if err != nil {
+		return err
+	}
+	return owner.RespondElicitation(ctx, id, resp)
 }
 
 // ── The human's voice ──
@@ -97,53 +142,83 @@ func (s *Server) sendEvent(ctx context.Context, evtType event.EventType, target 
 	return evt.ID, nil
 }
 
-// ── Approvals ──
+// ── Elicitations (legacy approval projection) ──
 
-// inbox returns the worker's approval inbox. The mechanism (parking, listing,
-// publishing the decision, declaring the capability in the watch contract) lives
-// in baseworker, because every surface needs the same inbox; the app renders and
-// answers it.
-func (s *Server) inbox() (baseworker.Inbox, error) {
-	h, err := s.busHandler()
-	if err != nil {
-		return nil, err
-	}
-	in := h.Inbox()
-	if in == nil {
-		return nil, fmt.Errorf("this worker does not serve approvals")
-	}
-	return in, nil
+// ApprovalDecision is the legacy UI's verdict on one approval elicitation.
+type ApprovalDecision struct {
+	Approved  bool   `json:"approved"`
+	Note      string `json:"note,omitempty"`
+	Timestamp int64  `json:"timestamp"`
 }
 
-// approvals returns the inbox contents for the UI: pending (oldest first) then
-// the decided history (newest first), reshaped for the endpoint.
+// ApprovalEntry is the legacy /api/approvals row, projected from a decision
+// elicitation owned by the user worker.
+type ApprovalEntry struct {
+	EventID   string            `json:"id"` // elicitation request id
+	RequestID string            `json:"request_id"`
+	WorkerID  string            `json:"worker_id"` // requester
+	Action    string            `json:"action"`
+	Tool      string            `json:"tool,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	TraceID   string            `json:"trace_id,omitempty"`
+	Timestamp int64             `json:"timestamp"`
+	Payload   map[string]any    `json:"payload,omitempty"`
+	Decision  *ApprovalDecision `json:"decision,omitempty"`
+}
+
+func approvalEntryFromElicitation(e *elicitation.Entry) ApprovalEntry {
+	ctx := e.Context
+	str := func(k string) string {
+		if ctx == nil {
+			return ""
+		}
+		s, _ := ctx[k].(string)
+		return s
+	}
+	ae := ApprovalEntry{
+		EventID:   e.ID,
+		RequestID: e.ID,
+		WorkerID:  e.Requester,
+		Action:    str("action"),
+		Tool:      str("tool"),
+		Path:      str("path"),
+		TraceID:   e.TraceID,
+		Timestamp: e.Timestamp,
+		Payload:   ctx,
+	}
+	if e.Response != nil {
+		ae.Decision = &ApprovalDecision{
+			Approved:  e.Response.Action == elicitation.ActionAccept,
+			Note:      e.Response.Note,
+			Timestamp: e.Response.Timestamp,
+		}
+	}
+	return ae
+}
+
+// approvals returns the legacy approval view: pending decision elicitations
+// oldest first, then decided durable history newest first.
 func (s *Server) approvals() []ApprovalEntry {
-	in, err := s.inbox()
-	if err != nil {
-		return nil
-	}
 	out := make([]ApprovalEntry, 0, 8)
-	for _, e := range in.Pending() {
-		out = append(out, ApprovalEntry(e))
+	for _, e := range s.pendingElicitations() {
+		if e.Mode == elicitation.ModeDecision {
+			out = append(out, approvalEntryFromElicitation(e))
+		}
 	}
-	for _, e := range in.Decided() {
-		out = append(out, ApprovalEntry(e))
+	for _, e := range s.decidedElicitations() {
+		if e.Mode == elicitation.ModeDecision {
+			out = append(out, approvalEntryFromElicitation(e))
+		}
 	}
 	return out
 }
 
-// ApprovalEntry is the worker's inbox entry, re-exported so the HTTP layer keeps
-// talking in webui types.
-type ApprovalEntry = baseworker.ApprovalEntry
-
-// ApprovalDecision mirrors the worker's verdict.
-type ApprovalDecision = baseworker.ApprovalDecision
-
-// sendApprovalDecision answers a parked request.
+// sendApprovalDecision answers a parked approval elicitation with a normalised
+// accept/decline action through the user worker.
 func (s *Server) sendApprovalDecision(ctx context.Context, requestID string, approved bool, note string) error {
-	in, err := s.inbox()
-	if err != nil {
-		return err
+	action := elicitation.ActionDecline
+	if approved {
+		action = elicitation.ActionAccept
 	}
-	return in.Decide(ctx, requestID, approved, note)
+	return s.respondElicitation(ctx, requestID, elicitation.Response{Action: action, Note: note})
 }

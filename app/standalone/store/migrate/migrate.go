@@ -23,14 +23,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/helper"
 	"github.com/niq-run/niq/app/standalone/store/identity"
 	projworker "github.com/niq-run/niq/app/standalone/worker"
+	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
 const schemaVersion = 2
+
+// SecretsCompatibilityVersion is the one-time conversion of the shared vault
+// from legacy raw string files to versioned structured secret envelopes
+// (niq.secret.v1). The marker lives next to the vault directory, never inside
+// it, so it never appears in the credential list.
+const SecretsCompatibilityVersion = 1
 
 // CompatibilityVersion is the current compatibility protocol version. It is
 // one number covering every on-disk shape a project (or a templates directory)
@@ -44,7 +52,7 @@ const schemaVersion = 2
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 2
+const CompatibilityVersion = 6
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -119,6 +127,59 @@ func EnsureProject(dir string) error {
 	return markCompatible(dir)
 }
 
+// EnsureSecrets converts the shared vault at vaultDir to the structured
+// secret envelope (kind=token) exactly once. It is safe to call before any
+// worker resolves or writes credentials: a marker next to the vault makes the
+// steady state one small read. Every legacy entry becomes kind=token with its
+// original trimmed value; no content sniffing is performed, so a user's JSON
+// credential stays a token literal.
+func EnsureSecrets(vaultDir string) error {
+	if vaultDir == "" {
+		return nil
+	}
+	parent := filepath.Dir(vaultDir)
+	base := filepath.Base(vaultDir)
+	marker := filepath.Join(parent, "."+base+".compatibility")
+	if versionFileAtLeast(marker, SecretsCompatibilityVersion) {
+		return nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return fmt.Errorf("migrate: create secrets parent: %w", err)
+	}
+	unlock, err := lockAt(filepath.Join(parent, "."+base+".migrate.lock"), vaultDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if versionFileAtLeast(marker, SecretsCompatibilityVersion) {
+		return nil
+	}
+	store := credentials.New(vaultDir)
+	metas, err := store.ListEntries()
+	if err != nil {
+		return err
+	}
+	for _, meta := range metas {
+		entry, err := store.GetEntry(meta.Name)
+		if err != nil {
+			return fmt.Errorf("migrate: secrets %s: %w", meta.Name, err)
+		}
+		if err := store.PutEntry(meta.Name, entry); err != nil {
+			return fmt.Errorf("migrate: secrets %s: %w", meta.Name, err)
+		}
+	}
+	return writeFileAtomic(marker, []byte(strconv.Itoa(SecretsCompatibilityVersion)+"\n"))
+}
+
+func versionFileAtLeast(path string, want int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return err == nil && v >= want
+}
+
 // EnsureProjects runs EnsureProject over every project directory under root,
 // for the gateway's startup pass. A bad project is logged and skipped so one
 // broken directory cannot keep the others from being migrated or the gateway
@@ -150,20 +211,23 @@ func EnsureProjects(root string) error {
 // which is atomic to create on every supported OS; a crashed holder is
 // reclaimed once its lock is older than migrateLockStale.
 func lockProject(dir string) (func(), error) {
-	lock := filepath.Join(dir, migrateLockName)
+	return lockAt(filepath.Join(dir, migrateLockName), dir)
+}
+
+func lockAt(lock, subject string) (func(), error) {
 	deadline := time.Now().Add(migrateLockWait)
 	for {
 		if err := os.Mkdir(lock, 0o755); err == nil {
 			return func() { _ = os.Remove(lock) }, nil
 		} else if !os.IsExist(err) {
-			return nil, fmt.Errorf("migrate: lock %s: %w", dir, err)
+			return nil, fmt.Errorf("migrate: lock %s: %w", subject, err)
 		}
 		if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > migrateLockStale {
 			_ = os.Remove(lock)
 			continue
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("migrate: %s is being migrated by another process", dir)
+			return nil, fmt.Errorf("migrate: %s is being migrated by another process", subject)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -203,9 +267,11 @@ func ensureProjectLocked(dir string) (bool, error) {
 			if err := stripRetiredParams(dir); err != nil {
 				return false, err
 			}
-			// Coding bindings use params.workspaces now: fold the legacy
-			// single params.workspace into it and drop the retired cwd fields.
-			if err := migrateCodingWorkspaces(dir); err != nil {
+			// The retired coding worker is the reason worker now: rewrite its
+			// type and normalize its workspace binding (params.workspace folds
+			// into params.workspaces; the retired cwd fields are dropped), and
+			// carry its label-update behavior over explicitly.
+			if err := migrateCodingWorkers(dir); err != nil {
 				return false, err
 			}
 			// A reason worker's provider selection used to ride its state
@@ -241,9 +307,19 @@ func ensureProjectLocked(dir string) (bool, error) {
 			if err := stripMCPModes(dir); err != nil {
 				return false, err
 			}
+			// host/directory/history/timer/program are assembly-injected
+			// builtins now. Drop their legacy declarations; migration keeps
+			// their state directories so the direct timer restores armed timers.
+			removedBuiltins, err := stripDirectBuiltinManifests(dir)
+			if err != nil {
+				return false, err
+			}
 			// Identity data used to live inline in workers.json. Move it to the
 			// bus identity store, which is now its single owner.
 			if err := migrateInlineIdentities(dir); err != nil {
+				return false, err
+			}
+			if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
 				return false, err
 			}
 			// Old defaults gave presence workers worker.discover instead of
@@ -252,11 +328,24 @@ func ensureProjectLocked(dir string) (bool, error) {
 			if err := repairPresenceGrants(dir); err != nil {
 				return false, err
 			}
+			// The mcp worker gained credential-worker auth (credential.ensure);
+			// extend the legacy default grant once so upgraded projects can use
+			// token/OAuth server configs. Customized grants are left alone.
+			if err := repairMCPCredentialGrant(dir); err != nil {
+				return false, err
+			}
 			return complete, nil
 		}
 		// Metadata is already schema 2 but the active file is missing: create
 		// an empty one rather than re-running the legacy conversion.
 		if err := writeJSON(workersPath, map[string]any{"schema_version": schemaVersion, "workers": []any{}}); err != nil {
+			return false, err
+		}
+		removedBuiltins, err := stripDirectBuiltinManifests(dir)
+		if err != nil {
+			return false, err
+		}
+		if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -271,11 +360,20 @@ func ensureProjectLocked(dir string) (bool, error) {
 	archived := make([]*projworker.Manifest, 0)
 	var identitiesOut []corebus.Identity
 	var orphans []string
+	var removedBuiltins []string
 	known := map[string]bool{}
 
 	for _, rawWorker := range legacyWorkers {
 		wm, ok := rawWorker.(map[string]any)
 		if !ok {
+			continue
+		}
+		if projbuiltin.IsDirectBuiltinType(stringValue(wm["type"])) {
+			id := stringValue(wm["id"])
+			if id != "" {
+				removedBuiltins = append(removedBuiltins, id)
+			}
+			log.Printf("[migrate] %s: dropping direct builtin declaration %s (type %s)", dir, id, stringValue(wm["type"]))
 			continue
 		}
 		var legacy *legacyIdentity
@@ -331,7 +429,13 @@ func ensureProjectLocked(dir string) (bool, error) {
 	if err := identity.Merge(filepath.Join(dir, "identities.json"), identitiesOut); err != nil {
 		return false, fmt.Errorf("migrate: write identities: %w", err)
 	}
+	if err := removeRemovedBuiltinIdentities(dir, removedBuiltins); err != nil {
+		return false, err
+	}
 	complete := true
+	if err := migrateCodingWorkers(dir); err != nil {
+		return false, err
+	}
 	ok, err := migrateProviderSelection(dir)
 	if err != nil {
 		return false, err
@@ -385,6 +489,9 @@ func ensureProjectLocked(dir string) (bool, error) {
 		"archived_workers":  len(archived),
 		"orphan_identities": orphans,
 	}); err != nil {
+		return false, err
+	}
+	if err := repairMCPCredentialGrant(dir); err != nil {
 		return false, err
 	}
 	return complete, nil
@@ -443,7 +550,14 @@ func ensureTemplatesLocked(dir string) error {
 			log.Printf("[migrate] template %s: parse: %v", path, err)
 			continue
 		}
-		if stripMCPModesSet(tmpl) {
+		changed := stripMCPModesSet(tmpl)
+		if migrateCodingWorkersSet(tmpl) {
+			changed = true
+		}
+		if stripDirectBuiltinTemplate(tmpl) {
+			changed = true
+		}
+		if changed {
 			if err := writeJSON(path, tmpl); err != nil {
 				return err
 			}
@@ -477,6 +591,115 @@ func ensureTemplatesLocked(dir string) error {
 		}
 	}
 	return nil
+}
+
+// stripDirectBuiltinManifests removes declarations for assembly-injected
+// infrastructure types from a project's active and archived worker files. The
+// declarations are no longer spawnable; standard direct ids are recreated by
+// the assembly, while custom ids (e.g. a user-added timer2) are retired. State
+// directories are deliberately kept so snapshots (armed timers, etc.) survive.
+func stripDirectBuiltinManifests(dir string) ([]string, error) {
+	var removed []string
+	for _, name := range []string{"workers.json", "workers.archived.json"} {
+		path := filepath.Join(dir, name)
+		raw, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("migrate: read %s: %w", name, err)
+		}
+		var file map[string]any
+		if err := json.Unmarshal(raw, &file); err != nil {
+			return nil, fmt.Errorf("migrate: parse %s: %w", name, err)
+		}
+		workers, _ := file["workers"].([]any)
+		kept := make([]any, 0, len(workers))
+		changed := false
+		for _, item := range workers {
+			wm, _ := item.(map[string]any)
+			typ := stringValue(wm["type"])
+			if wm != nil && projbuiltin.IsDirectBuiltinType(typ) {
+				id := stringValue(wm["id"])
+				if id != "" {
+					removed = append(removed, id)
+				}
+				log.Printf("[migrate] %s: %s: dropping direct builtin declaration %s (type %s)", dir, name, id, typ)
+				changed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if changed {
+			file["workers"] = kept
+			if err := writeJSON(path, file); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return removed, nil
+}
+
+// removeRemovedBuiltinIdentities retires identities of custom direct-builtin
+// declarations that migration dropped. Fixed builtin ids are left for the
+// assembly to refresh their code-owned grants on boot.
+func removeRemovedBuiltinIdentities(dir string, removedIDs []string) error {
+	if len(removedIDs) == 0 {
+		return nil
+	}
+	path := filepath.Join(dir, "identities.json")
+	if !fileExists(path) {
+		return nil
+	}
+	remove := map[string]bool{}
+	for _, id := range removedIDs {
+		if id != "" && !projbuiltin.IsDirectBuiltinID(id) {
+			remove[id] = true
+		}
+	}
+	if len(remove) == 0 {
+		return nil
+	}
+	store, err := identity.New(path)
+	if err != nil {
+		return err
+	}
+	all, err := store.All()
+	if err != nil {
+		return err
+	}
+	for _, idt := range all {
+		if !remove[idt.WorkerID] {
+			continue
+		}
+		if err := store.Delete(idt.WorkerID); err != nil {
+			return fmt.Errorf("migrate: retire builtin identity %s: %w", idt.WorkerID, err)
+		}
+		log.Printf("[migrate] %s: retired direct builtin identity %s (%s)", dir, idt.WorkerID, idt.Type)
+	}
+	return nil
+}
+
+// stripDirectBuiltinTemplate removes direct-builtin declarations from a
+// template map (both schema 2 and pre-conversion), so new projects seeded from
+// an upgraded on-disk template also declare only project-owned workers.
+func stripDirectBuiltinTemplate(tmpl map[string]any) bool {
+	workers, _ := tmpl["workers"].([]any)
+	kept := make([]any, 0, len(workers))
+	changed := false
+	for _, item := range workers {
+		wm, _ := item.(map[string]any)
+		typ := stringValue(wm["type"])
+		if wm != nil && projbuiltin.IsDirectBuiltinType(typ) {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if changed {
+		tmpl["workers"] = kept
+	}
+	return changed
 }
 
 // convertWorker turns one legacy worker map into a schema-2 manifest, plus the
@@ -752,6 +975,93 @@ func repairPresenceGrants(dir string) error {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
 	return nil
+}
+
+// repairMCPCredentialGrant migrates the default publish grants of the
+// declarative workers whose elicitation protocol was unified:
+//
+//   - mcp: legacy default + the earlier v4 extension (approval.request /
+//     mcp.event / credential.ensure) become elicitation.request / mcp.event /
+//     credential.ensure.
+//   - workspace: the old default approval.request grant becomes
+//     elicitation.request.
+//
+// Only the exact legacy default lists are matched, so a user's customized
+// grant list stays authoritative (add the new grant manually if needed).
+// Idempotent: after migration the list no longer matches a legacy shape.
+func repairMCPCredentialGrant(dir string) error {
+	path := filepath.Join(dir, "identities.json")
+	if !fileExists(path) {
+		return nil
+	}
+	store, err := identity.New(path)
+	if err != nil {
+		return err
+	}
+	all, err := store.All()
+	if err != nil {
+		return err
+	}
+	mcpLegacy := []string{"request.*|*", "worker.ready|*"}
+	mcpV4 := []string{"request.*|*", "worker.ready|*", "approval.request|*", "mcp.event|*", "credential.ensure|*"}
+	workspaceLegacy := []string{"request.*|*", "worker.ready|*", "approval.request|*"}
+	var changed []corebus.Identity
+	for _, idt := range all {
+		keys := publishKeys(idt.PublishAllow)
+		switch idt.Type {
+		case "mcp":
+			if !sameKeys(keys, mcpLegacy) && !sameKeys(keys, mcpV4) {
+				continue
+			}
+			idt.PublishAllow = rewritePublishGrants(idt.PublishAllow,
+				map[event.EventType]event.EventType{"approval.request": event.TypeElicitationRequest},
+				[]event.EventType{"elicitation.request", "mcp.event", "credential.ensure"})
+			log.Printf("[migrate] %s: %s (mcp): extended default publish grants", dir, idt.WorkerID)
+			changed = append(changed, idt)
+		case "workspace":
+			if !sameKeys(keys, workspaceLegacy) {
+				continue
+			}
+			idt.PublishAllow = rewritePublishGrants(idt.PublishAllow,
+				map[event.EventType]event.EventType{"approval.request": event.TypeElicitationRequest},
+				[]event.EventType{"elicitation.request"})
+			log.Printf("[migrate] %s: %s (workspace): migrated default publish grant to elicitation.request", dir, idt.WorkerID)
+			changed = append(changed, idt)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := identity.Merge(path, changed); err != nil {
+		return fmt.Errorf("migrate: write identities: %w", err)
+	}
+	return nil
+}
+
+// rewritePublishGrants renames exact publish-grant types and appends any
+// required types not already present. Existing targets are preserved.
+func rewritePublishGrants(entries []event.PublishPattern, rename map[event.EventType]event.EventType, ensure []event.EventType) []event.PublishPattern {
+	out := make([]event.PublishPattern, 0, len(entries)+len(ensure))
+	present := map[event.EventType]bool{}
+	for _, e := range entries {
+		if to, ok := rename[e.Type]; ok {
+			e.Type = to
+		}
+		// Drop the legacy name if a rename target already exists later/earlier.
+		if present[e.Type] {
+			continue
+		}
+		present[e.Type] = true
+		out = append(out, e)
+	}
+	for _, typ := range ensure {
+		if present[typ] {
+			continue
+		}
+		present[typ] = true
+		out = append(out, event.PublishPattern{Type: typ, Target: "*"})
+	}
+	return out
 }
 
 // publishKeys flattens publish grants to "type|target" (an empty target is the
@@ -1168,7 +1478,7 @@ func migrateProviderSelection(dir string) (bool, error) {
 				continue
 			}
 			typ, _ := w["type"].(string)
-			if typ != "reason" && typ != "coding" {
+			if typ != "reason" {
 				continue
 			}
 			id, _ := w["id"].(string)
@@ -1271,56 +1581,63 @@ func stripStateSelection(path string) error {
 	return writeJSON(path, file)
 }
 
-// migrateCodingWorkspaces normalizes a coding worker's workspace binding:
-// the retired single params.workspace becomes params.workspaces, and the
-// retired cwd / workspace_cwds fields are removed (mounts and their working
-// directories belong to the workspace workers themselves). Idempotent.
-func migrateCodingWorkspaces(dir string) error {
+// migrateCodingWorkers retires the standalone coding worker type: every
+// "coding" declaration becomes a "reason" worker. The workspace binding is
+// normalized on the way (the retired single params.workspace folds into
+// params.workspaces, and the retired cwd / workspace_cwds fields are removed —
+// mounts and their working directories belong to the workspace workers
+// themselves). The old coding worker always allowed label updates, so
+// allow_label_update is written explicitly to keep that behavior. Idempotent.
+func migrateCodingWorkers(dir string) error {
+	changed := false
 	for _, name := range []string{"workers.json", "workers.archived.json"} {
 		path := filepath.Join(dir, name)
 		set, err := readWorkerSet(path)
 		if err != nil || set == nil {
 			continue
 		}
-		workers, _ := set["workers"].([]any)
-		changed := false
-		for _, raw := range workers {
-			w, ok := raw.(map[string]any)
-			if !ok || w["type"] != "coding" {
-				continue
-			}
-			params, _ := w["params"].(map[string]any)
-			if params == nil {
-				continue
-			}
-			before, _ := json.Marshal(params)
-			legacy, _ := params["workspace"].(string)
-			delete(params, "workspace")
-			delete(params, "cwd")
-			delete(params, "workspace_cwds")
-			existing := migrateStrings(params, "workspaces")
-			if len(existing) == 0 && strings.TrimSpace(legacy) != "" {
-				params["workspaces"] = []any{strings.TrimSpace(legacy)}
-			}
-			after, _ := json.Marshal(params)
-			if string(before) == string(after) {
-				continue
-			}
-			if len(params) == 0 {
-				delete(w, "params")
-			} else {
-				w["params"] = params
-			}
-			changed = true
+		if !migrateCodingWorkersSet(set) {
+			continue
 		}
-		if changed {
-			if err := writeJSON(path, set); err != nil {
-				return err
-			}
-			log.Printf("[migrate] %s: coding workspace params normalized", dir)
+		if err := writeJSON(path, set); err != nil {
+			return err
 		}
+		changed = true
+	}
+	if changed {
+		log.Printf("[migrate] %s: coding workers converted to reason workers", dir)
 	}
 	return nil
+}
+
+// migrateCodingWorkersSet rewrites every coding worker declaration in a
+// worker set (workers.json, workers.archived.json or a template.json) and
+// reports whether anything changed.
+func migrateCodingWorkersSet(set map[string]any) bool {
+	workers, _ := set["workers"].([]any)
+	changed := false
+	for _, raw := range workers {
+		w, ok := raw.(map[string]any)
+		if !ok || w["type"] != "coding" {
+			continue
+		}
+		w["type"] = "reason"
+		params, _ := w["params"].(map[string]any)
+		if params == nil {
+			params = map[string]any{}
+		}
+		legacy, _ := params["workspace"].(string)
+		delete(params, "workspace")
+		delete(params, "cwd")
+		delete(params, "workspace_cwds")
+		if existing := migrateStrings(params, "workspaces"); len(existing) == 0 && strings.TrimSpace(legacy) != "" {
+			params["workspaces"] = []any{strings.TrimSpace(legacy)}
+		}
+		params["allow_label_update"] = true
+		w["params"] = params
+		changed = true
+	}
+	return changed
 }
 
 // migrateStrings reads an optional string list param from a worker
@@ -1366,7 +1683,7 @@ func migratePrograms(dir string) (bool, error) {
 				continue
 			}
 			typ, _ := w["type"].(string)
-			if typ != "reason" && typ != "coding" {
+			if typ != "reason" {
 				continue
 			}
 			id, _ := w["id"].(string)

@@ -85,6 +85,11 @@ export interface WorkerInfo {
   // issued its credential but does not launch any process, so there is no
   // unmanaged start/stop. Shown for the connect configuration to copy.
   remote?: boolean
+  // builtin = an assembly-injected worker with no declaration. Its id, type,
+  // grants and construction are code-owned, so the detail view is read-only.
+  builtin?: boolean
+  // protected = its lifecycle cannot be suspended, restarted or deleted.
+  protected?: boolean
   // Display metadata from the worker declaration: tags form a slash-path
   // hierarchy used to group workers in the target picker, description is a
   // short purpose note shown as a dimmed second line, and label is the
@@ -114,14 +119,12 @@ export interface WorkerInfo {
 export const USER_WORKER_ID = 'user'
 
 // The set of worker types that can be a talk conversation partner: ones that
-// consume worker.input. Beyond the reason worker (which reasons), the coding
-// reason worker is a reason-family worker that also consumes worker.input and
-// publishes reason.response; a niq worker accepts worker.input
-// and bridges it to another niq instance; on the far side such a link is
-// registered as a niq worker (the local side of a niq link), which is
-// likewise a valid talk partner. This is the single gate the mention component
-// and the talk worker selector use.
-export const TALK_PARTNER_TYPES = ['reason', 'coding', 'niq'] as const
+// consume worker.input. The reason worker reasons and answers in the
+// conversation; a niq worker accepts worker.input and bridges it to another
+// niq instance; on the far side such a link is registered as a niq worker (the
+// local side of a niq link), which is likewise a valid talk partner. This is
+// the single gate the mention component and the talk worker selector use.
+export const TALK_PARTNER_TYPES = ['reason', 'niq'] as const
 
 // TALK_OBSERVER_TYPES are workers whose traffic is worth reading in talk even
 // though they are not conversation partners: coding-agent bridges (pi / codex)
@@ -132,7 +135,7 @@ export const TALK_OBSERVER_TYPES = ['pi', 'codex'] as const
 // The reason FAMILY: workers built on the shared reasoning mechanism. They all
 // emit the reason.* event stream and produce left-side conversation bubbles, so
 // talk-view layout (avatars, alignment, direction) must treat them alike.
-export const REASON_FAMILY_TYPES = ['reason', 'coding'] as const
+export const REASON_FAMILY_TYPES = ['reason'] as const
 
 // isReasonFamilyType reports whether a worker type is a reasoning worker.
 export function isReasonFamilyType(type: string): boolean {
@@ -303,6 +306,41 @@ export interface ApprovalListResult {
   approvals: ApprovalEntry[]
 }
 
+// Unified human elicitation protocol (core/itfs/elicitation):
+// decision approvals, schema-driven forms and URL/OAuth flows share one
+// user-worker-owned inbox and one response shape.
+export type ElicitationMode = 'decision' | 'form' | 'url'
+export type ElicitationAction = 'accept' | 'decline' | 'cancel'
+
+export interface ElicitationResponse {
+  action: ElicitationAction
+  content?: Record<string, any>
+  note?: string
+  timestamp?: number
+}
+
+export interface ElicitationEntry {
+  id: string
+  worker_id: string
+  trace_id?: string
+  mode: ElicitationMode
+  purpose?: string
+  message?: string
+  requested_schema?: Record<string, any>
+  url?: string
+  presentation?: Record<string, any>
+  context?: Record<string, any>
+  expires_at?: string
+  ephemeral?: boolean
+  timestamp: number
+  response?: ElicitationResponse | null
+}
+
+export interface ElicitationListResult {
+  pending: ElicitationEntry[]
+  decided: ElicitationEntry[]
+}
+
 export type ViewMode = 'talk' | 'events' | 'approvals' | 'workers' | 'mcp' | 'programs'
 
 // McpServerInfo is one remote MCP server as mcp.server.list reports it. An mcp
@@ -381,11 +419,14 @@ export interface ViewSettings {
   // message's side is told only by where its avatar sits — not by which edge the
   // bubble hugs.
   centered: boolean
+  // Whether Command/Ctrl + wheel over the conversation or full-screen reader
+  // adjusts the reading text size. Off avoids accidental resizes.
+  wheelZoom: boolean
 }
 
 // ViewSettingKey names the settings the popover renders as on/off switches.
 // fontScale is not one of them: it is a choice, edited by its own control.
-export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered'
+export type ViewSettingKey = 'thinkingExpanded' | 'streamingMode' | 'responseOnly' | 'collapseEvents' | 'centered' | 'wheelZoom'
 
 // ContextInfo is what /api/context returns: which mode the SPA is in and, in
 // project mode, which project it is attached to.
@@ -462,9 +503,9 @@ export interface ProjectStartResult {
 // the talk badge's "Readme" menu entry) also use it to open a specific tab.
 // 'context' holds a reason worker's context accounting, 'model' its
 // model/provider configuration and 'programs' the programs mounted on it; all
-// three are only offered for reason-family workers; 'workspaces' (mounted
-// workspace workers, workspace.attach / workspace.detach) is offered for
-// coding workers. 'io' is the input/output history of an agent-bridge worker
+// three are only offered for reason workers; 'workspaces' (mounted workspace
+// workers, workspace.attach / workspace.detach) is likewise offered for reason
+// workers. 'io' is the input/output history of an agent-bridge worker
 // (pi / codex).
 export type WorkerDetailTab = 'info' | 'mounts' | 'readme' | 'io' | 'context' | 'model' | 'programs' | 'workspaces' | 'events' | 'perms'
 

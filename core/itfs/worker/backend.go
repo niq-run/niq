@@ -86,7 +86,14 @@ type WorkerInfo struct {
 	State string `json:"state"`
 	// Archived reports which set the worker belongs to. The ACTIVE views return
 	// false; List(true) returns the archived set with true.
-	Archived    bool           `json:"archived,omitempty"`
+	Archived bool `json:"archived,omitempty"`
+	// Builtin marks an assembly-injected worker with no declaration. Its id,
+	// type, grants and construction are owned by the binary, so the read-only
+	// roster shows it but lifecycle edits do not apply.
+	Builtin bool `json:"builtin,omitempty"`
+	// Protected marks an id whose lifecycle is owned by the assembly: it may
+	// not be suspended, restarted, archived, edited or destroyed.
+	Protected   bool           `json:"protected,omitempty"`
 	Label       string         `json:"label,omitempty"`
 	Tags        []string       `json:"tags,omitempty"`
 	Description string         `json:"description,omitempty"`

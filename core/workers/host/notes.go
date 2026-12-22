@@ -125,7 +125,7 @@ use when you passed none.
 ## Arguments
 
 Required:
-- ` + "`type`" + ` — worker type: reason, coding, workspace, program, timer, history,
+- ` + "`type`" + ` — worker type: reason, workspace, program, timer, history,
   directory, mcp, niq, or interface. For ` + "`in-process`" + ` it selects the builder; for a
   process placement it labels the worker's identity.
 

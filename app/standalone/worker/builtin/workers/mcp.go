@@ -15,7 +15,17 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 	if id == "" {
 		id = "mcp"
 	}
-	mcf, err := mcp.ParseConfig(cfg.Params)
+	// The approver role is configuration (params.approver), same rule as the
+	// workspace worker: absent = the user worker, explicit "" = approval flow
+	// disabled (persisted verbatim by approver.set).
+	params := cfg.Params
+	if params == nil {
+		params = map[string]any{}
+	}
+	approver := approverParam(params)
+	params["approver"] = approver
+	cfg.Params = params
+	mcf, err := mcp.ParseConfig(params)
 	if err != nil {
 		return coreworker.SpawnSpec{}, err
 	}
@@ -25,6 +35,12 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
+			// Elicitation goes to the configured responder; remote MCP events are
+			// delivered directed to the subscribing worker.
+			event.NewPublishPattern(event.TypeElicitationRequest),
+			event.NewPublishPattern("mcp.event"),
+			// Auth configs ask the credential broker for tokens/OAuth flows.
+			event.NewPublishPattern("credential.ensure"),
 		},
 		[]event.EventPattern{
 			event.NewPattern("worker.health"),
@@ -33,11 +49,14 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		})
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
 		return mcp.New(mcp.WorkerConfig{
-			ID:           id,
-			Bus:          ch,
-			Servers:      mcf.Servers,
-			AllowedTools: mcf.AllowedTools,
-			Params:       cfg.Params,
+			ID:               id,
+			Bus:              ch,
+			Servers:          mcf.Servers,
+			AllowedTools:     mcf.AllowedTools,
+			Approver:         approver,
+			Params:           params,
+			Secrets:          ctx.Secrets,
+			CredentialWorker: builtin.DefaultCredentialWorkerID,
 			// Runtime add/remove/update write their result into the declaration
 			// (params), not the worker's state: one source of truth, and the
 			// declaration's write path validates the references.
@@ -55,7 +74,7 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 
 // ── spawn contract ──
 var spawnParamsMCP = []builtin.ParamSpec{
-	{Name: "servers"}, {Name: "allowed_tools"},
+	{Name: "servers"}, {Name: "allowed_tools"}, {Name: "approver"},
 	{Name: "mcp"}, {Name: "readme"}, {Name: "readme_append"},
 }
 

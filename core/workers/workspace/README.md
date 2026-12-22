@@ -106,8 +106,8 @@ defines `SkillLister` — `Skills(ctx) ([]Skill, error)` — and `EmbeddedBacken
 implements it by walking its own mounts. A substitute backend provides skill
 discovery without the worker changing. The worker side (`skills.go`) only projects
 the interface as the `skills` tool and applies the optional `query` filter.
-Discovery is agentic: nothing pre-scans or seeds the skill list at spawn. A reason or
-coding worker finds the workspace over the bus (directory → `worker.discover` →
+Discovery is agentic: nothing pre-scans or seeds the skill list at spawn. A reason
+worker finds the workspace over the bus (directory → `worker.discover` →
 `skills`), so no worker is coupled to this worker's event contract at compile time.
 
 The scan is bounded so a large mount stays cheap (depth, total directories, entries);
@@ -172,17 +172,17 @@ the store migration moves it into the declaration and `Restore` ignores it.
 
 `mount.add` is the runtime mount-update extension: requests from the
 configured approver (default `user`, the app's user worker) apply directly; a request from any
-other worker parks behind an approval — the worker sends `approval.request`
-and only expands the boundary once `approval.decision` grants it, then
+other worker parks behind an elicitation — the worker sends `elicitation.request`
+and only expands the boundary once `elicitation.response` accepts it, then
 replies to the requester. Without a configured approver every request applies
 directly.
 
 The same approval pair covers tool escapes: when a tool path escapes every
 mount and an approver is configured, the worker parks the call, sends
-`approval.request`, and on approval mounts the path and re-dispatches the
+`elicitation.request`, and on accept mounts the path and re-dispatches the
 call. Pending approvals travel in the worker's Snapshot.
 
-An `approval.decision` is accepted only from the approver it was sent to (or
+An `elicitation.response` is accepted only from the responder it was sent to (or
 the current approver, after a handover); a stray decision leaves the call
 parked.
 
@@ -191,12 +191,12 @@ parked.
 The approver may be an automated worker, so the request carries everything
 needed to answer it — no source reading, no out-of-band docs:
 
-- **`approval.request` payload** — the two things the decision needs
+- **`elicitation.request` payload** — the two things the decision needs
   (`origin` = who triggered the operation, `action`, `path` = the directory the
   boundary must grow by) plus a `reply` block: the answer event
-  (`approval.decision`), the `target`, the `request_id`, a `payload_template`,
+  (`elicitation.response`), the `target`, the `request_id`, a `payload_template`,
   what each verdict does (`approved_effect` / `denied_effect`) and a `hint`.
-- **`approval.decision` is a registered capability** — it is announced in
+- **`elicitation.response` is a registered capability** — it is announced in
   `worker.ready` with `Parameters { request_id, approved, note? }` and a
   `Response { request_id, approved, resolved, mounted }`, so a reason worker
   sees it as a callable tool (e.g. `ws-proj__approval_decision`) whose
@@ -222,7 +222,7 @@ spawn `approver` param) and can be reassigned at runtime with
 `approver.set` `{"approver": "reason-auto", "reason"?: "…"}` — e.g. to a
 reason worker that decides out-of-mount requests itself, so a human no longer
 approves each one. The protocol does not change: the approver is just the
-address `approval.request` is sent to.
+address `elicitation.request` is sent to.
 
 - Once an approver is configured, **only that approver may reassign it**
   (delegation), so no worker can make itself approver and self-approve.
@@ -258,7 +258,7 @@ func (b *MyBackend) Write(ctx context.Context, path, content string) error { ...
 |---|---|
 | `worker.go` | WorkspaceWorker: bus protocol, route table, result formatting, Snapshot/Restore |
 | `mounts.go` | mount.add / mount.list extensions + MountManager probing |
-| `approval.go` | boundary-escape → approval.request flow (with the `reply` block), approval.decision capability, parked-call resolution |
+| `approval.go` | boundary-escape → elicitation.request flow (with the `reply` block), elicitation.response capability, parked-call resolution |
 | `approver.go` | approver.set — runtime handover of the approval role |
 | `mode.go` | mode.set (readwrite/readonly) extension |
 | `tools.go` | tool handler assembly from backend interfaces |

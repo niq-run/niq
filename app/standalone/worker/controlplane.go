@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
@@ -54,6 +55,14 @@ type ControlPlane struct {
 	supervisor *process.Supervisor
 	protect    []string
 	logf       func(string, ...any)
+
+	// Direct builtins are injected by the assembly rather than declared in a
+	// manifest. The manager's builder resolves them by id before asking the
+	// declarative type registry; the backend mirrors the descriptors into the
+	// read-only roster.
+	builtinMu   sync.RWMutex
+	builtins    []builtin.Direct
+	builtinByID map[string]builtin.Direct
 }
 
 // New wires a control plane. It installs the manager's spawn hook: a worker
@@ -65,16 +74,17 @@ func New(cfg Config) *ControlPlane {
 		logf = log.Printf
 	}
 	types := builtin.NewRegistry()
-	manager := workerctl.New(workerctl.Config{Store: cfg.StateStore, Build: types.Build})
 	cp := &ControlPlane{
-		manifests:  cfg.Manifests,
-		state:      cfg.StateStore,
-		supervisor: cfg.Supervisor,
-		protect:    cfg.Protect,
-		logf:       logf,
-		types:      types,
-		manager:    manager,
+		manifests:   cfg.Manifests,
+		state:       cfg.StateStore,
+		supervisor:  cfg.Supervisor,
+		protect:     cfg.Protect,
+		logf:        logf,
+		types:       types,
+		builtinByID: map[string]builtin.Direct{},
 	}
+	manager := workerctl.New(workerctl.Config{Store: cfg.StateStore, Build: cp.build})
+	cp.manager = manager
 	cp.backend = newBackend(backendConfig{
 		ProjectID:  cfg.ProjectID,
 		Manager:    manager,
@@ -96,6 +106,132 @@ func New(cfg Config) *ControlPlane {
 		return cp.manifests.Add(&m)
 	})
 	return cp
+}
+
+// build resolves direct builtins by id before falling through to the
+// declarative type registry. Direct specs are fixed at registration and never
+// written to a manifest; the manager's spawn hook is only reached by Create,
+// not recovery.
+func (c *ControlPlane) build(cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
+	c.builtinMu.RLock()
+	d, ok := c.builtinByID[cfg.ID]
+	c.builtinMu.RUnlock()
+	if ok && cfg.Type == d.Type {
+		spec := d.Spec
+		spec.Config = cfg
+		return spec, nil
+	}
+	return c.types.Build(cfg)
+}
+
+// RegisterBuiltins installs the assembly-injected infrastructure workers.
+// Registration happens before Recover: ids, types and descriptors are
+// code-owned, must not collide with a project declaration, and appear in the
+// read-only roster as builtin+protected entries.
+func (c *ControlPlane) RegisterBuiltins(specs []builtin.Direct) error {
+	activeArchived := map[string]bool{}
+	archived, err := c.manifests.List(true)
+	if err != nil {
+		return fmt.Errorf("builtins: list archived manifests: %w", err)
+	}
+	for _, m := range archived {
+		activeArchived[m.ID] = true
+	}
+	active, err := c.manifests.List(false)
+	if err != nil {
+		return fmt.Errorf("builtins: list manifests: %w", err)
+	}
+	existingManifest := map[string]bool{}
+	for _, m := range active {
+		existingManifest[m.ID] = true
+	}
+	c.builtinMu.Lock()
+	defer c.builtinMu.Unlock()
+	seen := make(map[string]bool, len(specs))
+	for _, d := range specs {
+		if d.ID == "" || d.Type == "" {
+			return fmt.Errorf("builtin: id and type are required")
+		}
+		if d.Spec.Config.ID != d.ID || d.Spec.Config.Type != d.Type {
+			return fmt.Errorf("builtin %s: spec config is %s/%s, want %s/%s", d.ID, d.Spec.Config.ID, d.Spec.Config.Type, d.ID, d.Type)
+		}
+		if d.Spec.Connect == nil || d.Spec.Build == nil {
+			return fmt.Errorf("builtin %s: spec needs Connect and Build", d.ID)
+		}
+		if seen[d.ID] {
+			return fmt.Errorf("builtin %s declared twice", d.ID)
+		}
+		if _, dup := c.builtinByID[d.ID]; dup {
+			return fmt.Errorf("builtin %s already registered", d.ID)
+		}
+		if existingManifest[d.ID] {
+			return fmt.Errorf("builtin %s collides with an active worker declaration", d.ID)
+		}
+		if activeArchived[d.ID] {
+			return fmt.Errorf("builtin %s collides with an archived worker declaration", d.ID)
+		}
+		seen[d.ID] = true
+	}
+	for _, d := range specs {
+		c.builtins = append(c.builtins, d)
+		c.builtinByID[d.ID] = d
+		cfg := d.Spec.Config
+		c.backend.addBuiltin(coreworker.WorkerInfo{
+			ID:          d.ID,
+			Type:        d.Type,
+			Placement:   coreworker.PlacementInProcess,
+			Builtin:     true,
+			Protected:   d.Protected,
+			Label:       cfg.Label,
+			Tags:        append([]string(nil), cfg.Tags...),
+			Description: cfg.Description,
+		}, false)
+	}
+	return nil
+}
+
+// RegisterHostedBuiltin adds an app-hosted worker (the credential broker or
+// the WebUI's user worker) to the read-only builtin roster. Its lifecycle is
+// joined by the assembly rather than driven through the instance manager, so
+// the backend only records it as protected metadata.
+func (c *ControlPlane) RegisterHostedBuiltin(id, typ, description string) error {
+	if id == "" || typ == "" {
+		return fmt.Errorf("hosted builtin: id and type are required")
+	}
+	c.builtinMu.Lock()
+	defer c.builtinMu.Unlock()
+	if _, dup := c.builtinByID[id]; dup {
+		return fmt.Errorf("builtin %s already registered", id)
+	}
+	if m, ok, err := c.manifests.Get(id); err != nil {
+		return err
+	} else if ok && m != nil {
+		return fmt.Errorf("builtin %s collides with an active worker declaration", id)
+	}
+	if archived, err := c.manifests.List(true); err != nil {
+		return err
+	} else {
+		for _, m := range archived {
+			if m.ID == id {
+				return fmt.Errorf("builtin %s collides with an archived worker declaration", id)
+			}
+		}
+	}
+	c.backend.addBuiltin(coreworker.WorkerInfo{
+		ID:          id,
+		Type:        typ,
+		Placement:   coreworker.PlacementInProcess,
+		Builtin:     true,
+		Protected:   true,
+		Description: description,
+	}, true)
+	return nil
+}
+
+func (c *ControlPlane) directBuiltins() []builtin.Direct {
+	c.builtinMu.RLock()
+	defer c.builtinMu.RUnlock()
+	return append([]builtin.Direct(nil), c.builtins...)
 }
 
 // TypeSpecs returns one built-in worker type's spawn-parameter contract.
@@ -136,20 +272,49 @@ func (c *ControlPlane) Manifest() coreworker.Manifest { return c.backend }
 // then process workers are resumed, so the bus-facing workers exist before a
 // child connects.
 func (c *ControlPlane) Recover(ctx context.Context) error {
-	c.backend.markProtected(c.protect)
+	direct := c.directBuiltins()
+	protect := append([]string(nil), c.protect...)
+	for _, d := range direct {
+		// Direct builtins own their grants in code: refresh them on every
+		// start, before any channel connects. There is no stored ACL to edit.
+		if err := builtin.RefreshIdentity(c.backend.bus, d.Identity()); err != nil {
+			return fmt.Errorf("recover: builtin %s identity: %w", d.ID, err)
+		}
+		if d.Protected {
+			protect = append(protect, d.ID)
+		}
+	}
+	c.backend.markProtected(protect)
 
 	manifests, err := c.manifests.List(false)
 	if err != nil {
 		return fmt.Errorf("recover: list manifests: %w", err)
 	}
-	inProc := make([]coreworker.WorkerConfig, 0, len(manifests))
+	inProc := make([]coreworker.WorkerConfig, 0, len(direct)+len(manifests))
+	// Direct infrastructure starts first so the declarative workers can call
+	// host/directory/timer/program during their own start.
+	for _, d := range direct {
+		inProc = append(inProc, d.Spec.Config)
+	}
 	for _, m := range manifests {
 		if PlacementOf(*m) == coreworker.PlacementInProcess {
 			inProc = append(inProc, SpawnConfig(*m))
 		}
 	}
-	if err := c.manager.RecoverAll(ctx, inProc, c.protect); err != nil {
+	if err := c.manager.RecoverAll(ctx, inProc, protect); err != nil {
 		return err
+	}
+	// Core builtins are required and always run. A legacy persisted "suspended"
+	// state is healed here instead of leaving infrastructure offline.
+	for _, d := range direct {
+		if !c.manager.Has(d.ID) {
+			return fmt.Errorf("recover: required builtin %s failed to start", d.ID)
+		}
+		if c.managerState(d.ID) == string(coreworker.StateSuspended) {
+			if err := c.manager.Resume(ctx, d.ID); err != nil {
+				return fmt.Errorf("recover: resume builtin %s: %w", d.ID, err)
+			}
+		}
 	}
 	for _, m := range manifests {
 		if PlacementOf(*m) == coreworker.PlacementInProcess {
@@ -164,6 +329,15 @@ func (c *ControlPlane) Recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (c *ControlPlane) managerState(id string) string {
+	for _, wi := range c.manager.List("") {
+		if wi.ID == id {
+			return wi.State
+		}
+	}
+	return ""
 }
 
 // Stop releases everything the control plane owns: snapshot live workers while

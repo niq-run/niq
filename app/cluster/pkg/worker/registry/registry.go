@@ -21,7 +21,7 @@ type Registry struct {
 func New() *Registry {
 	r := &Registry{factories: make(map[string]worker.Factory)}
 	for _, typ := range []string{
-		"reason", "workspace", "coding", "host", "timer",
+		"reason", "workspace", "host", "timer",
 		"directory", "program", "mcp", "niq", "history", "agent",
 	} {
 		r.Register(typ, StubFactory{})

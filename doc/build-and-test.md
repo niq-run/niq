@@ -163,6 +163,11 @@ with hot module reload:
 - the gateway's own UI: http://localhost:5173/
 - a project's UI: http://localhost:5173/p/&lt;id&gt;/ (that project must be running)
 
+To preview the same Vite page inside the installed Tauri shell (still proxying
+to the local gateway), toggle **视图 → 开发模式 (Vite :5173)** in the shell's
+native menu bar; the current window switches to the dev server dynamically and
+keeps its project path.
+
 Reload the dev page after a gateway restart, and remember that a *project* page
 loads the bundle of the process serving it — so a stale project keeps showing the
 old UI until you restart that instance (`niq restart -p`).

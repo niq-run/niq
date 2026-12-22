@@ -83,7 +83,7 @@ func TestServeUIFileCompressesCachesAndRevalidates(t *testing.T) {
 		t.Fatalf("identity body mismatch: %d bytes", len(raw))
 	}
 
-	// index.html revalidates on every load and is compressed too.
+	// index.html must never be stored across a desktop rebuild.
 	req4, _ := stdhttp.NewRequest("GET", srv.URL+"/", nil)
 	req4.Header.Set("Accept-Encoding", "gzip")
 	resp4, err := client.Do(req4)
@@ -91,7 +91,7 @@ func TestServeUIFileCompressesCachesAndRevalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp4.Body.Close()
-	if cc := resp4.Header.Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("index Cache-Control=%q, want no-cache", cc)
+	if cc := resp4.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("index Cache-Control=%q, want no-store", cc)
 	}
 }

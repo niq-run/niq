@@ -18,8 +18,9 @@ func TestE2EDirectoryRosterAnswersWhoIsHere(t *testing.T) {
 	reqID := sendEvent(t, g, project, "directory", "search", nil)
 	reply := stream.Await(t, "the roster reply", 15*time.Second, repliesTo(reqID))
 
-	// The default template's workers are all on this bus.
-	mustContain(t, reply, "timer", "directory", "host", "program")
+	// The default project has its declarative workers and the assembly-injected
+	// builtins on this bus.
+	mustContain(t, reply, "timer", "directory", "history", "host", "program", "credential")
 }
 
 // TestE2EDirectorySearchFindsByKeyword: a query narrows the roster and reports

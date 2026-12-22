@@ -6,24 +6,24 @@ import { memo, useEffect, useState, type CSSProperties, type ReactNode } from 'r
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { fontSizes } from '../../theme'
-import { makeMdComponents } from '../../components/MarkdownComponents'
-import CollapsibleCode from '../../components/CollapsibleCode'
-import ThinkingBlock from '../../components/ThinkingBlock'
-import ResponseBlock from '../../components/ResponseBlock'
-import SystemReminderBlock from '../../components/SystemReminderBlock'
-import ImageLightbox from '../../components/ImageLightbox'
+import { makeMdComponents } from '../../components/talk/MarkdownComponents'
+import CollapsibleCode from '../../components/ui/CollapsibleCode'
+import ThinkingBlock from '../../components/talk/ThinkingBlock'
+import ResponseBlock from '../../components/talk/ResponseBlock'
+import SystemReminderBlock from '../../components/talk/SystemReminderBlock'
+import ImageLightbox from '../../components/media/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
   formatTime, splitSystemReminder, inputContent, getRoundMeta,
   type UsageParts, type TurnUsage,
-} from '../../components/talk-utils'
-import UsageLabel from '../../components/UsageLabel'
+} from '../../components/talk/talk-utils'
+import UsageLabel from '../../components/talk/UsageLabel'
 import type { EventPayload } from '../../types'
 import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
-import PlaceholderChip from '../../components/PlaceholderChip'
-import { referenceHoverContent, imageHoverContent } from '../../components/placeholderChipStyle'
+import PlaceholderChip from '../../components/talk/PlaceholderChip'
+import { referenceHoverContent, imageHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
 import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
@@ -73,7 +73,7 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
   if (!showBadge) return null
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: extraPad ? 16 : undefined, marginBottom: 12, justifyContent: alignRight ? 'flex-end' : 'flex-start' }}>
-      <WorkerBadge id={workerId} show={true} humanId={ctx.humanId} isReason={ctx.isReason} isPartner={ctx.isPartner} onMention={ctx.onMention} onOpenDetail={ctx.onOpenDetail} onAddFilter={ctx.onAddFilter} onFocusWorker={ctx.onFocusWorker} displayName={ctx.displayName} />
+      <WorkerBadge id={workerId} show={true} humanId={ctx.humanId} isReason={ctx.isReason} isPartner={ctx.isPartner} onMention={ctx.onMention} onOpenDetail={ctx.onOpenDetail} onAddFilter={ctx.onAddFilter} onFocusWorker={ctx.onFocusWorker} displayName={ctx.displayName} alignRight={alignRight} />
     </div>
   )
 }
@@ -111,14 +111,17 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
           return <span key={i} style={{ whiteSpace: 'pre-wrap' }}>{p.text}</span>
         }
         if (p.type === 'mention') {
+          const kindLabel = '@' + t('talk.worker')
+          const worker = p.worker
           return (
             <PlaceholderChip
               key={i}
-              kindLabel="@"
+              kindLabel={kindLabel}
               name={p.name}
               dataKind="mention"
               sentence={p.raw}
               colors={colors}
+              hover={worker ? () => workerHoverContent(worker, kindLabel, t) : undefined}
             />
           )
         }
@@ -214,11 +217,11 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           // bubble takes the row's column width and the row's textAlign places it.
           ...cardBox(ctx, alignRight),
           textAlign: 'left',
-          // One surface for every message; a bubble addressed to a worker is
-          // marked by a theme-blue border instead, which also separates the sides
-          // in centred layout where the position no longer does.
+          // One surface for every message, and one neutral border for both
+          // sides: the accent outline on the human's own bubbles made them read
+          // as highlighted, not just as messages.
           background: colors.inputBg,
-          border: '1px solid ' + (alignRight ? colors.accent : colors.border),
+          border: '1px solid ' + colors.border,
           padding: alignRight ? '10px 14px' : '6px 10px',
           // A message body is reading text, so it follows the view's text size;
           // everything else in the row (badges, time, trace link) stays fixed.
@@ -234,12 +237,12 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         <div style={{ marginBottom: 4, display: 'flex', alignItems: 'baseline', gap: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start', flexWrap: 'wrap', rowGap: 4 }}>
           {targets.length > 0 ? (
             <>
-              <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
-              {/* One "@name" per addressee — plain text, no boxes. Click =
-                  mention (same as a sender badge); right-click = the worker
-                  menu. */}
-              {targets.map(id => (
-                <MentionTarget key={id} id={id} ctx={ctx} />
+              {/* Both sides of "sender → receiver" are worker labels with the
+                  same avatar gestures: click for details, ⌘/Ctrl+click to
+                  mention, right-click/long-press for the worker menu. */}
+              <MentionTarget id={evt.worker_id} ctx={ctx} arrow={false} bold />
+              {targets.map((id, idx) => (
+                <MentionTarget key={id} id={id} ctx={ctx} arrow={idx === 0} />
               ))}
             </>
           ) : (
@@ -353,7 +356,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         }}
       >
         <div style={{ marginBottom: 4, display: 'flex', alignItems: 'baseline', gap: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start', flexWrap: 'wrap', rowGap: 4 }}>
-          <span style={{ fontSize: fontSizes.sm, color: colors.accent, fontWeight: 'bold' }}>{ctx.displayName(evt.worker_id)}</span>
+          <MentionTarget id={evt.worker_id} ctx={ctx} arrow={false} bold />
           {target && <MentionTarget id={target} ctx={ctx} />}
           <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
           <EventDetailLink evt={evt} ctx={ctx} />
@@ -518,8 +521,13 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
 
 function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
-  const approved = decision?.payload?.approved === true
+  const approved = decision?.type === 'elicitation.response'
+    ? decision.payload?.action === 'accept'
+    : decision?.payload?.approved === true
   const note = typeof decision?.payload?.note === 'string' ? decision.payload.note : ''
+  const requestCtx = evt.type === 'elicitation.request' && evt.payload?.context && typeof evt.payload.context === 'object'
+    ? evt.payload.context
+    : evt.payload ?? {}
   // A pending request starts open — it is asking for a decision. Once decided
   // it starts folded: the verdict line still shows under the header, the
   // payload stays one click away. expandedContent holds the ids whose state
@@ -531,8 +539,11 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   // The trigger, not the workspace that forwarded the request: that is who the
   // human is being asked to vouch for. The target path is the other half of
   // the decision.
-  const origin = typeof evt.payload?.origin === 'string' && evt.payload.origin !== '' ? evt.payload.origin : evt.worker_id
-  const targetPath = typeof evt.payload?.path === 'string' ? evt.payload.path : ''
+  const origin = typeof requestCtx?.origin === 'string' && requestCtx.origin !== '' ? requestCtx.origin : evt.worker_id
+  const targetPath = typeof requestCtx?.path === 'string' ? requestCtx.path : ''
+  const reason = typeof evt.payload?.message === 'string' && evt.payload.message !== ''
+    ? evt.payload.message
+    : t(requestCtx?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -549,7 +560,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
         {targetPath && (
           <div style={{ marginTop: 6, fontFamily: 'monospace', fontSize: fontSizes.sm, color: colors.text, wordBreak: 'break-all' }}>{targetPath}</div>
         )}
-        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
+        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{reason}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
           <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />

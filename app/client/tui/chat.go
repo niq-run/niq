@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,7 +46,7 @@ const (
 // history. It is a blacklist, not a whitelist: an event type not named here
 // (worker.discover, a future meta tool, …) pages in by default. Lifecycle
 // presence is the exception worth dropping; the conversation-bearing worker
-// events stay. The client-side filter then narrows to one worker.
+// events stay. scopeQuery adds the talk-partner worker scope on top.
 var historyQuery = contract.HistoryQuery{
 	Exclude: []string{
 		"event.delivered",
@@ -67,6 +68,13 @@ type sendResult struct {
 	err   error
 }
 
+// stopResult is one /api/abort reply, delivered back to the chat loop so the
+// network call never blocks the input loop.
+type stopResult struct {
+	target string
+	err    error
+}
+
 // providerResult is an async provider fetch or model switch, delivered back to
 // the chat loop. switched distinguishes a switch reply (sw) from a list fetch
 // (list).
@@ -85,6 +93,7 @@ type chat struct {
 	client    *contract.Client
 	projectID string
 	sends     chan sendResult
+	stops     chan stopResult
 
 	width, height int
 	in            *input
@@ -93,9 +102,18 @@ type chat struct {
 
 	partners []contract.Worker
 	workers  []contract.Worker // the full roster (workspace workers hold the skills)
-	targets  []menuItem        // the target picker's rows
-	target   string            // where the next message goes
-	filter   string            // "" = all workers, else one worker
+	// talkers is the set of conversation partner ids (reason / niq), the scope
+	// the transcript shares with the WebUI's talk view: bus housekeeping between
+	// non-partner workers (credential polls, workspace internals) stays out.
+	// nil means the roster is not known yet, so nothing is filtered.
+	talkers map[string]bool
+	// uiQueries remembers request ids of the human interface's housekeeping
+	// queries (transient panel fetches, discover/readme) so their replies stay
+	// out of the transcript, like the WebUI's isUiHousekeeping.
+	uiQueries map[string]bool
+	targets   []menuItem // the target picker's rows
+	target    string     // where the next message goes
+	filter    string     // "" = all workers, else one worker
 
 	events     []contract.Event
 	seen       map[string]bool
@@ -119,10 +137,21 @@ type chat struct {
 	menuCur                  int
 	menuStart, menuCount     int
 	menuTopY, menuX0, menuX1 int
-	// palette is the inline slash-command list (menuNone = closed), raised under
-	// the composer by a confirmed /command; paletteCur is its highlighted row.
+	// palette is the inline option list (menuNone = closed) raised by a
+	// confirmed command; paletteCur is its highlighted row.
 	palette    menuKind
 	paletteCur int
+	// exMode is the normal-mode command line: ':' or '/' opens it, its text
+	// filters the command tree, Enter runs the highlighted row.
+	exMode bool
+	exText string
+	// cmdAt records that the open command list is the composer's '@' reference
+	// list (workers + experience) rather than the ':' command line.
+	cmdAt bool
+	// brief folds every process run into one summary row (count, plus the last
+	// block only while the run has not been answered yet); detail is the full
+	// transcript.
+	brief bool
 	// cmdCur is the highlighted row of the live command menu (the list shown while
 	// the draft is a /command), an index into the filtered command list. cmdPath is
 	// the open branch of the command tree: nil at the root, ["experience"], then
@@ -204,7 +233,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	}
 	partners := talkPartners(workers)
 	if len(partners) == 0 {
-		return fmt.Errorf("project %s has no talk partner (a reason, coding or niq worker)", projectID)
+		return fmt.Errorf("project %s has no talk partner (a reason or niq worker)", projectID)
 	}
 
 	state, err := term.MakeRaw(fd)
@@ -212,6 +241,8 @@ func RunChat(cl *contract.Client, projectID string) error {
 		return err
 	}
 	defer term.Restore(fd, state)
+
+	loadThemePreference()
 
 	scr := screen.NewScreen(os.Stdout, fd)
 	scr.Start()
@@ -227,6 +258,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 		in:                newInput(),
 		partners:          partners,
 		workers:           workers,
+		talkers:           talkerSet(workers),
 		targets:           buildTargets(workers),
 		target:            pickTarget(partners),
 		uploadFiles:       uploadsFiles(baseURL),
@@ -245,6 +277,7 @@ func RunChat(cl *contract.Client, projectID string) error {
 	notes := make(chan string, 16)
 	histories := make(chan historyResult, 4)
 	c.sends = make(chan sendResult, 4)
+	c.stops = make(chan stopResult, 4)
 	c.provResults = make(chan providerResult, 8)
 	c.refResults = make(chan refResult, 8)
 	keys := make(chan press, 32)
@@ -285,6 +318,9 @@ loop:
 			c.render()
 		case res := <-c.sends:
 			c.applySend(res)
+			c.render()
+		case res := <-c.stops:
+			c.applyStop(res)
 			c.render()
 		case res := <-c.provResults:
 			c.applyProviderResult(res)
@@ -365,6 +401,9 @@ loop:
 // streams in as it is produced, and the final reason.thinking event (which carries
 // the whole text) clears the buffer.
 func (c *chat) addLive(ev contract.Event) bool {
+	if c.housekeeping(ev) || !c.inTalkScope(ev) {
+		return false
+	}
 	switch ev.Type {
 	case "reason.thinking_delta":
 		s := text.ContentText(ev.Payload["content"], ev.Payload["text"])
@@ -401,6 +440,9 @@ func (c *chat) mergeHistory(older []contract.Event) int {
 				continue
 			}
 			c.seen[ev.ID] = true
+		}
+		if c.housekeeping(ev) || !c.inTalkScope(ev) {
+			continue
 		}
 		batch = append(batch, ev)
 	}
@@ -475,6 +517,43 @@ func (c *chat) applySend(res sendResult) {
 	if c.in.empty() {
 		c.in.setDraft(res.text)
 	}
+}
+
+// stopTarget sends the same worker.abort signal as the WebUI's Stop button to
+// the current target. The HTTP call runs in the background so the composer
+// stays responsive; its result flashes in the rule when it returns.
+func (c *chat) stopTarget(ctx context.Context) {
+	target := c.target
+	if target == "" {
+		c.flash("no target to stop")
+		return
+	}
+	if c.client == nil {
+		c.flash("stop → " + target)
+		return
+	}
+	client, projectID := c.client, c.projectID
+	c.flash("stopping " + target + "…")
+	go func() {
+		err := client.Abort(projectID, target)
+		res := stopResult{target: target, err: err}
+		if c.stops == nil {
+			return
+		}
+		select {
+		case c.stops <- res:
+		case <-ctx.Done():
+		}
+	}()
+}
+
+// applyStop folds an abort reply into the rule's status line.
+func (c *chat) applyStop(res stopResult) {
+	if res.err != nil {
+		c.flash("stop failed: " + res.err.Error())
+		return
+	}
+	c.flash("stop → " + res.target)
 }
 
 // syncProviders starts a fetch for the dock's bound worker when its providers
@@ -578,7 +657,7 @@ func (c *chat) startHistory(ctx context.Context, anchor string, limit int, out c
 	}
 	c.loading = true
 	go func() {
-		evs, err := c.client.EventsBefore(ctx, c.projectID, anchor, historyQuery, limit)
+		evs, err := c.client.EventsBefore(ctx, c.projectID, anchor, c.scopeQuery(), limit)
 		select {
 		case out <- historyResult{events: evs, err: err, limit: limit}:
 		case <-ctx.Done():
@@ -691,7 +770,7 @@ func orStr(s, fallback string) string {
 // talkPartnerTypes are the worker types a terminal can converse with — the ones
 // that consume worker.input and answer in the conversation. This mirrors the
 // WebUI's TALK_PARTNER_TYPES so both interfaces agree on who is addressable.
-var talkPartnerTypes = map[string]bool{"reason": true, "coding": true, "niq": true}
+var talkPartnerTypes = map[string]bool{"reason": true, "niq": true}
 
 // talkPartners keeps the workers a message can be addressed to, in listing order.
 func talkPartners(workers []contract.Worker) []contract.Worker {
@@ -702,6 +781,120 @@ func talkPartners(workers []contract.Worker) []contract.Worker {
 		}
 	}
 	return out
+}
+
+// talkerSet returns the conversation partner ids in a roster (reason / niq),
+// the set the transcript is scoped to, like the WebUI's talk view.
+func talkerSet(workers []contract.Worker) map[string]bool {
+	set := make(map[string]bool)
+	for _, w := range workers {
+		if talkPartnerTypes[w.Type] {
+			set[w.ID] = true
+		}
+	}
+	return set
+}
+
+// ensureTalkers lazily builds the partner set when a chat was constructed
+// without one (tests, or a roster that arrived after construction). A nil
+// roster leaves the set nil, which means "scope unknown, show everything".
+func (c *chat) ensureTalkers() map[string]bool {
+	if c.talkers == nil && len(c.workers) > 0 {
+		c.talkers = talkerSet(c.workers)
+	}
+	return c.talkers
+}
+
+// isElicitationRequest reports whether ev is a human elicitation (new
+// unified protocol, or legacy approval.request for old history pages).
+func isElicitationRequest(ev contract.Event) bool {
+	return ev.Type == "elicitation.request" || ev.Type == "approval.request"
+}
+
+// elicitationOrigin reads the origin from the unified envelope's context, or
+// the legacy approval payload.
+func elicitationOrigin(ev contract.Event) string {
+	if ctx, ok := ev.Payload["context"].(map[string]any); ok {
+		for _, key := range []string{"origin", "worker_id"} {
+			if caller, _ := ctx[key].(string); caller != "" {
+				return caller
+			}
+		}
+	}
+	for _, key := range []string{"origin", "worker_id"} {
+		if caller, _ := ev.Payload[key].(string); caller != "" {
+			return caller
+		}
+	}
+	return ""
+}
+
+// inTalkScope mirrors the WebUI's relevantEvents scope: an event belongs to the
+// conversation when a reason / niq partner sent it, is its target, or is among
+// its recipients. The human's own approval requests are always in scope; worker
+// approvals are scoped by their originating caller. Everything else on the bus
+// (credential polling, workspace internals, UI panel queries and their replies)
+// is housekeeping and stays out.
+func (c *chat) inTalkScope(ev contract.Event) bool {
+	talkers := c.ensureTalkers()
+	if talkers == nil {
+		return true
+	}
+	if isElicitationRequest(ev) {
+		if ev.WorkerID == userWorkerID {
+			return true
+		}
+		if caller := elicitationOrigin(ev); caller != "" {
+			return talkers[caller]
+		}
+	}
+	if talkers[ev.WorkerID] || talkers[ev.TargetWorkerID] {
+		return true
+	}
+	for _, r := range ev.Recipients {
+		if talkers[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// housekeeping drops the human interface's own read-only queries and their
+// replies: a discover/readme or any transient request the user worker sends to
+// fill a detail panel, plus every event carrying that request id. This mirrors
+// the WebUI's live isUiHousekeeping filter.
+func (c *chat) housekeeping(ev contract.Event) bool {
+	if ev.RequestID != "" && c.uiQueries[ev.RequestID] {
+		return true
+	}
+	if ev.WorkerID == userWorkerID && (ev.Transient || ev.Type == "worker.discover" || ev.Type == "worker.readme") {
+		if ev.RequestID != "" {
+			if c.uiQueries == nil {
+				c.uiQueries = map[string]bool{}
+			}
+			if len(c.uiQueries) >= 200 {
+				c.uiQueries = map[string]bool{}
+			}
+			c.uiQueries[ev.RequestID] = true
+		}
+		return true
+	}
+	return false
+}
+
+// scopeQuery is the history query for the conversation: the shared noise
+// blacklist plus the partner ids, so paging does not spend its budget on
+// non-conversation traffic (the WebUI passes the same scope).
+func (c *chat) scopeQuery() contract.HistoryQuery {
+	q := historyQuery
+	if talkers := c.ensureTalkers(); len(talkers) > 0 {
+		q.Workers = make([]string, 0, len(talkers))
+		for id := range talkers {
+			q.Workers = append(q.Workers, id)
+		}
+		sort.Strings(q.Workers)
+	}
+	return q
 }
 
 // pickTarget chooses the worker a message goes to by default: the first online
@@ -766,6 +959,14 @@ func inputRecipients(ev contract.Event) []string {
 func matchesFilter(ev contract.Event, filter string) bool {
 	if filter == "" {
 		return true
+	}
+	if isElicitationRequest(ev) {
+		if ev.WorkerID == userWorkerID {
+			return true
+		}
+		if elicitationOrigin(ev) == filter {
+			return true
+		}
 	}
 	if ev.WorkerID == filter || ev.TargetWorkerID == filter {
 		return true

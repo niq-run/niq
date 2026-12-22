@@ -235,6 +235,10 @@ type restoreState struct {
 	mu             sync.Mutex
 	restored       atomic.Bool
 	triggerRestore func() error
+	// needsRestore optionally overrides the generic NeedsRestore filter for
+	// worker types whose transient read-only queries still depend on restored
+	// persisted state (the reason worker's context.status is the canonical one).
+	needsRestore func(event.Event) bool
 }
 
 // SetRestoreTrigger injects the assembly-supplied restore trigger. A non-nil
@@ -247,6 +251,17 @@ func (w *BaseWorker) SetRestoreTrigger(triggerRestore func() error) {
 	r.mu.Lock()
 	r.triggerRestore = triggerRestore
 	r.restored.Store(triggerRestore == nil)
+	r.mu.Unlock()
+}
+
+// SetNeedsRestore installs an optional worker-specific restore filter. It runs
+// instead of NeedsRestore, so a worker can require its snapshot to be loaded
+// before a transient request that reads persisted state (event history
+// transience and state dependency are different questions). Call before Start.
+func (w *BaseWorker) SetNeedsRestore(needs func(event.Event) bool) {
+	r := w.restoreGate()
+	r.mu.Lock()
+	r.needsRestore = needs
 	r.mu.Unlock()
 }
 
@@ -296,7 +311,15 @@ func NeedsRestore(evt event.Event) bool {
 
 // EnsureRestoredFor applies the event-level filter and then the restore gate.
 func (w *BaseWorker) EnsureRestoredFor(evt event.Event) error {
-	if !NeedsRestore(evt) {
+	r := w.restoreGate()
+	r.mu.Lock()
+	filter := r.needsRestore
+	r.mu.Unlock()
+	if filter != nil {
+		if !filter(evt) {
+			return nil
+		}
+	} else if !NeedsRestore(evt) {
 		return nil
 	}
 	return w.EnsureRestored()

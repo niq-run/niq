@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
-import { getContentText, oneLine } from '../components/talk-utils'
+import { getContentText, oneLine } from '../components/talk/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
+import { getProjectStorage, removeProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 
 // Where the opt-in is remembered across reloads.
 // Kept under its original key so an existing opt-in survives the rename.
@@ -18,8 +19,8 @@ function readPermission(): NotifyPermission {
   return Notification.permission as NotifyPermission
 }
 
-function readOptIn(): boolean {
-  try { return localStorage.getItem(NOTIFY_KEY) === '1' } catch { return false }
+function readOptIn(project?: string): boolean {
+  return getProjectStorage(NOTIFY_KEY, project) === '1'
 }
 
 // Browser notifications: approval requests and finished turns. The sidebar's
@@ -35,8 +36,13 @@ function readOptIn(): boolean {
 // project's backlog.
 export function useApprovalNotifications(scope: string, view: ViewMode, onNavigate: () => void) {
   const { t } = useI18n()
+  const projectScope = useProjectScope()
   const [permission, setPermission] = useState<NotifyPermission>(() => readPermission())
-  const [on, setOn] = useState(() => readOptIn())
+  const [on, setOn] = useState(() => readOptIn(projectScope))
+
+  useEffect(() => {
+    setOn(readOptIn(projectScope))
+  }, [projectScope])
 
   // The values the notify path reads, kept in refs so the announce callback
   // stays stable and the poll that calls it is never restarted.
@@ -68,10 +74,8 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     if (perm === 'granted') {
       const next = !onRef.current
       setOn(next)
-      try {
-        if (next) localStorage.setItem(NOTIFY_KEY, '1')
-        else localStorage.removeItem(NOTIFY_KEY)
-      } catch { /* ignore persistence failure */ }
+      if (next) setProjectStorage(NOTIFY_KEY, '1', projectScope)
+      else removeProjectStorage(NOTIFY_KEY, projectScope)
       return
     }
     if (perm !== 'default') return
@@ -79,9 +83,9 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
       setPermission(p as NotifyPermission)
       if (p !== 'granted') return
       setOn(true)
-      try { localStorage.setItem(NOTIFY_KEY, '1') } catch { /* ignore */ }
+      setProjectStorage(NOTIFY_KEY, '1', projectScope)
     }).catch(() => { /* the prompt was dismissed */ })
-  }, [])
+  }, [projectScope])
 
   // The permission can change outside the page (the site's own setting in the
   // browser, or a policy update). Re-reading it when the tab comes back means

@@ -412,14 +412,10 @@ func (w *BaseReasonWorker) LLMToolDefs() []llm.ToolDef {
 	return w.toolListBuilder(w)
 }
 
-// isReasonFamilyWorkerType reports whether an announced worker type is a
-// reason-family worker (the generic reason worker or the coding worker). A
-// reason-family worker's ready lists the events IT responds to, not callable
-// capabilities for peers, so the discovery path ignores it as a tool source.
+// isReasonFamilyWorkerType reports whether an announced worker type is the
+// reason-family worker. A reason-family worker's ready lists the events IT
+// responds to, not callable capabilities for peers, so the discovery path
+// ignores it as a tool source.
 func isReasonFamilyWorkerType(v any) bool {
-	switch v {
-	case "reason", "coding":
-		return true
-	}
-	return false
+	return v == "reason"
 }

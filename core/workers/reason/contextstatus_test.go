@@ -190,3 +190,62 @@ func TestContextUsageSurvivesSnapshot(t *testing.T) {
 		t.Fatalf("rounds after restore = %d, want 2", rounds)
 	}
 }
+
+// TestContextStatusRestoresLazyWorker verifies a transient context.status
+// query still loads the persisted snapshot before answering. Without the
+// reason-specific restore filter, a lazy-restored worker after a restart
+// answered from a blank contextUsage and the detail panel showed no data.
+func TestContextStatusRestoresLazyWorker(t *testing.T) {
+	cached := 900
+	w1 := newTestWorker(&staticProvider{}, newTestChannel())
+	w1.mu.Lock()
+	w1.contextWindow = 1000
+	w1.roundBreakdown = []contextSection{{Key: breakdownSystem, Tokens: 1000}}
+	w1.recordContextUsage(llm.Message{Usage: &llm.Usage{
+		InputTokens: 1000, OutputTokens: 50, TotalTokens: 1050, CacheReadTokens: &cached,
+	}})
+	w1.mu.Unlock()
+	snap, err := w1.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch := newTestChannel()
+	w2 := NewBaseReasonWorker(Config{ID: "r1", Provider: &staticProvider{}, Bus: ch})
+	w2.SetRestoreTrigger(func() error { return w2.Restore(snap) })
+	if w2.Restored() {
+		t.Fatal("worker with lazy restore trigger should start unrestored")
+	}
+
+	evt := event.New(TypeContextStatus, "caller", nil)
+	evt.RequestId = "ctx-after-restart"
+	evt.Transient = true // read-only query, omitted from durable history
+	if !w2.PrepareEvent(evt) {
+		t.Fatal("context.status should be prepared after restoring the snapshot")
+	}
+	w2.process(context.Background(), evt)
+
+	replies := ch.eventsOf(event.TypeRequestCompleted)
+	if len(replies) != 1 {
+		t.Fatalf("expected one context.status reply, got %d", len(replies))
+	}
+	var snapOut struct {
+		ContextWindow int    `json:"context_window"`
+		UsedTokens    int    `json:"used_tokens"`
+		Rounds        uint64 `json:"rounds"`
+		Breakdown     []struct {
+			Key    string `json:"key"`
+			Tokens int    `json:"tokens"`
+		} `json:"breakdown"`
+	}
+	b, _ := json.Marshal(replies[0].Payload)
+	if err := json.Unmarshal(b, &snapOut); err != nil {
+		t.Fatal(err)
+	}
+	if snapOut.UsedTokens != 1050 || snapOut.Rounds != 1 {
+		t.Fatalf("context.status after lazy restore = %+v", snapOut)
+	}
+	if len(snapOut.Breakdown) == 0 {
+		t.Fatal("context.status after lazy restore lost the breakdown")
+	}
+}

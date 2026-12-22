@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// The gateway's remembered default address (`~/.niq/common/config.json`).
 pub const DEFAULT_URL: &str = "http://127.0.0.1:9527";
 
+/// The local Vite dev server the shell's 开发模式 switches to.
+pub const DEV_WEBUI_URL: &str = "http://localhost:5173";
+
 pub fn log(message: &str) {
     eprintln!("[niq-desktop] {message}");
 }
@@ -759,6 +762,38 @@ pub fn ensure_running(spawn_cli: impl FnOnce() -> Result<(), String>) -> Result<
     Err("niq 网关在 40 秒内没有就绪。请检查 `niq status`，或查看 ~/.niq 下的日志。".to_string())
 }
 
+/// The Vite dev server URL to load, after checking that the gateway is local
+/// and that the dev server's API proxy actually reaches it.
+///
+/// This is the menu's 开发模式 switch: the shell keeps the gateway it already
+/// has, and only the page origin changes.
+pub fn dev_webui_url(gateway_url: &str) -> Result<String, String> {
+    dev_webui_url_at(gateway_url, DEV_WEBUI_URL, |url| {
+        matches!(reachable(url, None), Some(200))
+    })
+}
+
+fn dev_webui_url_at(
+    gateway_url: &str,
+    dev_url: &str,
+    probe: impl FnOnce(&str) -> bool,
+) -> Result<String, String> {
+    if !is_loopback_url(gateway_url) {
+        return Err(format!(
+            "开发模式只支持本机网关（当前为 {gateway_url}）。请先切回本机网关。"
+        ));
+    }
+    if !probe(dev_url) {
+        return Err(format!(
+            "开发模式需要 Vite 开发服务器 {dev_url}，但它没有响应。请先在 app/client/webui/assets 运行 npm run dev。"
+        ));
+    }
+    log(&format!(
+        "dev mode: loading WebUI from {dev_url} (gateway {gateway_url})"
+    ));
+    Ok(dev_url.to_string())
+}
+
 /// `niq stop` for an installed CLI (used when no sidecar handle exists).
 pub fn stop_installed() -> Result<(), String> {
     let bin = installed_binary().ok_or_else(|| "找不到 niq CLI".to_string())?;
@@ -796,6 +831,21 @@ mod tests {
         assert_eq!(base64(b"alice:s3cret"), "YWxpY2U6czNjcmV0");
         assert_eq!(base64(b"a"), "YQ==".trim_end_matches('='));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dev_mode_requires_a_local_gateway_and_a_live_vite_server() {
+        assert_eq!(
+            dev_webui_url_at(DEFAULT_URL, DEV_WEBUI_URL, |url| url == DEV_WEBUI_URL).unwrap(),
+            DEV_WEBUI_URL
+        );
+        assert!(dev_webui_url_at(
+            "https://gw.example:9527",
+            DEV_WEBUI_URL,
+            |_| true
+        )
+        .is_err());
+        assert!(dev_webui_url_at(DEFAULT_URL, DEV_WEBUI_URL, |_| false).is_err());
     }
 
     #[test]

@@ -5,37 +5,51 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
-import Modal from './components/Modal'
+import Modal from './components/ui/Modal'
 import ProjectsView from './views/ProjectsView'
 import TemplatesView from './views/TemplatesView'
 import ProvidersView from './views/ProvidersView'
 import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
-import ViewHeader from './components/ViewHeader'
-import { SidebarRevealContext } from './components/SidebarReveal'
-import ViewSettingsControl from './components/ViewSettingsControl'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ChevronButton'
-import Onboarding from './components/Onboarding'
-import { leadingMentions, mentionsIn, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk-utils'
+import ViewHeader from './components/shell/ViewHeader'
+import { SidebarRevealContext } from './components/shell/SidebarReveal'
+import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
+import ViewSettingsControl from './components/theme/ViewSettingsControl'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
+import Onboarding from './components/shell/Onboarding'
+import CommandPalette from './components/shell/CommandPalette'
+import ExCommandPalette, { type ExItem } from './components/shell/ExCommandPalette'
+import ShortcutHelp from './components/shell/ShortcutHelp'
+import { isEditableTarget, isMacPlatform } from './shortcuts'
+import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
-import TalkInput from './components/TalkInput'
-import ResizablePanel from './components/ResizablePanel'
-import { useTheme, fontSizes, withAlphaColor } from './theme'
+import TalkInput from './components/talk/TalkInput'
+import ResizablePanel from './components/ui/ResizablePanel'
+import { useTheme, fontSizes, withAlphaColor, POPUP_RADIUS } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
+import { FocusProvider, type FocusContextValue, type FocusOwner } from './keyboard/focus'
+import { useWindowCommands } from './keyboard/useWindowCommands'
+import { useGlobalKeys } from './keyboard/useGlobalKeys'
+import { windowPermutation, type WindowMove } from './keyboard/windowLayout'
 import { CONTROL } from './services/api'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isDesktopShell } from './services/desktop'
+import { isDesktopShell, readDesktopPaste } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
-import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
-import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
+import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import CredentialPromptModal from './views/CredentialPromptModal'
+import { parseWorkerJson } from './components/worker/workerJson'
+import { approvalsFromElicitations } from './components/elicitation/utils'
+import type { ElicitationAnswer } from './components/elicitation/ElicitationCard'
+import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ElicitationEntry, type ElicitationListResult, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -43,11 +57,40 @@ const HISTORY_PAGE = 100
 // The turn-usage backfill pages through only the accounting event types (see
 // TURN_USAGE_EVENT_TYPES); this is its page size, not a count of raw events.
 const TURN_BACKFILL_PAGE = 20
+const EMPTY_ELICITATIONS: ElicitationListResult = { pending: [], decided: [] }
+
 // Older events are merged into the timeline in small frames rather than as one
 // 100-row commit. A single commit spends ~100ms mounting rows and parsing
 // markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
 // holds across the chunks, so the reader stays put while history fills in.
 const HISTORY_CHUNK = 10
+
+// The remembered target choice for multi-select views. Targets are chosen
+// explicitly (a mention never sets one); once the user has chosen, the choice
+// is reused and the "no target" prompt is not shown again.
+const TARGET_MEMORY_KEY = 'niq-target-memory'
+interface TargetMemory { targets: string[]; dismissed: boolean }
+function loadTargetMemory(): TargetMemory {
+  try {
+    const raw = getProjectStorage(TARGET_MEMORY_KEY)
+    if (!raw) return { targets: [], dismissed: false }
+    const d = JSON.parse(raw)
+    return {
+      targets: Array.isArray(d?.targets) ? d.targets.filter((x: unknown): x is string => typeof x === 'string') : [],
+      dismissed: d?.dismissed === true,
+    }
+  } catch {
+    return { targets: [], dismissed: false }
+  }
+}
+function loadInputModes(): Record<string, string> {
+  try {
+    const raw = getProjectStorage(INPUT_MODES_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
 
 // The talk view's noise blacklist: live-only partials. A blacklist, not a
 // whitelist of content, so a new capability event (worker.discover, a future
@@ -104,7 +147,11 @@ const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   talkWidth: TALK_WIDTH_STANDARD,
   fullscreenFontScale: 1,
   fullscreenWidth: 65,
-  centered: false,
+  // New users start in the centered reading layout with the Command+wheel
+  // text-size shortcut off (it is opt-in, since an accidental scroll can
+  // otherwise resize the conversation).
+  centered: true,
+  wheelZoom: false,
 }
 // Split view runs two conversations side by side, each read on its own terms
 // (text size, column width, thinking expanded, streaming, …), so the right
@@ -117,7 +164,7 @@ function readViewSettings(key: string): ViewSettings | null {
   // control can still narrow it, and a stored choice always wins.
   const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches
   try {
-    const raw = localStorage.getItem(key)
+    const raw = getProjectStorage(key)
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ViewSettings>
       // An older build stored the width as a percentage; normalizeTalkWidth
@@ -144,7 +191,7 @@ function loadRightViewSettings(left: ViewSettings): ViewSettings {
   return readViewSettings(RIGHT_VIEW_SETTINGS_KEY) ?? { ...left }
 }
 function saveViewSettings(pi: 0 | 1, value: ViewSettings) {
-  try { localStorage.setItem(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value)) } catch { /* ignore */ }
+  setProjectStorage(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value))
 }
 
 // The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
@@ -219,13 +266,10 @@ function workerIsWorking(w: WorkerInfo): boolean {
   if (!a || w.online === false) return false
   return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0 || a.compacting || a.rate_limit_pending
 }
-function unreadWorkersKey(): string {
-  const m = window.location.pathname.match(/^\/p\/([^/]+)/)
-  return 'niq-unread-workers:' + (m ? decodeURIComponent(m[1]) : '')
-}
+const UNREAD_WORKERS_KEY = 'niq-unread-workers'
 function loadUnreadWorkers(): Set<string> {
   try {
-    const raw = JSON.parse(localStorage.getItem(unreadWorkersKey()) || '[]')
+    const raw = JSON.parse(getProjectStorage(UNREAD_WORKERS_KEY) || '[]')
     return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [])
   } catch { return new Set() }
 }
@@ -247,10 +291,15 @@ function clampSplitRatio(v: number | undefined): number {
   if (v === undefined || !Number.isFinite(v)) return 0.5
   return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, v))
 }
-function loadSplitState(): SavedSplit {
+// The split arrangement (on/off, ratio, active pane and each pane's selected
+// workers) is project-local: worker ids only exist in one project, and the
+// localStorage origin is shared by every /p/<id>/ page. The unkeyed legacy key
+// is ignored for the same reason as the worker filter: it carries no project.
+function loadSplitState(projectBase: string): SavedSplit {
   const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [], ratio: 0.5 }
+  if (!projectBase) return empty
   try {
-    const raw = localStorage.getItem(SPLIT_KEY)
+    const raw = getProjectStorage(SPLIT_KEY, projectBase)
     if (!raw) return empty
     const v = JSON.parse(raw) as Partial<SavedSplit>
     return {
@@ -262,8 +311,9 @@ function loadSplitState(): SavedSplit {
     }
   } catch { return empty }
 }
-function saveSplitState(v: SavedSplit) {
-  try { localStorage.setItem(SPLIT_KEY, JSON.stringify(v)) } catch { /* ignore */ }
+function saveSplitState(v: SavedSplit, projectBase: string) {
+  if (!projectBase) return
+  setProjectStorage(SPLIT_KEY, JSON.stringify(v), projectBase)
 }
 // Local date-time stamp for the per-send timestamp reminder, e.g.
 // "2026-09-17 15:30:05". Kept locale-independent so the reason worker can
@@ -326,7 +376,7 @@ function viewFromLocation(): ViewMode | null {
 // entry per switch, so Back/Forward walk the pages you visited (and a reload
 // lands where you were). panel and view are exclusive; talk is the default view
 // and is left out, which keeps a project's plain URL its plain URL.
-function pushLocation(panel: Panel | null, view: ViewMode | null) {
+function pushLocation(panel: Panel | null, view: ViewMode | null, backToTalk = false) {
   const url = new URL(window.location.href)
   if (panel) url.searchParams.set('panel', panel)
   else url.searchParams.delete('panel')
@@ -335,8 +385,11 @@ function pushLocation(panel: Panel | null, view: ViewMode | null) {
 
   const next = url.pathname + url.search + url.hash
   const current = window.location.pathname + window.location.search + window.location.hash
-  if (next === current) return
-  window.history.pushState({ panel, view }, '', next)
+  if (next === current) {
+    window.history.replaceState({ panel, view, backToTalk }, '', next)
+    return
+  }
+  window.history.pushState({ panel, view, backToTalk }, '', next)
 }
 
 // FreezeWhenHidden keeps a cached conversation view mounted but stops it from
@@ -374,11 +427,21 @@ interface ComposerState {
 
 const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
 
+// Apply a pane permutation (see windowPermutation) to a two-pane state pair.
+function permutePair<T>(pair: readonly [T, T], perm: readonly number[]): [T, T] {
+  const next: [T, T] = [pair[0], pair[1]]
+  for (let from = 0; from < pair.length; from++) next[perm[from] as 0 | 1] = pair[from]
+  return next
+}
+
 export default function App() {
-  const { dark, colors, background } = useTheme()
+  const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // The current project's API base ('' on the control surface), derived from
+  // the pathname at render time so an in-SPA project switch is seen at once.
+  const projectBase = getApiBase()
 
   // ── Theme sync ──
   useEffect(() => {
@@ -408,6 +471,13 @@ export default function App() {
     return legacy?.id ?? USER_WORKER_ID
   }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
+  // Header "Back to Talk" is only shown after a dedicated jump out of the
+  // conversation (approval items, trace links, …), never after a manual view
+  // switch in the sidebar. The history flag keeps that state across back/forward.
+  const [backToTalk, setBackToTalk] = useState(false)
+  const [focusedElicitationId, setFocusedElicitationId] = useState<string | null>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
   // False until the first /api/context answer: the talk view is on screen
   // before the project API base is known, and it is still loading then.
@@ -462,8 +532,15 @@ export default function App() {
   // view behind.
   useEffect(() => {
     const onPop = () => {
+      const nextView = viewFromLocation() ?? 'talk'
+      const isProjectPath = /^\/p\/[^/]+/.test(window.location.pathname)
+      const st = window.history.state as { backToTalk?: boolean } | null
+      setBackToTalk(!!st?.backToTalk && isProjectPath && nextView !== 'talk')
+      if (nextView !== 'approvals') setFocusedElicitationId(null)
+      viewRef.current = nextView
       setPanel(panelFromLocation())
-      setView(viewFromLocation() ?? 'talk')
+      setView(nextView)
+      notifyProjectScopeChanged()
       refreshContext()
     }
     window.addEventListener('popstate', onPop)
@@ -472,9 +549,7 @@ export default function App() {
   const [archived, setArchived] = useState<Set<string>>(new Set())
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
-  const [inputModes, setInputModes] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem(INPUT_MODES_KEY) || '{}') } catch { return {} }
-  })
+  const [inputModes, setInputModes] = useState<Record<string, string>>(loadInputModes)
   // Set while the live event stream is down / auto-reconnecting, so we can
   // surface a visible "grab the logs" banner instead of silently missing new
   // messages.
@@ -492,10 +567,20 @@ export default function App() {
   // apart from a network / proxy drop (CONNECTING) and see the drop cadence.
   const sseReconnectsRef = useRef(0)
   const sseLastEvtAtRef = useRef(0)
-  const [mentionKey, setMentionKey] = useState(0)
+  // A bump asks the composer of ONE pane to take focus (normal-mode 'i', or a
+  // mention clicked in a pane). Addressed to a pane, not a single global
+  // counter: in split view both composers are mounted and the later one would
+  // always win the focus steal.
+  const focusPaneRef = useRef<0 | 1>(0)
+  const [composerFocus, setComposerFocus] = useState<{ pane: 0 | 1; seq: number }>({ pane: 0, seq: 0 })
   const [filterWorkers, setFilterWorkers] = useState<Set<string>>(new Set())
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null)
+  // A worker JSON config found on the clipboard, offered as a small prompt; on
+  // confirm it opens the workers view with the prefilled create dialog.
+  const [clipboardWorkerPrompt, setClipboardWorkerPrompt] = useState<Record<string, unknown> | null>(null)
+  const [pendingWorkerCreate, setPendingWorkerCreate] = useState<{ raw: Record<string, unknown>; seq: number } | null>(null)
+  const clipboardSeenRef = useRef('')
   // Worker shown in an in-place detail overlay (opened from the talk view by
   // right-clicking a badge), without navigating to the workers view.
   const [detailOverlayId, setDetailOverlayId] = useState<string | null>(null)
@@ -503,10 +588,6 @@ export default function App() {
   // deep link ("Readme") and a plain open are the same state transition.
   const [detailOverlayTab, setDetailOverlayTab] = useState<WorkerDetailTab | null>(null)
   const [detailWidth, setDetailWidth] = useState<number>(detailDefaultWidth)
-  // Worker detail drawer: the same wide default the program drawer uses ('80%' of
-  // the container, which also follows window resizes). A readme is prose and
-  // benefits from the room; dragging snaps it to a pixel width.
-  const [workerDetailWidth, setWorkerDetailWidth] = useState<number | string>('80%')
   const detailDraggedRef = useRef(false)
   // Selected talk worker(s), restored from the URL (?talk=id1,id2) so a refresh
   // re-establishes the same conversation.
@@ -514,8 +595,9 @@ export default function App() {
   // Split view keeps one selection per pane: the sidebar and the composer act
   // on the ACTIVE pane (see talkWorkers below), and the stream subscribes to
   // the union so neither pane loses its events.
+  const [initialSplit] = useState<SavedSplit>(() => loadSplitState(projectBase))
   const [leftWorkers, setLeftWorkers] = useState<Set<string>>(() => {
-    const saved = loadSplitState()
+    const saved = initialSplit
     // A remembered split restores both panes exactly. The URL only mirrors the
     // ACTIVE pane (?talk=), so using it here would overwrite the left pane with
     // the right pane's filter after a reload.
@@ -523,15 +605,45 @@ export default function App() {
     const fromUrl = readTalkWorkersFromUrl()
     return fromUrl.size > 0 ? fromUrl : new Set(saved.left)
   })
-  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(loadSplitState().right))
-  const [split, setSplit] = useState(() => loadSplitState().split)
-  const [activePane, setActivePane] = useState<0 | 1>(() => loadSplitState().activePane)
+  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(initialSplit.right))
+  const [split, setSplit] = useState(() => initialSplit.split)
+  const [activePane, setActivePane] = useState<0 | 1>(() => initialSplit.activePane)
+  // The single owner of normal-mode keyboard input: the sidebar selector or
+  // one pane. Ctrl+W moves it; every key handler checks it. activePane stays
+  // the last focused pane while the sidebar owns keys, so sidebar o/Enter
+  // opens into the window the user came from (NERDTree's previous window).
+  const [focusOwner, setFocusOwner] = useState<FocusOwner>(() => ((initialSplit.split && !isMobile) ? initialSplit.activePane : 0))
+  const prevFocusOwnerRef = useRef<FocusOwner | null>(null)
+  const focusPane = useCallback((pi: 0 | 1) => {
+    setFocusOwner(prev => {
+      if (prev !== pi) prevFocusOwnerRef.current = prev
+      return pi
+    })
+    setActivePane(pi)
+  }, [])
+  const focusSidebar = useCallback(() => {
+    // Sidebar focus is a window-level keyboard mode, not DOM focus. Drop any
+    // pane DOM focus (notably the composer's non-editable focus sink) so its
+    // capture listener cannot consume Escape before the sidebar sees it.
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body && typeof active.blur === 'function') active.blur()
+    setFocusOwner(prev => {
+      if (prev !== 'sidebar') prevFocusOwnerRef.current = prev
+      return 'sidebar'
+    })
+  }, [])
+  const focusContext = useMemo<FocusContextValue>(() => ({
+    owner: focusOwner,
+    targetPane: activePane,
+    focusPane,
+    focusSidebar,
+  }), [focusOwner, activePane, focusPane, focusSidebar])
   // The split as it is on screen: the two-pane layout is a desktop affordance,
   // and every routing decision below follows the same condition.
   const splitShown = split && !isMobile
   // Share of the row the left pane takes. The divider drag and the divider's
   // context menu write it; remembered with the rest of the arrangement.
-  const [splitRatio, setSplitRatio] = useState(() => loadSplitState().ratio)
+  const [splitRatio, setSplitRatio] = useState(() => initialSplit.ratio)
   // Where the divider's context menu was opened (viewport coordinates), or null
   // while it is closed.
   // above: the anchor is the menu's BOTTOM edge (the dots pill opens upward);
@@ -539,10 +651,14 @@ export default function App() {
   const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number; above?: boolean } | null>(null)
   // Write the arrangement back on every change (split on/off, active pane, the
   // panes' share and each pane's filter), so reopening the app restores both
-  // conversations.
+  // conversations. The ref marks which project the in-memory state belongs to:
+  // on a project switch this effect is declared before the loader below, so it
+  // skips the stale arrangement and never writes it under the new project's key.
+  const splitSaveProjectRef = useRef(projectBase)
   useEffect(() => {
-    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio })
-  }, [split, activePane, leftWorkers, rightWorkers, splitRatio])
+    if (!projectBase || splitSaveProjectRef.current !== projectBase) return
+    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio }, projectBase)
+  }, [split, activePane, leftWorkers, rightWorkers, splitRatio, projectBase])
   // One composer per pane (see ComposerState). The sidebar and @-mentions act on
   // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
   // wired to its own entry explicitly.
@@ -550,9 +666,19 @@ export default function App() {
   // The pane everything reads from: the active one while split, the only one
   // otherwise (leaving split with the right pane active falls back to the left).
   const pane: 0 | 1 = splitShown ? activePane : 0
+  // The pane a focus request means: the active split pane, or the single view.
+  focusPaneRef.current = pane
+  const focusComposer = useCallback(() => {
+    setComposerFocus(prev => ({ pane: focusPaneRef.current, seq: prev.seq + 1 }))
+  }, [])
   const composer = composers[pane]
   const input = composer.text
   const targets = composer.targets
+  // Multi-select remembers the last explicitly chosen targets, so the first
+  // send asks once and later ones reuse the answer.
+  const [targetMemory, setTargetMemory] = useState<TargetMemory>(loadTargetMemory)
+  // Which pane is showing the no-target prompt (null = none).
+  const [targetPromptPane, setTargetPromptPane] = useState<0 | 1 | null>(null)
   const attachments = composer.attachments
   const mentionTarget = composer.mentionTarget
   const sending = composer.sending
@@ -564,7 +690,7 @@ export default function App() {
   // currently open in the visible conversation) gets marked until clicked.
   const [unreadWorkers, setUnreadWorkers] = useState<Set<string>>(loadUnreadWorkers)
   useEffect(() => {
-    try { localStorage.setItem(unreadWorkersKey(), JSON.stringify([...unreadWorkers])) } catch { /* ignore */ }
+    setProjectStorage(UNREAD_WORKERS_KEY, JSON.stringify([...unreadWorkers]))
   }, [unreadWorkers])
   const clearWorkerUnread = useCallback((id: string) => {
     setUnreadWorkers(prev => {
@@ -647,14 +773,25 @@ export default function App() {
   }, [])
   const setInput = useCallback((v: string | ((prev: string) => string)) => setPaneInput(paneRef.current.activePane, v), [setPaneInput])
   const setTargets = useCallback((v: string[]) => patchComposer(paneRef.current.activePane, { targets: v }), [patchComposer])
+  // The no-target prompt's answer: a pick becomes the target (and is
+  // remembered for the next multi view). The prompt itself is shown whenever
+  // the target set is empty, so there is no dismissal to record.
+  const resolveTargetPrompt = useCallback((picked: string | null) => {
+    setTargetPromptPane(null)
+    if (!picked) return
+    const next = Array.from(new Set([...targets, picked]))
+    setTargets(next)
+    const mem = { targets: next, dismissed: true }
+    setTargetMemory(mem)
+    setProjectStorage(TARGET_MEMORY_KEY, JSON.stringify(mem))
+  }, [targets, setTargets])
   const setAttachments = useCallback((v: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(paneRef.current.activePane, v), [setPaneAttachments])
   const setMentionTarget = useCallback((v: string) => patchComposer(paneRef.current.activePane, { mentionTarget: v }), [patchComposer])
   const setSending = useCallback((v: boolean) => patchComposer(paneRef.current.activePane, { sending: v }), [patchComposer])
   // Desktop: the sidebar can be hidden (the pattern logo hides it; the header's
   // left button restores it). Persisted like the other UI prefs.
-  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(() => {
-    try { return globalThis.localStorage?.getItem('niq-sidebar-hidden') === '1' } catch { return false }
-  })
+  const loadSidebarHidden = (): boolean => getProjectStorage('niq-sidebar-hidden') === '1'
+  const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(loadSidebarHidden)
   // Collapsing and revealing are slides, not mounts: the panel is pulled out of
   // the flex row by its own width (negative margin) and dropped once it is
   // off-screen. Revealing mounts it displaced, then releases it on the next
@@ -669,7 +806,7 @@ export default function App() {
   const setSidebarHidden = (v: boolean) => {
     const wasHidden = sidebarHidden
     setSidebarHiddenState(v)
-    try { globalThis.localStorage?.setItem('niq-sidebar-hidden', v ? '1' : '0') } catch { /* ignore */ }
+    setProjectStorage('niq-sidebar-hidden', v ? '1' : '0')
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
     if (v) {
@@ -854,6 +991,7 @@ export default function App() {
       acc = 0
       if (!delta) return
       const vs = paneViewSettingsRef.current[targetPane]
+      if (vs.wheelZoom === false) return
       const current = (fullscreen ? vs.fullscreenFontScale : vs.fontScale) || 1
       const next = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(current * Math.exp(-delta * 0.0018) * 100) / 100))
       if (Math.abs(next - current) < 0.005) return
@@ -872,7 +1010,11 @@ export default function App() {
       const paneEl = zone.closest('[data-pane]')
       targetPane = paneEl ? (paneEl.getAttribute('data-pane') === '1' ? 1 : 0) : activeViewPaneRef.current
       // Also stops the browser's own page zoom, which Cmd+wheel would trigger.
+      // Keep swallowing the gesture over the reading surface even when the
+      // font-resize shortcut is off, so the browser zoom doesn't become the
+      // accidental resize instead.
       e.preventDefault()
+      if (paneViewSettingsRef.current[targetPane].wheelZoom === false) return
       acc += e.deltaY
       if (!raf) raf = requestAnimationFrame(flush)
     }
@@ -947,15 +1089,18 @@ export default function App() {
     return () => { alive = false }
   }, [mode])
   const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
-  const finishOnboarding = async (viewMode: 'resident' | 'task') => {
+  const finishOnboarding = async (viewMode: 'resident' | 'task', projectId?: string) => {
     try {
-      const raw = localStorage.getItem('niq-sidebar-worker-filter')
+      const raw = getProjectStorage('niq-sidebar-worker-filter', projectId ?? '')
       const f = raw ? JSON.parse(raw) : {}
-      localStorage.setItem('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
+      setProjectStorage('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }), projectId)
     } catch { /* ignore storage failure */ }
     const next: OnboardingState = { done: true, skipped: false }
     setOnboarding(next)
     try { await updateOnboarding(next) } catch { /* the guide is local until told otherwise */ }
+    // Land in the project the guide just created (it is started by the create
+    // call). Without one, reload back to the projects page as before.
+    if (projectId) { openProject(projectId); return }
     window.location.reload()
   }
 
@@ -965,11 +1110,11 @@ export default function App() {
   // reload / back behave like pages. Leaving the panels drops the parameter
   // again.
   const selectPanel = (next: Panel) => {
+    setBackToTalk(false)
     setPanel(next)
     pushLocation(next, null)
   }
 
-  const projectBase = getApiBase()
   const projectName = context.project
   // Where the control page came from, if any: carried in ?from= by the footer
   // jump so its own footer can offer a direct way back.
@@ -982,14 +1127,21 @@ export default function App() {
     // Carry the project we came from so the control page can offer a direct
     // way back in its footer.
     const from = projectName ? '?from=' + encodeURIComponent(projectName) : ''
+    setBackToTalk(false)
+    setFocusedElicitationId(null)
     window.history.pushState({ spa: true }, '', CONTROL + '/' + from)
+    notifyProjectScopeChanged()
     setPanel(null)
     refreshContext()
   }, [refreshContext, projectName])
 
   const openProject = useCallback((id: string) => {
     window.history.pushState({ spa: true }, '', projectPath(id))
+    notifyProjectScopeChanged()
+    setBackToTalk(false)
+    setFocusedElicitationId(null)
     setPanel(null)
+    viewRef.current = 'talk'
     setView('talk')
     refreshContext()
   }, [refreshContext])
@@ -997,9 +1149,9 @@ export default function App() {
   const returnToProject = useCallback(() => {
     if (fromProject) openProject(fromProject)
   }, [fromProject, openProject])
-  // Page title: append the attached project name when there is one.
+  // Page title: just the attached project name when there is one.
   useEffect(() => {
-    document.title = projectName ? `niq · ${projectName}` : 'niq'
+    document.title = projectName || 'niq'
   }, [projectName])
 
   // Is the attached project actually running? Polled from the control plane
@@ -1069,14 +1221,37 @@ export default function App() {
     } catch {}
   }, [archived])
 
-  // Picking a View (talk/events/workers) leaves the management panels and
-  // closes the mobile drawer.
-  const selectView = (v: ViewMode) => {
+  // Shared view switch. `back` is true only for dedicated jumps out of the
+  // conversation; sidebar/manual switches leave it false.
+  const showView = useCallback((v: ViewMode, back: boolean, focusId: string | null) => {
+    setBackToTalk(v !== 'talk' && back)
+    setFocusedElicitationId(v === 'approvals' ? focusId : null)
+    viewRef.current = v
     setPanel(null)
     setView(v)
-    pushLocation(null, v)
+    pushLocation(null, v, v !== 'talk' && back)
     setSidebarOpen(false)
-  }
+  }, [])
+
+  // Manual view switching from the sidebar (or any ordinary navigation): no
+  // "Back to Talk" affordance is carried to the destination.
+  const selectView = useCallback((v: ViewMode) => {
+    showView(v, false, null)
+  }, [showView])
+
+  // A dedicated in-conversation entry point (approval item, trace link, …):
+  // preserve the back affordance only when the jump really starts in Talk.
+  const jumpFromTalk = useCallback((v: ViewMode, focusId: string | null = null) => {
+    showView(v, viewRef.current === 'talk', focusId)
+  }, [showView])
+
+  const openAllApprovals = useCallback(() => {
+    jumpFromTalk('approvals', null)
+  }, [jumpFromTalk])
+
+  const openApprovalElicitation = useCallback((id: string) => {
+    jumpFromTalk('approvals', id)
+  }, [jumpFromTalk])
 
   // ── SSE stream key ──
   // The SSE is a *project-level* subscription to the event stream. It
@@ -1146,14 +1321,28 @@ export default function App() {
   // Every instance subscribes to the same project; what differs is the scope.
   const streamEnabled = mode === 'project' && !!projectName && projRunning !== false && !panel
   const terminalAnnouncedRef = useRef<Set<string>>(new Set())
-  // Both panes can receive the same reply; announce a turn once.
+  // A response notification lands on the worker that answered. If a split
+  // pane already shows that worker, focus that pane instead of replacing the
+  // active pane; otherwise open it in the active pane (the first pane in a
+  // single view). Matching walks the panes left-to-right, so more panes later
+  // follow the same rule.
+  const notificationOpenRef = useRef<(workerId: string) => void>(() => {})
+  notificationOpenRef.current = (workerId: string) => {
+    const panes: Set<string>[] = splitShown ? [leftWorkers, rightWorkers] : [talkWorkers]
+    const existing = panes.findIndex((set) => set.has(workerId))
+    if (existing >= 0 && splitShown) {
+      focusPane(existing as 0 | 1)
+    } else {
+      selectOnlyWorker(workerId)
+    }
+    clearWorkerUnread(workerId)
+    selectView('talk')
+  }
+  // Two panes can receive the same reply; announce a turn once.
   const onTerminalReply = useCallback((evt: EventPayload) => {
     if (terminalAnnouncedRef.current.has(evt.id)) return
     terminalAnnouncedRef.current.add(evt.id)
-    announceResponseRef.current(evt, () => {
-      selectOnlyWorker(evt.worker_id)
-      selectView('talk')
-    })
+    announceResponseRef.current(evt, () => notificationOpenRef.current(evt.worker_id))
   }, [])
   const setPaneDropped = useCallback((pi: 0 | 1, v: boolean) => {
     setStreamDroppedPanes((prev) => {
@@ -1263,10 +1452,16 @@ export default function App() {
     } catch { /* next poll retries */ }
   }, [workersURL])
 
-  // ── Approvals: the HIW tracks boundary-expansion approval requests; the
-  // app polls them for the nav badge and passes them to the approvals view and
-  // the talk view's inline quick-approve.
-  const [approvals, setApprovals] = useState<ApprovalEntry[]>([])
+  // ── Human elicitations: the user worker owns one unified inbox for
+  // decisions, schema-driven forms and URL/OAuth flows. The app polls it for
+  // the inbox view, nav badge, credential auto-prompts and browser
+  // notifications; legacy ApprovalEntry projections feed the talk quick-approve
+  // pill and the existing notification hook.
+  const [elicitations, setElicitations] = useState<ElicitationListResult>(EMPTY_ELICITATIONS)
+  const approvals = useMemo(
+    () => approvalsFromElicitations(elicitations.pending, elicitations.decided),
+    [elicitations],
+  )
   // Browser notifications for newly arrived approval requests. The scope is
   // the attached project, so switching projects does not announce the other
   // project's backlog.
@@ -1277,42 +1472,83 @@ export default function App() {
     toggle: toggleNotify,
     announce: announceApprovals,
     announceResponse,
-  } = useApprovalNotifications(notifyScope, view, () => selectView('approvals'))
+  } = useApprovalNotifications(notifyScope, view, openAllApprovals)
   announceResponseRef.current = announceResponse
+  const applyElicitations = useCallback((r: ElicitationListResult) => {
+    const next: ElicitationListResult = { pending: r.pending ?? [], decided: r.decided ?? [] }
+    setElicitations(next)
+    announceApprovals(approvalsFromElicitations(next.pending, next.decided))
+  }, [announceApprovals])
   useEffect(() => {
-    if (mode !== 'project') { setApprovals([]); return }
+    if (mode !== 'project') { setElicitations(EMPTY_ELICITATIONS); return }
     let alive = true
-    const load = () => fetchApprovals()
-      .then(r => {
-        if (!alive) return
-        const list = r.approvals ?? []
-        setApprovals(list)
-        announceApprovals(list)
-      })
+    const load = () => fetchElicitations()
+      .then(r => { if (alive) applyElicitations(r) })
       .catch(() => { /* next poll retries */ })
     load()
-    const t = setInterval(load, 5000)
+    const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }
-  }, [mode, projectBase, announceApprovals])
+  }, [mode, projectBase, applyElicitations])
 
-  const pendingApprovalCount = approvals.filter(a => !a.decision).length
+  const pendingElicitationCount = elicitations.pending.length
+  const refreshElicitations = useCallback(async () => {
+    if (mode !== 'project') return
+    await fetchElicitations().then(applyElicitations).catch(() => {})
+  }, [mode, applyElicitations])
 
-  // decide resolves one approval through HIW and refreshes immediately so the
-  // views reflect the decision without waiting for the next poll.
+  // answerElicitation routes one human response from the inbox or auto-prompt.
+  // Credential token values are written directly to the credential store, and
+  // other secret-marked form fields are stored the same way; only vault://
+  // references cross the bus.
+  const answerElicitation = useCallback(async (entry: ElicitationEntry, answer: ElicitationAnswer) => {
+    try {
+      if (entry.purpose === 'credential.token') {
+        if (answer.action === 'accept') {
+          const value = answer.secretValues?.token ?? Object.values(answer.secretValues ?? {})[0] ?? ''
+          if (!value) throw new Error(t('credentialPrompt.valueRequired'))
+          await submitCredentialPrompt(entry.id, { value })
+        } else {
+          await cancelCredentialPrompt(entry.id)
+        }
+        return
+      }
+      if (answer.action === 'accept' && answer.secretValues && Object.keys(answer.secretValues).length > 0) {
+        const content: Record<string, any> = { ...(answer.content ?? {}) }
+        const props = entry.requested_schema?.properties ?? {}
+        for (const [field, value] of Object.entries(answer.secretValues)) {
+          const schema = props?.[field]
+          const storeName = typeof schema?.['x-niq-secret-store'] === 'string' && schema['x-niq-secret-store']
+            ? schema['x-niq-secret-store']
+            : field
+          await putVault(storeName, value)
+          content[field] = 'vault://' + storeName
+        }
+        await respondElicitation(entry.id, { action: answer.action, content, note: answer.note })
+        return
+      }
+      await respondElicitation(entry.id, {
+        action: answer.action,
+        content: answer.content,
+        note: answer.note,
+      })
+    } finally {
+      await refreshElicitations()
+    }
+  }, [refreshElicitations, t])
+
+  const credentialPromptEntry = useMemo(
+    () => elicitations.pending.find(e => e.purpose === 'credential.token' || e.purpose === 'credential.oauth_device') ?? null,
+    [elicitations.pending],
+  )
+
+  // decide resolves one decision elicitation through the user worker and
+  // refreshes immediately so the views reflect it without waiting for a poll.
   const handleDecide = useCallback(async (id: string, approved: boolean, note = '') => {
     try {
-      await decideApproval(id, approved, note)
+      await respondElicitation(id, { action: approved ? 'accept' : 'decline', note })
     } catch { /* surfaced via the entry's state on next poll */ }
-    // The refresh goes through the same path as the poll, so a request that
-    // arrived meanwhile is announced right away instead of on the next tick.
-    fetchApprovals()
-      .then(r => {
-        const list = r.approvals ?? []
-        setApprovals(list)
-        announceApprovals(list)
-      })
-      .catch(() => {})
-  }, [announceApprovals])
+    await refreshElicitations()
+  }, [refreshElicitations])
 
   // A talk partner by id — the workers a message can be addressed to.
   const isPartnerId = useCallback((id: string) => {
@@ -1320,8 +1556,14 @@ export default function App() {
     return !!w && isTalkPartnerType(w.type)
   }, [workers])
 
-  // Default recipients: the workers checked in the sidebar selector.
-  const defaultTargets = useMemo(() => [...talkWorkers].filter(isPartnerId), [talkWorkers, isPartnerId])
+  // Default recipients. Single-select is one conversation, so its worker is
+  // the target. Multi-select is a VIEW over several workers, not an address
+  // list: nothing is pre-filled (the user picks targets explicitly; after the
+  // first choice, their remembered set is reused).
+  const defaultTargets = useMemo(() => {
+    if (workerSelectMode === 'single') return [...talkWorkers].filter(isPartnerId)
+    return targetMemory.targets.filter(isPartnerId)
+  }, [workerSelectMode, talkWorkers, isPartnerId, targetMemory])
   // Seed/reset the target set once per selection change. Keyed by the joined ids
   // so a background workers poll (which recreates the array) is not a change.
   // The key is remembered per pane: activating the other pane must not reset the
@@ -1363,18 +1605,39 @@ export default function App() {
     if (!projectBase) return
     const prev = lastProjectBaseRef.current
     lastProjectBaseRef.current = projectBase
-    if (!prev || prev === projectBase) return
-    const empty = new Set<string>()
-    setLeftWorkers(empty)
-    setRightWorkers(empty)
-    setActivePane(0)
-    writeTalkWorkersToUrl(empty)
+    if (prev === projectBase) return
+    // Restore this project's own split arrangement instead of carrying the
+    // previous project's panes/worker selection over. An empty saved state
+    // naturally returns the new project to a single, unselected talk view.
+    const saved = loadSplitState(projectBase)
+    const nextLeft = new Set(saved.left)
+    const nextRight = new Set(saved.right)
+    const nextActive: 0 | 1 = saved.activePane
+    setLeftWorkers(nextLeft)
+    setRightWorkers(nextRight)
+    setSplit(saved.split)
+    setActivePane(nextActive)
+    setSplitRatio(saved.ratio)
+    setFocusOwner(saved.split && !isMobile ? nextActive : 0)
+    splitSaveProjectRef.current = projectBase
+    writeTalkWorkersToUrl(saved.split && nextActive === 1 ? nextRight : nextLeft)
+    // Reload every cached project-scoped preference for the target project.
+    setTargetMemory(loadTargetMemory())
+    setInputModes(loadInputModes())
+    setUnreadWorkers(loadUnreadWorkers())
+    setSidebarHiddenState(loadSidebarHidden())
+    const leftVS = loadViewSettings()
+    setPaneViewSettings([leftVS, loadRightViewSettings(leftVS)])
+    setWorkerSelectMode(loadWorkerSelectMode())
+    setTargetPromptPane(null)
+    prevWorkingRef.current = null
+    setComposers([emptyComposer(), emptyComposer()])
     setMentionTarget('')
     setOpenTalkViews([])
     talkDraftsRef.current = {}
     draftOwnerRef.current = ''
     autoSelectedRef.current = false
-  }, [projectBase])
+  }, [projectBase, isMobile])
 
   // ── Callbacks ──
   // Which reason worker the input is currently aimed at — drives the per-worker
@@ -1396,7 +1659,7 @@ export default function App() {
   const handleInputModeChange = useCallback((m: string) => {
     setInputModes(prev => {
       const next = { ...prev, [activeWorker]: m }
-      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch {}
+      setProjectStorage(INPUT_MODES_KEY, JSON.stringify(next))
       return next
     })
   }, [activeWorker])
@@ -1408,9 +1671,22 @@ export default function App() {
     // resolves to nobody is refused: with no addressee there is nowhere for it
     // to go (no broadcast path).
     const reasonWorkers = workers.filter(w => isTalkPartnerType(w.type))
-    const msgTargets = mergeTargets(targets, mentionsIn(input, reasonWorkers))
-    const msgText = leadingMentions(input, reasonWorkers).rest.trim()
-    if (msgTargets.length === 0 || (!msgText && attachments.length === 0)) return
+    // Single-select locks the addressee: an @ there names a worker inside the
+    // message (turned into a placeholder below) but never redirects the send.
+    const single = workerSelectMode === 'single'
+    const msgTargets = single ? targets : mergeTargets(targets, mentionsIn(input, reasonWorkers))
+    // Every @mention becomes an explicit "[worker: name (id)]" marker in the
+    // text the model reads -- the same in both modes, so the model always knows
+    // which worker the prose refers to.
+    const msgText = mentionPlaceholders(input, workers).trim()
+    if (msgTargets.length === 0) {
+      // Nothing to address: open the target picker with a hint instead of
+      // dropping the draft silently. This happens every time the set is empty,
+      // including when the view is "all" (then the picker offers every worker).
+      if (reasonWorkers.length > 0) setTargetPromptPane(activePane)
+      return
+    }
+    if (!msgText && attachments.length === 0) return
     setSending(true)
     // Returning to the live bottom: bump the signal TalkView listens for.
     setSendPulse(p => p + 1)
@@ -1432,7 +1708,7 @@ export default function App() {
     }).catch(() => {
       setSending(false)
     })
-  }, [input, currentInputMode, sending, workers, attachments, targets])
+  }, [input, currentInputMode, sending, workers, attachments, targets, workerSelectMode, activePane])
 
   // A one-off message from the full-screen reader's corner input. Same
   // recipients and wire shape as a composer send, but for the pane the reader
@@ -1449,12 +1725,18 @@ export default function App() {
     const base = composers[pi].targets.length
       ? composers[pi].targets
       : [...paneWorkers].filter(id => reasonWorkers.some(w => w.id === id))
-    const msgTargets = mergeTargets(base, mentionsIn(text, reasonWorkers))
-    const msgText = leadingMentions(text, reasonWorkers).rest.trim()
+    const single = workerSelectMode === 'single'
+    const msgTargets = single ? base : mergeTargets(base, mentionsIn(text, reasonWorkers))
+    const msgText = mentionPlaceholders(text, workers).trim()
     if (msgTargets.length === 0 || !msgText) return false
     lastSendRef.current = { t: Date.now(), text: msgText.slice(0, 80) }
     try {
       await sendInput(composeInput(msgText, [], msgTargets), msgTargets, inputModes[msgTargets[0]] || DEFAULT_INPUT_MODE)
+      // The full-screen reader's live cue comes from the workers poll; nudge
+      // it now (and once more after the worker had a moment to pick the input
+      // up) so the reader sees the worker start working promptly.
+      void refreshWorkers()
+      window.setTimeout(() => { void refreshWorkers() }, 700)
       return true
     } catch {
       return false
@@ -1557,6 +1839,50 @@ export default function App() {
     setDetailOverlayId(id)
   }, [clearWorkerUnread])
 
+  // Watch the clipboard when the window regains focus: a copied worker
+  // declaration (workers.json or a third-party README JSON) is offered as a
+  // one-click path into the prefilled create dialog. The same clipboard text is
+  // only considered once, so dismissing the prompt does not loop.
+  useEffect(() => {
+    let disposed = false
+    const check = async () => {
+      if (document.visibilityState === 'hidden') return
+      let text = ''
+      try {
+        if (isDesktopShell()) {
+          const pasted = await readDesktopPaste()
+          text = pasted?.text ?? ''
+        } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+          text = await navigator.clipboard.readText()
+        }
+      } catch { return }
+      if (disposed) return
+      const trimmed = text.trim()
+      if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return
+      if (trimmed === clipboardSeenRef.current) return
+      clipboardSeenRef.current = trimmed
+      const parsed = parseWorkerJson(trimmed)
+      if (parsed.error || !parsed.raw) return
+      setClipboardWorkerPrompt(parsed.raw)
+    }
+    const onFocus = () => { void check() }
+    const onVisibility = () => { if (document.visibilityState === 'visible') void check() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      disposed = true
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+  const confirmClipboardWorker = () => {
+    const raw = clipboardWorkerPrompt
+    if (!raw) return
+    setClipboardWorkerPrompt(null)
+    setPendingWorkerCreate({ raw, seq: Date.now() + Math.random() })
+    selectView('workers')
+  }
+
   // ResizablePanel reports width changes during drag; mark as dragged so the
   // 40%-of-viewport resize-follow stops applying.
   const handlePanelResize = useCallback((w: number) => {
@@ -1584,25 +1910,20 @@ export default function App() {
 
   const handleTraceClick = useCallback((traceId: string) => {
     setTraceFilter(traceId)
-    setView('events')
-    pushLocation(null, 'events')
-  }, [])
+    jumpFromTalk('events')
+  }, [jumpFromTalk])
 
   // Mentioning a worker from a talk badge appends @id to the input — an explicit
   // mention, so it does show up in the text. Kept stable (useCallback) so the
   // memoized talk rows don't re-render on every event.
-  const handleMention = useCallback((id: string, opts?: { selectTarget?: boolean }) => {
-    // A ⌘-click on an avatar with no recipient yet just adds that recipient:
-    // there is nothing to disambiguate, so no @ needs to be typed. Once a
-    // recipient exists, the @ is what says which worker the text is for.
-    if (opts?.selectTarget && targets.length === 0) {
-      setTargets([id])
-      return
-    }
+  // A mention is a reference in the draft, nothing more: clicking one always
+  // appends the @ (never touches the target set). The target selector is the
+  // only place a message's addressee is chosen.
+  const handleMention = useCallback((id: string) => {
     setInput(prev => prev + '@' + id + ' ')
     setMentionTarget(id)
-    setMentionKey(k => k + 1)
-  }, [targets])
+    focusComposer()
+  }, [focusComposer])
 
   const clearTraceFilter = useCallback(() => {
     setTraceFilter('')
@@ -1683,19 +2004,25 @@ export default function App() {
   }, [])
 
   // Jump from a worker list / worker ID link into that worker's event stream.
+  // This stays inside the events view: a previously granted return target (e.g.
+  // from a trace jump) is preserved; a manual arrival has none.
   const handleSelectWorker = useCallback((id: string) => {
     setFilterWorkers(new Set([id]))
-    setView('events')
-    pushLocation(null, 'events')
-  }, [])
+    if (viewRef.current !== 'events') showView('events', false, null)
+  }, [showView])
 
   // Same jump, but from the detail drawer's Info tab: clear any open panel
   // first so the events list isn't covered by the drawer that launched it.
+  // When the drawer was opened over Talk, this is still a dedicated jump from
+  // the conversation and keeps the "Back to Talk" affordance.
   const openWorkerEvents = useCallback((id: string) => {
     setDetailOverlayId(null)
     setSelectedWorkerId(null)
-    handleSelectWorker(id)
-  }, [handleSelectWorker])
+    setFilterWorkers(new Set([id]))
+    if (viewRef.current === 'events') return
+    if (viewRef.current === 'talk') { jumpFromTalk('events'); return }
+    showView('events', false, null)
+  }, [jumpFromTalk, showView])
 
   // Toggle one traffic role (sent/received) in the events filter. Both roles
   // checked is the default and matches the unfiltered-by-role behavior.
@@ -1972,7 +2299,7 @@ export default function App() {
   const setModeFor = (workerId: string, m: string) => {
     setInputModes((prev) => {
       const next = { ...prev, [workerId]: m }
-      try { localStorage.setItem(INPUT_MODES_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      setProjectStorage(INPUT_MODES_KEY, JSON.stringify(next))
       return next
     })
   }
@@ -1988,17 +2315,35 @@ export default function App() {
   // restored after it.
   const enterSplit = useCallback(() => {
     const single = normalizeTalkWidth(paneViewSettings[0].talkWidth)
-    try { localStorage.setItem(SINGLE_WIDTH_KEY, String(single)) } catch { /* ignore */ }
+    setProjectStorage(SINGLE_WIDTH_KEY, String(single))
     setTalkWidthFor(0, TALK_WIDTH_FULL)
     setSplit(true)
   }, [paneViewSettings])
   const leaveSplit = useCallback(() => {
     let single: number | null = null
-    try { const raw = localStorage.getItem(SINGLE_WIDTH_KEY); if (raw) single = normalizeTalkWidth(Number(raw)) } catch { /* ignore */ }
+    const raw = getProjectStorage(SINGLE_WIDTH_KEY)
+    if (raw) single = normalizeTalkWidth(Number(raw))
     if (single !== null) setTalkWidthFor(0, single)
     setSplit(false)
   }, [])
   const toggleSplit = () => { if (split) leaveSplit(); else enterSplit() }
+  // The sidebar's focused worker row (reported by Sidebar) and whether the
+  // sidebar selector can own keyboard focus at all.
+  const sidebarFocusWorkerRef = useRef<string | null>(null)
+  const handleSidebarFocusWorker = useCallback((id: string | null) => {
+    sidebarFocusWorkerRef.current = id
+  }, [])
+  const sidebarFocusable = !isMobile && !sidebarHidden && !panel
+  useEffect(() => {
+    if (!sidebarFocusable && focusOwner === 'sidebar') {
+      setFocusOwner(splitShown ? activePane : 0)
+      sidebarFocusWorkerRef.current = null
+    }
+  }, [sidebarFocusable, focusOwner, splitShown, activePane])
+  useEffect(() => {
+    // The single view is always pane 0, even if a saved split left activePane 1.
+    if (!splitShown && focusOwner === 1) focusPane(0)
+  }, [splitShown, focusOwner, focusPane])
   // The sidebar's "open in split" (cmd+click, and the row menu in the single
   // view). From the single view it puts the worker in the right pane and makes
   // that pane active; already split, it opens the worker in the pane that is
@@ -2007,16 +2352,16 @@ export default function App() {
     if (!split) {
       enterSplit()
       setRightWorkers(new Set([id]))
-      setActivePane(1)
+      focusPane(1)
     } else if (activePane === 0) {
       setRightWorkers(new Set([id]))
+      focusPane(1)
     } else {
       setLeftWorkers(new Set([id]))
+      focusPane(0)
     }
-    setView('talk')
-    setPanel(null)
-    pushLocation(null, 'talk')
-  }, [split, activePane, enterSplit])
+    selectView('talk')
+  }, [split, activePane, enterSplit, focusPane, selectView])
   // The split's per-side hint/menu entries: open the worker in the named pane
   // (from the single view there is only the split action, so it falls back to
   // the same thing).
@@ -2024,10 +2369,218 @@ export default function App() {
     if (!split) { openWorkerInSplit(id); return }
     if (pi === 0) setLeftWorkers(new Set([id]))
     else setRightWorkers(new Set([id]))
-    setView('talk')
-    setPanel(null)
-    pushLocation(null, 'talk')
-  }, [split, openWorkerInSplit])
+    focusPane(pi)
+    selectView('talk')
+  }, [split, openWorkerInSplit, focusPane, selectView])
+  // Closing a split window keeps the other pane and promotes it to the single
+  // full-width view (Vim's :close / :only). Closing the left pane moves the
+  // right pane's conversation, composer and view settings into the single view.
+  const promotePaneToSingle = useCallback((keep: 0 | 1) => {
+    if (!split) { focusPane(0); return }
+    if (keep === 0) {
+      setRightWorkers(new Set())
+      setComposers(([a]) => [a, emptyComposer()])
+    } else {
+      setLeftWorkers(new Set(rightWorkers))
+      setRightWorkers(new Set())
+      setComposers(([, b]) => [b, emptyComposer()])
+      setPaneViewSettings(([a, b]) => {
+        const next: [ViewSettings, ViewSettings] = [b, a]
+        saveViewSettings(0, b)
+        saveViewSettings(1, a)
+        return next
+      })
+    }
+    setTargetPromptPane(null)
+    setRatioMenu(null)
+    leaveSplit()
+    focusPane(0)
+  }, [split, rightWorkers, leaveSplit, focusPane])
+  const closeCurrentWindow = useCallback(() => {
+    if (focusOwner === 'sidebar') {
+      if (sidebarFocusable) setSidebarHidden(true)
+      return
+    }
+    if (!split) return // the last pane never closes the app
+    promotePaneToSingle(focusOwner === 0 ? 1 : 0)
+  }, [focusOwner, sidebarFocusable, split, sidebarHidden, promotePaneToSingle])
+  const onlyCurrentWindow = useCallback(() => {
+    if (focusOwner !== 0 && focusOwner !== 1) return
+    if (split) promotePaneToSingle(focusOwner)
+  }, [focusOwner, split, promotePaneToSingle])
+  // Vim window rearrangement: each pane's conversations, composer, view
+  // settings and prompt travel together, and the active pane follows its own
+  // content, so the sidebar and input keep acting on the conversation the
+  // reader was working in. The permutation helper is slot-count agnostic for
+  // the eventual N-pane row; the state pairs below are its two-pane case.
+  const movePane = useCallback((move: WindowMove) => {
+    if (!splitShown) return
+    const current: 0 | 1 = focusOwner === 'sidebar' ? activePane : focusOwner
+    const perm = windowPermutation(2, current, move)
+    if (perm.every((to, from) => to === from)) {
+      setRatioMenu(null)
+      return
+    }
+    const nextWorkers = permutePair<Set<string>>([leftWorkers, rightWorkers], perm)
+    setLeftWorkers(nextWorkers[0])
+    setRightWorkers(nextWorkers[1])
+    setComposers((prev) => permutePair(prev, perm))
+    // Settings belong to the pane's content, so they travel with it.
+    setPaneViewSettings((prev) => {
+      const next = permutePair(prev, perm)
+      saveViewSettings(0, next[0])
+      saveViewSettings(1, next[1])
+      return next
+    })
+    setStreamDroppedPanes((prev) => permutePair(prev, perm))
+    setTargetPromptPane((prev) => (prev == null ? prev : (perm[prev] as 0 | 1)))
+    const nextActive = perm[current] as 0 | 1
+    setActivePane(nextActive)
+    setFocusOwner((prev) => (typeof prev === 'number' ? nextActive : prev))
+    setRatioMenu(null)
+  }, [splitShown, focusOwner, activePane, leftWorkers, rightWorkers])
+  const swapPanes = () => movePane('exchange')
+  useWindowCommands({
+    focusOwner,
+    prevFocusOwnerRef,
+    split,
+    sidebarFocusable,
+    sidebarFocusWorkerRef,
+    focusPane,
+    focusSidebar,
+    enterSplit,
+    openWorkerInSplit,
+    movePane,
+    closeCurrentWindow,
+    onlyCurrentWindow,
+  })
+  // The ex command line's commands: the everyday actions that would otherwise
+  // need a trip to the sidebar or the header. A command with children opens a
+  // second level (workers to target, send modes) and runs on the leaf.
+  const exTargets = useMemo(() => {
+    const inView = [...talkWorkers].filter(isPartnerId)
+    return inView.length > 0 ? inView : workers.filter(w => isTalkPartnerType(w.type)).map(w => w.id)
+  }, [talkWorkers, isPartnerId, workers])
+  // :tree opens the sidebar if it was hidden, makes sure the worker selector
+  // is on screen (talk/events view, no management panel) and gives keyboard
+  // focus to it; o/Enter then opens into the last focused talk pane.
+  const focusTree = useCallback(() => {
+    if (view !== 'talk' || panel) {
+      selectView('talk')
+    }
+    setSidebarHidden(false)
+    if (isMobile) {
+      setSidebarOpen(true)
+      return
+    }
+    focusSidebar()
+  }, [view, panel, isMobile, sidebarHidden, focusSidebar, selectView])
+  const exCommands: ExItem[] = useMemo(() => [
+    {
+      id: 'target',
+      word: 'target',
+      label: t('ex.target'),
+      hint: t('ex.target.hint'),
+      children: exTargets.map((id) => {
+        const w = workers.find(x => x.id === id)
+        return {
+          id: 'target-' + id,
+          label: w ? (w.label || w.id) : id,
+          hint: targets.includes(id) ? t('ex.mode.current') : id,
+          run: () => setTargets(Array.from(new Set([...targets, id]))),
+        }
+      }),
+    },
+    { id: 'stop', word: 'stop', label: t('ex.stop'), run: () => handleAbort() },
+    {
+      id: 'mode',
+      word: 'mode',
+      label: t('ex.mode'),
+      children: (['append', 'interrupt', 'schedule'] as const).map(m => ({
+        id: 'mode-' + m,
+        word: m,
+        label: t(('mode.' + m) as Parameters<typeof t>[0]),
+        hint: currentInputMode === m ? t('ex.mode.current') : undefined,
+        run: () => handleInputModeChange(m),
+      })),
+    },
+    { id: 'split', word: 'split', label: t('ex.split'), run: () => toggleSplit() },
+    {
+      id: 'close', word: 'close', aliases: ['q', 'quit'],
+      label: t('ex.close'), hint: t('ex.close.hint'),
+      run: closeCurrentWindow,
+    },
+    {
+      id: 'only', word: 'only',
+      label: t('ex.only'), hint: t('ex.only.hint'),
+      run: onlyCurrentWindow,
+    },
+    {
+      id: 'theme',
+      word: 'theme',
+      label: t('ex.theme'),
+      hint: t('ex.theme.hint'),
+      children: (['auto', 'light', 'dark'] as const).map(m => ({
+        id: 'theme-' + m,
+        word: m,
+        label: t(('theme.state.' + m) as Parameters<typeof t>[0]),
+        hint: themeMode === m ? t('ex.mode.current') : undefined,
+        run: () => setThemeMode(m),
+      })),
+    },
+    {
+      id: 'colorscheme',
+      word: 'colorscheme',
+      aliases: ['colorschema', 'color scheme', 'color', 'scheme'],
+      label: t('ex.colorscheme'),
+      hint: t('ex.colorscheme.hint'),
+      children: (() => {
+        const hidden = new Set(hiddenSchemes)
+        const list = schemes.filter(sc => !hidden.has(sc.id))
+        return (list.length > 0 ? list : schemes).map(sc => {
+          const label = sc.labelKey ? t(sc.labelKey as Parameters<typeof t>[0]) : sc.name
+          const current = selectedByGroup[sc.dark ? 'dark' : 'light'] === sc.id
+          return {
+            id: 'colorscheme-' + sc.id,
+            label,
+            hint: current ? t('ex.mode.current') : t(sc.dark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup'),
+            onActive: () => {
+              setPreviewScheme(sc)
+              return () => setPreviewScheme(null)
+            },
+            run: () => confirmScheme(sc.id),
+          }
+        })
+      })(),
+    },
+    { id: 'help', word: 'help', label: t('ex.help'), run: () => setShortcutsOpen(true) },
+    { id: 'sidebar', word: 'sidebar', label: t('ex.sidebar'), run: () => setSidebarHidden(!sidebarHidden) },
+    { id: 'tree', word: 'tree', label: t('ex.tree'), hint: t('ex.tree.hint'), run: focusTree },
+  ], [t, exTargets, workers, targets, setTargets, handleAbort, currentInputMode, handleInputModeChange, toggleSplit, sidebarHidden, focusTree, closeCurrentWindow, onlyCurrentWindow, themeMode, setThemeMode, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme])
+  // ── Global shortcuts ──
+  // ⌘/Ctrl+P opens the command palette (worker switcher) and "?" the key list,
+  // the WebUI's counterpart of the TUI's popups and help page. Browsers map
+  // ⌘P/Ctrl+P to Print: preventDefault suppresses that where the browser allows
+  // it, and where it does not the print dialog simply opens as well.
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // The Vim-style ex command line: ':' or '/' pressed in normal mode (the
+  // composer not focused). While the composer has focus those are characters.
+  const [exMenu, setExMenu] = useState<':' | '/' | null>(null)
+  useGlobalKeys({
+    focusOwner,
+    setPaletteOpen,
+    setShortcutsOpen,
+    setExMenu,
+    focusComposer,
+  })
+  // Enter in the palette: make the chosen worker the active conversation.
+  const switchToWorker = useCallback((id: string) => {
+    clearWorkerUnread(id)
+    selectOnlyWorker(id)
+    selectView('talk')
+    setPaletteOpen(false)
+  }, [clearWorkerUnread, selectOnlyWorker, selectView])
   // Drag the mid divider: it sets the share of the row the left pane takes,
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -2059,23 +2612,7 @@ export default function App() {
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }
-  // Exchange the two panes: each side's conversations and its composer travel
-  // together, and the active pane follows its own content, so the sidebar and
-  // the input keep acting on the same conversation the reader was typing in.
-  const swapPanes = () => {
-    setLeftWorkers(rightWorkers)
-    setRightWorkers(leftWorkers)
-    setComposers(([a, b]) => [b, a])
-    // Settings belong to the pane's content, so they travel with it.
-    setPaneViewSettings(([a, b]) => {
-      const next: [ViewSettings, ViewSettings] = [b, a]
-      saveViewSettings(0, next[0])
-      saveViewSettings(1, next[1])
-      return next
-    })
-    setActivePane((p) => (p === 0 ? 1 : 0))
-    setRatioMenu(null)
-  }
+
   // The divider's context menu: close it on a click elsewhere, Escape, or a
   // scroll/resize that would leave it floating away from the divider. Presses
   // inside the menu are its own (closing on them would drop the click before
@@ -2139,7 +2676,7 @@ export default function App() {
           position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
-          borderRadius: 6, boxShadow: '0 6px 20px rgba(0,0,0,0.28)', padding: 4,
+          borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)', padding: 4,
           display: 'flex', gap: 6,
         }}
       >
@@ -2200,15 +2737,20 @@ export default function App() {
       onModeChange={(m) => setModeFor(paneReasonId(pi), m)}
       workers={workers}
       archived={archived}
-      mentionKey={mentionKey}
+      mentionKey={composerFocus.pane === pi ? composerFocus.seq : 0}
       targets={composers[pi].targets}
       onTargetsChange={(next) => patchComposer(pi, { targets: next })}
+      promptTarget={targetPromptPane === pi}
+      onTargetPrompt={resolveTargetPrompt}
+      // The prompt asks inside the current view: offer its workers (all of
+      // them when the view is "all").
+      promptChoices={[...workersOfPane(pi)].filter(isPartnerId)}
       isMobile={isMobile}
       singleSelect={workerSelectMode === 'single' && workersOfPane(pi).size > 0}
       fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
       attachments={composers[pi].attachments}
       onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
-      onFocus={() => setActivePane(pi)}
+      onFocus={() => focusPane(pi)}
       contentWidth={talkColumnMax(paneViewSettings[pi])}
       defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
@@ -2254,6 +2796,7 @@ export default function App() {
         humanId={humanId}
         workerTypes={workerTypes}
         workerLabels={workerLabels}
+        workers={workers}
         workingWorkers={workingWorkers}
         thinkingExpanded={paneVS.thinkingExpanded}
         collapseEvents={paneVS.collapseEvents}
@@ -2268,7 +2811,8 @@ export default function App() {
         isMobile={isMobile}
         onDecide={handleDecide}
         pendingApprovals={approvals.filter(a => !a.decision)}
-        onOpenApprovals={() => selectView('approvals')}
+        onOpenApproval={openApprovalElicitation}
+        onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
         // A pane that is not the active one must not steer the other: only the
@@ -2282,6 +2826,7 @@ export default function App() {
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        paneIndex={pi}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
@@ -2303,7 +2848,16 @@ export default function App() {
     backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
     opacity: imageOpacity,
   }
+  const viewBack = useMemo(() => {
+    if (!backToTalk || mode !== 'project' || panel || view === 'talk') return null
+    return {
+      onBack: () => { setFocusedElicitationId(null); selectView('talk') },
+      title: t('nav.backToTalk'),
+    }
+  }, [backToTalk, mode, panel, view, selectView, t])
   return (
+    <ViewBackContext.Provider value={viewBack}>
+    <FocusProvider value={focusContext}>
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
     {appBackground && (
       <div
@@ -2317,6 +2871,7 @@ export default function App() {
     )}
     <div
       data-theme={dark ? 'dark' : 'light'}
+      data-scheme={activeScheme.id}
       className="app-shell"
       style={{
         display: 'flex', color: colors.text,
@@ -2327,6 +2882,7 @@ export default function App() {
     >
       {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
+        key={'sidebar:' + projectBase}
         view={view}
         setView={selectView}
         workerSelectMode={workerSelectMode}
@@ -2350,7 +2906,7 @@ export default function App() {
         panel={panel}
         onSelectPanel={selectPanel}
         archived={archived}
-        pendingApprovals={pendingApprovalCount}
+        pendingApprovals={pendingElicitationCount}
         notifyPermission={notifyPermission}
         notifyOn={notifyOn}
         onToggleNotify={toggleNotify}
@@ -2366,10 +2922,14 @@ export default function App() {
         onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
         collapsed={sidebarClosing || sidebarEntering}
+        onKeyboardFocusWorker={handleSidebarFocusWorker}
       />
       ) : null}
 
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      <div
+        style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}
+        onMouseDownCapture={() => { if (focusOwner === 'sidebar') focusPane(splitShown ? activePane : 0) }}
+      >
         {talkBackground && (
           <div data-niq-talk-background="" style={bgLayerStyle} />
         )}
@@ -2396,6 +2956,7 @@ export default function App() {
                 <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
               </span>
             </button>
+            <ViewBackButton compact />
             <strong style={{ fontSize: fontSizes.md, color: colors.text }}>
               {panel === 'templates' ? t('sidebar.templates')
                 : panel === 'providers' ? t('sidebar.providers')
@@ -2469,7 +3030,7 @@ export default function App() {
           // live (its project/provider panels are what the steps point at).
           <Onboarding embedded onFinish={finishOnboarding} />
         ) : mode !== 'project' ? (
-          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
+          panel === 'onboarding' ? <Onboarding embedded onFinish={finishOnboarding} onOpenProviders={() => selectPanel('providers')} /> : panel === 'templates' ? <TemplatesView isMobile={isMobile} /> : panel === 'vault' ? <VaultView /> : panel === 'providers' ? <ProvidersView /> : <ProjectsView onOpenProject={openProject} onGoToProviders={() => selectPanel('providers')} />
         ) : panel === 'onboarding' ? (
           <Onboarding embedded onFinish={finishOnboarding} />
         ) : panel === 'templates' ? (
@@ -2581,7 +3142,7 @@ export default function App() {
                       // Any press inside a pane makes it the one the sidebar and
                       // its composer drive; capture so it wins over the pane's own
                       // handlers (a link, a selection, a menu).
-                      onMouseDownCapture={() => setActivePane(pi)}
+                      onMouseDownCapture={() => focusPane(pi)}
                       style={{
                         flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
                         minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -2619,7 +3180,7 @@ export default function App() {
           </div>
         ) : view === 'approvals' ? (
           <div key="approvals" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <ApprovalsView approvals={approvals} onDecide={handleDecide} isMobile={isMobile} />
+            <ApprovalsView pending={elicitations.pending} decided={elicitations.decided} onAnswer={answerElicitation} isMobile={isMobile} focusId={focusedElicitationId} />
           </div>
         ) : view === 'mcp' ? (
           <div key="mcp" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -2638,42 +3199,35 @@ export default function App() {
               onSelect={selectWorker}
               isMobile={isMobile}
               onRefresh={refreshWorkers}
-                busPort={context.bus_port}
+              busPort={context.bus_port}
+              pendingCreateJson={pendingWorkerCreate}
+              onPendingCreateConsumed={() => setPendingWorkerCreate(null)}
             />
             {selectedWorker && (
-              isMobile ? (
-                <MobileDetailPanel>
-                  <WorkerDetail
-                    worker={selectedWorker}
-                    allWorkers={workers}
-                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
-                    watchResolved={!!workerWatch[selectedWorker.id]}
-                    onClose={() => setSelectedWorkerId(null)}
-                  						archived={archived}
-                  						onToggleArchived={toggleArchived}
-                  						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
-                  						onRefresh={refreshWorkers}
-                  						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port} fillHeight
-                  					/>
-                  				</MobileDetailPanel>
-                  			  ) : (
-				                <ResizablePanel width={workerDetailWidth} minWidth={DETAIL_MIN_WIDTH} onWidthChange={setWorkerDetailWidth}>
-				                  <WorkerDetail
-				                    worker={selectedWorker}
-				                    allWorkers={workers}
-				                    watch={workerWatch[selectedWorker.id]?.entries ?? []}
-				                    watchResolved={!!workerWatch[selectedWorker.id]}
-				                    onClose={() => setSelectedWorkerId(null)}
-                  						archived={archived}
-                  						onToggleArchived={toggleArchived}
-                  						onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
-                  						onRefresh={refreshWorkers}
-                  						onOpenEvents={openWorkerEvents}
-                busPort={context.bus_port} fillHeight
-                  					/>
-                </ResizablePanel>
-              )
+              <Modal
+                onClose={() => setSelectedWorkerId(null)}
+                // Same centered dialog footprint as the worker detail overlay
+                // opened from talk, so every worker detail opens as a modal.
+                width={520}
+                maxHeight="84vh"
+                zIndex={300}
+                bare
+              >
+                <WorkerDetail
+                  key={selectedWorker.id}
+                  worker={selectedWorker}
+                  allWorkers={workers}
+                  watch={workerWatch[selectedWorker.id]?.entries ?? []}
+                  watchResolved={!!workerWatch[selectedWorker.id]}
+                  onClose={() => setSelectedWorkerId(null)}
+                  archived={archived}
+                  onToggleArchived={toggleArchived}
+                  onDeleted={(id) => { setSelectedWorkerId(null); refreshWorkers() }}
+                  onRefresh={refreshWorkers}
+                  onOpenEvents={openWorkerEvents}
+                  busPort={context.bus_port}
+                />
+              </Modal>
             )}
           </div>
         ) : (
@@ -2815,7 +3369,64 @@ export default function App() {
           </Modal>
         )
       })()}
+
+      {/* Quick switcher (⌘P) and the key list (?) — both portal to the body. */}
+      <CommandPalette
+        open={paletteOpen}
+        workers={workers}
+        selected={talkWorkers}
+        onClose={() => setPaletteOpen(false)}
+        onPick={switchToWorker}
+      />
+      <ShortcutHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {exMenu && (
+        <ExCommandPalette prefix={exMenu} commands={exCommands} onClose={() => setExMenu(null)} />
+      )}
+      <CredentialPromptModal
+        entry={credentialPromptEntry}
+        onAnswer={answerElicitation}
+      />
+      {clipboardWorkerPrompt && (
+        <div
+          data-clipboard-worker-prompt=""
+          style={{
+            position: 'fixed', right: 16, bottom: 16, zIndex: 600,
+            width: 340, maxWidth: 'calc(100vw - 32px)',
+            background: colors.overlayBg, border: '1px solid ' + colors.border,
+            borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+            padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10,
+          }}
+        >
+          <div style={{ color: colors.text, fontSize: fontSizes.sm, fontWeight: 600 }}>
+            {t('workers.clipboard.title')}
+          </div>
+          <div style={{ color: colors.textDim, fontSize: fontSizes.sm, lineHeight: 1.5 }}>
+            {t('workers.clipboard.desc', {
+              id: String(clipboardWorkerPrompt.id ?? ''),
+              type: String(clipboardWorkerPrompt.type ?? ''),
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <span
+              onClick={() => setClipboardWorkerPrompt(null)}
+              className="btn-hover"
+              style={{ cursor: 'pointer', userSelect: 'none', color: colors.textDim, border: '1px solid ' + colors.border, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
+            >
+              {t('workers.clipboard.dismiss')}
+            </span>
+            <span
+              onClick={confirmClipboardWorker}
+              className="btn-hover"
+              style={{ cursor: 'pointer', userSelect: 'none', color: colors.accent, border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 10px', fontSize: fontSizes.sm }}
+            >
+              {t('workers.clipboard.create')}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
     </SidebarRevealContext.Provider>
+    </FocusProvider>
+    </ViewBackContext.Provider>
   )
 }

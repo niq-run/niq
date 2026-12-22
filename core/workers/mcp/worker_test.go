@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,8 @@ func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
 	for _, evt := range []string{
 		string(EvtServerList), string(EvtToolList), string(EvtToolDesc), string(EvtToolCall),
 		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
+		string(EvtEventList), string(EvtEventSubscribe), string(EvtEventUnsubscribe), string(EvtEventSubscriptions),
+		string(evtApproverSet), string(event.TypeElicitationResponse),
 		string(event.TypeWorkerReadme),
 	} {
 		if !have[evt] {
@@ -79,8 +83,8 @@ func TestReadmeStatesAllowedTools(t *testing.T) {
 func TestFilterAllowedTools(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: channel{}, AllowedTools: []string{"global"}})
 	w.mu.Lock()
-	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv", AllowedTools: []string{"a", "c"}}, nil)
-	w.clients["other"] = newServerClient(ServerConfig{Name: "other", URL: "https://other"}, nil)
+	w.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv", AllowedTools: []string{"a", "c"}}, nil, clientHooks{})
+	w.clients["other"] = newServerClient(ServerConfig{Name: "other", URL: "https://other"}, nil, clientHooks{})
 	w.mu.Unlock()
 
 	got := w.filterAllowed("srv", []toolInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "global"}})
@@ -105,7 +109,7 @@ func TestFilterAllowedTools(t *testing.T) {
 
 	all := New(WorkerConfig{ID: "mcp", Bus: channel{}})
 	all.mu.Lock()
-	all.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil)
+	all.clients["srv"] = newServerClient(ServerConfig{Name: "srv", URL: "https://srv"}, nil, clientHooks{})
 	all.mu.Unlock()
 	if len(all.filterAllowed("srv", []toolInfo{{Name: "x"}})) != 1 || !all.toolAllowed("srv", "anything") {
 		t.Fatal("unset allowlist must not filter")
@@ -220,6 +224,100 @@ func TestToolListIsCached(t *testing.T) {
 		t.Fatalf("refresh tool.list = %#v, want a fresh remote list", list)
 	}
 }
+
+// TestToolListChangedRefreshesCache verifies the worker subscribes to the
+// server's list_changed notification (via SDK subscriptions/listen on modern
+// protocol) and refreshes its tool cache without an explicit refresh call.
+func TestToolListChangedRefreshesCache(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "list-changed", Version: "1.0"}, nil)
+	addEcho := func(name string) {
+		server.AddTool(&mcp.Tool{
+			Name:        name,
+			Description: name,
+			InputSchema: map[string]any{"type": "object"},
+		}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name}}}, nil
+		})
+	}
+	addEcho("first")
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: &replyStreamProbe{},
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+
+	if tools, err := w.toolsFor(context.Background(), "test"); err != nil || len(tools) != 1 {
+		t.Fatalf("initial tools = %v, %v; want 1 tool", tools, err)
+	}
+	addEcho("second")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if w.toolsForCached("test") == 2 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("cached tools after list_changed = %d, want 2", w.toolsForCached("test"))
+}
+
+// TestServerListReportsNegotiatedProtocol verifies mcp.server.list surfaces
+// the protocol version and remote server identity once connected.
+func TestServerListReportsNegotiatedProtocol(t *testing.T) {
+	ts := newTestMCPServer(t, "")
+	defer ts.Close()
+
+	ch := newReplyStream()
+	w := New(WorkerConfig{
+		ID: "mcp", Bus: ch,
+		Servers: []ServerConfig{{Name: "test", URL: ts.URL}},
+	})
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer w.Stop()
+	if _, err := w.toolsFor(context.Background(), "test"); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	evt := event.New(EvtServerList, "caller", map[string]any{})
+	evt.RequestId = "list"
+	w.handleServerList(context.Background(), evt)
+	list, ok := waitReply(t, ch.sent, "list").Payload["result"].([]map[string]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("server.list = %#v", list)
+	}
+	entry := list[0]
+	if entry["protocol_version"] == nil || entry["protocol_version"] == "" {
+		t.Fatalf("server.list missing protocol_version: %#v", entry)
+	}
+	info, ok := entry["server_info"].(map[string]any)
+	if !ok || info["name"] != "test" {
+		t.Fatalf("server_info = %#v, want the remote server identity", entry["server_info"])
+	}
+}
+
+// replyStreamProbe is a WorkerSideChannel that discards replies; for tests
+// that only inspect the worker's cache.
+type replyStreamProbe struct{}
+
+func (*replyStreamProbe) ID() string { return "probe" }
+func (*replyStreamProbe) Send(context.Context, event.Event, ...string) error {
+	return nil
+}
+func (*replyStreamProbe) Broadcast(context.Context, event.Event) error { return nil }
+func (*replyStreamProbe) Receive(context.Context) (<-chan event.Event, error) {
+	ch := make(chan event.Event)
+	close(ch)
+	return ch, nil
+}
+func (*replyStreamProbe) Close() error { return nil }
 
 // TestToolDescRejectsUnknownTool keeps the layer honest: a name the server does
 // not expose (or an allowlist filters out) comes back as a per-item error, and
@@ -384,7 +482,7 @@ func TestPersistServersWritesParamsAsGiven(t *testing.T) {
 		AllowedTools: []string{"search"},
 	}
 	w.mu.Lock()
-	w.clients["gh"] = newServerClient(sc, nil)
+	w.clients["gh"] = newServerClient(sc, nil, clientHooks{})
 	w.mu.Unlock()
 	if err := w.persistServers(); err != nil {
 		t.Fatalf("persist: %v", err)

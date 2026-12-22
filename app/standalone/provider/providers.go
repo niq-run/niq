@@ -19,8 +19,8 @@ import (
 func EnsureLLMConfigured(cfg *Config, cfgs []worker.WorkerConfig, path string) error {
 	needsLLM := false
 	for _, cfg := range cfgs {
-		// Reason-family workers (reason / coding) both need an LLM.
-		if cfg.Type == "reason" || cfg.Type == "coding" {
+		// The reason worker needs an LLM.
+		if cfg.Type == "reason" {
 			needsLLM = true
 			break
 		}

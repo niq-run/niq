@@ -8,10 +8,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/secret"
 )
 
 // Event types served by the mcp worker (agentic discovery + runtime management).
@@ -33,6 +35,11 @@ type WorkerConfig struct {
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).
 	AllowedTools []string
+	// Approver is the worker id that receives elicitation.request for MCP
+	// elicitation. Empty disables the approval flow (elicitation requests are
+	// declined immediately). The app builder defaults this to the user worker
+	// and persists approver.set back into params.approver, mirroring workspace.
+	Approver string
 
 	// Params is the declaration's raw construction params, kept only so the
 	// readme can be customized per declaration (params.readme / readme_append and
@@ -43,6 +50,17 @@ type WorkerConfig struct {
 	// Resolve when a request is built. Nil means the host wired none, and header
 	// values fall back to `${env://VAR}` over the process env.
 	Credentials baseworker.Credentials
+
+	// Secrets is the read-only view of structured secrets (kind=token|oauth),
+	// injected by the host. Auth configs read their token/bundle from here; the
+	// credential worker writes it.
+	Secrets secret.Reader
+	// CredentialWorker is the bus id of the credential broker. Empty defaults to
+	// "credential".
+	CredentialWorker string
+	// EnsureCredential is an optional direct hook (tests/embedded); nil calls
+	// the credential worker over the bus.
+	EnsureCredential func(context.Context, map[string]any) (map[string]any, error)
 
 	// PatchConfig writes this worker's own declaration (a merge patch of params).
 	// Runtime server changes go here, not into state: the declaration is
@@ -55,10 +73,20 @@ type WorkerConfig struct {
 // Worker is the built-in "mcp" worker: agentic discovery + proxy of remote MCP.
 type Worker struct {
 	baseworker.BaseWorker
-	cfg     WorkerConfig
-	mu      sync.Mutex
-	clients map[string]*serverClient
-	tools   map[string][]toolInfo // per-server cached tool list
+	cfg         WorkerConfig
+	mu          sync.Mutex
+	clients     map[string]*serverClient
+	tools       map[string][]toolInfo // per-server cached tool list
+	toolsExpiry map[string]time.Time  // per-server cache expiry from ttlMs (absent = no TTL expiry)
+	approver    string
+
+	eventMu  sync.Mutex
+	eventSub map[string]*eventSubscription
+	subSeq   uint64
+
+	pendingMu          sync.Mutex
+	pendingElicitation map[string]*pendingElicit
+
 	started bool
 	runCtx  context.Context
 	cancel  context.CancelFunc
@@ -69,10 +97,14 @@ type Worker struct {
 // through Snapshot/Restore — the worker only signals a durable change.
 func New(cfg WorkerConfig) *Worker {
 	w := &Worker{
-		BaseWorker: baseworker.NewBaseWorker(idOrDefault(cfg.ID, "mcp"), cfg.Bus),
-		cfg:        cfg,
-		clients:    make(map[string]*serverClient),
-		tools:      make(map[string][]toolInfo),
+		BaseWorker:         baseworker.NewBaseWorker(idOrDefault(cfg.ID, "mcp"), cfg.Bus),
+		cfg:                cfg,
+		clients:            make(map[string]*serverClient),
+		tools:              make(map[string][]toolInfo),
+		toolsExpiry:        make(map[string]time.Time),
+		approver:           cfg.Approver,
+		eventSub:           make(map[string]*eventSubscription),
+		pendingElicitation: make(map[string]*pendingElicit),
 	}
 	w.SetConfigPatcher(cfg.PatchConfig)
 	w.SetCredentials(cfg.Credentials)
@@ -97,8 +129,50 @@ func idOrDefault(id, def string) string {
 // params are the one source of truth and no runtime copy is persisted.
 func (w *Worker) seedStaticServers() {
 	for _, s := range w.cfg.Servers {
-		w.clients[s.Name] = newServerClient(s, w.resolveValue)
+		w.clients[s.Name] = w.newClient(s)
 	}
+}
+
+// newClient builds a server client wired to this worker. The tools-changed
+// callback is bound to the created client so a notification from a replaced
+// client cannot touch the cache of its successor.
+func (w *Worker) newClient(sc ServerConfig) *serverClient {
+	var cl *serverClient
+	hooks := clientHooks{
+		onToolsChanged: func() { w.toolsChanged(sc.Name, cl) },
+		onElicit:       w.handleElicit,
+	}
+	if sc.Auth != nil {
+		authCfg := *sc.Auth
+		serverName := sc.Name
+		serverURL := sc.URL
+		hooks.authorize = func(ctx context.Context, force bool) (string, error) {
+			return w.authorizationHeader(ctx, serverName, serverURL, &authCfg, force)
+		}
+	}
+	cl = newServerClient(sc, w.resolveValue, hooks)
+	return cl
+}
+
+// toolsChanged handles notifications/tools/list_changed: drop the stale cache
+// immediately and refresh it in the background. The SDK has already
+// invalidated its own list cache by the time this handler runs.
+func (w *Worker) toolsChanged(name string, cl *serverClient) {
+	w.mu.Lock()
+	if w.clients[name] != cl {
+		w.mu.Unlock()
+		return
+	}
+	w.setTools(name, nil)
+	w.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(w.ctx(), 30*time.Second)
+		defer cancel()
+		if _, err := w.toolsForRefresh(ctx, name, true); err != nil {
+			log.Printf("[mcp %s] refresh tools for %s after list_changed: %v", w.ID(), name, err)
+		}
+	}()
 }
 
 // serve registers an extension whose handler runs on its own goroutine.
@@ -148,8 +222,18 @@ func (w *Worker) registerExtensions() {
 			"and call remote tools. Read it first, then drive the concrete events.",
 		w.readmeText, w.cfg.Params)
 	w.serve(baseworker.Extension{
-		Event:    EvtServerList,
-		Response: baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "url": map[string]any{"type": "string"}, "protocol": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"configured", "connected"}}, "tools": map[string]any{"type": "number", "description": "cached tool count"}})),
+		Event: EvtServerList,
+		Response: baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{
+			"name":             map[string]any{"type": "string"},
+			"url":              map[string]any{"type": "string"},
+			"protocol":         map[string]any{"type": "string"},
+			"status":           map[string]any{"type": "string", "enum": []string{"configured", "connected"}},
+			"tools":            map[string]any{"type": "number", "description": "cached tool count"},
+			"protocol_version": map[string]any{"type": "string", "description": "negotiated MCP protocol version, once connected"},
+			"server_info": map[string]any{"type": "object", "description": "remote server identity from initialize/server/discover", "properties": map[string]any{
+				"name": map[string]any{"type": "string"}, "version": map[string]any{"type": "string"},
+			}},
+		})),
 		Description: "List configured MCP servers (name, url, tool count, status). " +
 			"Call this first to discover what remote MCP servers are available.",
 		Parameters: obj(map[string]any{}),
@@ -201,6 +285,7 @@ func (w *Worker) registerExtensions() {
 			"headers":       map[string]any{"type": "object"},
 			"protocol":      map[string]any{"type": "string"},
 			"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"auth":          map[string]any{"type": "object", "description": "token|oauth acquisition config; credentials live in the secret store"},
 		}),
 	}, w.handleServerAdd)
 	w.serve(baseworker.Extension{
@@ -221,9 +306,12 @@ func (w *Worker) registerExtensions() {
 			"headers":       map[string]any{"type": "object"},
 			"protocol":      map[string]any{"type": "string"},
 			"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"auth":          map[string]any{"type": "object", "description": "token|oauth acquisition config; null clears"},
 		}),
 	}, w.handleServerUpdate)
 
+	w.registerEventExtensions()
+	w.registerElicitationExtensions()
 	w.registerNotes()
 }
 
@@ -272,6 +360,8 @@ func (w *Worker) Stop() error {
 	if cancel != nil {
 		cancel()
 	}
+	w.stopAllEventSubscriptions("worker stopped")
+	w.rejectPendingElicitations()
 	for _, c := range clients {
 		c.Close()
 	}
@@ -296,7 +386,17 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 }
 
 func (w *Worker) process(evt event.Event) {
+	// A human-worker acknowledgement of our elicitation.request is not a tool
+	// reply; the real answer arrives later as elicitation.response.
+	if evt.Type == event.TypeRequestCompleted {
+		if _, ok := evt.Payload["elicitation_id"]; ok {
+			return
+		}
+	}
 	switch evt.Type {
+	case event.TypeWorkerGone:
+		// Recycle event subscriptions whose subscriber left the bus.
+		w.onWorkerGone(evt.WorkerId)
 	default:
 		if !w.DispatchExtension(evt) {
 			log.Printf("[mcp %s] no extension for event %s", w.ID(), evt.Type)
@@ -315,18 +415,30 @@ func (w *Worker) handleServerList(ctx context.Context, evt event.Event) {
 	defer w.mu.Unlock()
 	list := make([]map[string]any, 0, len(w.clients))
 	for _, name := range sortedKeys(w.clients) {
-		sc := w.clients[name].cfg
+		cl := w.clients[name]
+		sc := cl.cfg
+		connected, protocolVersion, serverInfo := cl.status()
 		status := "configured"
-		if w.clients[name].connected() {
+		if connected {
 			status = "connected"
 		}
-		list = append(list, map[string]any{
+		entry := map[string]any{
 			"name":     sc.Name,
 			"url":      sc.URL,
 			"protocol": firstNonEmpty(sc.Protocol, "streamable-http"),
 			"status":   status,
 			"tools":    len(w.tools[sc.Name]),
-		})
+		}
+		if protocolVersion != "" {
+			entry["protocol_version"] = protocolVersion
+		}
+		if serverInfo != nil {
+			entry["server_info"] = map[string]any{
+				"name":    serverInfo.Name,
+				"version": serverInfo.Version,
+			}
+		}
+		list = append(list, entry)
 	}
 	w.reply(tc, list, "")
 }
@@ -364,6 +476,45 @@ tools onto the bus, so you can reach external MCP tool providers.
 Adding a server is privileged: it connects to an arbitrary URL and turns that
 server's tools into callable capabilities.
 
+## MCP Events (poll)
+
+When a remote server negotiates 2026-07-28+ and advertises
+io.modelcontextprotocol/events:
+
+- mcp.event.list { server } — list that server's event types.
+- mcp.event.subscribe { server, event, arguments?, cursor?, max_age_ms?, max_events? }
+  — poll for events and deliver each one DIRECTED to the subscribing worker as
+  an mcp.event notification {server, subscription_id, event_id, name, timestamp,
+  data, cursor}; duplicates by event_id are suppressed and gaps carry truncated:true.
+- mcp.event.unsubscribe { subscription_id } — stop one of your subscriptions.
+- mcp.event.subscriptions { server? } — inspect active subscriptions.
+
+Only poll delivery is supported; subscriptions are runtime state (a restart
+starts from now) and belong to one server + one subscriber.
+
+## Elicitation approval
+
+Remote elicitation/create requests are routed to the configured approver
+(params.approver; the app defaults it to the user worker, explicit "" disables
+the flow) as elicitation.request {purpose:"mcp.elicitation", ...}. The responder
+answers with elicitation.response {request_id, action, content?}; action=accept
+returns accept (form content optional) and retries the original call, false
+declines. approver.set { approver } hands the role to another worker.
+
+## Auth (token / oauth)
+
+A server may configure "auth" instead of static Authorization headers:
+{"type":"token","name":"token/github"} or an OAuth config (type:"oauth",
+token_endpoint, client_id, optional device_authorization_endpoint,
+client_secret_ref as a credential reference, resource, issuer, scopes).
+Missing/expired credentials are obtained through the credential worker on the
+bus (credential.ensure); the credential worker writes a structured secret
+(kind=token or kind=oauth) into the shared secret store and returns its
+vault:// reference. This worker reads the secret through its read-only view
+and sends Authorization: Bearer ...; secret values never travel on the bus.
+A token prompt or OAuth device-code prompt appears in the WebUI; after a
+401/403 the worker asks once for refresh/re-authorization and retries.
+
 ## Notes
 
 - Header values are credential REFERENCES, not secrets: env://NAME, vault://NAME or
@@ -393,6 +544,11 @@ func (w *Worker) readmeText() string {
 	b.WriteString(mcpReadme)
 	b.WriteString("\n\n## Current\n\n")
 	b.WriteString("- management: mcp.server.add / mcp.server.remove / mcp.server.update\n")
+	approver := w.approverID()
+	if approver == "" {
+		approver = "(disabled)"
+	}
+	fmt.Fprintf(&b, "- approver: %s\n", approver)
 	if len(allowed) > 0 {
 		b.WriteString("- default allowed tools (servers without their own list): " + strings.Join(allowed, ", ") + "\n")
 	}
@@ -548,7 +704,13 @@ func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
 		return
 	}
 	// A failed call drops the session, so the next call reconnects.
-	result, err := cl.CallTool(ctx, tool, args)
+	callCtx := withElicitMeta(ctx, elicitMeta{
+		Server: server,
+		Tool:   tool,
+		Origin: tc.CallerID,
+		Trace:  tc.TraceID,
+	})
+	result, err := cl.CallTool(callCtx, tool, args)
 	if err != nil {
 		w.reply(tc, "", err.Error())
 		return
@@ -575,7 +737,7 @@ func (w *Worker) handleServerAdd(ctx context.Context, evt event.Event) {
 		w.reply(tc, "", fmt.Sprintf("server %q already exists", sc.Name))
 		return
 	}
-	cl := newServerClient(sc, w.resolveValue)
+	cl := w.newClient(sc)
 	w.clients[sc.Name] = cl
 	w.mu.Unlock()
 
@@ -625,6 +787,7 @@ func (w *Worker) handleServerRemove(ctx context.Context, evt event.Event) {
 	// Close off the lock: disconnecting is a network round trip, and the event
 	// loop no longer has to wait for it either.
 	cl.Close()
+	w.stopEventSubscriptionsForServer(name, "server removed")
 	w.reply(tc, fmt.Sprintf("removed server %s", name), "")
 }
 
@@ -660,7 +823,18 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 	if hasHeaders {
 		sc.Headers = headers
 	}
-	next := newServerClient(sc, w.resolveValue)
+	if rawAuth, ok := tc.Args["auth"]; ok {
+		if rawAuth == nil {
+			sc.Auth = nil
+		} else if a, perr := parseAuthConfig(rawAuth); perr != nil {
+			w.mu.Unlock()
+			w.reply(tc, "", perr.Error())
+			return
+		} else {
+			sc.Auth = a
+		}
+	}
+	next := w.newClient(sc)
 	w.clients[name] = next
 	w.setTools(name, nil) // stale until re-listed against the new endpoint
 	w.mu.Unlock()
@@ -677,6 +851,7 @@ func (w *Worker) handleServerUpdate(ctx context.Context, evt event.Event) {
 		return
 	}
 	cl.Close()
+	w.stopEventSubscriptionsForServer(name, "server updated")
 
 	// Re-list against the new endpoint off the reply path, then register the refreshed tools;
 	// best-effort — an unreachable server simply has no tools until it recovers.
@@ -705,26 +880,27 @@ func (w *Worker) toolsForRefresh(ctx context.Context, server string, refresh boo
 	w.mu.Lock()
 	cl, ok := w.clients[server]
 	cached := w.tools[server]
+	expires, hasExpiry := w.toolsExpiry[server]
 	w.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown server %q", server)
 	}
-	if !refresh && len(cached) > 0 {
+	if !refresh && len(cached) > 0 && (!hasExpiry || time.Now().Before(expires)) {
 		return cached, nil
 	}
-	info, err := cl.ListTools(ctx)
+	info, ttlMs, err := cl.ListTools(ctx)
 	if err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
-	// The server may have been removed while we were listing; never resurrect
-	// tools for a server that is no longer present.
-	if _, ok := w.clients[server]; !ok {
+	// The server may have been removed or replaced while we were listing;
+	// never resurrect tools for a client that is no longer current.
+	if w.clients[server] != cl {
 		w.mu.Unlock()
-		return nil, fmt.Errorf("server %q removed", server)
+		return nil, fmt.Errorf("server %q removed or updated", server)
 	}
 	info = w.filterAllowedLocked(server, info)
-	w.setTools(server, info)
+	w.setToolsWithTTL(server, info, ttlMs)
 	w.mu.Unlock()
 	return info, nil
 }
@@ -808,11 +984,25 @@ func (w *Worker) toolAllowed(server, name string) bool {
 // cache is data for mcp.tool.list and the allowlist filter, not a set of bus
 // extensions. Caller holds w.mu.
 func (w *Worker) setTools(server string, info []toolInfo) {
+	w.setToolsWithTTL(server, info, 0)
+}
+
+// setToolsWithTTL caches a tool list and, when the server supplied a positive
+// ttlMs hint, expires it at that point. A zero TTL keeps the cached list until
+// an explicit refresh, update, or tools/list_changed notification. Caller
+// holds w.mu.
+func (w *Worker) setToolsWithTTL(server string, info []toolInfo, ttlMs int) {
 	if len(info) == 0 {
 		delete(w.tools, server)
+		delete(w.toolsExpiry, server)
 		return
 	}
 	w.tools[server] = info
+	if ttlMs > 0 {
+		w.toolsExpiry[server] = time.Now().Add(time.Duration(ttlMs) * time.Millisecond)
+	} else {
+		delete(w.toolsExpiry, server)
+	}
 }
 
 // patchConfig writes this worker's declaration. A host that injected no
@@ -866,6 +1056,9 @@ func (w *Worker) serversArg(skip ...string) []any {
 			}
 			m["allowed_tools"] = allowed
 		}
+		if sc.Auth != nil {
+			m["auth"] = authArg(sc.Auth)
+		}
 		out = append(out, m)
 	}
 	return out
@@ -911,6 +1104,13 @@ func serverFromArgs(args map[string]any) (ServerConfig, error) {
 	sc.AllowedTools = stringList(args["allowed_tools"])
 	if hm, ok := args["headers"].(map[string]any); ok {
 		sc.Headers = stringMap(hm)
+	}
+	if rawAuth, ok := args["auth"]; ok && rawAuth != nil {
+		a, err := parseAuthConfig(rawAuth)
+		if err != nil {
+			return sc, err
+		}
+		sc.Auth = a
 	}
 	if sc.Name == "" || sc.URL == "" {
 		return sc, fmt.Errorf("server add requires name and url")

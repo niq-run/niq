@@ -2,21 +2,28 @@ import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type 
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
-import WorkerPickerModal from '../components/WorkerPickerModal'
-import WorkerViewMenu from '../components/WorkerViewMenu'
-import WorkerRowMenu from '../components/WorkerRowMenu'
-import ContextMenuSurface from '../components/ContextMenuSurface'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ChevronButton'
-import ChoicePills from '../components/ChoicePills'
-import PopupMenu from '../components/PopupMenu'
-import ThemeSchemeDrawer from '../components/ThemeSchemeDrawer'
-import ThemeBackgroundDrawer from '../components/ThemeBackgroundDrawer'
+import WorkerViewMenu from '../components/worker/WorkerViewMenu'
+import { searchFieldStyle } from '../components/ui/MenuSearchInput'
+import WorkerRowMenu from '../components/worker/WorkerRowMenu'
+import ContextMenuSurface from '../components/ui/ContextMenuSurface'
+import CheckBox from '../components/CheckBox'
+import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
+import ChoicePills from '../components/ui/ChoicePills'
+import PopupMenu from '../components/ui/PopupMenu'
+import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
+import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
+import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { pushEscape } from '../components/escapeStack'
+import { isEditableTarget } from '../shortcuts'
+import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
+import { useFocusOwner } from '../keyboard/focus'
+import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, parseSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
+import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog'
 
@@ -131,13 +138,15 @@ interface SidebarProps {
   // longer stretches to the composer); TalkInput uses this as its default
   // size so the two panes break on one line.
   onDefaultHeightChange?: (height: number | undefined) => void
+  // Reports which worker row the sidebar keyboard cursor is on (for Ctrl+W v).
+  onKeyboardFocusWorker?: (id: string | null) => void
 }
 
 // Sidebar resize: the draggable width range, persisted in localStorage.
 const DEFAULT_SIDEBAR_WIDTH = 258
 const MIN_SIDEBAR_WIDTH = 180
 function loadSidebarWidth(): number {
-  const v = parseInt(globalThis.localStorage?.getItem('niq-sidebar-width') ?? '', 10)
+  const v = parseInt(getProjectStorage('niq-sidebar-width') ?? '', 10)
   if (Number.isNaN(v)) return DEFAULT_SIDEBAR_WIDTH
   return Math.min(Math.max(v, MIN_SIDEBAR_WIDTH), Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) * 0.5))
 }
@@ -148,7 +157,7 @@ const COLLAPSED_SECTIONS_KEY = 'niq-sidebar-collapsed-sections'
 
 function loadCollapsedSections(): Set<string> {
   try {
-    const raw = globalThis.localStorage?.getItem(COLLAPSED_SECTIONS_KEY)
+    const raw = getProjectStorage(COLLAPSED_SECTIONS_KEY)
     const arr = raw ? JSON.parse(raw) : []
     return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [])
   } catch {
@@ -161,15 +170,11 @@ function loadCollapsedSections(): Set<string> {
 // preference in localStorage, like the width and the collapsed sections.
 const SECTION_ORDER_KEY = 'niq-sidebar-section-order'
 function loadWorkersFirst(): boolean {
-  try {
-    const v = globalThis.localStorage?.getItem(SECTION_ORDER_KEY)
-    // No stored choice yet → default to the worker selector on top. An
-    // explicit past choice ("projects-first") is still honored.
-    if (v == null) return true
-    return v === 'workers-first'
-  } catch {
-    return true
-  }
+  const v = getProjectStorage(SECTION_ORDER_KEY)
+  // No stored choice yet → default to the worker selector on top. An
+  // explicit past choice ("projects-first") is still honored.
+  if (v == null) return true
+  return v === 'workers-first'
 }
 
 // The divider between the project nav and the worker selector, carrying the
@@ -228,12 +233,15 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
-    schemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background, backgroundFor,
+    schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
+  const projectScope = useProjectScope()
+  const { owner: focusOwner, targetPane, focusPane, focusSidebar } = useFocusOwner()
+  const keyboardFocused = focusOwner === 'sidebar'
   // Hovered sidebar option (non-toggle, non-checkbox rows) — shows a full-width
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
@@ -323,7 +331,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     setPrefTick(x => x + 1)
   }
   // Right-click menu position for the worker under the cursor, or null.
-  const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number; viaDots?: boolean } | null>(null)
+  const [rowMenu, setRowMenu] = useState<{ id: string; rowKey: string; x: number; y: number; viaDots?: boolean } | null>(null)
+  // A row occurrence key: the same worker can appear under several workspace
+  // groups, so hover/focus/menu state must identify the rendered row rather
+  // than only the worker id.
+  const rowKeyOf = (scope: string, id: string) => `${scope}|${id}`
+  // The worker row the keyboard cursor is on while the sidebar selector has
+  // Ctrl+W keyboard focus. Stores the row occurrence key.
+  const [keyboardRowKey, setKeyboardRowKey] = useState<string | null>(null)
   // Drag-and-drop reordering of ANY worker row. Like the group drag, the list
   // reorders live under the pointer, the dragged row tracks the cursor and the
   // rows that make room animate with FLIP.
@@ -500,8 +515,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       onDragEnd: endWorkerDrag,
     }
   }
-  const openRowMenu = (pos: { x: number; y: number }, id: string, viaDots = false) => {
-    setRowMenu({ id, x: pos.x, y: pos.y, viaDots })
+  const openRowMenu = (pos: { x: number; y: number }, id: string, rowKey: string, viaDots = false) => {
+    setRowMenu({ id, rowKey, x: pos.x, y: pos.y, viaDots })
   }
   // Whether the worker under the right-click menu is a mentionable talk
   // partner (the menu then offers an @mention action). Mentioning picks an
@@ -523,11 +538,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Inline rename: the row label turns into an input. The edit is display
   // metadata only (the id stays the identity), so it is saved to the worker's
   // declaration and the list is refreshed — nothing touches the running worker.
-  const [renaming, setRenaming] = useState<{ id: string; value: string; busy: boolean; error: string } | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; rowKey: string; value: string; busy: boolean; error: string } | null>(null)
   const renamingRef = useRef(false)
-  const startRename = (id: string) => {
+  const startRename = (id: string, rowKey: string) => {
     const w = workers.find(x => x.id === id)
-    setRenaming({ id, value: w?.label ?? '', busy: false, error: '' })
+    setRenaming({ id, rowKey, value: w?.label ?? '', busy: false, error: '' })
   }
   const commitRename = async () => {
     const r = renaming
@@ -590,7 +605,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (workerActivityHidesId(w)) return undefined
     const aux = workerFilter.rowAux ?? 'none'
     if (aux === 'id') return (w.label || '').trim() ? w.id : undefined
-    if (aux === 'active') return formatLastActive(w.last_active_at)
+    // While a worker is actively working, the activity pill already says so;
+    // the last-active age beside it is redundant and makes a busy row crowd.
+    if (aux === 'active') return isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
   }
   const workerActivityTooltip = (w: WorkerInfo) => {
@@ -606,8 +623,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
   // One row's name slot: the display name, or the inline rename input while
   // this worker is being renamed (Enter saves, Escape/blur cancels).
-  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false) => {
-    if (renaming?.id === w.id) {
+  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false, rowKey = '') => {
+    if (renaming?.rowKey === rowKey) {
       return (
         <input
           autoFocus
@@ -642,7 +659,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return (
       <WorkerRowHead
         name={label || w.id}
-        rowHovered={hoverId === 'worker:' + w.id}
+        rowHovered={hoverId === 'row:' + rowKey}
         hideMeta={detailOnly}
         aux={workerAuxText(w)}
         status={workerActivityLabel(w)}
@@ -669,9 +686,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
-  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background'; schemeId: string }>(null)
-  // Expanded picker modal for the worker selector (open from the view menu).
-  const [showWorkerPicker, setShowWorkerPicker] = useState(false)
+  const [schemeQuery, setSchemeQuery] = useState('')
+  const schemeSearchRef = useRef<HTMLInputElement>(null)
+  const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
   // The merged "view" popover: selection mode + filter rules in one place.
   const [viewMenuAnchor, setViewMenuAnchor] = useState<DOMRect | null>(null)
   // The header's magnifier: the free-text filter lives on its own row under the
@@ -695,10 +712,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // which then also offers that workspace's detail and pre-binds the new unit
   // to it.
   const [unitMenu, setUnitMenu] = useState<{ x: number; y: number; workspace?: string } | null>(null)
-  // The narrow creator (type / workspace / name, advanced folded away). Its
-  // preset is what the unit menu handed over: type and, for a workspace group,
-  // the group's own worker.
-  const [createUnit, setCreateUnit] = useState<{ type: 'reason' | 'coding'; workspace?: string } | null>(null)
+  // The narrow creator (workspace / name, advanced folded away). Its preset
+  // is what the unit menu handed over: for a workspace group, the group's own
+  // worker.
+  const [createUnit, setCreateUnit] = useState<{ workspace?: string } | null>(null)
   // The general creator, opened on the workspace kind from the "+" menu.
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
@@ -841,8 +858,118 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   })
   // Worker-selector filter rules and select mode. Both persist in localStorage;
   // the expanded picker edits the same filter object the inline list renders.
-  const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
-  useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
+  // The filter lives per project: keep the project it was loaded for in the
+  // same state so a project switch renders the new project's filter in the
+  // same commit (and never writes the old filter under the new project key).
+  const [filterState, setFilterState] = useState<{ project?: string; filter: WorkerFilter }>(
+    () => ({ project: projectScope, filter: loadWorkerFilter(projectScope) }),
+  )
+  const workerFilter = filterState.project === projectScope ? filterState.filter : loadWorkerFilter(projectScope)
+  const setWorkerFilter = (updater: WorkerFilter | ((prev: WorkerFilter) => WorkerFilter)) => {
+    setFilterState((prev) => {
+      const base = prev.project === projectScope ? prev.filter : loadWorkerFilter(projectScope)
+      return { project: projectScope, filter: typeof updater === 'function' ? updater(base) : updater }
+    })
+  }
+  useEffect(() => {
+    if (filterState.project === projectScope) return
+    setFilterState({ project: projectScope, filter: loadWorkerFilter(projectScope) })
+  }, [projectScope, filterState.project])
+  useEffect(() => {
+    if (filterState.project !== projectScope) return
+    saveWorkerFilter(filterState.filter, projectScope)
+  }, [filterState, projectScope])
+  // A project switch also resets any saved-view/form selection and an open
+  // sidebar search; those are views of one project's worker set.
+  useEffect(() => {
+    setSelectedSavedViewId(null)
+    setSelectedPreset(null)
+    setSelectedQuickCustom(false)
+    setSearchOpen(false)
+  }, [projectScope])
+  const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
+  const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
+  const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
+  const [selectedQuickCustom, setSelectedQuickCustom] = useState(false)
+  const [savedViewsLoaded, setSavedViewsLoaded] = useState(false)
+  const viewsStoragePath = workerViewsStoragePath(projectScope)
+  useEffect(() => {
+    let cancelled = false
+    readWebUIStorage(viewsStoragePath)
+      .then((text) => {
+        if (cancelled) return
+        if (text !== null) {
+          const parsed = parseSavedWorkerViews(text)
+          setSavedViews(parsed)
+          saveSavedWorkerViews(parsed, projectScope)
+        } else {
+          const legacy = loadSavedWorkerViews(projectScope)
+          setSavedViews(legacy)
+          if (legacy.length > 0) void writeWebUIStorage(viewsStoragePath, JSON.stringify(legacy)).catch(() => {})
+        }
+        setSavedViewsLoaded(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSavedViews(loadSavedWorkerViews(projectScope))
+        setSavedViewsLoaded(true)
+      })
+    return () => { cancelled = true }
+  }, [])
+  useEffect(() => {
+    if (!savedViewsLoaded) return
+    saveSavedWorkerViews(savedViews, projectScope)
+    void writeWebUIStorage(viewsStoragePath, JSON.stringify(savedViews)).catch(() => {})
+  }, [savedViews, savedViewsLoaded])
+  const createSavedView = (name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const snapshot = { filter: cloneWorkerFilter(filter), mode }
+    const existing = savedViews.find((v) => v.name.trim().toLowerCase() === trimmed.toLowerCase())
+    const id = existing?.id ?? 'view-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+    if (existing) {
+      setSavedViews((prev) => prev.map((v) => v.id === existing.id ? { ...v, name: trimmed, ...snapshot } : v))
+    } else {
+      setSavedViews((prev) => [...prev, { id, name: trimmed, ...snapshot }])
+    }
+    setSelectedSavedViewId(id)
+    setSelectedPreset(null)
+    setSelectedQuickCustom(false)
+  }
+  const editSavedView = (id: string, name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const snapshot = { filter: cloneWorkerFilter(filter), mode }
+    setSavedViews((prev) => prev.map((v) => v.id === id ? { ...v, name: trimmed, ...snapshot } : v))
+    setSelectedSavedViewId(id)
+    setSelectedPreset(null)
+    setSelectedQuickCustom(false)
+  }
+  const applySavedView = (v: SavedWorkerView) => {
+    setWorkerFilter(cloneWorkerFilter(v.filter))
+    onWorkerSelectModeChange(v.mode)
+    setSelectedSavedViewId(v.id)
+    setSelectedPreset(null)
+    setSelectedQuickCustom(false)
+    setSearchOpen(v.filter.query.trim() !== '')
+  }
+  const selectQuickCustomView = () => {
+    setSelectedQuickCustom(true)
+    setSelectedPreset(null)
+    setSelectedSavedViewId(null)
+  }
+  const selectPresetView = (grouping: WorkerGrouping) => {
+    setSelectedPreset(grouping)
+    setSelectedSavedViewId(null)
+    setSelectedQuickCustom(false)
+    // Both built-in presets (task mode / resident mode) are single-select views.
+    onWorkerSelectModeChange('single')
+    setWorkerFilter((prev) => ({ ...prev, groupBy: grouping }))
+  }
+  const deleteSavedView = (id: string) => {
+    setSavedViews((prev) => prev.filter((v) => v.id !== id))
+    setSelectedSavedViewId((prev) => prev === id ? null : prev)
+  }
   // Collapsible sections: clicking a section title hides its body so a long
   // sidebar can be folded down to the parts in use. The set persists across
   // reloads (see loadCollapsedSections).
@@ -859,11 +986,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       if (!prev.has('projectViews')) return prev
       const next = new Set(prev)
       next.delete('projectViews')
-      try {
-        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
-      } catch {
-        // ignore persistence failure (e.g. private mode)
-      }
+      setProjectStorage(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
       return next
     })
   }, [view])
@@ -872,11 +995,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      try {
-        globalThis.localStorage?.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
-      } catch {
-        // ignore persistence failure (e.g. private mode)
-      }
+      setProjectStorage(COLLAPSED_SECTIONS_KEY, JSON.stringify([...next]))
       return next
     })
   }
@@ -896,8 +1015,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     if (footerMenuOpen || themeDrawer) return
     setSchemeMenuOpen(false)
+    setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
+  // Opening the scheme picker focuses its search box so typing immediately
+  // filters the list instead of going nowhere.
+  useEffect(() => {
+    if (!schemeMenuOpen) return
+    const id = window.setTimeout(() => schemeSearchRef.current?.focus({ preventScroll: true }), 0)
+    return () => window.clearTimeout(id)
+  }, [schemeMenuOpen])
 
   // The footer menu is right-aligned to its "⋯" trigger, which sits near the
   // window's left edge whenever the sidebar is narrow. Any menu wider than the
@@ -937,7 +1064,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
   // to the rows under the title, which the block that opens the sidebar widens
   // so it matches its own top inset.
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean }) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean }) => (
     <SectionHeader
       label={label}
       sectionId={id}
@@ -945,6 +1072,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       onToggle={overrides?.onToggle ?? (() => toggleSection(id))}
       disabled={overrides?.disabled}
       keepMargin={overrides?.keepMargin}
+      highlighted={overrides?.highlighted}
       colors={colors}
       size={headerSize}
       marginTop={marginTop}
@@ -1059,9 +1187,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [projectHover, setProjectHover] = useState(false)
   const toggleSectionOrder = () => setWorkersFirst(v => {
     const next = !v
-    try {
-      globalThis.localStorage?.setItem(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
-    } catch { /* ignore persistence failure (private mode) */ }
+    setProjectStorage(SECTION_ORDER_KEY, next ? 'workers-first' : 'projects-first')
     return next
   })
   const sidebarWidthRef = useRef(sidebarWidth)
@@ -1074,7 +1200,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       const clamped = Math.min(Math.max(next, MIN_SIDEBAR_WIDTH), Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) * 0.5))
       sidebarWidthRef.current = clamped
       setSidebarWidth(clamped)
-      globalThis.localStorage?.setItem('niq-sidebar-width', String(clamped))
+      setProjectStorage('niq-sidebar-width', String(clamped))
     }
     const onUp = () => {
       window.removeEventListener('mousemove', onMove)
@@ -1088,7 +1214,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const handleResizeReset = () => {
     sidebarWidthRef.current = DEFAULT_SIDEBAR_WIDTH
     setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
-    globalThis.localStorage?.setItem('niq-sidebar-width', String(DEFAULT_SIDEBAR_WIDTH))
+    setProjectStorage('niq-sidebar-width', String(DEFAULT_SIDEBAR_WIDTH))
   }
   // Logo motion. Two separate timings:
   //  - durFor: the single-click round trip (out to the apex and back), which
@@ -1226,9 +1352,30 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       if (single) (active ? onToggleFilterWorker(id) : onSelectOnlyFilterWorker(id))
       else onToggleFilterWorker(id)
     }
-    if (navigate) onNavigate()
+    if (navigate) {
+      onNavigate()
+      // Opening a worker hands keyboard focus back to the talk view (NERDTree
+      // o/Enter focuses the opened window), into the pane the user came from.
+      if (view === 'talk') focusPane(targetPane)
+    }
   }
   const handleWorkerClick = (id: string) => pickWorker(id, true)
+  // Keyboard "open" (o/Enter/h): unlike a row click, opening a worker that is
+  // already selected must not toggle it off -- it just focuses its talk view.
+  const openWorker = (id: string) => {
+    onClearWorkerUnread?.(id)
+    const single = workerSelectMode === 'single'
+    const active = (view === 'talk' ? talkWorkers : filterWorkers).has(id)
+    if (view === 'talk') {
+      if (single) { if (!active) onSelectOnlyWorker(id) }
+      else if (!active) onToggleWorker(id)
+    } else {
+      if (single) { if (!active) onSelectOnlyFilterWorker(id) }
+      else if (!active) onToggleFilterWorker(id)
+    }
+    onNavigate()
+    if (view === 'talk') focusPane(targetPane)
+  }
 
   // The worker-selector rows shown inline and in the expanded picker: talk
   // partners (reason / niq) when choosing whom to talk to, all
@@ -1383,12 +1530,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
       .map((x) => x.g)
   })()
-  // The section is a talk-partner picker in the conversation view and the
-  // project's full unit list (a plain selector) in the events view, so the
-  // title says which one it is.
-  const selectorTitle = view === 'talk'
-    ? t('sidebar.workerSelector')
-    : t('sidebar.workerSelector.all')
+  // The section is the reason-worker picker in the conversation view, and the
+  // other views keep the same title around their "back to Talk" link. Only the
+  // events view swaps in the project's full unit list, so only it is "workers".
+  const selectorTitle = view === 'events'
+    ? t('sidebar.workerSelector.all')
+    : t('sidebar.workerSelector')
   // While a query is active every group opens: a folded group would hide the
   // very rows the search matched.
   const searchActive = workerFilter.query.trim() !== ''
@@ -1526,6 +1673,206 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // selector there is no divider to flip, and the project nav stays first.
   const swapped = workersFirst && selectorShown
 
+  // ── Keyboard focus on the worker selector ──
+  // Only the rows actually on screen participate: collapsed folds and filtered
+  // workers are skipped so j/k walks exactly what the eye sees.
+  const keyboardRows: { key: string; w: WorkerInfo }[] = (() => {
+    if (!selectorIsPicker) return []
+    if (selectorGroups === null) {
+      const out: { key: string; w: WorkerInfo }[] = []
+      if (residentShown && residentOpen) {
+        out.push(...residentList.map(w => ({ key: rowKeyOf(RESIDENT_GROUP_ID, w.id), w })))
+      }
+      if (residentShown && temporaryOpen) {
+        out.push(...temporaryList.map(w => ({ key: rowKeyOf(TEMPORARY_GROUP_ID, w.id), w })))
+      }
+      return out
+    }
+    return selectorGroups.flatMap(g => ((!collapsedWorkspaceGroups.has(g.id) || searchActive)
+      ? g.rows.map(w => ({ key: rowKeyOf(g.id, w.id), w }))
+      : []))
+  })()
+  const keyboardKeys = keyboardRows.map(r => r.key).join('\u0000')
+  const keyboardSelectedKey = [...selectorSelected].sort().join('\u0000')
+  const focusedKeyboardRow = keyboardRowKey ? keyboardRows.find(r => r.key === keyboardRowKey) : undefined
+  const focusedWorkerId = focusedKeyboardRow?.w.id ?? null
+
+  // Entering the selector lands on the currently selected worker when it is
+  // visible, otherwise on the first row. A shrinking list keeps the cursor on
+  // a real row.
+  useEffect(() => {
+    if (!keyboardFocused) {
+      setKeyboardRowKey(null)
+      return
+    }
+    setKeyboardRowKey(prev => {
+      if (prev && keyboardRows.some(r => r.key === prev)) return prev
+      const selected = keyboardRows.find(r => selectorSelected.has(r.w.id))
+      return (selected ?? keyboardRows[0])?.key ?? null
+    })
+    // keyboardKeys stands in for the row list; selected only chooses the
+    // initial row when focus is entered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyboardFocused, keyboardKeys, keyboardSelectedKey])
+
+  useEffect(() => {
+    onKeyboardFocusWorker?.(keyboardFocused ? focusedWorkerId : null)
+  }, [keyboardFocused, focusedWorkerId, onKeyboardFocusWorker])
+  useEffect(() => () => onKeyboardFocusWorker?.(null), [onKeyboardFocusWorker])
+
+  // Keep the keyboard row visible while moving through a long list (layout
+  // phase so the scroll and highlight land in the same frame).
+  useLayoutEffect(() => {
+    if (!keyboardFocused || !keyboardRowKey) return
+    document.querySelector(`[data-row-key="${CSS.escape(keyboardRowKey)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [keyboardFocused, keyboardRowKey])
+
+  // Vim-style g prefix: g h / g l (and g o / g Enter) open the focused worker
+  // but keep keyboard focus in the tree so further navigation can continue.
+  const gPendingRef = useRef(false)
+  const gTimerRef = useRef(0)
+  useEffect(() => () => window.clearTimeout(gTimerRef.current), [])
+
+  // j/k (or ↑/↓) move the row cursor, o/Enter opens the worker, m opens its
+  // row menu (the menu then owns arrows/j/k/Enter), Esc leaves selector focus.
+  useEffect(() => {
+    if (!keyboardFocused) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.altKey) return
+      const keyLower = e.key.toLowerCase()
+      const delta = menuMoveDelta(e, { letters: true })
+      const scrollDelta = menuScrollDelta(e)
+      // Ctrl+N/P move the selection; Ctrl+E/Y scroll the viewport without
+      // moving it; any other Ctrl chord (Ctrl+W etc.) goes to the global handler.
+      if (e.ctrlKey && delta === 0 && scrollDelta === 0) return
+      if (rowMenu || renaming) return
+      if (isEditableTarget(e.target) || document.querySelector('[role="dialog"]')) return
+      const k = keyLower
+      const focusedRow = keyboardRowKey ? keyboardRows.find(r => r.key === keyboardRowKey) : undefined
+      const openFromTree = (action: 'o' | 'h' | 'l', keepTree: boolean) => {
+        const id = focusedRow?.w.id
+        if (!id) return
+        if (action === 'h' || action === 'l') {
+          if (view !== 'talk') return
+          onClearWorkerUnread?.(id)
+          if (splitShown && onOpenInPane) {
+            onOpenInPane(id, action === 'h' ? 0 : 1)
+          } else if (action === 'l' && onOpenInSplit) {
+            onOpenInSplit(id)
+          } else {
+            openWorker(id)
+          }
+        } else {
+          openWorker(id)
+        }
+        if (keepTree) focusSidebar()
+      }
+      // A pending 'g' consumes the next h/l/o/Enter (go/gi/gs analogue) and
+      // leaves focus in the tree; any other key cancels the prefix and runs
+      // normally.
+      if (gPendingRef.current) {
+        gPendingRef.current = false
+        window.clearTimeout(gTimerRef.current)
+        if (((k === 'h' || k === 'l') && view === 'talk') || k === 'o' || e.key === 'Enter') {
+          e.preventDefault()
+          e.stopPropagation()
+          openFromTree(k === 'o' || e.key === 'Enter' ? 'o' : (k as 'h' | 'l'), true)
+          return
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
+      }
+      if (e.key === 'g' && !e.ctrlKey && !e.shiftKey) {
+        e.preventDefault()
+        e.stopPropagation()
+        gPendingRef.current = true
+        window.clearTimeout(gTimerRef.current)
+        gTimerRef.current = window.setTimeout(() => { gPendingRef.current = false }, 1200)
+        return
+      }
+      const move = (dir: number) => {
+        if (keyboardRows.length === 0) return
+        const cur = keyboardRowKey ? keyboardRows.findIndex(r => r.key === keyboardRowKey) : -1
+        const next = cur < 0 ? 0 : (cur + dir + keyboardRows.length) % keyboardRows.length
+        setKeyboardRowKey(keyboardRows[next].key)
+      }
+      if (scrollDelta !== 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        scrollMenuViewport(document.querySelector('[data-worker-list]') as HTMLElement | null, scrollDelta, {
+          current: keyboardRowKey ? keyboardRows.findIndex((r) => r.key === keyboardRowKey) : -1,
+          count: keyboardRows.length,
+          getRow: (i) => {
+            const r = keyboardRows[i]
+            return r ? document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(r.key)}"]`) : null
+          },
+          setCurrent: (i) => { const r = keyboardRows[i]; if (r) setKeyboardRowKey(r.key) },
+        })
+        return
+      }
+      if (delta !== 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        move(delta)
+        return
+      }
+      if (e.key === 'Enter' || k === 'o') {
+        e.preventDefault()
+        e.stopPropagation()
+        openFromTree('o', false)
+        return
+      }
+      if ((k === 'h' || k === 'l') && view === 'talk') {
+        e.preventDefault()
+        e.stopPropagation()
+        openFromTree(k as 'h' | 'l', false)
+        return
+      }
+      if (k === 'm') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!focusedRow) return
+        const rowEl = document.querySelector(`[data-row-key="${CSS.escape(focusedRow.key)}"]`) as HTMLElement | null
+        if (!rowEl) return
+        const r = rowEl.getBoundingClientRect()
+        openRowMenu({ x: r.right - 14, y: r.bottom }, focusedRow.w.id, focusedRow.key, true)
+        return
+      }
+      if (e.key === '/') {
+        e.preventDefault()
+        e.stopPropagation()
+        setSearchOpen(true)
+        // If the box is already open, the effect won't re-run; focus + select
+        // the existing query so typing replaces it.
+        requestAnimationFrame(() => {
+          searchRef.current?.focus()
+          searchRef.current?.select()
+        })
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (searchOpen) {
+          setWorkerFilter((f) => ({ ...f, query: '' }))
+          setSearchOpen(false)
+          return
+        }
+        // Escape leaves the tree for the first split pane, not whichever pane
+        // was last active: the sidebar focus is a temporary mode, and the left
+        // pane is the predictable place to resume reading/typing.
+        focusPane(0)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // keyboardKeys covers reordering of the visible rows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyboardFocused, keyboardRowKey, keyboardKeys, rowMenu, renaming, focusPane, focusSidebar, targetPane, searchOpen, view, splitShown, onOpenInPane, onOpenInSplit, onClearWorkerUnread, talkWorkers, filterWorkers, workerSelectMode, onSelectOnlyWorker, onToggleWorker, onToggleFilterWorker, onSelectOnlyFilterWorker, onNavigate])
+
   // The footer band that closes the sidebar: the resource link and the theme /
   // language / notification toggles. It keeps its natural height.
   const footerStyle: CSSProperties = {
@@ -1556,6 +1903,22 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   }
   const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
+  const schemeSearch = schemeQuery.trim().toLowerCase()
+  const hiddenSchemeSet = new Set(hiddenSchemes)
+  // Only schemes checked in the theme manager are listed in the first-level
+  // picker; hidden ones stay available in the manager itself.
+  const visibleSchemeCount = schemes.filter((sc) => !hiddenSchemeSet.has(sc.id)).length
+  const schemeGroupsShown = ([true, false] as const).map((groupDark) => {
+    const groupLabel = t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')
+    const items = schemes.filter((sc) => {
+      if (sc.dark !== groupDark || hiddenSchemeSet.has(sc.id)) return false
+      if (!schemeSearch) return true
+      return schemeLabel(sc).toLowerCase().includes(schemeSearch) ||
+        sc.name.toLowerCase().includes(schemeSearch) ||
+        groupLabel.toLowerCase().includes(schemeSearch)
+    })
+    return { groupDark, groupLabel, items }
+  }).filter((g) => g.items.length > 0)
   const schemeSubmenuRow: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
@@ -1691,14 +2054,19 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // A row stays "live" while its own menu is open: the pointer has left the row
   // for the panel, but the row (and the dots that opened it) must keep looking
   // active until the menu closes.
-  const rowLive = (id: string) => hoverId === id || rowMenu?.id === id.slice('worker:'.length)
+  const rowLive = (rowKey: string) => hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey
 
-  const workerRowStyle = (id: string, last = false, active = false): CSSProperties => ({
+  const workerRowStyle = (rowKey: string, last = false, active = false): CSSProperties => {
+    const kbFocused = keyboardFocused && keyboardRowKey === rowKey
+    return {
     // Multi-select rows carry a checkbox as their selected mark; single-select
     // rows have none, so the selected row gets a background instead.
-    background: active && workerSelectMode === 'single'
-      ? colors.bg
-      : rowLive(id) ? colors.bgLight : 'transparent',
+    background: kbFocused
+      ? colors.bgLight
+      : active && workerSelectMode === 'single'
+        ? colors.bg
+        : rowLive(rowKey) ? colors.bgLight : 'transparent',
+    boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.accent : undefined,
     // Rows sit flush: a gap between them would show as a dark seam between a
     // hovered row and its selected neighbour, since their backgrounds are
     // painted per row. The padding above/below is what spaces them.
@@ -1712,7 +2080,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     alignItems: 'center',
     gap: 6,
     minWidth: 0,
-  })
+    }
+  }
 
   // One selector row, shared by the flat list and the workspace groups so the
   // two modes cannot drift apart. The talk view lists talk partners only (all
@@ -1752,7 +2121,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // context menu as a right-click, so 查看详情 / 备注名 / 置顶 / 休眠 are
   // discoverable without knowing the gesture. The menu is anchored at the click
   // point, like a real right-click.
-  const rowDots = (id: string) => (
+  const rowDots = (id: string, rowKey: string) => (
     <span
       role="button"
       aria-label={t('sidebar.rowMenu.open')}
@@ -1761,10 +2130,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation()
+        if (rowMenu?.rowKey === rowKey) { setRowMenu(null); return }
         const r = e.currentTarget.getBoundingClientRect()
-        openRowMenu({ x: r.left + r.width / 2, y: r.bottom }, id, true)
+        openRowMenu({ x: r.left + r.width / 2, y: r.bottom }, id, rowKey, true)
       }}
-      className={rowMenu?.id === id ? 'btn-hover is-active' : 'btn-hover'}
+      className={rowMenu?.rowKey === rowKey ? 'btn-hover is-active' : 'btn-hover'}
       style={{
         flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
@@ -1775,7 +2145,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     </span>
   )
 
-  const selectorRowNode = (w: WorkerInfo, last: boolean, draggable = true) => {
+  const selectorRowNode = (w: WorkerInfo, last: boolean, draggable = true, scope = '') => {
+    const rowKey = rowKeyOf(scope, w.id)
     const allowDrag = draggable && canDragRows
     const isActive = view === 'talk'
       ? talkWorkers.has(w.id)
@@ -1784,42 +2155,43 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // hint and the click goes straight to that action. Already split, the hint
     // is two buttons (open left / right); from the single view it is the one
     // split action; otherwise the detail dialog.
-    const modHint = modDown && rowLive('worker:' + w.id)
+    const modHint = modDown && rowLive(rowKey)
     const sidesHint = modHint && splitShown && !!onOpenInPane
     const splitHint = modHint && !splitShown && !!onOpenInSplit
     const showDetailHint = modHint && !sidesHint && !splitHint && !!onOpenDetail
     const hintKind: RowHint = sidesHint ? 'sides' : splitHint ? 'split' : showDetailHint ? 'detail' : null
     return (
       <ContextMenuSurface
-        key={w.id}
+        key={rowKey}
         onClick={() => {
           if (sidesHint) return // the hint's own buttons take the click
           if (splitHint) { onClearWorkerUnread?.(w.id); onOpenInSplit?.(w.id); return }
           if (showDetailHint) { onClearWorkerUnread?.(w.id); onOpenDetail?.(w.id); return }
           handleWorkerClick(w.id)
         }}
-        onMouseEnter={() => setHoverId('worker:' + w.id)}
+        onMouseEnter={() => setHoverId('row:' + rowKey)}
         onMouseLeave={() => setHoverId(null)}
-        onOpenMenu={(pos) => openRowMenu(pos, w.id)}
+        onOpenMenu={(pos) => openRowMenu(pos, w.id, rowKey)}
         {...(allowDrag ? dragPropsFor(w.id) : {})}
         rowId={w.id}
-        style={workerRowStyle('worker:' + w.id, last, isActive)}
+        rowKey={rowKey}
+        style={workerRowStyle(rowKey, last, isActive)}
       >
         {workerSelectMode !== 'single' && (
           <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
         )}
         {view === 'talk' ? (
           <>
-            {nameNode(w, isActive, hintKind !== null)}
-            {renaming?.id !== w.id && rowEnd(w, hintKind)}
+            {nameNode(w, isActive, hintKind !== null, rowKey)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
           </>
         ) : (
           <>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
               <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
-                {nameNode(w, isActive, hintKind !== null)}
+                {nameNode(w, isActive, hintKind !== null, rowKey)}
               </span>
-              {renaming?.id !== w.id && w.type ? (
+              {renaming?.rowKey !== rowKey && w.type ? (
                 <span
                   style={{
                     color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
@@ -1832,7 +2204,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 </span>
               ) : null}
             </span>
-            {renaming?.id !== w.id && rowEnd(w, hintKind)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
           </>
         )}
       </ContextMenuSurface>
@@ -1845,9 +2217,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // meta block left by 30px with a horizontal transition instead of jumping.
   // Full DOTS_BTN height keeps the 24px button's rounded hover background
   // unclipped while the slot animates.
-  const rowTrailing = (w: WorkerInfo) => {
+  const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    const live = rowLive('worker:' + id)
+    const live = rowLive(rowKey)
     const hasMeta = !!(workerActivityLabel(w) || workerAuxText(w))
     const unread = !!unreadWorkers?.has(id)
     return (
@@ -1879,7 +2251,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             pointerEvents: live ? 'auto' : 'none',
           }}
         >
-          {rowDots(id)}
+          {rowDots(id, rowKey)}
         </span>
       </span>
     )
@@ -1889,7 +2261,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Cmd/Ctrl-held hint layered in the same slot. Switching between them
   // crossfades instead of snapping: the dots fade out while the hint fades in,
   // with no sideways movement.
-  const rowEnd = (w: WorkerInfo, hint: RowHint) => (
+  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string) => (
     <span
       style={{
         position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
@@ -1904,7 +2276,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           pointerEvents: hint ? 'none' : 'auto',
         }}
       >
-        {rowTrailing(w)}
+        {rowTrailing(w, rowKey)}
       </span>
       <span
         aria-hidden={!hint}
@@ -1930,7 +2302,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             <span
               key={pi}
               role="button"
-              className="hint-action"
+              className="text-action"
               title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
               onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
               style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
@@ -1939,9 +2311,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             </span>
           ))
         ) : hint === 'split' ? (
-          <span className="hint-action">{t('sidebar.openSplitHint')}</span>
+          <span className="text-action">{t('sidebar.openSplitHint')}</span>
         ) : hint === 'detail' ? (
-          <span className="hint-action">{t('badge.menu.detail')}</span>
+          <span className="text-action">{t('badge.menu.detail')}</span>
         ) : null}
       </span>
     </span>
@@ -2050,7 +2422,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             onClick={(e) => {
               e.stopPropagation()
               setUnitMenu(null)
-              setCreateUnit({ type: 'reason', workspace: g.id })
+              setCreateUnit({ workspace: g.id })
             }}
             title={t('sidebar.createMenu.unit')}
             aria-label={t('sidebar.createMenu.unit')}
@@ -2069,6 +2441,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         )}
         {g.detail && !showDetailHint && (
           <span
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
               const r = e.currentTarget.getBoundingClientRect()
@@ -2371,32 +2744,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 400 }}
             >
-              {/* A drawn plus, not a text glyph: the glyph's baseline never
-                  centres in the line box. No idle frame either — same as the
-                  view control; hover paints the shared band. */}
-              <span
-                onClick={(e) => {
-                  e.stopPropagation()
-                  // Resident mode has one thing to create, so the plus acts
-                  // directly; the menu only exists where there is a choice.
-                  if ((workerFilter.groupBy ?? 'none') === 'none') {
-                    setUnitMenu(null)
-                    setCreateUnit({ type: 'reason' })
-                    return
-                  }
-                  const r = e.currentTarget.getBoundingClientRect()
-                  setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
-                }}
-                title={t('sidebar.workerSelector.create')}
-                className={unitMenu && !unitMenu.workspace ? 'btn-hover is-active' : 'btn-hover'}
-                style={{
-                  flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
-                  display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-                }}
-              >
-                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
-                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
-              </span>
               {/* Search: opens a one-line filter under the title, where the
                   list can grow with it. Not a popover control. */}
               <span
@@ -2425,6 +2772,33 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   <path d="M9.3 9.3 12.4 12.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               </span>
+              {/* A drawn plus, not a text glyph: the glyph's baseline never
+                  centres in the line box. No idle frame either — same as the
+                  view control; hover paints the shared band. */}
+              <span
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  // Resident mode has one thing to create, so the plus acts
+                  // directly; the menu only exists where there is a choice.
+                  if ((workerFilter.groupBy ?? 'none') === 'none') {
+                    setUnitMenu(null)
+                    setCreateUnit({})
+                    return
+                  }
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setUnitMenu(prev => prev ? null : { x: r.left + r.width / 2, y: r.bottom + 2 })
+                }}
+                title={t('sidebar.workerSelector.create')}
+                className={unitMenu && !unitMenu.workspace ? 'btn-hover is-active' : 'btn-hover'}
+                style={{
+                  flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
+                  display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
+                }}
+              >
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 1.5, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 1.5, height: 10, background: colors.textDim, transform: 'translate(-50%, -50%)' }} />
+              </span>
               {/* Rightmost, and flush to the content edge so its right side
                   lines up with the pin mark at the right of the rows below. */}
               <span
@@ -2440,7 +2814,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 style={{
                   flexShrink: 0, cursor: 'pointer', userSelect: 'none',
                   display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
-                  color: filterOn ? colors.accent : colors.textDim,
+                  color: colors.textDim,
                   borderRadius: 4, fontSize: fontSizes.sm, lineHeight: '20px',
                   // Symmetric padding paints a full hover band; the negative
                   // right margin lets that band spill past the content edge while
@@ -2457,23 +2831,28 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           // top padding. Mirror it below the title: the list starts flush, so
           // the default 8px reads as a lopsided header.
           swapped ? 16 : 8,
-          { collapsed: allGroupsCollapsed, onToggle: toggleAllGroups, disabled: groupIds.length === 0, keepMargin: true })}
+          { collapsed: allGroupsCollapsed, onToggle: toggleAllGroups, disabled: groupIds.length === 0, keepMargin: true, highlighted: keyboardFocused })}
           {/* Free-text filter: one full-width line under the title. Closing it
               (the magnifier again, or Escape) clears the query. */}
           {searchOpen && selectorIsPicker && (
-            <div style={{ flexShrink: 0, padding: '0 0 8px' }}>
+            <div style={{ flexShrink: 0, margin: `0 -${contentPadX}px 8px` }}>
               <input
                 ref={searchRef}
+                data-search-input=""
                 value={workerFilter.query}
                 onChange={(e) => setWorkerFilter({ ...workerFilter, query: e.target.value })}
-                placeholder={t('workerPicker.search')}
-                className="niq-input"
-                style={{
-                  width: '100%', boxSizing: 'border-box',
-                  background: colors.inputBg, border: '1px solid ' + colors.border,
-                  borderRadius: 4, padding: '6px 10px',
-                  color: colors.text, fontSize: fontSizes.sm, outline: 'none',
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    // Confirm the query and hand keys back to the selector so
+                    // j/k picks through the filtered results (NERDTree's / search).
+                    e.preventDefault()
+                    e.stopPropagation()
+                    searchRef.current?.blur()
+                  }
                 }}
+                placeholder={t('workerPicker.search')}
+                className="niq-input niq-search-input"
+                style={searchFieldStyle(colors, { padding: `8px ${contentPadX}px` })}
               />
             </div>
           )}
@@ -2560,7 +2939,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 {residentShown && (
                   <div key={'grp:' + RESIDENT_GROUP_ID} data-group-wrapper={RESIDENT_GROUP_ID} style={{ position: 'relative' }}>
                     {residentGroupHeader(RESIDENT_GROUP_ID, t('sidebar.workerSelector.resident'), residentOpen)}
-                    {residentOpen && residentList.map((w) => selectorRowNode(w, false))}
+                    {residentOpen && residentList.map((w) => selectorRowNode(w, false, true, RESIDENT_GROUP_ID))}
                   </div>
                 )}
                 {residentShown && (
@@ -2569,6 +2948,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     {temporaryOpen && temporaryList.map((w, ri) => selectorRowNode(
                       w,
                       ri === temporaryList.length - 1,
+                      true,
+                      TEMPORARY_GROUP_ID,
                     ))}
                   </div>
                 )}
@@ -2583,6 +2964,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 {(!collapsedWorkspaceGroups.has(g.id) || searchActive) && g.rows.map((w, ri) => selectorRowNode(
                   w,
                   gi === selectorGroups.length - 1 && ri === g.rows.length - 1,
+                  true,
+                  g.id,
                 ))}
               </div>
             ))}
@@ -2603,6 +2986,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             </div>
           )}
           </div>
+          {keyboardFocused && (
+            <div
+              data-sidebar-key-hint=""
+              style={{
+                // The divider below carries its own 8px margin + 8px half
+                // height, so the text's bottom padding is 0 here and the top
+                // inset matches that 16px gap: equal whitespace above/below.
+                flexShrink: 0, padding: '16px 0 0', fontSize: fontSizes.xs,
+                color: colors.textDimmed, lineHeight: 1.5,
+                display: 'flex', flexDirection: 'column', gap: 2,
+              }}
+            >
+              <div>{t('sidebar.keyboard.hint.left')}</div>
+              <div>{t('sidebar.keyboard.hint.open')}</div>
+              <div>{t('sidebar.keyboard.hint.menu')}</div>
+            </div>
+          )}
           </>) : (
             // No worker list here — just a plain text link, styled like the
             // footer's resource link: no hover background, only a tint to the
@@ -2715,7 +3115,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 background: colors.overlayBg,
                 border: '1px solid ' + colors.border,
                 borderRadius: POPUP_RADIUS,
-                boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+                boxShadow: 'var(--niq-popup-shadow)',
                 // No vertical padding: the first and last rows' hover bands
                 // reach the panel's own edges. The 配色 submenu sits outside
                 // this panel's right edge, so it must not be clipped.
@@ -2747,7 +3147,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   aria-expanded={schemeMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation()
-                    if (schemeMenuOpen) setPreviewScheme(null)
+                    if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
                     setSchemeMenuOpen(v => !v)
                   }}
                 >
@@ -2764,74 +3164,76 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     onMouseLeave={() => setPreviewScheme(null)}
                   >
                     <div style={{
-                      width: 236, background: colors.overlayBg, border: '1px solid ' + colors.border,
-                      borderRadius: POPUP_RADIUS, boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
-                      padding: '6px 0',
+                      width: 252, background: colors.overlayBg, border: '1px solid ' + colors.border,
+                      borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+                      display: 'flex', flexDirection: 'column',
+                      maxHeight: 'min(520px, calc(100vh - 140px))',
+                      overflow: 'hidden',
                     }}>
-                      {([true, false] as const).map((groupDark, gi) => (
-                        <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 } : undefined}>
-                          <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                            {t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup')}
+                      {/* Search across every scheme; the list scrolls inside
+                          the popup so many presets stay reachable. */}
+                      <div style={{ flexShrink: 0 }}>
+                        <input
+                          ref={schemeSearchRef}
+                          autoFocus
+                          data-search-input=""
+                          value={schemeQuery}
+                          onChange={(e) => { setPreviewScheme(null); setSchemeQuery(e.target.value) }}
+                          onClick={(e) => e.stopPropagation()}
+                          placeholder={t('theme.scheme.search')}
+                          aria-label={t('theme.scheme.search')}
+                          className="niq-input niq-search-input"
+                          style={searchFieldStyle(colors, { padding: '8px 12px' })}
+                        />
+                      </div>
+                      <div style={{ overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: '4px 0' }}>
+                        {schemeGroupsShown.length === 0 ? (
+                          <div style={{ padding: '20px 12px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+                            {visibleSchemeCount === 0 ? t('theme.scheme.none') : t('theme.scheme.noMatch')}
                           </div>
-                          {schemes.filter((sc) => sc.dark === groupDark).map((sc) => {
-                            const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
-                            const previewing = previewScheme?.id === sc.id
-                            return (
-                              <div
-                                key={sc.id}
-                                className={previewing ? 'btn-hover is-active' : 'btn-hover'}
-                                onMouseEnter={() => setPreviewScheme(sc)}
-                                onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
-                                style={{ ...schemeSubmenuRow }}
-                              >
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent }} />
-                                  <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
-                                </span>
-                                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                <span
-                                  role="button"
-                                  title={t('theme.scheme.backgroundFor')}
-                                  className="btn-hover"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setPreviewScheme(null)
-                                    setSchemeMenuOpen(false)
-                                    setFooterMenuOpen(false)
-                                    setThemeDrawer({ kind: 'background', schemeId: sc.id })
-                                  }}
-                                  style={{
-                                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                    width: 20, height: 20, borderRadius: 4, flexShrink: 0, cursor: 'pointer',
-                                    color: backgroundFor(sc.id).image ? colors.accent : colors.textDimmed,
-                                  }}
+                        ) : schemeGroupsShown.map(({ groupDark, groupLabel, items }, gi) => (
+                          <div key={groupDark ? 'dark' : 'light'} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                              {groupLabel}
+                            </div>
+                            {items.map((sc) => {
+                              const selected = selectedByGroup[groupDark ? 'dark' : 'light'] === sc.id
+                              const previewing = previewScheme?.id === sc.id
+                              return (
+                                <div
+                                  key={sc.id}
+                                  className={previewing ? 'btn-hover is-active' : 'btn-hover'}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onMouseEnter={() => setPreviewScheme(sc)}
+                                  onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
+                                  style={{ ...schemeSubmenuRow }}
                                 >
-                                  <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
-                                    <rect x="1.2" y="2.2" width="10.6" height="8.6" rx="1.2" stroke="currentColor" strokeWidth="1.1" />
-                                    <circle cx="4.2" cy="5.1" r="0.9" fill="currentColor" />
-                                    <path d="M1.8 9.4 4.9 6.5l1.9 1.6 2-1.9 2.4 3.1" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-                                  </svg>
-                                </span>
-                                {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ))}
-                      <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 6, paddingTop: 6 }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.accent, border: '1px solid ' + colors.border }} />
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.bg, border: '1px solid ' + colors.border }} />
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
+                                  </span>
+                                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
+                                  {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ borderTop: '1px solid ' + colors.border, flexShrink: 0, padding: '4px 0 2px' }}>
                         <div
                           className="btn-hover"
                           style={{ ...schemeSubmenuRow }}
                           onClick={(e) => {
                             e.stopPropagation()
                             setPreviewScheme(null)
+                            setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
                             setThemeDrawer({ kind: 'scheme' })
                           }}
                         >
-                          <span style={{ color: colors.accent, flexShrink: 0 }}>+</span>
                           <span>{t('theme.scheme.add')}</span>
                         </div>
                         <div
@@ -2839,15 +3241,30 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           style={{ ...schemeSubmenuRow }}
                           onClick={(e) => {
                             e.stopPropagation()
-                            const target = previewScheme ?? activeScheme
                             setPreviewScheme(null)
+                            setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
-                            setThemeDrawer({ kind: 'background', schemeId: target.id })
+                            setThemeDrawer({ kind: 'manage' })
+                          }}
+                        >
+                          <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
+                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                        </div>
+                        <div
+                          className="btn-hover"
+                          style={{ ...schemeSubmenuRow }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPreviewScheme(null)
+                            setSchemeQuery('')
+                            setSchemeMenuOpen(false)
+                            setFooterMenuOpen(false)
+                            setThemeDrawer({ kind: 'background' })
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          {background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          {background.enabled !== false && background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
                         </div>
                       </div>
                     </div>
@@ -2911,10 +3328,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           mode={workerSelectMode}
           onModeChange={onWorkerSelectModeChange}
           tags={selectorTags}
-          onOpenPicker={() => {
-            setViewMenuAnchor(null)
-            setShowWorkerPicker(true)
-          }}
+          savedViews={savedViews}
+          selectedSavedViewId={selectedSavedViewId}
+          selectedPreset={selectedPreset}
+          selectedQuickCustom={selectedQuickCustom}
+          onSelectPreset={selectPresetView}
+          onSelectQuickCustom={selectQuickCustomView}
+          onCreateSavedView={createSavedView}
+          onEditSavedView={editSavedView}
+          onApplyView={applySavedView}
+          onDeleteView={deleteSavedView}
           onClose={() => setViewMenuAnchor(null)}
         />
       )}
@@ -2930,9 +3353,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
             {
               label: t('sidebar.createMenu.unit'),
-              // A unit binds a workspace only as a coding unit, so that is the
-              // shape the dialog opens on — with the group's workspace ticked.
-              onSelect: () => setCreateUnit({ type: 'coding', workspace: unitMenu.workspace }),
+              // The dialog opens with this workspace group's worker ticked.
+              onSelect: () => setCreateUnit({ workspace: unitMenu.workspace }),
             },
             {
               // Fold everything else away, keeping this group open: the list
@@ -2957,18 +3379,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               : []),
             {
               label: t('sidebar.createMenu.unit'),
-              onSelect: () => setCreateUnit({ type: 'reason' }),
+              onSelect: () => setCreateUnit({}),
             },
           ]}
           onClose={() => setUnitMenu(null)}
         />
       )}
 
-      {/* Sidebar "+": the narrow creator for reason / coding units, opened on
-          the type the menu picked and, from a workspace group, pre-bound. */}
+      {/* Sidebar "+": the narrow creator for reason units, opened from a
+          workspace group with that workspace pre-bound. */}
       <CreateUnitDialog
         open={createUnit !== null}
-        initialType={createUnit?.type}
         initialWorkspaceId={createUnit?.workspace}
         onClose={() => setCreateUnit(null)}
         onCreated={() => {
@@ -2991,29 +3412,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         }}
       />
 
-      {/* Expanded worker picker: searchable, tag-grouped modal opened from the
-          view menu. It toggles the same selection as the inline checklist and
-          still surfaces hibernated workers. */}
-      {showWorkerPicker && (
-        <WorkerPickerModal
-          title={selectorTitle}
-          // The same filter rules as the inline list: this dialog is their
-          // configurator, and closing it leaves the rules applied to the
-          // sidebar. Selection behaves like the inline rows (single or multi).
-          workers={selectorWorkers}
-          selected={selectorSelected}
-          onToggle={(id) => pickWorker(id, false)}
-          onClear={view === 'talk' ? onClearTalkWorkers : onClearFilterWorkers}
-          filter={workerFilter}
-          onFilterChange={setWorkerFilter}
-          selectMode={workerSelectMode}
-          onSelectModeChange={onWorkerSelectModeChange}
-          onMention={onMention}
-          onOpenDetail={onOpenDetail}
-          onClose={() => setShowWorkerPicker(false)}
-          isMobile={isMobile}
-        />
-      )}
       {rowMenu && (
         <WorkerRowMenu
           x={rowMenu.x}
@@ -3028,7 +3426,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           onOpenRight={splitShown && onOpenInPane ? () => onOpenInPane(rowMenu.id, 1) : undefined}
           onReadme={onOpenDetail ? () => onOpenDetail(rowMenu.id, 'readme') : undefined}
           onContext={onOpenDetail && rowMenuHasContext ? () => onOpenDetail(rowMenu.id, 'context') : undefined}
-          onRename={() => startRename(rowMenu.id)}
+          onRename={() => startRename(rowMenu.id, rowMenu.rowKey)}
           {...(residentMode ? {
             temporary: !isResident(rowMenu.id),
             onToggleTemporary: () => setTemporary(rowMenu.id, isResident(rowMenu.id)),
@@ -3042,11 +3440,25 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <ThemeSchemeDrawer initialDark={dark} onClose={() => { setPreviewScheme(null); setThemeDrawer(null) }} />
       )}
       {themeDrawer?.kind === 'background' && (
-        <ThemeBackgroundDrawer
-          schemeId={themeDrawer.schemeId}
-          onClose={() => { setPreviewScheme(null); setThemeDrawer(null) }}
+        <ThemeBackgroundDrawer onClose={() => setThemeDrawer(null)} />
+      )}
+      {themeDrawer?.kind === 'manage' && (
+        <ThemeManagerDrawer
+          onClose={() => setThemeDrawer(null)}
+          onEdit={(schemeId) => setThemeDrawer({ kind: 'edit', schemeId })}
         />
       )}
+      {themeDrawer?.kind === 'edit' && (() => {
+        const editScheme = schemes.find((sc) => sc.id === themeDrawer.schemeId)
+        if (!editScheme) return null
+        return (
+          <ThemeSchemeDrawer
+            key={editScheme.id}
+            scheme={editScheme}
+            onClose={() => { setPreviewScheme(null); setThemeDrawer({ kind: 'manage' }) }}
+          />
+        )
+      })()}
     </>
   )
 }
@@ -3068,43 +3480,6 @@ function LogoWordmark() {
 // A small "i" affordance for the worker selector: hovering a row reveals it,
 // and clicking opens that worker's readme directly (the same destination as the
 // row menu's Readme entry).
-function CheckBox({ active, accent, border, size = 13, style }: { active: boolean; accent: string; border: string; size?: number; style?: CSSProperties }) {
-  return (
-    <span
-      style={{
-        width: size,
-        height: size,
-        flexShrink: 0,
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        border: '1px solid ' + (active ? accent : border),
-        borderRadius: 4,
-        background: active ? accent : 'transparent',
-        ...style,
-      }}
-    >
-      {active && (
-        <span
-          style={{
-            display: 'inline-block',
-            width: size * 0.38,
-            height: size * 0.72,
-            // The long and short edges of a box, rotated — the classic
-            // border-only checkmark. Border colour and width are set
-            // separately (not via the `border` shorthand) so the width
-            // cannot be reset by the shorthand's own default.
-            borderStyle: 'solid',
-            borderColor: '#fff',
-            borderWidth: '0 2px 2px 0',
-            transform: 'rotate(45deg)',
-            marginTop: -2,
-          }}
-        />
-      )}
-    </span>
-  )
-}
 
 // A collapsible section title. Collapsed sections get a trailing expand icon
 // at the end of the row; open ones carry no icon, so the title reads exactly
@@ -3112,7 +3487,7 @@ function CheckBox({ active, accent, border, size = 13, style }: { active: boolea
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; keepMargin?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
+function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highlighted, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
   return (
     <strong
@@ -3131,7 +3506,7 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, color
         // dead space. A header that folds something else (the worker title's
         // groups) keeps its margin: only the content inside folds.
         marginBottom: collapsed && !keepMargin ? 0 : marginBottom,
-        color: colors.textDim, fontSize: size, fontWeight: 400,
+        color: highlighted ? colors.accent : colors.textDim, fontSize: size, fontWeight: 400,
         // A fixed line box: CJK and Latin faces set their own default leading,
         // so an unpinned line height makes every section a few pixels taller in
         // one language than the other (and the sidebar's bottom line move).
@@ -3317,6 +3692,15 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
                 className="worker-activity-label"
                 data-worker-activity-label=""
                 title={statusTitle}
+                style={{
+                  // Marker pill: the active theme colour is its background,
+                  // with the theme's on-accent ink for contrast.
+                  background: colors.accent,
+                  color: colors.onAccent,
+                  padding: '0 6px',
+                  borderRadius: 4,
+                  fontWeight: 500,
+                }}
               >
                 {status}
               </span>

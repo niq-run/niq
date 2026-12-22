@@ -3,6 +3,8 @@ import type {
   ApprovalListResult,
   ContextInfo,
   CreateWorkerResult,
+  ElicitationAction,
+  ElicitationListResult,
   EventPayload,
   EventPattern,
   InputContent,
@@ -69,7 +71,10 @@ export async function discoverModels(entry: {
   api_key?: string
   headers?: Record<string, string>
 }): Promise<{ models: { name: string; context_window?: number; max_output?: number }[] }> {
-  const res = await fetch(p('/api/providers/models'), {
+  // The control plane owns the provider catalog, so this endpoint is at the
+  // origin root like fetchProviders/updateProviders -- not under /p/<id>/,
+  // where the project API (which has no provider routes) would answer 404.
+  const res = await fetch(CONTROL + '/api/providers/models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(entry),
@@ -202,8 +207,55 @@ export async function fetchProviders(): Promise<any> {
 
 export interface VaultEntry {
   name: string
+  kind?: 'token' | 'oauth' | string
+  schema?: string
   size: number
   updated_at: string
+}
+
+// Credential prompts are pending acquisition flows from the credential worker:
+// kind=token asks the user to enter a token (written directly to the secret
+// store by the submit endpoint), kind=oauth asks the user to complete a device
+// authorization at verification_uri with user_code.
+export interface CredentialPrompt {
+  kind: 'token' | 'oauth' | string
+  flow_id: string
+  name: string
+  label?: string
+  provider?: string
+  resource?: string
+  issuer?: string
+  reason?: string
+  message?: string
+  verification_uri?: string
+  verification_uri_complete?: string
+  user_code?: string
+  expires_at?: string
+}
+
+export async function fetchCredentialPrompts(): Promise<{ prompts: CredentialPrompt[] }> {
+  const res = await fetch(p('/api/credentials/prompts'))
+  if (!res.ok) throw new Error('fetch credential prompts failed: ' + res.status)
+  return res.json()
+}
+
+export async function submitCredentialPrompt(id: string, body: { value?: string; secret_ref?: string }): Promise<{ secret_ref: string }> {
+  const res = await fetch(p(`/api/credentials/prompts/${encodeURIComponent(id)}/submit`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'save credential failed: ' + res.status)
+  return res.json()
+}
+
+export async function cancelCredentialPrompt(id: string): Promise<void> {
+  const res = await fetch(p(`/api/credentials/prompts/${encodeURIComponent(id)}/cancel`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'cancel credential prompt failed: ' + res.status)
 }
 
 export async function fetchVault(): Promise<{ entries: VaultEntry[] }> {
@@ -593,11 +645,34 @@ export async function mutateWorkerMount(id: string, action: 'add' | 'remove', pa
 }
 
 // fetchApprovals lists the approval entries the HIW tracks (pending first,
-// then the decided history).
+// then the decided history). Kept for compatibility; new UI reads the unified
+// elicitation inbox below.
 export async function fetchApprovals(): Promise<ApprovalListResult> {
   const res = await fetch(p('/api/approvals'))
   if (!res.ok) throw new Error('approvals failed: ' + res.status)
   return res.json()
+}
+
+// fetchElicitations lists the user worker's unified human-action inbox:
+// pending decision/form/url requests plus the durable decided history.
+export async function fetchElicitations(): Promise<ElicitationListResult> {
+  const res = await fetch(p('/api/elicitations'))
+  if (!res.ok) throw new Error((await res.text()).trim() || 'elicitations failed: ' + res.status)
+  return res.json()
+}
+
+// respondElicitation answers one pending elicitation through the user worker.
+// Credential token prompts are rejected here and use submitCredentialPrompt.
+export async function respondElicitation(
+  id: string,
+  body: { action: ElicitationAction; content?: Record<string, unknown>; note?: string },
+): Promise<void> {
+  const res = await fetch(p(`/api/elicitations/${encodeURIComponent(id)}/respond`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'respond elicitation failed: ' + res.status)
 }
 
 // decideApproval forwards the human's verdict for one pending approval (by its

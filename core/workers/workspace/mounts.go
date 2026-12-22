@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log"
 
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
@@ -42,7 +43,7 @@ func (w *WorkspaceWorker) registerMountExtensions() {
 	w.Register(baseworker.Extension{
 		Event:       TypeMountAdd,
 		Response:    baseworker.ObjectSchema(map[string]any{"mounts": baseworker.ArraySchema(map[string]any{"type": "string"}), "primary": map[string]any{"type": "string", "description": "the first mount"}, "added": map[string]any{"type": "string", "description": "the mount just added"}}),
-		Description: "Mount an additional directory into the workspace. The path must exist and be a directory. Requests from the workspace's approver apply directly; requests from any other worker wait for the approver's consent (approval.request/approval.decision). Relative tool paths keep resolving against the primary (first) mount; absolute paths inside any mount are accepted.",
+		Description: "Mount an additional directory into the workspace. The path must exist and be a directory. Requests from the workspace's approver apply directly; requests from any other worker wait for the approver's consent (elicitation.request/elicitation.response). Relative tool paths keep resolving against the primary (first) mount; absolute paths inside any mount are accepted.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
 			"path": map[string]any{"type": "string", "description": "Absolute directory path to mount (~ expansion allowed). Must exist."},
 		}, "required": []any{"path"}},
@@ -110,23 +111,30 @@ func (w *WorkspaceWorker) handleMountAdd(evt event.Event) {
 }
 
 // requestMountApproval parks a non-approver's mount.add behind the approver's
-// decision. The request is NOT answered here — handleApprovalDecision applies
+// decision. The request is NOT answered here — handleElicitationResponse applies
 // the mount and replies to the requester when the verdict arrives. As with
 // tool escapes, the approved object is the path itself (existence is not a
 // precondition — the directory may be created later).
 func (w *WorkspaceWorker) requestMountApproval(evt event.Event, path, approver string) {
-	appr := event.New(event.TypeApprovalRequest, w.ID(), map[string]any{
-		"origin": evt.WorkerId, // who set this in motion (reason worker / human UI)
-		"action": "mount.add",
-		"path":   path,
-	})
+	appr := event.New(event.TypeElicitationRequest, w.ID(), map[string]any{})
 	appr.RequestId = appr.ID
 	appr.TraceID = evt.TraceID
-	// Self-describing reply contract (see approvalReplyHint): the approver may
-	// be an automated worker answering from the payload alone.
-	appr.Payload["reply"] = approvalReplyHint(w.ID(), appr.ID,
-		"the directory is mounted and the mount.add request completes with the new mount set",
-		"the mount.add request fails with the denial note")
+	req := elicitation.Request{
+		Mode:    elicitation.ModeDecision,
+		Purpose: elicitation.PurposeWorkspaceApproval,
+		Message: "Allow mounting " + path + " for " + evt.WorkerId + "?",
+		Context: map[string]any{
+			"origin": evt.WorkerId, // who set this in motion (reason worker / human UI)
+			"action": "mount.add",
+			"path":   path,
+			// Self-describing reply contract (see approvalReplyHint): the approver
+			// may be an automated worker answering from the payload alone.
+			"reply": approvalReplyHint(w.ID(), appr.ID,
+				"the directory is mounted and the mount.add request completes with the new mount set",
+				"the mount.add request fails with the denial note"),
+		},
+	}
+	appr.Payload = req.Payload()
 	if err := w.Channel.Send(context.Background(), appr, approver); err != nil {
 		log.Printf("[workspace %s] approval request to %s: %v", w.ID(), approver, err)
 		w.ReplyFailed(evt.WorkerId, evt.RequestId, "approval request failed: "+err.Error(), evt.TraceID)

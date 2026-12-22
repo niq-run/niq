@@ -97,6 +97,24 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 Quitting the shell does **not** stop the gateway: it is the CLI's daemon and the
 user's terminal (bare `niq`, `niq -p <project>`) shares it. 停止网关 is explicit.
 
+## Development mode
+
+In the installed shell, **视图 → 开发模式 (Vite :5173)** (View → Development
+Mode) toggles the current window between the gateway-served WebUI and the local
+Vite dev server without restarting the shell or the gateway. The gateway is
+already running, and Vite proxies the WebUI's `/api` and `/p/<id>/api` traffic to
+`:9527`, so edits under `app/client/webui/assets/src` hot-reload inside the Tauri
+window. The menu item is a checkmark; switching back restores the same project
+path from the gateway. Any window can toggle independently, and new windows
+start in normal mode.
+
+Start Vite first (`cd app/client/webui/assets && npm run dev`). If it is not
+running when 开发模式 is enabled, the splash reports the error with a retry
+button; the mode stays selected so retry picks it up once Vite is up.
+Development mode requires the local gateway — with a remote gateway selected the
+splash reports that instead of loading a Vite page whose proxy could not reach
+it. 在浏览器中打开 follows the URL currently shown, and 重新加载 reloads it.
+
 ## Layout
 
 ```
@@ -176,6 +194,21 @@ app/client/desktop/
   running with the window put away, and the WebUI keeps its state. Quitting is
   explicit: ⌘Q or 退出 in the menu bar item. The window comes back from 显示窗口
   or by clicking the Dock icon (`RunEvent::Reopen`, macOS only).
+- **Dock menu (macOS).** Right-clicking the Dock icon carries a 新建窗口 / New
+  Window item. Tauri 2 / Tao does not expose `applicationDockMenu:`, so the
+  shell adds that method (and its action) to Tao's application delegate class at
+  runtime with `objc2`, and builds the `NSMenu` directly; the action goes through
+  the same `handle_menu("new-window")` path as the menu bar and tray. The item
+  follows the shell's language when 设置 → 语言 changes. The menu contains only
+  this item: AppKit prepends the app's open windows (with the active one
+  checked) and appends Options / Show All Windows / Hide / Quit on its own.
+- **Last project after quit.** The main window writes `window.json` in the app
+  config directory on close and on exit: its size plus the current project page
+  (`/p/<id>/...`, including query and fragment) and the gateway URL that served
+  it. On launch the main window restores that page only when the same gateway is
+  active; choosing another gateway in the same session starts at that gateway's
+  root. The gateway manager/splash and an unreadable file never block startup,
+  and extra windows always start at the root.
 - A release build needs code signing + notarisation on macOS and signing on
   Windows; the config here is unsigned for local use.
 - **Size.** The release profile optimises the shell for size (`lto`, one codegen

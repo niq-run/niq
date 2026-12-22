@@ -8,29 +8,21 @@ import (
 	"github.com/niq-run/niq/core/workers/host"
 )
 
-// ── host ──
-
-func buildHostSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (coreworker.SpawnSpec, error) {
-	p := cfg.Params
-	id := cfg.ID
-	if id == "" {
-		id = builtin.DefaultHostWorkerID
+// directHost builds the lifecycle control-plane worker. It is injected by the
+// assembly at a fixed id: there is no manifest, no spawn contract and no
+// custom grant list. The host itself is protected so nothing can replace or
+// remove the lifecycle authority.
+func directHost(ctx builtin.BuildContext) builtin.Direct {
+	id := builtin.DefaultHostWorkerID
+	pub := []event.PublishPattern{
+		event.NewPublishPattern("request.*"),
+		event.NewPublishPattern("worker.ready"),
 	}
-	// PublishAllow: lifecycle replies (request.*) and presence. Its tool
-	// events (spawn/suspend/resume/restart/destroy) are directed calls — no
-	// subscription needed; request.cancel is directed too. SubscribeAllow:
-	// worker.discover, so the host re-announces its tools to any worker that
-	// asks (late joiners, search refresh). The fleet roster lives on the
-	// directory worker, not here — host manages lifecycles and must not be
-	// misread as listing or suspending arbitrary workers.
-	connect := specConnect(ctx, id, "host", cfg,
-		[]event.PublishPattern{
-			event.NewPublishPattern("request.*"),
-			event.NewPublishPattern("worker.ready"),
-		},
-		[]event.EventPattern{event.NewPattern("worker.health")})
-	// Spawn contracts by type, from the app registry, projected onto the neutral
-	// worker.SpawnParam shape for the host worker (spawn.<type> docs + pre-check).
+	sub := []event.EventPattern{event.NewPattern("worker.health")}
+
+	// Spawn contracts by type, from the declarative registry, projected onto
+	// the neutral worker.SpawnParam shape for the host worker (spawn.<type> docs
+	// + pre-check). Direct builtins are not spawnable and therefore not listed.
 	var contracts map[string][]coreworker.SpawnParam
 	if ctx.TypeNames != nil && ctx.TypeSpecs != nil {
 		names := ctx.TypeNames()
@@ -51,20 +43,22 @@ func buildHostSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corew
 		}
 	}
 	build := func(ch corebus.WorkerSideChannel) coreworker.ManagedWorker {
-		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: p, SpawnContracts: contracts})
+		return host.New(host.Config{ID: id, Bus: ch, Engine: ctx.WorkerBackend, Params: nil, SpawnContracts: contracts})
 	}
-	cfg.ID = id
-	cfg.Type = "host"
-	return coreworker.SpawnSpec{
-		Config:  cfg,
-		Connect: connect,
-		Build:   build,
-	}, nil
-}
-
-// ── spawn contract ──
-var spawnParamsHost = []builtin.ParamSpec{{Name: "readme"}, {Name: "readme_append"}}
-
-func registerHost(ctx builtin.BuildContext, reg *builtin.Registry) {
-	reg.RegisterType("host", spawnParamsHost, ctx, buildHostSpec)
+	return builtin.Direct{
+		ID:             id,
+		Type:           "host",
+		Protected:      true,
+		PublishAllow:   pub,
+		SubscribeAllow: sub,
+		Spec: coreworker.SpawnSpec{
+			Config: coreworker.WorkerConfig{
+				ID:          id,
+				Type:        "host",
+				Description: "Worker lifecycle control plane: spawn, suspend, resume, restart, destroy, update and archive.",
+			},
+			Connect: directConnect(ctx, id),
+			Build:   build,
+		},
+	}
 }

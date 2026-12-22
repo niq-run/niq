@@ -3,7 +3,7 @@
 // tool-request reply plumbing, the extension registry — the uniform way for a
 // worker to declare what it responds to and how — the bus loop with outbound
 // requests and inbound subscriptions (a worker is a service AND a
-// participant), the optional human-approval inbox, and durable-change
+// participant), and durable-change
 // signalling, the way a worker tells its owner to persist it.
 //
 // It is deliberately an implementation package. The contracts it partially
@@ -118,10 +118,6 @@ type BaseWorker struct {
 	// table and inbound subscriptions behind the loop (see serve.go). Behind a
 	// pointer for the same reason as extensions: copies share one loop.
 	busRuntime *busState
-
-	// inbox is the approval surface (see approval.go), nil unless the worker
-	// called EnableApprovals. Behind a pointer so copies share one inbox.
-	inbox *approvals
 }
 
 // NewBaseWorker creates a BaseWorker with the given id and worker-side

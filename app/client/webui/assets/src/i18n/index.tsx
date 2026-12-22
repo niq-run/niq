@@ -1,6 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { en } from './en'
 import { zh } from './zh'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 
 export type StringKey = keyof typeof en
 export type Lang = 'en' | 'zh'
@@ -17,13 +18,9 @@ interface I18nCtx {
 
 const Ctx = createContext<I18nCtx | null>(null)
 
-function readInitialLang(): Lang {
-  try {
-    const v = globalThis.localStorage?.getItem(STORAGE_KEY)
-    if (v === 'zh' || v === 'en') return v
-  } catch {
-    // ignore persistence failure (e.g. private mode)
-  }
+function readInitialLang(project?: string): Lang {
+  const v = getProjectStorage(STORAGE_KEY, project)
+  if (v === 'zh' || v === 'en') return v
   // No explicit choice yet: follow the system language (Chinese → zh,
   // everything else → en).
   const sys = globalThis.navigator?.language
@@ -38,22 +35,26 @@ function interpolate(s: string, vars?: Vars): string {
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(readInitialLang)
+  const projectScope = useProjectScope()
+  const [lang, setLangState] = useState<Lang>(() => readInitialLang(projectScope))
+
+  // Each project has its own language preference; reload when the SPA switches
+  // projects.
+  useEffect(() => {
+    setLangState(readInitialLang(projectScope))
+  }, [projectScope])
 
   useEffect(() => {
     document.documentElement.lang = lang
   }, [lang])
 
   // setLang is memoized so its identity is stable across renders (consumers
-  // may use it in dependency arrays); it persists the choice to localStorage.
+  // may use it in dependency arrays); it persists the choice to localStorage
+  // under the current project's key.
   const setLang = useCallback((l: Lang) => {
     setLangState(l)
-    try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, l)
-    } catch {
-      // ignore persistence failure (e.g. private mode)
-    }
-  }, [])
+    setProjectStorage(STORAGE_KEY, l, projectScope)
+  }, [projectScope])
 
   // t is memoized so its identity is stable across renders; consumers may use
   // it in useMemo/useEffect dependency arrays without recomputing every render.

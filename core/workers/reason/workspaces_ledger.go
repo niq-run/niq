@@ -1,4 +1,4 @@
-// Runtime workspace management for coding workers: workspace.attach /
+// Runtime workspace management for reason-family workers: workspace.attach /
 // workspace.detach are data-plane meta-extensions, the counterpart of
 // program.attach / program.detach for the workspace guide.
 //
@@ -33,9 +33,9 @@ import (
 )
 
 const (
-	// TypeWorkspaceAttach mounts a workspace worker on this coding worker.
+	// TypeWorkspaceAttach mounts a workspace worker on this reason worker.
 	TypeWorkspaceAttach event.EventType = "workspace.attach"
-	// TypeWorkspaceDetach unmounts a workspace worker from this coding worker.
+	// TypeWorkspaceDetach unmounts a workspace worker from this reason worker.
 	TypeWorkspaceDetach event.EventType = "workspace.detach"
 )
 
@@ -163,12 +163,12 @@ func (w *BaseReasonWorker) WorkspacesLocked() []WorkspaceGuideSeed {
 	return w.workspaces.Effective()
 }
 
-// RegisterWorkspaceExtensions registers workspace.attach / workspace.detach on
-// a reason-family worker (coding uses this; the generic reason worker has no
-// workspace binding). Deliberately advertised (not Internal), like
-// program.attach/detach: the UI/control plane drives them over the bus, and
-// they are not in the default model tool whitelist.
-func RegisterWorkspaceExtensions(w *BaseReasonWorker) {
+// registerWorkspaceExtensions registers workspace.attach / workspace.detach on
+// a reason-family worker (the generic reason worker has the capability).
+// Deliberately advertised (not Internal), like program.attach/detach: the
+// UI/control plane drives them over the bus, and they are not in the default
+// model tool whitelist.
+func registerWorkspaceExtensions(w *BaseReasonWorker) {
 	obj := func(props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "properties": props}
 	}
@@ -176,7 +176,7 @@ func RegisterWorkspaceExtensions(w *BaseReasonWorker) {
 	w.Register(baseworker.Extension{
 		Event:    TypeWorkspaceAttach,
 		Response: baseworker.StringSchema("confirmation naming the attached workspace"),
-		Description: "Mount a workspace worker on this coding worker. The workspace guide is appended to the " +
+		Description: "Mount a workspace worker on this reason worker. The workspace guide is appended to the " +
 			"end of the conversation immediately; it is rendered at the front of the transcript together with the " +
 			"other mounted workspaces at the next context compression. The declaration's workspace params are patched " +
 			"so the mount survives a restart. Attaching an already mounted workspace fails — detach it first.",
@@ -190,7 +190,7 @@ func RegisterWorkspaceExtensions(w *BaseReasonWorker) {
 	w.Register(baseworker.Extension{
 		Event:    TypeWorkspaceDetach,
 		Response: baseworker.StringSchema("confirmation naming the detached workspace"),
-		Description: "Unmount a workspace worker from this coding worker. Nothing is appended to the conversation; " +
+		Description: "Unmount a workspace worker from this reason worker. Nothing is appended to the conversation; " +
 			"the declaration's workspace params are patched, and the workspace guide stops being rendered at the " +
 			"front of the transcript at the next context compression.",
 		Parameters: obj(map[string]any{

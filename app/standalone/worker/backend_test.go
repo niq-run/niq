@@ -148,6 +148,7 @@ type testRig struct {
 	manifests  *memManifests
 	registry   corebus.IdentityRegistry
 	bus        corebus.Control
+	listener   *inprocess.InProcListener
 }
 
 // newTestRig wires the control plane exactly as the assembly does, over a real
@@ -214,7 +215,7 @@ func newTestRig(t *testing.T, protect ...string) *testRig {
 		return coreworker.SpawnSpec{Config: cfg, Connect: connect, Build: build}, nil
 	}, builtin.CheckSpawnParams("fake", []builtin.ParamSpec{{Name: "name"}, {Name: "note"}}))
 
-	return &testRig{cp: cp, backend: cp.backend, manager: cp.Manager(), supervisor: sup, manifests: manifests, registry: registry, bus: bus}
+	return &testRig{cp: cp, backend: cp.backend, manager: cp.Manager(), supervisor: sup, manifests: manifests, registry: registry, bus: bus, listener: listener}
 }
 
 // TestCreateInProcessDeclaresResolvedID is the regression behind the old

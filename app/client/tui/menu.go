@@ -1,6 +1,6 @@
 // The modal lists over the conversation: the target picker (ctrl+t), the view
-// picker (ctrl+v), the delivery-mode picker (ctrl+x) and the model picker, plus
-// the keybinding page (ctrl+? / ?). The pickers are the same card with a
+// picker (ctrl+v), the delivery-mode picker (click its rule segment) and the
+// model picker, plus the keybinding page (ctrl+? / ?). The pickers are the same card with a
 // different set of rows, so their state, navigation and layout live here; the
 // help page is the same card with prose rows. dock.go paints the frame and
 // keymap.go decodes the keys; the card geometry itself is in dialog.go.
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/niq-run/niq/app/client/tui/term"
 	"github.com/niq-run/niq/app/client/tui/ui"
 	"github.com/niq-run/niq/app/standalone/contract"
 )
@@ -24,6 +25,7 @@ const (
 	menuView
 	menuMode
 	menuModel
+	menuTheme
 )
 
 // title is the card caption.
@@ -37,6 +39,8 @@ func (k menuKind) title() string {
 		return "input mode"
 	case menuModel:
 		return "model"
+	case menuTheme:
+		return "theme"
 	}
 	return "menu"
 }
@@ -50,7 +54,7 @@ type menuItem struct {
 }
 
 // buildTargets is the target picker's rows: every talk partner. The set matches
-// the WebUI's talk scope (reason, coding, niq), so a message can only be aimed at
+// the WebUI's talk scope (reason, niq), so a message can only be aimed at
 // a worker that would answer it.
 func buildTargets(workers []contract.Worker) []menuItem {
 	var out []menuItem
@@ -95,8 +99,25 @@ func (c *chat) itemsFor(k menuKind) []menuItem {
 		return modeMenuItems()
 	case menuModel:
 		return c.modelItems()
+	case menuTheme:
+		return themeItems()
 	}
 	return nil
+}
+
+// themeItems is the theme picker's rows: every theme term exposes, current marked.
+func themeItems() []menuItem {
+	active := term.ActiveTheme()
+	themes := term.Themes()
+	out := make([]menuItem, 0, len(themes))
+	for _, th := range themes {
+		note := th.Description
+		if th.ID == active {
+			note += " · current"
+		}
+		out = append(out, menuItem{label: th.Label, value: th.ID, note: note})
+	}
+	return out
 }
 
 // modelItems is the model picker's rows: every model of every provider the
@@ -152,6 +173,12 @@ func (c *chat) menuIndex(k menuKind) int {
 		want := cur.Provider + "\x1f" + cur.Model
 		for i, it := range c.modelItems() {
 			if it.value == want {
+				return i
+			}
+		}
+	case menuTheme:
+		for i, it := range themeItems() {
+			if it.value == term.ActiveTheme() {
 				return i
 			}
 		}
@@ -223,6 +250,13 @@ func (c *chat) applyChoice(ctx context.Context, k menuKind, it menuItem) {
 		if parts := strings.SplitN(it.value, "\x1f", 2); len(parts) == 2 && c.modelWorker != "" {
 			c.status = "switching model…"
 			c.startSwitch(ctx, c.modelWorker, parts[0], parts[1], c.provResults)
+		}
+	case menuTheme:
+		if applyThemeChoice(it.value) {
+			// The transcript caches rendered ANSI lines; rebuild them in the
+			// new theme. The dock and chrome style themselves on every render.
+			c.linesDirty = true
+			c.flash("theme: " + it.label)
 		}
 	}
 }
@@ -390,6 +424,12 @@ func (c *chat) inlineMenu() (opts []string, footer string, keepCursor, ok bool) 
 	if len(c.cmdPath) > 0 {
 		footer = "↑/↓ move · tab select · ⌫ back · esc cancel"
 	}
+	if c.exMode {
+		// The ':' prompt itself is the composer row (inputRows replaces the
+		// draft with ":" + exText), so only the matching commands go below it.
+		// keepCursor stays true so the caret types at the end of that line.
+		return optionBody(m, c.cmdCur, start, end), "↑/↓ move · enter run · esc cancel", true, true
+	}
 	return optionBody(m, c.cmdCur, start, end), footer, true, true
 }
 
@@ -404,6 +444,10 @@ func (c *chat) inlineDockRows() int {
 	}
 	if m := c.commandList(); m != nil {
 		start, end := windowRange(len(m), c.cmdCur, maxPaletteRows)
+		if c.exMode {
+			// The prompt is the composer row itself, not an extra dock row.
+			return (end - start) + 2 // option rows + blank + hint
+		}
 		return (end - start) + 2 // option rows + blank + hint
 	}
 	return 0
@@ -423,8 +467,8 @@ var helpSections = []struct {
 }{
 	{"any mode", []helpEntry{
 		{"ctrl+t / ctrl+v", "target / view popups (click, or tab+enter)"},
-		{"ctrl+x", "input mode popup (or click it)"},
-		{"type /", "command menu: type filters, tab picks"},
+		{"ctrl+x", "stop the current target"},
+		{"@ / :", "reference resources · command line (normal mode)"},
 		{"ctrl+? / ?", "this help · ctrl+c/q leave"},
 		{"wheel / drag", "scroll · select/copy · click buttons"},
 	}},

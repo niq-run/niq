@@ -6,7 +6,7 @@ provider adapter that speaks some vendor API. It defines the request shape
 `LLMProvider` interface, the streaming `EventStream`, and the token/cost/model
 value types. Adapters implement the interface; callers never see vendor
 objects. The adapters live in `core/kit/provider/{anthropic,openai,
-openairesponses}`, and the reason and coding workers consume them.
+openairesponses}`, and the reason worker consumes them.
 
 ## The shape
 
@@ -63,8 +63,7 @@ passed through `ModelInfo`.
 It is an `itfs` package. Almost everything is a value type or interface; the
 one concrete piece of plumbing is `EventStream`, an in-memory channel type with
 no bus, disk or network access. Importers are `kit/provider` (adapters) and
-`workers/reason` / `workers/coding` (callers); nothing under `itfs` imports
-upward.
+`workers/reason` (callers); nothing under `itfs` imports upward.
 
 ## Files
 

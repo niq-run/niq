@@ -158,8 +158,7 @@ type Config struct {
 	// AllowLabelUpdate enables the label field of worker.readme.update. It
 	// routes through PatchConfig, so the worker can rename itself in the
 	// declaration (the WebUI's display name). Off by default: only workers
-	// whose display name tracks their task (coding, task-oriented reason)
-	// should turn it on.
+	// whose display name tracks their task should turn it on.
 	AllowLabelUpdate bool
 
 	// PatchConfig writes a partial edit to this worker's own declaration. The
@@ -169,14 +168,13 @@ type Config struct {
 
 	// WorkerType is the type label this worker announces in its presence
 	// (worker.ready payload, and the baseworker AnnounceReady type). Defaults to
-	// "reason"; a reason-family worker (e.g. the coding worker) sets its own so
-	// peers and the directory see the accurate type.
+	// "reason"; an embedding worker sets its own so peers and the directory see
+	// the accurate type.
 	WorkerType string
 
 	// ToolListBuilder is the LLM tool-list policy (what the model sees). nil
 	// uses DefaultToolListBuilder (the default Own whitelist). A reason-family
-	// worker supplies its own to change the surface — e.g. a coding worker's
-	// "ptc" mode exposing only message + run.
+	// worker supplies its own to change the surface.
 	ToolListBuilder ToolListBuilder
 
 	// TimerWorkerID is the worker that serves the elapse/timeout conventions.
@@ -236,6 +234,24 @@ func sessionIDFor(cfg Config) string {
 		return cfg.SessionID
 	}
 	return helper.SessionID("", cfg.ID)
+}
+
+// reasonNeedsRestore decides whether an inbound event must load the persisted
+// snapshot before running. Durable stateful events already say yes; the extra
+// cases are transient read-only/write requests that still depend on restored
+// state. worker.activity.status is deliberately absent: activity is live-only
+// and intentionally does not force every lazy worker to restore.
+func reasonNeedsRestore(evt event.Event) bool {
+	if baseworker.NeedsRestore(evt) {
+		return true
+	}
+	switch evt.Type {
+	case TypeContextStatus,
+		TypeProviderList, TypeProviderCurrent, TypeProviderSwitch,
+		event.TypeWorkerReadme, TypeReadmeUpdate:
+		return true
+	}
+	return false
 }
 
 // NewBaseReasonWorker assembles a BaseReasonWorker from a Config: applies
@@ -307,6 +323,12 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 	// Durable-change signalling is the base's machinery (baseworker); the
 	// mechanism only decides when to raise it (see handleSetLLMProvider).
 	w.SetOnDurableChange(cfg.OnDurableChange)
+	// Lazy restore normally skips transient events because they never reach
+	// durable history. Read-only queries are transient but several of them
+	// still read persisted reason state (context accounting, effort, readme);
+	// they must restore the snapshot first, or after a restart context.status
+	// answers from a blank worker and the detail panel loses its last round.
+	w.SetNeedsRestore(reasonNeedsRestore)
 	if cfg.PatchConfig != nil {
 		w.SetConfigPatcher(cfg.PatchConfig)
 	}

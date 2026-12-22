@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { deleteVault, fetchVault, putVault, type VaultEntry } from '../services/api'
-import { Field, TextInput, buttonStyles } from '../components/Form'
-import Modal from '../components/Modal'
-import ViewHeader from '../components/ViewHeader'
+import { Field, TextInput, buttonStyles } from '../components/ui/Form'
+import Modal from '../components/ui/Modal'
+import ViewHeader from '../components/shell/ViewHeader'
 
 // VaultView manages the shared credential store (standalone level: one store for
 // every project on this machine).

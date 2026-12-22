@@ -4,19 +4,20 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, REASONING_EFFORTS, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
-import { formatCompact } from '../components/talk-utils'
-import ContextUsageReport from '../components/ContextUsageReport'
-import TextButton from '../components/TextButton'
-import SendEventForm from '../components/SendEventForm'
-import ProgramsSection from '../components/ProgramsSection'
-import WorkspacesSection from '../components/WorkspacesSection'
+import { formatCompact } from '../components/talk/talk-utils'
+import ContextUsageReport from '../components/talk/ContextUsageReport'
+import TextButton from '../components/ui/TextButton'
+import SendEventForm from '../components/worker/SendEventForm'
+import ProgramsSection from '../components/worker/ProgramsSection'
+import WorkspacesSection from '../components/worker/WorkspacesSection'
 import WorkerIOSection, { isAgentBridgeType } from './WorkerIO'
-import DetailRow from '../components/DetailRow'
-import Modal from '../components/Modal'
-import CollapsibleCode from '../components/CollapsibleCode'
-import { makeMdComponents } from '../components/MarkdownComponents'
-import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/AllowEditors'
-import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/Form'
+import DetailRow from '../components/ui/DetailRow'
+import Modal from '../components/ui/Modal'
+import CollapsibleCode from '../components/ui/CollapsibleCode'
+import TagInput from '../components/ui/TagInput'
+import { makeMdComponents } from '../components/talk/MarkdownComponents'
+import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
+import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
 import { suspendWorker, resumeWorker, startWorker, stopWorker, restartWorker, deleteWorker, fetchWorkerProviders, switchWorkerProvider, fetchWorkerContext, fetchWorkerMounts, mutateWorkerMount, sendWorkerEvent, fetchEventsByRequest, updateWorkerAllow, updateWorkerMeta, updateWorkerParams, busURL } from '../services/api'
 
 // The dialog sizes itself to the active tab. A pane still waiting on the bus
@@ -70,6 +71,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const suspended = worker.managed && worker.state === 'suspended'
   const declStopped = worker.managed && worker.state === 'stopped'
   const isArchived = archived.has(worker.id)
+  // Assembly-injected builtins have no declaration: metadata, grants, params
+  // and lifecycle are owned by the binary, so every editor is hidden.
+  const readOnly = !!(worker.builtin || worker.protected)
   const connection = worker.online === false ? t('worker.offline') : t('worker.online')
   const lifecycle = worker.managed
     ? (declStopped ? t('worker.stopped') : suspended ? t('worker.suspended') : t('worker.running'))
@@ -81,8 +85,8 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // A workspace's mounted directories are its read/write boundary, so they get
   // their own tab right after Info instead of living under Events.
   const isWorkspace = worker.type === 'workspace'
-  // Coding workers bind workspace workers and can mount/unmount them live.
-  const isCoding = worker.type === 'coding'
+  // Reason workers bind workspace workers and can mount/unmount them live.
+  const canMountWorkspaces = reasonFamily
   // Coding-agent bridges (pi / codex) have no talk conversation in the UI; their
   // input/output history gets a tab of its own.
   const isAgentBridge = isAgentBridgeType(worker.type)
@@ -94,7 +98,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     ...(reasonFamily ? [{ key: 'context' as WorkerDetailTab, label: t('wd.tab.context') }] : []),
     ...(reasonFamily ? [{ key: 'model' as WorkerDetailTab, label: t('wd.tab.model') }] : []),
     ...(reasonFamily ? [{ key: 'programs' as WorkerDetailTab, label: t('wd.tab.programs') }] : []),
-    ...(isCoding ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
+    ...(canMountWorkspaces ? [{ key: 'workspaces' as WorkerDetailTab, label: t('wd.tab.workspaces') }] : []),
     { key: 'events', label: t('wd.sendEvent') },
     { key: 'perms', label: t('wd.permissions') },
   ]
@@ -108,13 +112,13 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   const usableTab = (k: WorkerDetailTab | undefined): WorkerDetailTab =>
     ((k === 'context' || k === 'model' || k === 'programs') && !reasonFamily) ||
     (k === 'mounts' && !isWorkspace) ||
-    (k === 'workspaces' && !isCoding) ||
+    (k === 'workspaces' && !canMountWorkspaces) ||
     (k === 'io' && !isAgentBridge)
       ? 'info'
       : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
-  const [draftTags, setDraftTags] = useState('')
+  const [draftTags, setDraftTags] = useState<string[]>([])
   const [draftDesc, setDraftDesc] = useState('')
   const [draftParams, setDraftParams] = useState('')
   // Set after a params save: params are build-time input, so the edit only
@@ -166,7 +170,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // change immediately.
   const saveMeta = async () => {
     setMetaNote('')
-    const tags = draftTags.split(',').map(x => x.trim()).filter(Boolean)
+    const tags = draftTags.map(x => x.trim()).filter(Boolean)
     let params: Record<string, unknown> = {}
     if (draftParams.trim() !== '') {
       let parsed: unknown
@@ -447,12 +451,14 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
               <span style={{ color: colors.detailLabel, fontSize: fontSizes.sm, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('wd.meta.label')}</span>
               {/* Edit toggles an inline editor for tags / description / params.
                   Opening it hydrates the drafts from the current values. */}
-              <TextButton
-                onClick={() => { if (!editingMeta) { setDraftLabel(worker.label || ''); setDraftTags((worker.tags || []).join(', ')); setDraftDesc(worker.description || ''); setDraftParams(JSON.stringify(worker.params ?? {}, null, 2)); setMetaNote(''); setParamsSaved('') } setEditingMeta(v => !v) }}
-                style={{ marginLeft: 'auto' }}
-              >
-                {editingMeta ? t('wd.meta.cancel') : t('wd.meta.edit')}
-              </TextButton>
+              {!readOnly && (
+                <TextButton
+                  onClick={() => { if (!editingMeta) { setDraftLabel(worker.label || ''); setDraftTags([...(worker.tags || [])]); setDraftDesc(worker.description || ''); setDraftParams(JSON.stringify(worker.params ?? {}, null, 2)); setMetaNote(''); setParamsSaved('') } setEditingMeta(v => !v) }}
+                  style={{ marginLeft: 'auto' }}
+                >
+                  {editingMeta ? t('wd.meta.cancel') : t('wd.meta.edit')}
+                </TextButton>
+              )}
             </div>
             {editingMeta ? (
               <div style={{ maxWidth: 520 }}>
@@ -460,7 +466,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   <TextInput value={draftLabel} onChange={e => setDraftLabel(e.target.value)} placeholder={t('wd.label.placeholder')} />
                 </Field>
                 <Field label={t('wd.meta.tags')} hint={t('wd.meta.tags.hint')} style={{ marginBottom: 10 }}>
-                  <TextInput value={draftTags} onChange={e => setDraftTags(e.target.value)} placeholder="ops/backup, work" />
+                  <TagInput
+                    value={draftTags}
+                    onChange={setDraftTags}
+                    suggestions={Array.from(new Set((allWorkers ?? []).flatMap(w => w.tags ?? []))).sort()}
+                    placeholder={t('workers.create.tags.placeholder')}
+                  />
                 </Field>
                 <Field label={t('wd.meta.desc')} style={{ marginBottom: 10 }}>
                   <TextInput value={draftDesc} onChange={e => setDraftDesc(e.target.value)} />
@@ -490,6 +501,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                 <DetailRow label={t('wd.connection')} value={connection} colors={colors} />
                 <DetailRow label={t('wd.lifecycle')} value={lifecycle} colors={colors} />
                 <DetailRow label={t('wd.managed')} value={worker.managed ? t('wd.yes') : t('wd.no')} colors={colors} />
+                {worker.builtin && <DetailRow label={t('wd.builtin')} value={t('wd.yes')} colors={colors} />}
                 <DetailRow label={t('wd.credential')} value={worker.credential || '\u2014'} colors={colors} />
                 {paramsSaved && (
                   <div style={{ fontSize: fontSizes.sm, color: colors.accent, marginTop: 8, lineHeight: 1.5 }}>{paramsSaved}</div>
@@ -536,14 +548,16 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
           <div style={{ padding: '12px 14px', background: 'transparent', borderRadius: 4, display: tab === 'perms' ? undefined : 'none' }}>
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.publishAllow')}
-              <TextButton
-                onClick={() => { setEditingPub((v) => !v); setPubNote('') }}
-                style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
-              >
-                {editingPub ? t('wd.close') : t('wd.edit')}
-              </TextButton>
+              {!readOnly && (
+                <TextButton
+                  onClick={() => { setEditingPub((v) => !v); setPubNote('') }}
+                  style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
+                >
+                  {editingPub ? t('wd.close') : t('wd.edit')}
+                </TextButton>
+              )}
             </div>
-            {editingPub ? (
+            {editingPub && !readOnly ? (
               <PublishAllowEditor worker={worker} allWorkers={allWorkers} onDone={(note) => { setEditingPub(false); setPubNote(note) }} />
             ) : (
               <PublishAllowEditor worker={worker} allWorkers={allWorkers} readOnly />
@@ -553,14 +567,16 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             )}
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, margin: '16px 0 8px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.subscribeAllow')}
-              <TextButton
-                onClick={() => { setEditingSub((v) => !v); setSubNote('') }}
-                style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
-              >
-                {editingSub ? t('wd.close') : t('wd.edit')}
-              </TextButton>
+              {!readOnly && (
+                <TextButton
+                  onClick={() => { setEditingSub((v) => !v); setSubNote('') }}
+                  style={{ marginLeft: 10, textTransform: 'none', letterSpacing: 0 }}
+                >
+                  {editingSub ? t('wd.close') : t('wd.edit')}
+                </TextButton>
+              )}
             </div>
-            {editingSub ? (
+            {editingSub && !readOnly ? (
               <SubscribeAllowEditor key="edit" worker={worker} allWorkers={allWorkers} onDone={(note) => { setEditingSub(false); setSubNote(note) }} />
             ) : (
               <SubscribeAllowEditor key="view" worker={worker} allWorkers={allWorkers} readOnly />
@@ -575,7 +591,11 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
             <div style={{ color: colors.detailLabel, fontSize: fontSizes.base, marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               {t('wd.actions')}
             </div>
-            {worker.managed && declStopped ? (
+            {readOnly ? (
+              <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, lineHeight: 1.5 }}>
+                {t('wd.builtin.desc')}
+              </div>
+            ) : worker.managed && declStopped ? (
               /* Declared but not instantiated: start spawns it via the host
                  worker (same endpoint as an external worker's start). */
               <div>
@@ -693,6 +713,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 			        )}
 
 					{/* Danger: permanently remove this worker. — within the actions card */}
+					{!readOnly && (
 					<div style={{ marginTop: 18 }}>
 				                {confirmDel ? (
 				                  <>
@@ -727,6 +748,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 				                </>
 				              )}
 				      </div>
+					)}
           </div>
 
 					{/* Readme — the worker's own self-description, asked over the bus
@@ -786,9 +808,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 						</div>
 					)}
 
-					{/* Workspaces mounted on a coding worker (declared in its
+					{/* Workspaces mounted on a reason worker (declared in its
 							 params), with runtime attach/detach over the bus. */}
-					{isCoding && visitedRef.current.has('workspaces') && (
+					{canMountWorkspaces && visitedRef.current.has('workspaces') && (
 						<div style={{ display: tab === 'workspaces' ? undefined : 'none' }}>
 							<WorkspacesSection
 								key={worker.id + '-workspaces'}

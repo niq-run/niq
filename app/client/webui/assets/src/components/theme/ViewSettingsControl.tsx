@@ -1,0 +1,193 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../../theme'
+import { useI18n } from '../../i18n'
+import FontSizeChoices from './FontSizeChoices'
+import WidthChoices from './WidthChoices'
+import TextButton from '../ui/TextButton'
+import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../../views/talk/column'
+import type { ViewSettings, ViewSettingKey } from '../../types'
+
+// A labeled switch row (the pill toggle), shared by the view settings popover.
+function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm }: {
+  label: string
+  on: boolean
+  onToggle: () => void
+  colors: Palette
+  size?: number
+}) {
+  // On uses the theme accent as a filled track with the on-accent knob; off
+  // uses the neutral border as a dark/light track with a text-dim knob. Tying
+  // the two states to different palette roles keeps them clearly distinct even
+  // in monochrome themes like Classic (white on / grey off in dark mode, black
+  // on / grey off in light mode).
+  const track = on ? colors.accent : colors.border
+  const knob = on ? colors.onAccent : colors.textDim
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+      <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
+      <div
+        onClick={onToggle}
+        style={{
+          width: 32, height: 18, borderRadius: 9,
+          background: track,
+          cursor: 'pointer', position: 'relative', transition: 'background 0.15s', flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            width: 14, height: 14, borderRadius: 7,
+            background: knob,
+            position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.15s',
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+// The talk view's settings, moved here from the sidebar: a plain text trigger
+// with a small popover. Reused on desktop (the view header) and in the mobile
+// top bar, where there is no in-view header.
+export default function ViewSettingsControl({ settings, onToggle, onFontScale, onWidth }: {
+  settings: ViewSettings
+  onToggle: (k: ViewSettingKey) => void
+  onFontScale: (n: number) => void
+  onWidth: (n: number) => void
+}) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  // The panel is portalled to the body and fixed to the trigger's rect: inside
+  // a split pane the header sits in a clipping container (the timeline scrolls
+  // and the pane hides its overflow), and an absolutely positioned panel would
+  // be cut at the pane's edge instead of floating over the whole window.
+  const [anchor, setAnchor] = useState<{ cx: number; top: number } | null>(null)
+  // The panel is centred on its trigger; this is the extra shift that keeps it
+  // inside the window when centring would push it past an edge.
+  const [shift, setShift] = useState(0)
+  const toggle = () => {
+    if (open) { setOpen(false); return }
+    const r = ref.current?.getBoundingClientRect()
+    if (!r) return
+    setAnchor({ cx: r.left + r.width / 2, top: r.bottom + 6 })
+    setShift(0)
+    setOpen(true)
+  }
+  useLayoutEffect(() => {
+    if (!open) { setShift(0); return }
+    const el = panelRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const margin = 8
+    const overRight = r.right - (window.innerWidth - margin)
+    const overLeft = margin - r.left
+    setShift(overRight > 0 ? -overRight : overLeft > 0 ? overLeft : 0)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (ref.current?.contains(target) || panelRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // The anchor is a snapshot of the trigger's position, so a resize drops
+    // the popover rather than leaving it floating away from the header.
+    const onResize = () => setOpen(false)
+    // Defer registration one frame so the click that opened the popover does
+    // not immediately count as an outside click.
+    const id = window.setTimeout(() => {
+      document.addEventListener('mousedown', onDown)
+      document.addEventListener('keydown', onKey)
+      window.addEventListener('resize', onResize)
+    }, 0)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [open])
+
+  const rows: { key: ViewSettingKey; label: string }[] = [
+    { key: 'streamingMode', label: t('view.toggle.streamingMode') },
+    { key: 'thinkingExpanded', label: t('view.toggle.expandThinking') },
+    { key: 'collapseEvents', label: t('view.toggle.collapseEvents') },
+    { key: 'responseOnly', label: t('view.toggle.responseOnly') },
+    { key: 'centered', label: t('view.toggle.centered') },
+    { key: 'wheelZoom', label: t('view.toggle.wheelZoom') },
+  ]
+
+  return (
+    // inline-flex, not a block: an inline-flex child in a block would sit on the
+    // header's (large) inherited line box and land a couple of pixels low; as a
+    // shrink-wrapped flex box it simply centres on the trigger's own line.
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+      <TextButton band onClick={toggle} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
+        {t('talk.viewSettings')}
+      </TextButton>
+      {open && anchor && createPortal(
+        <div ref={panelRef} style={{
+          // Laid out at the viewport's left edge and moved into place by the
+          // transform: anchoring with `left` would make the browser's
+          // shrink-to-fit width depend on the trigger's position, squeezing the
+          // content near the right edge. This way the width is the content's.
+          position: 'fixed', top: anchor.top, left: 0,
+          transform: `translateX(calc(${anchor.cx}px - 50% + ${shift}px))`,
+          zIndex: 400,
+          // Hug the content (the widest row: the four-step size picker in
+          // English, a shorter one in Chinese) instead of a fixed width sized
+          // for English, which leaves the Chinese panel half empty.
+          width: 'max-content', minWidth: 200, maxWidth: 'calc(100vw - 16px)',
+          padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+          boxShadow: 'var(--niq-popup-shadow)',
+        }}>
+          {rows.map(r => (
+            <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} />
+          ))}
+          {/* Text size: a choice, not a switch — four steps, the active one
+              filled. It scales message bodies only (a reply, and what someone
+              sent); tool cards, thinking, code and the rest of the UI keep their
+              designed size. */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid ' + colors.border, paddingTop: 10 }}>
+            {/* The percentage is the only readout when the size was set by
+                Cmd+wheel rather than by one of the presets, so it never looks
+                like nothing took effect. */}
+            <span
+              title={t('view.fontSize.hint')}
+              style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
+            >
+              {t('view.fontSize')}
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                {Math.round((settings.fontScale ?? 1) * 100)}%
+              </span>
+            </span>
+            <FontSizeChoices value={settings.fontScale ?? 1} onChange={onFontScale} />
+          </div>
+          {/* Column width, the other half of readability. Same picker as the
+              full-screen reader, but with the conversation's own steps: fixed
+              measures, so folding the sidebar does not re-flow the text. No
+              divider: it reads as one block with the text size above it. */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span
+              title={t('view.width.hint.talk')}
+              style={{ color: colors.textMuted, fontSize: fontSizes.sm, whiteSpace: 'nowrap' }}
+            >
+              {t('view.width')}
+              <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 6, fontVariantNumeric: 'tabular-nums' }}>
+                {talkWidthLabel(settings.talkWidth)}
+              </span>
+            </span>
+            <WidthChoices value={settings.talkWidth ?? TALK_WIDTH_STANDARD} onChange={onWidth} steps={TALK_WIDTHS} />
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}

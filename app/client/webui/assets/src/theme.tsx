@@ -1,4 +1,6 @@
-import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode, useRef } from 'react'
+import { readWebUIStorage, writeWebUIStorage, writeWebUIStorageBlob, webUIStorageURL } from './services/webuiStorage'
+import { currentProjectScope, getProjectStorage, setProjectStorage, useProjectScope } from './services/projectStorage'
 
 // ── Font size scale (min 12px for readability) ──
 // VIEW_HEADER_HEIGHT is the shared height of every main-area view header AND
@@ -92,14 +94,15 @@ export interface Palette {
     other: string
   }
   // Worker-type tag colours: one shared by every built-in worker, one for
-  // reason workers, one for coding workers, and one shared by every external
-  // (third-party) worker. The tag text names the type; colour only separates
-  // these groups.
+  // reason workers, and one shared by every external (third-party) worker. The
+  // tag text names the type; colour only separates these groups.
   typeTag: {
     builtin: string
     reason: string
-    coding: string
     external: string
+    mcp: string
+    niq: string
+    other: string
   }
   // Event table
   eventRowBorder: string
@@ -161,8 +164,10 @@ const darkPalette: Palette = {
   typeTag: {
     builtin: '#8fa9d1',
     reason: '#c896d4',
-    coding: '#67b953',
     external: '#c4a26e',
+    mcp: '#7ec8a0',
+    niq: '#e08b78',
+    other: '#62b6c4',
   },
   eventRowBorder: '#383838',
   detailBg: '#383838',
@@ -216,8 +221,10 @@ const lightPalette: Palette = {
   typeTag: {
     builtin: '#375c92',
     reason: '#863a99',
-    coding: '#336627',
     external: '#73562b',
+    mcp: '#2f7a55',
+    niq: '#a34836',
+    other: '#1f7280',
   },
   eventRowBorder: '#d0d0d0',
   detailBg: '#e3e3e3',
@@ -249,23 +256,55 @@ export interface ColorScheme {
   dark: boolean
   colors: Palette
   custom?: boolean
-  // Transient preview background (used while creating a custom scheme in the
-  // drawer); persisted schemes keep their background in schemeBackgrounds.
-  background?: ThemeBackground
+  // Extra CSS injected only while this scheme is active. It is the scheme's
+  // own presentation layer beyond colours (the terminal scheme's CRT
+  // scanlines, for instance), so a distinctive scheme does not have to add a
+  // selector keyed by its id to the global stylesheet. Edited per scheme and
+  // stored in theme.json (custom schemes carry it, overrides in scheme_css).
+  css?: string
 }
+
+// Palette fields the scheme editor exposes. The first few are surfaced as the
+// "main colors" before the rest fold away under more details.
+export const SCHEME_EDIT_KEYS = [
+  'accent', 'bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'overlayBg',
+  'trackBg', 'selectedBg', 'border', 'borderLight', 'text', 'textMuted', 'replyText',
+  'textDim', 'textDimmed', 'onAccent', 'detailBg', 'toolRequested', 'toolCompleted', 'toolFailed',
+] as const
+export type SchemeEditKey = typeof SCHEME_EDIT_KEYS[number]
+type SchemeEdit = Partial<Record<SchemeEditKey, string>>
+type SchemeEdits = Record<string, SchemeEdit>
 
 type SurfaceTint = Pick<Palette,
   'bg' | 'bgLight' | 'bgLighter' | 'bgChip' | 'inputBg' | 'panelBg' | 'trackBg' |
   'selectedBg' | 'overlayBg' | 'border' | 'borderLight' | 'eventRowBorder' | 'detailBg' | 'detailBorder'>
 
+// Palette fields a scheme may override on top of its base palette. The
+// structured ones (eventType / typeTag / usage) replace the whole object, so a
+// scheme that sets one must supply every key.
+type SchemeExtraKey =
+  | 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent'
+  | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn'
+  | 'detailLabel' | 'detailValue'
+  | 'eventType' | 'typeTag' | 'usage'
+
 type SchemeVariant = {
-  key: 'blue' | 'solarized' | 'desert' | 'github'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt'
+  // Optional distinct labels for the dark / light members (e.g. One Dark and
+  // One Light share a family key but read as their own names).
+  darkLabelKey?: string
+  lightLabelKey?: string
+  // Dark-only official themes (Monokai Dimmed has no official light variant;
+  // do not invent one).
+  darkOnly?: boolean
   darkAccent: [number, number, number]
-  lightAccent: [number, number, number]
+  lightAccent?: [number, number, number]
   darkSurface: SurfaceTint
-  lightSurface: SurfaceTint
-  darkExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
-  lightExtra?: Partial<Pick<Palette, 'text' | 'textMuted' | 'replyText' | 'textDim' | 'textDimmed' | 'onAccent' | 'toolRequested' | 'toolCompleted' | 'toolFailed' | 'warn' | 'detailLabel' | 'detailValue'>>
+  lightSurface?: SurfaceTint
+  darkExtra?: Partial<Pick<Palette, SchemeExtraKey>>
+  lightExtra?: Partial<Pick<Palette, SchemeExtraKey>>
+  // Extra CSS injected while this scheme is active (see ColorScheme.css).
+  css?: string
 }
 
 const DARK_BASE_SURFACE: SurfaceTint = {
@@ -286,6 +325,79 @@ const LIGHT_BASE_SURFACE: SurfaceTint = {
 // Classic presets. Each scheme tunes both the accent and the neutral surfaces
 // (sidebar/inputBg, content canvas/bg, panels, borders, detail cards), with
 // light and dark members of the same family under their groups.
+// crtCss is the shared CRT treatment (Terminal and niq CRT): a phosphor glow
+// on the characters, scanlines plus a vignette over the whole app, an in-reply
+// bloom and the power-on entry animation. Only the glow takes the scheme's own
+// accent, so the same tube can wear green phosphor or the niq blue.
+function crtCss(r: number, g: number, b: number): string {
+  const glow = (a: number) => `rgba(${r}, ${g}, ${b}, ${a})`
+  return `
+.app-shell { text-shadow: 0 0 8px ${glow(0.22)}; }
+/* The tube itself: scanlines and a vignette that darkens the edges. It hangs
+   on body rather than .app-shell: .app-shell is a stacking context
+   (position: relative; z-index: 1), while menus/modals/pickers portal to
+   document.body -- an ::after inside .app-shell would paint underneath them. */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.22) 0px,
+      rgba(0, 0, 0, 0.22) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
+  opacity: 0.9;
+}
+/* Switching conversations: instead of the default fade, the picture comes
+   back like a CRT warming up -- a bright line in the middle that opens into
+   the full frame. Quick, and bright from the first frame. */
+.talk-scope-enter { animation: crt-power-on 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes crt-power-on {
+  0% {
+    clip-path: inset(49.8% 0 49.8% 0);
+    opacity: 0.5;
+    filter: brightness(3);
+  }
+  30% {
+    clip-path: inset(48% 0 48% 0);
+    opacity: 1;
+    filter: brightness(2.4);
+  }
+  65% {
+    clip-path: inset(12% 0 12% 0);
+    filter: brightness(1.5);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+    filter: brightness(1);
+  }
+}
+/* The bloom stays inside each reply, on the reply's own surface: the light is
+   the block's, not the page's, so it does not spill into the conversation
+   around it. Purely CSS on the existing card container. */
+[data-response-card] { position: relative; }
+[data-response-card]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    ${glow(0.08)} 0%,
+    ${glow(0.05)} 40%,
+    ${glow(0.025)} 65%,
+    transparent 95%
+  );
+}
+`
+}
+
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     key: 'blue',
@@ -293,6 +405,66 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     lightAccent: [60, 120, 180],
     darkSurface: DARK_BASE_SURFACE,
     lightSurface: LIGHT_BASE_SURFACE,
+  },
+  {
+    // Classic — the high-contrast pair (dark + light): near-black canvas with
+    // pure white text / white accent in dark mode, pure white canvas with black
+    // text / black accent in light mode (the VS Code high-contrast feel, with
+    // monochrome highlights). Stronger borders and text tiers keep every
+    // surface sharply legible.
+    key: 'classic',
+    darkAccent: [255, 255, 255], // #ffffff
+    lightAccent: [0, 0, 0], // #000000
+    darkSurface: {
+      bg: '#0a0a0a', bgLight: '#1a1a1a', bgLighter: '#282828', bgChip: '#1c1c1c',
+      inputBg: '#121212', panelBg: '#121212', trackBg: '#161616', selectedBg: '#0a0a0a', overlayBg: '#141414',
+      border: '#3a3a3a', borderLight: '#2a2a2a', eventRowBorder: '#202020', detailBg: '#121212', detailBorder: '#333333',
+    },
+    lightSurface: {
+      bg: '#ffffff', bgLight: '#eeeeee', bgLighter: '#e0e0e0', bgChip: '#f2f2f2',
+      inputBg: '#f3f3f3', panelBg: '#f3f3f3', trackBg: '#e9e9e9', selectedBg: '#ffffff', overlayBg: '#ffffff',
+      border: '#b3b3b3', borderLight: '#d4d4d4', eventRowBorder: '#e5e5e5', detailBg: '#f7f7f7', detailBorder: '#d0d0d0',
+    },
+    darkExtra: {
+      text: '#ffffff', textMuted: '#e6e6e6', replyText: '#f2f2f2', textDim: '#b3b3b3', textDimmed: '#8a8a8a',
+      onAccent: '#000000', toolRequested: '#e2b85a', toolCompleted: '#4ec9b0', toolFailed: '#f14c4c', warn: '#e2b85a',
+      detailLabel: '#b3b3b3', detailValue: '#ffffff',
+    },
+    lightExtra: {
+      text: '#000000', textMuted: '#111111', replyText: '#000000', textDim: '#3d3d3d', textDimmed: '#5c5c5c',
+      onAccent: '#ffffff', toolRequested: '#8a5a00', toolCompleted: '#147a3d', toolFailed: '#c62828', warn: '#8a5a00',
+      detailLabel: '#3d3d3d', detailValue: '#111111',
+    },
+  },
+  {
+    // Carbon — IBM's Carbon Design System pair: Gray 100 dark theme (#161616
+    // canvas, Gray 90 #262626 panels, Gray 80 #393939 elevation, Gray 10
+    // #f4f4f4 text, Blue 40 #78a9ff interactive accent) and White light theme
+    // (#ffffff canvas, Gray 10 #f4f4f4 panels, Gray 100 #161616 text, IBM
+    // Blue 60 #0f62fe accent), with Carbon's official status colours.
+    key: 'carbon',
+    darkAccent: [120, 169, 255], // #78a9ff (Blue 40)
+    lightAccent: [15, 98, 254], // #0f62fe (Blue 60)
+    darkSurface: {
+      bg: '#161616', bgLight: '#262626', bgLighter: '#393939', bgChip: '#262626',
+      inputBg: '#262626', panelBg: '#262626', trackBg: '#262626', selectedBg: '#161616', overlayBg: '#262626',
+      border: '#525252', borderLight: '#393939', eventRowBorder: '#262626', detailBg: '#262626', detailBorder: '#393939',
+    },
+    lightSurface: {
+      bg: '#ffffff', bgLight: '#f4f4f4', bgLighter: '#e0e0e0', bgChip: '#f4f4f4',
+      inputBg: '#f4f4f4', panelBg: '#f4f4f4', trackBg: '#f4f4f4', selectedBg: '#ffffff', overlayBg: '#ffffff',
+      border: '#8d8d8d', borderLight: '#c6c6c6', eventRowBorder: '#e0e0e0', detailBg: '#f4f4f4', detailBorder: '#c6c6c6',
+    },
+    darkExtra: {
+      text: '#f4f4f4', textMuted: '#c6c6c6', replyText: '#e0e0e0', textDim: '#a8a8a8', textDimmed: '#8d8d8d',
+      onAccent: '#161616', toolRequested: '#f1c21b', toolCompleted: '#42be65', toolFailed: '#fa4d56', warn: '#f1c21b',
+      detailLabel: '#78a9ff', detailValue: '#f4f4f4',
+    },
+    lightExtra: {
+      text: '#161616', textMuted: '#262626', replyText: '#161616', textDim: '#525252', textDimmed: '#6f6f6f',
+      onAccent: '#ffffff', toolRequested: '#8e6a00', toolCompleted: '#198038', toolFailed: '#da1e28', warn: '#8e6a00',
+      detailLabel: '#0043ce', detailValue: '#262626',
+    },
   },
   {
     // Solarized Dark / Light — Ethan Schoonover's classic base03..base3 ramp.
@@ -325,29 +497,143 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
   },
   {
-    // Desert — warm sand/ochre surfaces with the classic orange accent.
-    key: 'desert',
-    darkAccent: [230, 147, 60],
-    lightAccent: [168, 98, 28],
+    // Monokai — Wimer Hazenberg's original classic palette: #272822 canvas,
+    // #f8f8f2 foreground and the official syntax colors. The accent uses its
+    // classic blue/cyan (#66d9ef) instead of the glaring hot-pink keyword.
+    // Dark only.
+    key: 'monokai',
+    darkOnly: true,
+    darkAccent: [102, 217, 239], // #66d9ef
     darkSurface: {
-      bg: '#2d2a24', bgLight: '#423d33', bgLighter: '#4c463a', bgChip: '#3d382e',
-      inputBg: '#38342b', panelBg: '#38342b', trackBg: '#302c25', selectedBg: '#2d2a24', overlayBg: '#38342b',
-      border: '#5c5444', borderLight: '#4a4438', eventRowBorder: '#423d33', detailBg: '#38342b', detailBorder: '#4a4438',
-    },
-    lightSurface: {
-      bg: '#f5ecd8', bgLight: '#e2d3b6', bgLighter: '#d8c8a8', bgChip: '#eadfc8',
-      inputBg: '#e9dcc3', panelBg: '#e9dcc3', trackBg: '#f0e6d0', selectedBg: '#fbf4e5', overlayBg: '#efe3cc',
-      border: '#c9b28b', borderLight: '#d9c7a6', eventRowBorder: '#e2d3b6', detailBg: '#e9dcc3', detailBorder: '#d9c7a6',
+      bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3e3d32',
+      inputBg: '#3e3d32', panelBg: '#3e3d32', trackBg: '#272822', selectedBg: '#272822', overlayBg: '#3e3d32',
+      border: '#49483e', borderLight: '#3e3d32', eventRowBorder: '#3e3d32', detailBg: '#3e3d32', detailBorder: '#49483e',
     },
     darkExtra: {
-      text: '#f2e8d5', textMuted: '#e0d2b8', replyText: '#ddd0b6', textDim: '#b9a98c', textDimmed: '#93856d',
-      onAccent: '#1e1a14', toolRequested: '#e0b050', toolCompleted: '#9bb35a', toolFailed: '#c45a4a', warn: '#d6a64f',
-      detailLabel: '#b9a98c', detailValue: '#e0d2b8',
+      text: '#f8f8f2', textMuted: '#f8f8f2', replyText: '#f8f8f2', textDim: 'rgba(248,248,242,0.62)', textDimmed: '#75715e',
+      onAccent: '#272822', toolRequested: '#fd971f', toolCompleted: '#a6e22e', toolFailed: '#f92672', warn: '#e6db74',
+      detailLabel: '#75715e', detailValue: '#f8f8f2',
+    },
+  },
+  {
+    // Cobalt2 — Wes Bos's official Cobalt2 theme (dark only): deep cobalt
+    // editor #193549, darker sidebar #15232d, white text, signature yellow
+    // #ffc600 accent (black text on it), plus its official orange #ff9d00,
+    // green #3ad900, blush #ff628c, aqua #9effff and #0088ff. Borders use the
+    // official scrollbar colors (#437da3 hover / #406179) instead of the
+    // near-invisible #0d3a58, so tool cards keep a visible frame on #193549.
+    key: 'cobalt2',
+    darkOnly: true,
+    darkAccent: [255, 198, 0], // #ffc600
+    darkSurface: {
+      bg: '#193549', bgLight: '#1f4662', bgLighter: '#234e6d', bgChip: '#15232d',
+      inputBg: '#15232d', panelBg: '#15232d', trackBg: '#122738', selectedBg: '#193549', overlayBg: '#122738',
+      border: '#437da3', borderLight: '#406179', eventRowBorder: '#1f4662', detailBg: '#15232d', detailBorder: '#406179',
+    },
+    darkExtra: {
+      text: '#ffffff', textMuted: '#ffffff', replyText: '#ffffff', textDim: '#aaaaaa', textDimmed: '#808080',
+      onAccent: '#000000', toolRequested: '#ff9d00', toolCompleted: '#3ad900', toolFailed: '#ff628c', warn: '#ffc600',
+      detailLabel: '#9effff', detailValue: '#ffffff',
+    },
+  },
+  {
+    // Ayu — deep blue-black dark and airy light, signature orange accent.
+    key: 'ayu',
+    darkAccent: [255, 153, 64],
+    lightAccent: [250, 141, 62],
+    darkSurface: {
+      bg: '#0b0e14', bgLight: '#131721', bgLighter: '#1b202b', bgChip: '#151a23',
+      inputBg: '#131721', panelBg: '#131721', trackBg: '#0d1118', selectedBg: '#0b0e14', overlayBg: '#131721',
+      border: '#2a3140', borderLight: '#1e2532', eventRowBorder: '#131721', detailBg: '#131721', detailBorder: '#1e2532',
+    },
+    lightSurface: {
+      bg: '#fafafa', bgLight: '#f0f0f0', bgLighter: '#e5e6e7', bgChip: '#eaeaea',
+      inputBg: '#f3f4f5', panelBg: '#f3f4f5', trackBg: '#f2f3f4', selectedBg: '#fafafa', overlayBg: '#f3f4f5',
+      border: '#c8cccf', borderLight: '#d8dcde', eventRowBorder: '#eceeef', detailBg: '#f0f1f2', detailBorder: '#d8dcde',
+    },
+    darkExtra: {
+      text: '#bfbdb6', textMuted: '#a8a69f', replyText: '#bfbdb6', textDim: '#7a7e87', textDimmed: '#565b66',
+      onAccent: '#0b0e14', toolRequested: '#e6b450', toolCompleted: '#aad94c', toolFailed: '#f07178', warn: '#e6b450',
+      detailLabel: '#7a7e87', detailValue: '#bfbdb6',
     },
     lightExtra: {
-      text: '#3a2f20', textMuted: '#4a3c29', replyText: '#403423', textDim: '#7d6a4e', textDimmed: '#9c8868',
-      onAccent: '#fbf5e8', toolRequested: '#9a6b1f', toolCompleted: '#5f7a34', toolFailed: '#b0422e', warn: '#9a6b1f',
-      detailLabel: '#7d6a4e', detailValue: '#4a3c29',
+      text: '#5c6166', textMuted: '#6c737a', replyText: '#5c6166', textDim: '#8a9099', textDimmed: '#a6acb3',
+      onAccent: '#ffffff', toolRequested: '#f2ae49', toolCompleted: '#6f9500', toolFailed: '#e05a61', warn: '#b5811e',
+      detailLabel: '#8a9099', detailValue: '#6c737a',
+    },
+  },
+  {
+    // One Dark / One Light — Atom's iconic blue-gray pair.
+    key: 'one',
+    darkLabelKey: 'theme.scheme.oneDark',
+    lightLabelKey: 'theme.scheme.oneLight',
+    darkAccent: [97, 175, 239],
+    lightAccent: [64, 120, 242],
+    darkSurface: {
+      bg: '#282c34', bgLight: '#353b45', bgLighter: '#3e4451', bgChip: '#30353f',
+      inputBg: '#21252b', panelBg: '#21252b', trackBg: '#1e2227', selectedBg: '#282c34', overlayBg: '#21252b',
+      border: '#4b5263', borderLight: '#3e4451', eventRowBorder: '#353b45', detailBg: '#353b45', detailBorder: '#3e4451',
+    },
+    lightSurface: {
+      bg: '#fafafa', bgLight: '#eaeaeb', bgLighter: '#dbdbdc', bgChip: '#ededee',
+      inputBg: '#f0f0f1', panelBg: '#f0f0f1', trackBg: '#f5f5f5', selectedBg: '#fafafa', overlayBg: '#f0f0f1',
+      border: '#c9c9ca', borderLight: '#dcdcdd', eventRowBorder: '#e8e8e9', detailBg: '#f0f0f1', detailBorder: '#dcdcdd',
+    },
+    darkExtra: {
+      text: '#abb2bf', textMuted: '#9da5b4', replyText: '#abb2bf', textDim: '#828997', textDimmed: '#5c6370',
+      onAccent: '#ffffff', toolRequested: '#d19a66', toolCompleted: '#98c379', toolFailed: '#e06c75', warn: '#e5c07b',
+      detailLabel: '#828997', detailValue: '#9da5b4',
+    },
+    lightExtra: {
+      text: '#383a42', textMuted: '#4b4d57', replyText: '#383a42', textDim: '#696c77', textDimmed: '#a0a1a7',
+      onAccent: '#ffffff', toolRequested: '#c18401', toolCompleted: '#50a14f', toolFailed: '#e45649', warn: '#c18401',
+      detailLabel: '#696c77', detailValue: '#4b4d57',
+    },
+  },
+  {
+    // Gruvbox — retro warm earth tones, dark and light.
+    key: 'gruvbox',
+    darkAccent: [254, 128, 25],
+    lightAccent: [214, 93, 14],
+    darkSurface: {
+      bg: '#282828', bgLight: '#3c3836', bgLighter: '#504945', bgChip: '#3c3836',
+      inputBg: '#32302f', panelBg: '#32302f', trackBg: '#1d2021', selectedBg: '#282828', overlayBg: '#3c3836',
+      border: '#665c54', borderLight: '#504945', eventRowBorder: '#3c3836', detailBg: '#3c3836', detailBorder: '#504945',
+    },
+    lightSurface: {
+      bg: '#fbf1c7', bgLight: '#ebdbb2', bgLighter: '#d5c4a1', bgChip: '#ebdbb2',
+      inputBg: '#f2e5bc', panelBg: '#f2e5bc', trackBg: '#f6ecc8', selectedBg: '#fbf1c7', overlayBg: '#ebdbb2',
+      border: '#bdae93', borderLight: '#d5c4a1', eventRowBorder: '#ebdbb2', detailBg: '#f2e5bc', detailBorder: '#d5c4a1',
+    },
+    darkExtra: {
+      text: '#ebdbb2', textMuted: '#d5c4a1', replyText: '#ebdbb2', textDim: '#a89984', textDimmed: '#928374',
+      onAccent: '#282828', toolRequested: '#fabd2f', toolCompleted: '#b8bb26', toolFailed: '#fb4934', warn: '#fabd2f',
+      detailLabel: '#a89984', detailValue: '#d5c4a1',
+    },
+    lightExtra: {
+      text: '#3c3836', textMuted: '#504945', replyText: '#3c3836', textDim: '#7c6f64', textDimmed: '#928374',
+      onAccent: '#fbf1c7', toolRequested: '#b57614', toolCompleted: '#79740e', toolFailed: '#9d0006', warn: '#b57614',
+      detailLabel: '#7c6f64', detailValue: '#504945',
+    },
+  },
+  {
+    // DesertEx — mbbill's enhanced Vim desert scheme (dark only): gray17
+    // #2b2b2b canvas, gray foreground #bebebe, palegreen3 comments #7ccd7c,
+    // skyblue functions #87ceeb, #ff7878 constants, warm yellow statements
+    // #fcd38d, lightsalmon types #ffa07a, palevioletred2 preprocessor #ee799f.
+    // Accent uses the authentic Statement yellow #fcd38d (dark text on it).
+    key: 'desert',
+    darkOnly: true,
+    darkAccent: [252, 211, 141], // #fcd38d (desertEx Statement yellow)
+    darkSurface: {
+      bg: '#2b2b2b', bgLight: '#333333', bgLighter: '#4d4d4d', bgChip: '#333333',
+      inputBg: '#333333', panelBg: '#333333', trackBg: '#262626', selectedBg: '#2b2b2b', overlayBg: '#333333',
+      border: '#4d4d4d', borderLight: '#333333', eventRowBorder: '#333333', detailBg: '#333333', detailBorder: '#4d4d4d',
+    },
+    darkExtra: {
+      text: '#bebebe', textMuted: '#bebebe', replyText: '#bebebe', textDim: '#999999', textDimmed: '#666666',
+      onAccent: '#000000', toolRequested: '#fcd38d', toolCompleted: '#7ccd7c', toolFailed: '#ff7878', warn: '#fcd38d',
+      detailLabel: '#999999', detailValue: '#bebebe',
     },
   },
   {
@@ -376,6 +662,165 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       detailLabel: '#57606a', detailValue: '#24292f',
     },
   },
+  {
+    // Dracula — Zeno Rocha's classic dark palette (dark only): #282a36 canvas,
+    // #44475a selection/current line, #21222c darker chrome, #6272a4 comment,
+    // purple #bd93f9 accent, with its official pink/cyan/green/orange/yellow/red.
+    key: 'dracula',
+    darkOnly: true,
+    darkAccent: [189, 147, 249], // #bd93f9
+    darkSurface: {
+      bg: '#282a36', bgLight: '#44475a', bgLighter: '#44475a', bgChip: '#44475a',
+      inputBg: '#21222c', panelBg: '#21222c', trackBg: '#21222c', selectedBg: '#282a36', overlayBg: '#21222c',
+      border: '#6272a4', borderLight: '#44475a', eventRowBorder: '#44475a', detailBg: '#21222c', detailBorder: '#44475a',
+    },
+    darkExtra: {
+      text: '#f8f8f2', textMuted: '#f8f8f2', replyText: '#f8f8f2', textDim: '#f8f8f2', textDimmed: '#6272a4',
+      onAccent: '#282a36', toolRequested: '#ffb86c', toolCompleted: '#50fa7b', toolFailed: '#ff5555', warn: '#f1fa8c',
+      detailLabel: '#8be9fd', detailValue: '#f8f8f2',
+    },
+  },
+  {
+    // Nord — Arctic Ice Studio's Nord palette (dark only): nord0 #2e3440,
+    // nord1 #3b4252, nord2 #434c5e, nord3 #4c566a, nord4-6 #d8dee9/#e5e9f0/
+    // #eceff4, nord8 frost accent #88c0d0, and the official aurora accents.
+    key: 'nord',
+    darkOnly: true,
+    darkAccent: [136, 192, 208], // #88c0d0 (nord8)
+    darkSurface: {
+      bg: '#2e3440', bgLight: '#3b4252', bgLighter: '#434c5e', bgChip: '#3b4252',
+      inputBg: '#3b4252', panelBg: '#3b4252', trackBg: '#3b4252', selectedBg: '#2e3440', overlayBg: '#3b4252',
+      border: '#4c566a', borderLight: '#434c5e', eventRowBorder: '#3b4252', detailBg: '#3b4252', detailBorder: '#4c566a',
+    },
+    darkExtra: {
+      text: '#eceff4', textMuted: '#e5e9f0', replyText: '#d8dee9', textDim: '#d8dee9', textDimmed: '#81a1c1',
+      onAccent: '#2e3440', toolRequested: '#ebcb8b', toolCompleted: '#a3be8c', toolFailed: '#bf616a', warn: '#ebcb8b',
+      detailLabel: '#88c0d0', detailValue: '#e5e9f0',
+    },
+  },
+  {
+    // Tokyo Night — Enkia/folke's Night variant (dark only): #1a1b26 canvas,
+    // #16161e sidebar/panels, #292e42 highlight, #414868 terminal black,
+    // #c0caf5 text, #7aa2f7 blue accent, and its official neon syntax colors.
+    key: 'tokyoNight',
+    darkOnly: true,
+    darkAccent: [122, 162, 247], // #7aa2f7
+    darkSurface: {
+      bg: '#1a1b26', bgLight: '#292e42', bgLighter: '#414868', bgChip: '#24283b',
+      inputBg: '#16161e', panelBg: '#16161e', trackBg: '#16161e', selectedBg: '#1a1b26', overlayBg: '#16161e',
+      border: '#3b4261', borderLight: '#292e42', eventRowBorder: '#292e42', detailBg: '#16161e', detailBorder: '#3b4261',
+    },
+    darkExtra: {
+      text: '#c0caf5', textMuted: '#a9b1d6', replyText: '#c0caf5', textDim: '#9aa5ce', textDimmed: '#565f89',
+      onAccent: '#1a1b26', toolRequested: '#ff9e64', toolCompleted: '#9ece6a', toolFailed: '#f7768e', warn: '#e0af68',
+      detailLabel: '#7dcfff', detailValue: '#c0caf5',
+    },
+  },
+  {
+    // Catppuccin — official Mocha (dark) and Latte (light) flavors, using
+    // their exact base/mantle/crust/surface ramp, text tiers and mauve accent.
+    key: 'catppuccin',
+    darkLabelKey: 'theme.scheme.catppuccinDark',
+    lightLabelKey: 'theme.scheme.catppuccinLight',
+    darkAccent: [203, 166, 247], // #cba6f7 (Mocha mauve)
+    lightAccent: [136, 57, 239], // #8839ef (Latte mauve)
+    darkSurface: {
+      bg: '#1e1e2e', bgLight: '#313244', bgLighter: '#45475a', bgChip: '#313244',
+      inputBg: '#181825', panelBg: '#181825', trackBg: '#11111b', selectedBg: '#1e1e2e', overlayBg: '#181825',
+      border: '#585b70', borderLight: '#45475a', eventRowBorder: '#313244', detailBg: '#181825', detailBorder: '#45475a',
+    },
+    lightSurface: {
+      bg: '#eff1f5', bgLight: '#ccd0da', bgLighter: '#bcc0cc', bgChip: '#e6e9ef',
+      inputBg: '#e6e9ef', panelBg: '#e6e9ef', trackBg: '#dce0e8', selectedBg: '#eff1f5', overlayBg: '#e6e9ef',
+      border: '#bcc0cc', borderLight: '#ccd0da', eventRowBorder: '#ccd0da', detailBg: '#e6e9ef', detailBorder: '#bcc0cc',
+    },
+    darkExtra: {
+      text: '#cdd6f4', textMuted: '#bac2de', replyText: '#cdd6f4', textDim: '#a6adc8', textDimmed: '#7f849c',
+      onAccent: '#1e1e2e', toolRequested: '#fab387', toolCompleted: '#a6e3a1', toolFailed: '#f38ba8', warn: '#f9e2af',
+      detailLabel: '#94e2d5', detailValue: '#cdd6f4',
+    },
+    lightExtra: {
+      text: '#4c4f69', textMuted: '#5c5f77', replyText: '#4c4f69', textDim: '#6c6f85', textDimmed: '#8c8fa1',
+      onAccent: '#ffffff', toolRequested: '#fe640b', toolCompleted: '#40a02b', toolFailed: '#d20f39', warn: '#df8e1d',
+      detailLabel: '#179299', detailValue: '#5c5f77',
+    },
+  },
+  {
+    // Rosé Pine — official main (dark) and Dawn (light) palettes: base/
+    // surface/overlay/highlight ramp, text tiers, love accent and gold/pine/
+    // foam/iris secondaries.
+    key: 'rosepine',
+    darkLabelKey: 'theme.scheme.rosePine',
+    lightLabelKey: 'theme.scheme.rosePineDawn',
+    darkAccent: [235, 111, 146], // #eb6f92 (love)
+    lightAccent: [180, 99, 122], // #b4637a (love)
+    darkSurface: {
+      bg: '#191724', bgLight: '#26233a', bgLighter: '#403d52', bgChip: '#21202e',
+      inputBg: '#1f1d2e', panelBg: '#1f1d2e', trackBg: '#26233a', selectedBg: '#191724', overlayBg: '#1f1d2e',
+      border: '#403d52', borderLight: '#26233a', eventRowBorder: '#26233a', detailBg: '#1f1d2e', detailBorder: '#403d52',
+    },
+    lightSurface: {
+      bg: '#faf4ed', bgLight: '#f2e9e1', bgLighter: '#dfdad9', bgChip: '#f4ede8',
+      inputBg: '#fffaf3', panelBg: '#fffaf3', trackBg: '#f4ede8', selectedBg: '#faf4ed', overlayBg: '#fffaf3',
+      border: '#cecacd', borderLight: '#dfdad9', eventRowBorder: '#f2e9e1', detailBg: '#fffaf3', detailBorder: '#dfdad9',
+    },
+    darkExtra: {
+      text: '#e0def4', textMuted: '#e0def4', replyText: '#e0def4', textDim: '#908caa', textDimmed: '#6e6a86',
+      onAccent: '#191724', toolRequested: '#f6c177', toolCompleted: '#31748f', toolFailed: '#eb6f92', warn: '#f6c177',
+      detailLabel: '#c4a7e7', detailValue: '#e0def4',
+    },
+    lightExtra: {
+      text: '#575279', textMuted: '#575279', replyText: '#575279', textDim: '#797593', textDimmed: '#9893a5',
+      onAccent: '#fffaf3', toolRequested: '#ea9d34', toolCompleted: '#286983', toolFailed: '#b4637a', warn: '#ea9d34',
+      detailLabel: '#907aa9', detailValue: '#575279',
+    },
+  },
+  {
+    // Terminal - the green-on-black screen of an old CRT workstation, tuned
+    // for reading: the surfaces are neutral grey-black (a green-tinted page
+    // reads as "everything is green" and glares), the text is a soft phosphor
+    // green rather than a saturated neon, and the accent is one calmer green.
+    // The tags and the usage hues stay in the same green family, brighter for
+    // the things that matter more, with red kept only for failures. Dark only;
+    // the WebUI paints faint scanlines over it (see this scheme's css below).
+    key: 'terminal',
+    darkOnly: true,
+    darkAccent: [51, 255, 51], // #33ff33
+    darkSurface: {
+      bg: '#0a0a0a', bgLight: '#141414', bgLighter: '#1e1e1e', bgChip: '#161616',
+      inputBg: '#101010', panelBg: '#101010', trackBg: '#080808', selectedBg: '#0a0a0a', overlayBg: '#141414',
+      border: '#2a2a2a', borderLight: '#1c1c1c', eventRowBorder: '#181818', detailBg: '#101010', detailBorder: '#2a2a2a',
+    },
+    darkExtra: {
+      text: '#4dff66', textMuted: '#3ee05a', replyText: '#46f763', textDim: '#2fae4a', textDimmed: '#237d36',
+      onAccent: '#04140a',
+      toolRequested: '#d4c25a', toolCompleted: '#33ff33', toolFailed: '#ff6b5e', warn: '#e0b34c',
+      detailLabel: '#35c452', detailValue: '#4dff66',
+      eventType: {
+        completed: '#33ff33', failed: '#ff6b5e', reason: '#a6ff66', request: '#c9d96a', other: '#5f9f5f',
+      },
+      typeTag: { builtin: '#66ff80', reason: '#b4ff66', external: '#8fffb0', mcp: '#7fffa0', niq: '#d7ff9e', other: '#66d9c9' },
+      usage: {
+        system: '#5f9f6f', program: '#7fb85a', tools: '#a9cf6f',
+        messages: '#4f8f5f', toolCalls: '#6fae7f', thinking: '#8fbf9f', output: '#9a9a9a',
+      },
+    },
+    // The CRT layer: a phosphor glow on the characters and one fixed overlay
+    // carrying scanlines, a soft green bloom and a vignette. Injected only
+    // while this scheme is active (see ColorScheme.css), so it is scoped
+    // without a scheme-id selector.
+    css: crtCss(51, 255, 51),
+  },
+  {
+    // niq CRT - the brand palette (the "niq" blue scheme) wearing the Terminal
+    // scheme's tube: the same colours as niq, plus scanlines, the vignette, the
+    // in-reply bloom and the power-on entry, all glowing in the niq blue.
+    key: 'niqcrt',
+    darkOnly: true,
+    darkAccent: [60, 120, 180],
+    darkSurface: DARK_BASE_SURFACE,
+    css: crtCss(60, 120, 180),
+  },
 ]
 
 function accentPalette(base: Palette, rgb: [number, number, number], dark: boolean): Palette {
@@ -392,21 +837,25 @@ function accentPalette(base: Palette, rgb: [number, number, number], dark: boole
 
 function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const base = dark ? darkPalette : lightPalette
-  const surface = dark ? variant.darkSurface : variant.lightSurface
+  const surface = (dark ? variant.darkSurface : variant.lightSurface)!
   const extra = dark ? variant.darkExtra : variant.lightExtra
-  const rgb = dark ? variant.darkAccent : variant.lightAccent
+  const rgb = (dark ? variant.darkAccent : variant.lightAccent)!
+  const labelKey = dark
+    ? (variant.darkLabelKey ?? 'theme.scheme.' + variant.key)
+    : (variant.lightLabelKey ?? 'theme.scheme.' + variant.key)
   return {
     id: `${dark ? 'dark' : 'light'}-${variant.key}`,
-    name: 'theme.scheme.' + variant.key,
-    labelKey: 'theme.scheme.' + variant.key,
+    name: labelKey,
+    labelKey,
     dark,
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
+    ...(variant.css ? { css: variant.css } : null),
   }
 }
 
 export const BUILTIN_SCHEMES: ColorScheme[] = [
   ...SCHEME_VARIANTS.map((v) => builtinScheme(v, true)),
-  ...SCHEME_VARIANTS.map((v) => builtinScheme(v, false)),
+  ...SCHEME_VARIANTS.filter((v) => !v.darkOnly).map((v) => builtinScheme(v, false)),
 ]
 
 export const DEFAULT_DARK_SCHEME_ID = 'dark-blue'
@@ -416,6 +865,18 @@ interface StoredSchemes {
   selectedDark: string
   selectedLight: string
   custom: ColorScheme[]
+  // Scheme ids hidden from the first-level picker. New built-ins default to
+  // visible, so the list stays forward-compatible without a migration.
+  hidden: string[]
+  // Per-scheme palette edits layered over the shipped/custom base palette.
+  // Removing an entry restores that scheme's original colors.
+  overrides: SchemeEdits
+  // Per-scheme CSS edits layered over the scheme's own css (a built-in's CRT
+  // layer, a custom scheme's text). An empty string deliberately removes it.
+  cssOverrides: Record<string, string>
+  // The user's display order for schemes (ids, flat but only meaningful inside
+  // each dark/light group). Ids missing from it keep their shipped order.
+  order: string[]
 }
 
 export type BackgroundScope = 'app' | 'talk'
@@ -424,7 +885,7 @@ export interface ThemeBackground {
   // Master switch: temporarily disable this scheme's background while keeping
   // its image/scope/opacity settings for later re-enabling.
   enabled: boolean
-  // URL returned by POST /api/themes/background (or an external image URL).
+  // Storage URL for an uploaded background image (or an external image URL).
   image: string
   // 'app' paints the whole viewport behind the UI; 'talk' paints only the
   // conversation area.
@@ -451,28 +912,57 @@ const clampOpacity = (n: unknown, fallback = 0.85): number => {
   return Math.min(1, Math.max(0.05, v))
 }
 
+// Theme config and uploaded backgrounds are stored in the gateway's common
+// WebUI storage; include the project id so projects do not share a theme.
+function themeConfigStoragePath(project?: string): string {
+  const scope = project !== undefined ? project : currentProjectScope()
+  return scope ? `theme/${scope}/config.json` : 'theme/config.json'
+}
+function themeBackgroundsPrefix(project?: string): string {
+  const scope = project !== undefined ? project : currentProjectScope()
+  return scope ? `theme/${scope}/backgrounds/` : 'theme/backgrounds/'
+}
+
+function normalizeBackgroundImageUrl(url: string): string {
+  const legacy = '/api/themes/background/'
+  if (url.startsWith(legacy)) {
+    const name = url.slice(legacy.length)
+    if (name && !name.includes('/')) return webUIStorageURL(themeBackgroundsPrefix() + name)
+  }
+  return url
+}
+
 function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   const next = { ...DEFAULT_THEME_BACKGROUND, ...bg }
   if (next.scope !== 'talk') next.scope = 'app'
   next.enabled = next.enabled !== false
-  next.image = typeof next.image === 'string' ? next.image : ''
+  next.image = typeof next.image === 'string' ? normalizeBackgroundImageUrl(next.image) : ''
   next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
   next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
   return next
 }
 
-// Upload one background image into the local theme directory; returns the URL
-// to store in a scheme's background config. Shared by the per-scheme drawer and
-// the new-custom-scheme drawer's live preview.
+// Upload one background image into the generic WebUI storage (theme/backgrounds/);
+// returns the storage URL to store in the background config.
+const THEME_BG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'])
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp',
+  'image/gif': '.gif', 'image/avif': '.avif', 'image/svg+xml': '.svg',
+}
+
 export async function uploadThemeBackground(file: File): Promise<string> {
-  const fd = new FormData()
-  fd.append('file', file)
-  const res = await fetch('/api/themes/background', { method: 'POST', body: fd })
-  if (!res.ok) throw new Error((await res.text()).trim() || `background upload failed: ${res.status}`)
-  const data = await res.json().catch(() => null)
-  const url = typeof data?.url === 'string' ? data.url : ''
-  if (!url) throw new Error('background upload failed')
-  return url
+  const dot = file.name.lastIndexOf('.')
+  let ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : ''
+  if (ext === '.jpe') ext = '.jpg'
+  if (!THEME_BG_EXTS.has(ext)) ext = MIME_TO_EXT[file.type.toLowerCase()] || ''
+  if (!THEME_BG_EXTS.has(ext)) throw new Error('unsupported image type')
+  const bytes = new Uint8Array(8)
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  const name = 'bg-' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') + ext
+  const path = themeBackgroundsPrefix() + name
+  await writeWebUIStorageBlob(path, file)
+  return webUIStorageURL(path)
 }
 
 export function parseColorRgb(color: string): [number, number, number] | null {
@@ -547,16 +1037,38 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   selectedDark: DEFAULT_DARK_SCHEME_ID,
   selectedLight: DEFAULT_LIGHT_SCHEME_ID,
   custom: [],
+  hidden: [],
+  overrides: {},
+  cssOverrides: {},
+  order: [],
 })
 
-// parseThemeConfig reads the JSON written by PUT /api/themes (server disk
-// shape uses snake_case; older copies may use camelCase) into the runtime
-// state. Unknown or malformed pieces fall back to defaults.
+// orderSchemes puts the ids named in `order` first, in that order, and keeps
+// everything else in its shipped order after them. Unknown ids in the saved
+// order are ignored, so a removed custom scheme cannot leave a hole.
+function orderSchemes<T extends { id: string }>(items: T[], order: string[]): T[] {
+  if (order.length === 0) return items
+  const byId = new Map(items.map((it) => [it.id, it]))
+  const out: T[] = []
+  const seen = new Set<string>()
+  for (const id of order) {
+    const it = byId.get(id)
+    if (!it || seen.has(id)) continue
+    seen.add(id)
+    out.push(it)
+  }
+  for (const it of items) if (!seen.has(it.id)) out.push(it)
+  return out
+}
+
+// parseThemeConfig reads the JSON stored at theme/config.json through the
+// generic WebUI storage API (snake_case; older copies may use camelCase) into
+// the runtime state. Unknown or malformed pieces fall back to defaults.
 function parseBackground(raw: any): ThemeBackground {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
     enabled: src.enabled !== false,
-    image: typeof src.image === 'string' ? src.image : '',
+    image: typeof src.image === 'string' ? normalizeBackgroundImageUrl(src.image) : '',
     scope: src.scope === 'talk' ? 'talk' : 'app',
     // Legacy content_opacity is read as image opacity for old saved configs.
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
@@ -564,7 +1076,40 @@ function parseBackground(raw: any): ThemeBackground {
   }
 }
 
-function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; backgrounds: Record<string, ThemeBackground> } {
+// pickSchemeDiff compares the edited palette with the original and keeps only
+// fields whose colour actually changed (formats like rgb() and #rrggbb are
+// normalised before comparing). No real changes means no override at all.
+function pickSchemeDiff(base: Palette, next: Palette): SchemeEdit | null {
+  const out: SchemeEdit = {}
+  for (const key of SCHEME_EDIT_KEYS) {
+    const from = (base as any)[key]
+    const to = (next as any)[key]
+    if (typeof to !== 'string' || !to.trim()) continue
+    if (colorToHex(from) !== colorToHex(to)) out[key] = to
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function parseSchemeEdit(raw: unknown): SchemeEdit | null {
+  if (!raw || typeof raw !== 'object') return null
+  const out: SchemeEdit = {}
+  for (const key of SCHEME_EDIT_KEYS) {
+    const value = (raw as any)[key]
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim()
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function applySchemeEdit(colors: Palette, edit: SchemeEdit, dark: boolean): Palette {
+  const merged: any = { ...colors }
+  for (const key of SCHEME_EDIT_KEYS) {
+    const value = edit[key]
+    if (typeof value === 'string' && value.trim()) merged[key] = value
+  }
+  return withAccentDerived(merged as Palette, dark)
+}
+
+function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; background: ThemeBackground } {
   const custom: ColorScheme[] = []
   const rawCustom = parsed?.custom ?? parsed?.schemes?.custom
   if (Array.isArray(rawCustom)) {
@@ -578,10 +1123,33 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
         dark: raw.dark,
         colors: mergeStoredPalette(raw.colors, raw.dark),
         custom: true,
+        ...(typeof raw.css === 'string' && raw.css.trim() ? { css: raw.css } : null),
       })
     }
   }
   const all = [...BUILTIN_SCHEMES, ...custom]
+  const knownIds = new Set(all.map((s) => s.id))
+  const rawHidden = parsed?.hidden_schemes ?? parsed?.hiddenSchemes
+  const hidden = Array.isArray(rawHidden)
+    ? Array.from(new Set(rawHidden.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))))
+    : []
+  const cssOverrides: Record<string, string> = {}
+  const rawCss = parsed?.scheme_css ?? parsed?.schemeCss
+  if (rawCss && typeof rawCss === 'object' && !Array.isArray(rawCss)) {
+    for (const [id, value] of Object.entries(rawCss)) {
+      if (!knownIds.has(id) || typeof value !== 'string') continue
+      cssOverrides[id] = value
+    }
+  }
+  const overrides: SchemeEdits = {}
+  const rawOverrides = parsed?.scheme_overrides ?? parsed?.schemeOverrides
+  if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+    for (const [id, rawEdit] of Object.entries(rawOverrides)) {
+      if (!knownIds.has(id)) continue
+      const edit = parseSchemeEdit(rawEdit)
+      if (edit) overrides[id] = edit
+    }
+  }
   const selDark = parsed?.selected_dark ?? parsed?.selectedDark
   const selLight = parsed?.selected_light ?? parsed?.selectedLight
   const selectedDark = typeof selDark === 'string' && all.some((s) => s.id === selDark && s.dark)
@@ -590,15 +1158,24 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
     ? selLight : DEFAULT_LIGHT_SCHEME_ID
   const rawMode = parsed?.mode
   const mode = rawMode === 'auto' || rawMode === 'dark' || rawMode === 'light' ? rawMode as ThemeMode : undefined
-  const rawBackgrounds = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
-  const backgrounds: Record<string, ThemeBackground> = {}
-  if (rawBackgrounds && typeof rawBackgrounds === 'object') {
-    for (const [id, raw] of Object.entries(rawBackgrounds)) {
-      if (typeof id !== 'string' || !id) continue
-      backgrounds[id] = parseBackground(raw)
+  // Global background config. Legacy builds stored per-scheme backgrounds in
+  // scheme_backgrounds; adopt the selected scheme's entry (or the first saved
+  // one) so an existing user configuration survives the unification.
+  let background = DEFAULT_THEME_BACKGROUND
+  if (parsed?.background && typeof parsed.background === 'object') {
+    background = parseBackground(parsed.background)
+  } else {
+    const legacy = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
+    if (legacy && typeof legacy === 'object') {
+      const pick = legacy[selectedDark] ?? legacy[selectedLight] ?? Object.values(legacy).find((v) => v && typeof v === 'object')
+      if (pick && typeof pick === 'object') background = parseBackground(pick)
     }
   }
-  return { mode, schemes: { selectedDark, selectedLight, custom }, backgrounds }
+  const rawOrder = parsed?.scheme_order ?? parsed?.schemeOrder
+  const order = Array.isArray(rawOrder)
+    ? rawOrder.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))
+    : []
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, order }, background }
 }
 
 // ── Conversation font scale ──
@@ -689,6 +1266,21 @@ interface ThemeCtx {
   colors: Palette
   // All available color schemes (built-ins + saved customs).
   schemes: ColorScheme[]
+  // Scheme ids unchecked in the theme manager and therefore hidden from the
+  // footer's first-level scheme picker. They stay available in the manager.
+  hiddenSchemes: string[]
+  setSchemeHidden: (id: string, hidden: boolean) => void
+  // Scheme ids with saved edits layered over their original palette.
+  editedSchemes: string[]
+  // Save/reset palette edits for an existing scheme (built-in or custom).
+  saveSchemeEdit: (id: string, colors: Palette) => void
+  resetSchemeEdit: (id: string) => void
+  // Save the scheme's extra CSS (see ColorScheme.css). An empty string removes
+  // it; saving the scheme's own css again clears the override.
+  saveSchemeCss: (id: string, css: string) => void
+  // Move a scheme next to another one inside its dark/light group (the order
+  // the picker and the manager list it in). before places it above targetId.
+  moveSchemeTo: (id: string, targetId: string, before: boolean) => void
   // The confirmed scheme per group, so dark and light each keep one active.
   selectedByGroup: { dark: string; light: string }
   activeScheme: ColorScheme
@@ -699,13 +1291,12 @@ interface ThemeCtx {
   // current theme to that group's mode.
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
-  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }) => ColorScheme
-  // Active scheme's background image + scope + content opacity (persisted in
-  // theme.json); every scheme owns its own entry.
+  saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; css?: string }) => ColorScheme
+  // Global background image configuration shared by every color scheme
+  // (persisted in theme.json at the top level).
   background: ThemeBackground
-  backgroundFor: (schemeId: string) => ThemeBackground
-  setBackgroundFor: (schemeId: string, patch: Partial<ThemeBackground>) => void
-  uploadBackgroundFor: (schemeId: string, file: File) => Promise<string>
+  setBackground: (patch: Partial<ThemeBackground>) => void
+  uploadBackground: (file: File) => Promise<string>
 }
 
 // Optional nested override: App wraps the content area (or the whole shell for
@@ -721,6 +1312,13 @@ const fallbackScheme = BUILTIN_SCHEMES[0]
 const ThemeContext = createContext<ThemeCtx>({
   dark: true, mode: 'auto', setMode: () => {}, colors: darkPalette,
   schemes: BUILTIN_SCHEMES,
+  hiddenSchemes: [],
+  setSchemeHidden: () => {},
+  editedSchemes: [],
+  saveSchemeEdit: () => {},
+  resetSchemeEdit: () => {},
+  saveSchemeCss: () => {},
+  moveSchemeTo: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
   previewScheme: null,
@@ -728,9 +1326,8 @@ const ThemeContext = createContext<ThemeCtx>({
   confirmScheme: () => {},
   saveCustomScheme: () => fallbackScheme,
   background: DEFAULT_THEME_BACKGROUND,
-  backgroundFor: () => DEFAULT_THEME_BACKGROUND,
-  setBackgroundFor: () => {},
-  uploadBackgroundFor: async () => '',
+  setBackground: () => {},
+  uploadBackground: async () => '',
 })
 
 function systemIsDark(): boolean {
@@ -739,43 +1336,69 @@ function systemIsDark(): boolean {
 
 // A stored value is only trusted for the two pinned modes; anything else
 // (including an old key we no longer understand) means "follow the OS".
-function getInitialMode(): ThemeMode {
-  let stored: string | null = null
-  try { stored = globalThis.localStorage?.getItem('niq-theme') ?? null } catch { /* ignore */ }
+function getInitialMode(project?: string): ThemeMode {
+  const stored = getProjectStorage('niq-theme', project)
   return stored === 'dark' || stored === 'light' ? stored : 'auto'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>(getInitialMode)
+  const projectScope = useProjectScope()
+  const [mode, setModeState] = useState<ThemeMode>(() => getInitialMode(projectScope))
   const [schemeState, setSchemeState] = useState<StoredSchemes>(defaultStoredSchemes)
-  // Each color scheme owns its background (image / scope / content opacity):
-  // switching to another scheme swaps the background with it.
-  const [schemeBackgrounds, setSchemeBackgrounds] = useState<Record<string, ThemeBackground>>({})
+  // One background configuration per project, shared by that project's schemes.
+  const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
+  const [loadedThemeScope, setLoadedThemeScope] = useState<string | null>(null)
+  // The last payload known to be on disk. The persist effect only writes a
+  // CHANGE, so a tab that merely loaded the config can never overwrite another
+  // tab's or the user's saved theme with what it happens to hold.
+  const savedThemeRef = useRef<string | null>(null)
+  const firstSaveRef = useRef(true)
   // The OS preference is tracked separately from the choice: in 'auto' the
   // palette follows this, and the two pinned modes simply ignore it.
   const [osDark, setOsDark] = useState(systemIsDark)
 
-  // Theme configuration is stored in the local theme directory on the host
-  // (<niq root>/common/theme/theme.json) behind GET/PUT /api/themes.
+  // Theme configuration is stored through the gateway's generic WebUI storage
+  // at theme/<project>/config.json (theme/config.json on the control surface).
+  //
+  // A failed read is retried, never treated as "no theme": falling back to the
+  // defaults and then persisting them is what made a remembered theme revert
+  // when the page loaded while the gateway was restarting.
   useEffect(() => {
     let cancelled = false
-    fetch('/api/themes')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((raw) => {
+    let timer = 0
+    const storagePath = themeConfigStoragePath(projectScope)
+    // Reload everything for the target project; never keep showing (or later
+    // persisting) the previous project's palette while its config is fetched.
+    setConfigLoaded(false)
+    setLoadedThemeScope(null)
+    firstSaveRef.current = true
+    savedThemeRef.current = null
+    setModeState(getInitialMode(projectScope))
+    setSchemeState(defaultStoredSchemes())
+    setBackgroundState(DEFAULT_THEME_BACKGROUND)
+    const load = async () => {
+      try {
+        const text = await readWebUIStorage(storagePath)
         if (cancelled) return
-        if (raw && typeof raw === 'object') {
-          const parsed = parseThemeConfig(raw)
-          if (parsed.mode) setModeState(parsed.mode)
-          setSchemeState(parsed.schemes)
-          setSchemeBackgrounds(parsed.backgrounds)
+        let raw: any = {}
+        if (text) {
+          try { raw = JSON.parse(text) } catch { raw = {} }
         }
+        const parsed = parseThemeConfig(raw && typeof raw === 'object' ? raw : {})
+        if (parsed.mode) setModeState(parsed.mode)
+        setSchemeState(parsed.schemes)
+        setBackgroundState(parsed.background)
+        setLoadedThemeScope(projectScope)
         setConfigLoaded(true)
-      })
-      .catch(() => { if (!cancelled) setConfigLoaded(true) })
-    return () => { cancelled = true }
-  }, [])
+      } catch {
+        if (!cancelled) timer = window.setTimeout(load, 1500)
+      }
+    }
+    load()
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [projectScope])
 
   useEffect(() => {
     if (!globalThis.matchMedia) return
@@ -790,40 +1413,68 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // still a choice, and keeping it in storage means a later OS switch is
   // followed without the app having to guess whether the user opted in.
   const setMode = useCallback((next: ThemeMode) => {
-    try { globalThis.localStorage?.setItem('niq-theme', next) } catch { /* ignore */ }
+    setProjectStorage('niq-theme', next, projectScope)
     setModeState(next)
-  }, [])
+  }, [projectScope])
 
   // Persist the whole theme configuration (mode, selected schemes, custom
-  // palettes, background settings) to the local theme directory. Debounced so
+  // palettes, background settings) through generic WebUI storage. Debounced so
   // dragging the opacity slider or typing a hex value does not flood the API.
+  //
+  // Only a change is written: the first run after loading adopts the loaded
+  // payload as the on-disk one, and a failed PUT leaves the last known payload
+  // in place so the next change retries instead of silently claiming success.
   useEffect(() => {
-    if (!configLoaded) return
+    if (!configLoaded || loadedThemeScope !== projectScope) return
     const payload = JSON.stringify({
       schema_version: 1,
       mode,
       selected_dark: schemeState.selectedDark,
       selected_light: schemeState.selectedLight,
-      custom: schemeState.custom.map((s) => ({ id: s.id, name: s.name, dark: s.dark, colors: s.colors })),
-      scheme_backgrounds: Object.fromEntries(Object.entries(schemeBackgrounds).map(([id, bg]) => [id, {
-        enabled: bg.enabled !== false,
-        image: bg.image,
-        scope: bg.scope,
-        image_opacity: bg.imageOpacity,
-        sidebar_opacity: bg.sidebarOpacity,
-      }])),
+      custom: schemeState.custom.map((s) => ({
+        id: s.id, name: s.name, dark: s.dark, colors: s.colors,
+        ...(s.css ? { css: s.css } : null),
+      })),
+      hidden_schemes: schemeState.hidden,
+      scheme_overrides: schemeState.overrides,
+      scheme_css: schemeState.cssOverrides,
+      scheme_order: schemeState.order,
+      background: {
+        enabled: background.enabled !== false,
+        image: background.image,
+        scope: background.scope,
+        image_opacity: background.imageOpacity,
+        sidebar_opacity: background.sidebarOpacity,
+      },
     })
+    if (firstSaveRef.current) {
+      firstSaveRef.current = false
+      savedThemeRef.current = payload
+      return
+    }
+    if (payload === savedThemeRef.current) return
     const timer = window.setTimeout(() => {
-      fetch('/api/themes', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-      }).catch(() => { /* theme directory unavailable: keep in-memory config */ })
+      writeWebUIStorage(themeConfigStoragePath(projectScope), payload)
+        .then(() => { savedThemeRef.current = payload })
+        .catch(() => { /* storage unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [configLoaded, mode, schemeState, schemeBackgrounds])
+  }, [configLoaded, loadedThemeScope, projectScope, mode, schemeState, background])
 
-  const schemes = useMemo(() => [...BUILTIN_SCHEMES, ...schemeState.custom], [schemeState.custom])
+  const schemes = useMemo(() => {
+    const all = orderSchemes([...BUILTIN_SCHEMES, ...schemeState.custom], schemeState.order)
+    return all.map((sc) => {
+      let out = sc
+      const edit = schemeState.overrides[sc.id]
+      if (edit) out = { ...out, colors: applySchemeEdit(out.colors, edit, sc.dark) }
+      if (sc.id in schemeState.cssOverrides) {
+        const css = schemeState.cssOverrides[sc.id]
+        out = css ? { ...out, css } : { ...out, css: undefined }
+      }
+      return out
+    })
+  }, [schemeState.custom, schemeState.overrides, schemeState.cssOverrides, schemeState.order])
+  const editedSchemes = useMemo(() => Object.keys(schemeState.overrides), [schemeState.overrides])
   const selectedByGroup = useMemo(
     () => ({ dark: schemeState.selectedDark, light: schemeState.selectedLight }),
     [schemeState.selectedDark, schemeState.selectedLight],
@@ -840,12 +1491,72 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // globally instead of only swapping colors inside the dark CSS layer.
   const dark = previewScheme ? previewScheme.dark : modeDark
   const colors = activeScheme.colors
-  // The active scheme's own background rides with preview/selection; an
-  // unsaved drawer preview has no stored entry and falls back to empty.
-  const background: ThemeBackground = previewScheme?.background ?? schemeBackgrounds[activeScheme.id] ?? DEFAULT_THEME_BACKGROUND
+
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
     setPreviewSchemeState(scheme)
+  }, [])
+
+  const setSchemeHidden = useCallback((id: string, hidden: boolean) => {
+    setSchemeState((prev) => {
+      const has = prev.hidden.includes(id)
+      if (hidden === has) return prev
+      return {
+        ...prev,
+        hidden: hidden ? [...prev.hidden, id] : prev.hidden.filter((x) => x !== id),
+      }
+    })
+  }, [])
+
+  const saveSchemeEdit = useCallback((id: string, colors: Palette) => {
+    setSchemeState((prev) => {
+      const base = BUILTIN_SCHEMES.find((s) => s.id === id) ?? prev.custom.find((s) => s.id === id)
+      if (!base) return prev
+      const diff = pickSchemeDiff(base.colors, colors)
+      const overrides = { ...prev.overrides }
+      if (diff) overrides[id] = diff
+      else delete overrides[id]
+      return { ...prev, overrides }
+    })
+  }, [])
+
+  const resetSchemeEdit = useCallback((id: string) => {
+    setSchemeState((prev) => {
+      if (!(id in prev.overrides)) return prev
+      const overrides = { ...prev.overrides }
+      delete overrides[id]
+      return { ...prev, overrides }
+    })
+  }, [])
+
+  const saveSchemeCss = useCallback((id: string, css: string) => {
+    setSchemeState((prev) => {
+      const base = BUILTIN_SCHEMES.find((s) => s.id === id) ?? prev.custom.find((s) => s.id === id)
+      const next = { ...prev.cssOverrides }
+      if ((base?.css ?? '') === css) delete next[id]
+      else next[id] = css
+      return { ...prev, cssOverrides: next }
+    })
+  }, [])
+
+  const moveSchemeTo = useCallback((id: string, targetId: string, before: boolean) => {
+    setSchemeState((prev) => {
+      const all = [...BUILTIN_SCHEMES, ...prev.custom]
+      const scheme = all.find((s) => s.id === id)
+      if (!scheme || id === targetId) return prev
+      const ordered = orderSchemes(all, prev.order)
+      const group = ordered.filter((s) => s.dark === scheme.dark)
+      if (!group.some((s) => s.id === targetId)) return prev
+      const rest = group.filter((s) => s.id !== id)
+      const ti = rest.findIndex((s) => s.id === targetId)
+      rest.splice(before ? ti : ti + 1, 0, scheme)
+      // Replace only this group's slots, so the other group's order is kept.
+      const next: string[] = []
+      let k = 0
+      for (const s of ordered) next.push(s.dark === scheme.dark ? rest[k++].id : s.id)
+      if (next.every((x, i) => x === ordered[i].id)) return prev
+      return { ...prev, order: next }
+    })
   }, [])
 
   const confirmScheme = useCallback((id: string) => {
@@ -860,7 +1571,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(scheme.dark ? 'dark' : 'light')
   }, [schemes, setMode])
 
-  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette; background?: ThemeBackground }): ColorScheme => {
+  const saveCustomScheme = useCallback((input: { name?: string; dark: boolean; colors: Palette; css?: string }): ColorScheme => {
     const base = input.dark ? darkPalette : lightPalette
     const colors = withAccentDerived({ ...base, ...input.colors }, input.dark)
     const scheme: ColorScheme = {
@@ -869,10 +1580,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       dark: input.dark,
       colors,
       custom: true,
-    }
-    if (input.background) {
-      const bg = normalizeBackground(input.background)
-      setSchemeBackgrounds((prev) => ({ ...prev, [scheme.id]: bg }))
+      ...(input.css && input.css.trim() ? { css: input.css } : null),
     }
     setPreviewSchemeState(null)
     setSchemeState((prev) => ({
@@ -884,36 +1592,36 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return scheme
   }, [setMode])
 
-  const backgroundFor = useCallback((schemeId: string): ThemeBackground => (
-    schemeBackgrounds[schemeId] ?? DEFAULT_THEME_BACKGROUND
-  ), [schemeBackgrounds])
-
-  const setBackgroundFor = useCallback((schemeId: string, patch: Partial<ThemeBackground>) => {
-    if (!schemeId) return
-    setSchemeBackgrounds((prev) => {
-      const current = prev[schemeId] ?? DEFAULT_THEME_BACKGROUND
-      const next = { ...current, ...patch }
+  const setBackground = useCallback((patch: Partial<ThemeBackground>) => {
+    setBackgroundState((prev) => {
+      const next = { ...prev, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
       next.enabled = next.enabled !== false
-      next.imageOpacity = clampOpacity(next.imageOpacity, current.imageOpacity)
-      next.sidebarOpacity = clampOpacity(next.sidebarOpacity, current.sidebarOpacity)
-      return { ...prev, [schemeId]: next }
+      next.imageOpacity = clampOpacity(next.imageOpacity, prev.imageOpacity)
+      next.sidebarOpacity = clampOpacity(next.sidebarOpacity, prev.sidebarOpacity)
+      return next
     })
   }, [])
 
-  const uploadBackgroundFor = useCallback(async (schemeId: string, file: File): Promise<string> => {
+  const uploadBackground = useCallback(async (file: File): Promise<string> => {
     const url = await uploadThemeBackground(file)
-    if (schemeId) setSchemeBackgrounds((prev) => ({ ...prev, [schemeId]: { ...(prev[schemeId] ?? DEFAULT_THEME_BACKGROUND), image: url } }))
+    setBackgroundState((prev) => ({ ...prev, image: url }))
     return url
   }, [])
 
   return (
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
-      schemes, selectedByGroup, activeScheme, previewScheme,
+      schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
+      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo,
+      selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, backgroundFor, setBackgroundFor, uploadBackgroundFor,
+      background, setBackground, uploadBackground,
     }}>
+      {/* A scheme's own extra CSS, only while it is in force (a hover preview
+          swaps it too). One style element, keyed by content so React replaces
+          rather than appends. */}
+      {activeScheme.css ? <style data-scheme-css="" dangerouslySetInnerHTML={{ __html: activeScheme.css }} /> : null}
       {children}
     </ThemeContext.Provider>
   )

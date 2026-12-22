@@ -33,12 +33,68 @@ func newRefTestChat(t *testing.T) *chat {
 	return c
 }
 
+// indexOfValue is the row of a menu item by its value: the '@' root starts
+// with the worker rows, so tests no longer address branches by position.
+func indexOfValue(items []menuItem, value string) int {
+	for i, it := range items {
+		if it.value == value {
+			return i
+		}
+	}
+	return -1
+}
+
 func menuLabels(items []menuItem) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
 		out[i] = it.label
 	}
 	return out
+}
+
+// TestExperienceAtRootIsCategories pins the '@' root: one directory row per
+// reference kind (no flat worker rows and no '@' prefix in labels), with worker
+// search flowing into the workers branch.
+func TestExperienceAtRootIsCategories(t *testing.T) {
+	c := newRefTestChat(t)
+	ctx := context.Background()
+
+	c.in.setDraft("@")
+	labels := menuLabels(c.commandList())
+	if strings.Join(labels, ",") != "skills,programs,workers" {
+		t.Fatalf("@ root = %v, want skills,programs,workers", labels)
+	}
+	for _, it := range c.commandList() {
+		if strings.Contains(it.label, "@") {
+			t.Fatalf("reference row %q carries '@'", it.label)
+		}
+	}
+
+	// Typing a worker name filters the root to the workers category, and the
+	// category keeps the query while it opens.
+	c.in.setDraft("@niq")
+	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "workers" {
+		t.Fatalf("@niq root = %v, want workers", got)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "workers" {
+		t.Fatalf("path after workers category = %v", c.cmdPath)
+	}
+	rows := c.commandList()
+	if len(rows) != 1 || rows[0].label != "niq" || rows[0].value != "worker:niq" {
+		t.Fatalf("workers filtered by niq = %+v", rows)
+	}
+	if strings.Contains(rows[0].label, "@") {
+		t.Fatalf("worker row %q carries '@'", rows[0].label)
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil)
+	if got := c.in.text(); got != "[worker id=niq; type=reason] " {
+		t.Fatalf("draft after worker pick = %q", got)
+	}
+	inRows, _, _ := c.in.rows(80)
+	if len(inRows) == 0 || !strings.Contains(inRows[0], "[worker niq]") {
+		t.Fatalf("worker chip row = %q, want [worker niq]", inRows)
+	}
 }
 
 // TestExperienceProgramGroups pins the program branch: slash-prefixed names
@@ -48,19 +104,18 @@ func TestExperienceProgramGroups(t *testing.T) {
 	c := newRefTestChat(t)
 	ctx := context.Background()
 
-	c.in.setDraft("/")
-	// The slash root starts directly with skills and programs (no Experience level).
-	root := menuLabels(c.commandList())
-	if len(root) < 2 || root[0] != "/skills" || root[1] != "/programs" {
-		t.Fatalf("root menu = %v, want /skills and /programs first", root)
+	c.in.setDraft("@")
+	// The '@' root lists the workers first, then skills and programs.
+	c.cmdCur = indexOfValue(c.commandList(), "programs")
+	if c.cmdCur < 0 {
+		t.Fatalf("no programs row in %v", menuLabels(c.commandList()))
 	}
-	c.handleKey(ctx, press{Kind: pressDown}, nil)
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // /programs
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs
 	if len(c.cmdPath) != 1 || c.cmdPath[0] != "programs" {
 		t.Fatalf("path after root commit = %v", c.cmdPath)
 	}
-	if got := c.in.text(); got != "/" {
-		t.Fatalf("draft after entering branch = %q, want /", got)
+	if got := c.in.text(); got != "@" {
+		t.Fatalf("draft after entering branch = %q, want @", got)
 	}
 
 	// Groups sorted with the ungrouped bucket last.
@@ -96,9 +151,9 @@ func TestExperienceSlashNameFiltering(t *testing.T) {
 	c := newRefTestChat(t)
 	ctx := context.Background()
 
-	c.in.setDraft("/ptc/")
-	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "/programs" {
-		t.Fatalf("root filtered to %v, want just /programs", got)
+	c.in.setDraft("@ptc/")
+	if got := menuLabels(c.commandList()); len(got) != 1 || got[0] != "programs" {
+		t.Fatalf("root filtered to %v, want just programs", got)
 	}
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs branch
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc group (only match)
@@ -118,8 +173,12 @@ func TestExperienceSkillFlow(t *testing.T) {
 	c := newRefTestChat(t)
 	ctx := context.Background()
 
-	c.in.setDraft("/")
-	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills (first root row)
+	c.in.setDraft("@")
+	c.cmdCur = indexOfValue(c.commandList(), "skills")
+	if c.cmdCur < 0 {
+		t.Fatalf("no skills row in %v", menuLabels(c.commandList()))
+	}
+	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills
 	if len(c.cmdPath) != 1 || c.cmdPath[0] != "skills" {
 		t.Fatalf("path after skills = %v", c.cmdPath)
 	}
@@ -151,12 +210,12 @@ func TestExperienceMidSentence(t *testing.T) {
 	c := newRefTestChat(t)
 	ctx := context.Background()
 
-	c.in.setDraft("hello /mo")
+	c.in.setDraft("hello @mo")
 	if got := c.commandList(); got != nil {
 		t.Fatalf("one-shot commands offered mid-sentence: %v", menuLabels(got))
 	}
 
-	c.in.setDraft("please /ptc/")
+	c.in.setDraft("please @ptc/")
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // programs branch
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // ptc/hello
@@ -172,7 +231,8 @@ func TestExperienceBackspaceWalksBack(t *testing.T) {
 	c := newRefTestChat(t)
 	ctx := context.Background()
 
-	c.in.setDraft("/")
+	c.in.setDraft("@")
+	c.cmdCur = indexOfValue(c.commandList(), "skills")
 	c.handleKey(ctx, press{Kind: pressEnter}, nil) // skills
 	if len(c.cmdPath) != 1 {
 		t.Fatalf("path = %v", c.cmdPath)
@@ -181,13 +241,15 @@ func TestExperienceBackspaceWalksBack(t *testing.T) {
 	if len(c.cmdPath) != 0 {
 		t.Fatalf("backspace did not walk back: path = %v", c.cmdPath)
 	}
-	if got := c.in.text(); got != "/" {
-		t.Fatalf("draft after walking back = %q, want /", got)
+	if got := c.in.text(); got != "@" {
+		t.Fatalf("draft after walking back = %q, want @", got)
 	}
-	if got := len(c.commandList()); got != len(commandItems()) {
-		t.Fatalf("root list has %d rows, want %d", got, len(commandItems()))
+	root := menuLabels(c.commandList())
+	if len(root) == 0 || indexOfValue(c.commandList(), "skills") < 0 || indexOfValue(c.commandList(), "programs") < 0 {
+		t.Fatalf("root list after walking back = %v", root)
 	}
 
+	c.cmdCur = indexOfValue(c.commandList(), "skills")
 	c.handleKey(ctx, press{Kind: pressEnter}, nil)
 	c.handleKey(ctx, press{Kind: pressEsc}, nil)
 	if c.cmdPath != nil {
@@ -245,6 +307,11 @@ func TestReferenceTranscriptPlaceholder(t *testing.T) {
 			want: "[skill translate · Beta 工作区]",
 		},
 		{
+			name: "worker mention",
+			text: `[worker id=niq; type=reason] please look`,
+			want: "[worker niq] please look",
+		},
+		{
 			name: "mixed prose",
 			text: `please 请使用「ops/deploy」程序。 and Use the "ptc/hello" program. thanks`,
 			want: `please [program ops/deploy] and [program ptc/hello] thanks`,
@@ -281,8 +348,8 @@ func TestExperienceFlatPrograms(t *testing.T) {
 	c.programsLoaded = true
 	ctx := context.Background()
 
-	c.in.setDraft("/")
-	c.handleKey(ctx, press{Kind: pressDown}, nil) // /programs
+	c.in.setDraft("@")
+	c.cmdCur = indexOfValue(c.commandList(), "programs")
 	c.handleKey(ctx, press{Kind: pressEnter}, nil)
 	if len(c.cmdPath) != 1 || c.cmdPath[0] != "programs" {
 		t.Fatalf("path = %v", c.cmdPath)

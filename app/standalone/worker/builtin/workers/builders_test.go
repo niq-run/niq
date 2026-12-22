@@ -391,13 +391,37 @@ func TestApproverParam(t *testing.T) {
 	}
 }
 
-// TestCodingWorkspaceParams verifies the coding builder reads the ordered
+// TestBuildMCPSpecDefaultsApprover: the mcp worker reuses workspace's approver
+// rule: absent params.approver resolves to the user worker and is materialized
+// into the declaration; explicit empty stays disabled.
+func TestBuildMCPSpecDefaultsApprover(t *testing.T) {
+	spec, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+		ID: "mcp", Params: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("buildMCPSpec: %v", err)
+	}
+	if got := spec.Config.Params["approver"]; got != builtin.DefaultUserWorkerID {
+		t.Fatalf("default mcp approver = %v, want %q", got, builtin.DefaultUserWorkerID)
+	}
+	disabled, err := buildMCPSpec(builtin.BuildContext{}, coreworker.WorkerConfig{
+		ID: "mcp", Params: map[string]any{"approver": ""},
+	})
+	if err != nil {
+		t.Fatalf("buildMCPSpec disabled: %v", err)
+	}
+	if got := disabled.Config.Params["approver"]; got != "" {
+		t.Fatalf("disabled mcp approver = %v, want explicit empty", got)
+	}
+}
+
+// TestReasonWorkspaceParams verifies the reason builder reads the ordered
 // params.workspaces array, trimmed and deduplicated.
-func TestCodingWorkspaceParams(t *testing.T) {
+func TestReasonWorkspaceParams(t *testing.T) {
 	p := map[string]any{
 		"workspaces": []any{"ws-a", " ws-a ", "ws-b", "ws-c", ""},
 	}
-	ids := codingWorkspaceIDs(p)
+	ids := reasonWorkspaceIDs(p)
 	want := []string{"ws-a", "ws-b", "ws-c"}
 	if len(ids) != len(want) {
 		t.Fatalf("ids = %v, want %v", ids, want)

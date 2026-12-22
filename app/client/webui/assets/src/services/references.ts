@@ -64,18 +64,21 @@ export function registerReference(info: ReferenceInfo): void {
 // A reference sentence can appear in a sent message (the transcript echoes the
 // exact text that went over the wire). Parse those sentences back into chips so
 // the echoed user message shows the same placeholder as the composer did.
-// Matches both displayed languages of the skill and program sentence templates
-// (see talk.skill.insert / talk.program.insert in i18n). Group order mirrors the
-// alternatives below.
+// The tokens are language-independent and machine-readable: a kind followed by
+// `key=value` fields separated by `;` (the same shape as HTTP parameters or a
+// logfmt line, with no JSON quoting):
+//
+//	[skill name=<name>; worker=<worker id>; path=<path under that worker>]
+//	[program name=<program name>]
+//	[worker id=<worker id>; type=<worker type>]
+//
+// Values are read up to the next `;` or `]`, so a value may contain spaces.
+// Group order mirrors the alternatives below.
 const referenceSentenceRe =
-  /请使用工作区 worker (.+?) 的「([^」]+)」技能。|Use the "([^"]+)" skill from workspace worker (.+?)\.|请使用「([^」]+)」程序。|Use the "([^"]+)" program\./g
-
-// Strip the " (worker-id)" suffix a sentence adds when a worker's display label
-// differs from its id, so the chip's secondary label matches the composer's.
-function chipWorkerMeta(worker: string): string {
-  const label = worker.replace(/\s+\([^()]*\)$/, '').trim()
-  return label || worker
-}
+  /\[skill name=([^;\]]+); worker=([^;\]]+); path=([^\]]+)\]|\[program name=([^\]]+)\]/g
+// Sent @mentions are expanded by mentionPlaceholders into a worker reference
+// token; this grammar turns them back into the same mention placeholder chip.
+const workerSentenceRe = /\[worker id=([^;\]]+); type=([^\]]+)\]/g
 
 // ── Transcript / composer placeholder parsing ──
 //
@@ -84,10 +87,20 @@ function chipWorkerMeta(worker: string): string {
 // the editor decoration and the transcript renderer split text on the same
 // grammar so every placeholder becomes the same chip.
 
+// The hover-card identity/detail data for a worker (shared by the transcript
+// and composer mention placeholders).
+export interface WorkerChipInfo {
+  id: string
+  label?: string
+  type?: string
+  description?: string
+  tags?: string[]
+}
+
 export type PlaceholderSegment =
   | { type: 'text'; text: string }
   | { type: 'ref'; kind: ReferenceKind; name: string; meta?: string; worker?: string; sentence: string }
-  | { type: 'mention'; name: string; raw: string }
+  | { type: 'mention'; name: string; raw: string; worker?: WorkerChipInfo }
   | { type: 'image'; noun: string; n: number; raw: string }
 
 export type PlaceholderNonText = Exclude<PlaceholderSegment, { type: 'text' }>
@@ -105,7 +118,7 @@ const imageTokenRe = /\[(图片|Image) #(\d+)\]/g
 // and the transcript's parsePlaceholders consume this one grammar.
 export function placeholderHits(
   text: string,
-  mentions: { spell: string; name: string }[] = [],
+  mentions: { spell: string; name: string; worker?: WorkerChipInfo }[] = [],
 ): PlaceholderHit[] {
   const hits: PlaceholderHit[] = []
 
@@ -114,27 +127,37 @@ export function placeholderHits(
   for (;;) {
     const m = referenceSentenceRe.exec(text)
     if (!m) break
-    if (m[2] !== undefined) {
+    if (m[1] !== undefined) {
       hits.push({
         start: m.index, end: m.index + m[0].length,
-        seg: { type: 'ref', kind: 'skill', name: m[2], meta: chipWorkerMeta(m[1]), worker: m[1], sentence: m[0] },
+        seg: { type: 'ref', kind: 'skill', name: m[1].trim(), meta: m[2].trim(), worker: m[2].trim(), sentence: m[0] },
       })
-    } else if (m[3] !== undefined) {
+    } else if (m[4] !== undefined) {
       hits.push({
         start: m.index, end: m.index + m[0].length,
-        seg: { type: 'ref', kind: 'skill', name: m[3], meta: chipWorkerMeta(m[4]), worker: m[4], sentence: m[0] },
-      })
-    } else if (m[5] !== undefined) {
-      hits.push({
-        start: m.index, end: m.index + m[0].length,
-        seg: { type: 'ref', kind: 'program', name: m[5], sentence: m[0] },
-      })
-    } else if (m[6] !== undefined) {
-      hits.push({
-        start: m.index, end: m.index + m[0].length,
-        seg: { type: 'ref', kind: 'program', name: m[6], sentence: m[0] },
+        seg: { type: 'ref', kind: 'program', name: m[4].trim(), sentence: m[0] },
       })
     }
+  }
+
+  // Worker reference tokens emitted for sent @mentions. Prefer the unit's
+  // display name (from the live mention spellings) over its raw id.
+  workerSentenceRe.lastIndex = 0
+  for (;;) {
+    const m = workerSentenceRe.exec(text)
+    if (!m) break
+    const id = m[1].trim()
+    const type = m[2].trim()
+    const spelling = mentions.find((x) => x.worker?.id === id)
+    hits.push({
+      start: m.index, end: m.index + m[0].length,
+      seg: {
+        type: 'mention',
+        name: spelling?.name || id,
+        raw: m[0],
+        worker: spelling?.worker ?? { id, type },
+      },
+    })
   }
 
   // Pasted image reference tokens.
@@ -154,14 +177,14 @@ export function placeholderHits(
       if (text[i] !== '@') continue
       const prev = text[i - 1]
       if (prev && /[\w.-]/.test(prev)) continue
-      for (const { spell, name } of mentions) {
+      for (const { spell, name, worker } of mentions) {
         if (!spell || !text.startsWith(spell, i + 1)) continue
         const end = i + 1 + spell.length
         const next = text[end]
         if (next && !/[\s,.;:!?，。；：！？)\]】]/.test(next)) continue
         hits.push({
           start: i, end,
-          seg: { type: 'mention', name, raw: text.slice(i, end) },
+          seg: { type: 'mention', name, raw: text.slice(i, end), worker },
         })
         i = end - 1
         break
@@ -183,7 +206,7 @@ export function placeholderHits(
 
 export function parsePlaceholders(
   text: string,
-  mentions: { spell: string; name: string }[] = [],
+  mentions: { spell: string; name: string; worker?: WorkerChipInfo }[] = [],
 ): PlaceholderSegment[] {
   const hits = placeholderHits(text, mentions)
   if (hits.length === 0) return [{ type: 'text', text }]

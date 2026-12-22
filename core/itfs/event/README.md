@@ -22,7 +22,9 @@ event and a transport-decoded one reach a consumer in the same shape.
 (`worker.ready`, `worker.gone`, `worker.health`, `worker.readme`, `worker.input`,
 `worker.abort`, `worker.discover`), the reply family (`request.completed`,
 `request.failed`, `request.rejected`, `request.progressed`, `request.cancel`), and
-`approval.request` / `approval.decision`. Worker-specific families such as
+`elicitation.request` / `elicitation.response` / `elicitation.dismiss` (legacy
+`approval.*` / `credential.prompt.*` names stay readable for old logs only).
+Worker-specific families such as
 `reason.*` and `timer.*` are deliberately absent — their owning workers define
 them.
 

@@ -85,6 +85,7 @@ struct Strings {
     new_window: &'static str,
     reload: &'static str,
     open_browser: &'static str,
+    dev_mode: &'static str,
     gateways: &'static str,
     stop_gateway: &'static str,
     edit: &'static str,
@@ -113,6 +114,7 @@ fn strings(lang: Lang) -> Strings {
             new_window: "新建窗口",
             reload: "重新加载",
             open_browser: "在浏览器中打开",
+            dev_mode: "开发模式 (Vite :5173)",
             gateways: "添加或管理网关…",
             stop_gateway: "停止网关",
             edit: "编辑",
@@ -138,6 +140,7 @@ fn strings(lang: Lang) -> Strings {
             new_window: "New Window",
             reload: "Reload",
             open_browser: "Open in Browser",
+            dev_mode: "Development Mode (Vite :5173)",
             gateways: "Add or Manage Gateways…",
             stop_gateway: "Stop Gateway",
             edit: "Edit",
@@ -181,12 +184,21 @@ struct MenuSignature(Mutex<String>);
 #[derive(Default)]
 struct WindowState {
     url: Option<String>,
+    /// The gateway the window resolved to, kept while 开发模式 points `url` at
+    /// the local Vite server so toggling back needs no new gateway probe.
+    gateway_url: Option<String>,
+    /// Whether this window currently loads its WebUI from the Vite dev server.
+    dev_mode: bool,
     token: Option<String>,
     error: Option<String>,
     ui_ready: bool,
     /// Where the bundled splash lives for this window (`tauri://localhost/index.html`
     /// or wry's http scheme). Remembered so the manager can come back to it.
     base: Option<String>,
+    /// The main window restores the project saved at the last exit the first
+    /// time its gateway answers. Cleared when the reader picks another gateway
+    /// or after the restore has been applied.
+    restore_project: bool,
 }
 
 #[derive(Default)]
@@ -302,6 +314,21 @@ fn clear_gateway_cookie(window: &tauri::WebviewWindow, url: &str) {
     let _ = window.delete_cookie(builder.build());
 }
 
+fn same_origin(a: &tauri::Url, b: &tauri::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// The splash (`ui/index.html`, with or without `#gateways`) has its own
+/// origin, different from every gateway and from Vite.
+fn on_shell_page(window: &WebviewWindow, base: &str) -> bool {
+    let (Ok(current), Ok(base)) = (window.url(), tauri::Url::parse(base)) else {
+        return false;
+    };
+    same_origin(&current, &base)
+}
+
 fn flush(app: &AppHandle, label: &str) {
     let (ready, error, url, token) = with_window(app, label, |st| {
         (st.ui_ready, st.error.clone(), st.url.clone(), st.token.clone())
@@ -313,7 +340,19 @@ fn flush(app: &AppHandle, label: &str) {
         return;
     };
     if let Some(error) = error {
-        // `window.niqFailed` is defined by the splash page.
+        // `window.niqFailed` is defined by the splash page. A failure caught
+        // while the window is showing a WebUI (e.g. a menu action) returns to
+        // the splash first; its `ui_ready` re-enters here and paints the error.
+        let base = with_window(app, label, |st| st.base.clone());
+        if let Some(base) = base {
+            if !on_shell_page(&window, &base) {
+                with_window(app, label, |st| st.ui_ready = false);
+                if let Ok(url) = tauri::Url::parse(&base) {
+                    let _ = window.navigate(url);
+                }
+                return;
+            }
+        }
         let _ = window.eval(&format!("window.niqFailed({error:?})"));
         return;
     }
@@ -323,6 +362,51 @@ fn flush(app: &AppHandle, label: &str) {
             None => clear_gateway_cookie(&window, &url),
         }
         let _ = window.eval(&format!("window.location.replace({url:?})"));
+    }
+}
+
+/// Re-express the current WebUI page on another base URL: switching between
+/// the gateway and Vite keeps the project path (and query/hash) the reader was
+/// on. A splash or any other origin starts at the new base's root.
+fn switched_webui_url(
+    current: Option<&tauri::Url>,
+    from_base: &str,
+    to_base: &str,
+) -> String {
+    let Ok(from) = tauri::Url::parse(from_base) else {
+        return to_base.to_string();
+    };
+    let Ok(mut target) = tauri::Url::parse(to_base) else {
+        return to_base.to_string();
+    };
+    if let Some(current) = current {
+        if same_origin(current, &from) {
+            target.set_path(current.path());
+            target.set_query(current.query());
+            target.set_fragment(current.fragment());
+        }
+    }
+    target.to_string()
+}
+
+/// Navigate a booted window to a WebUI page right now (the 开发模式 toggle).
+fn show_webui(app: &AppHandle, label: &str, url: String) {
+    let token = with_window(app, label, |st| {
+        st.error = None;
+        st.url = Some(url.clone());
+        st.ui_ready = true;
+        st.token.clone()
+    });
+    allow_gateway_origin(app, label, &url);
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    match token {
+        Some(token) => set_gateway_cookie(&window, &url, &token),
+        None => clear_gateway_cookie(&window, &url),
+    }
+    if let Err(error) = window.eval(&format!("window.location.replace({url:?})")) {
+        gateway::log(&format!("show webui {url}: {error}"));
     }
 }
 
@@ -364,6 +448,7 @@ fn boot(app: AppHandle, label: String) {
     with_window(&app, &label, |st| {
         st.error = None;
         st.url = None;
+        st.gateway_url = None;
         st.token = None;
     });
     std::thread::spawn(move || {
@@ -373,11 +458,43 @@ fn boot(app: AppHandle, label: String) {
         let result = gateway::ensure_running(move || spawn_sidecar(&sidecar_app));
         match result {
             Ok(live) => {
-                allow_gateway_origin(&app, &label, &live.url);
-                with_window(&app, &label, |st| {
-                    st.url = Some(live.url);
-                    st.token = live.token;
-                });
+                let gateway_url = live.url;
+                let dev_mode = with_window(&app, &label, |st| st.dev_mode);
+                let destination = if dev_mode {
+                    gateway::dev_webui_url(&gateway_url)
+                } else {
+                    Ok(gateway_url.clone())
+                };
+                match destination {
+                    Ok(base_url) => {
+                        let restore = with_window(&app, &label, |st| {
+                            std::mem::take(&mut st.restore_project)
+                        });
+                        let url = if restore {
+                            match load_saved_project(&app) {
+                                Some(saved) => restored_project_url(
+                                    &base_url,
+                                    &gateway_url,
+                                    Some(&saved),
+                                ),
+                                None => base_url,
+                            }
+                        } else {
+                            base_url
+                        };
+                        allow_gateway_origin(&app, &label, &url);
+                        with_window(&app, &label, |st| {
+                            st.gateway_url = Some(gateway_url);
+                            st.url = Some(url);
+                            st.token = live.token;
+                        });
+                    }
+                    Err(error) => with_window(&app, &label, |st| {
+                        st.gateway_url = Some(gateway_url);
+                        st.token = live.token;
+                        st.error = Some(error);
+                    }),
+                }
             }
             Err(error) => with_window(&app, &label, |st| st.error = Some(error)),
         }
@@ -416,6 +533,8 @@ fn set_language(app: AppHandle, lang: String) {
             let _ = tray.set_menu(Some(menu));
         }
     }
+    #[cfg(target_os = "macos")]
+    dock_menu::refresh(&app);
 }
 
 #[tauri::command]
@@ -572,7 +691,10 @@ fn save_gateway(
         gateway::set_active(id.trim())?;
         // The manager page never called `ui_ready`; boot must be allowed to
         // navigate once the selected gateway answers.
-        with_window(&app, window.label(), |st| st.ui_ready = true);
+        with_window(&app, window.label(), |st| {
+            st.ui_ready = true;
+            st.restore_project = false;
+        });
         refresh_menu(&app);
         boot(app, window.label().to_string());
     }
@@ -587,7 +709,10 @@ fn remove_gateway(app: AppHandle, window: WebviewWindow, id: String) -> Result<(
     // Removing the entry that was in use must not leave the window on it; the
     // removal cleared `active`, so boot returns to the built-in local gateway.
     if was_active {
-        with_window(&app, window.label(), |st| st.ui_ready = true);
+        with_window(&app, window.label(), |st| {
+            st.ui_ready = true;
+            st.restore_project = false;
+        });
         boot(app, window.label().to_string());
     }
     Ok(())
@@ -597,7 +722,10 @@ fn remove_gateway(app: AppHandle, window: WebviewWindow, id: String) -> Result<(
 #[tauri::command]
 fn use_gateway(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), String> {
     gateway::set_active(&id)?;
-    with_window(&app, window.label(), |st| st.ui_ready = true);
+    with_window(&app, window.label(), |st| {
+        st.ui_ready = true;
+        st.restore_project = false;
+    });
     refresh_menu(&app);
     boot(app, window.label().to_string());
     Ok(())
@@ -723,10 +851,95 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
             &select_all,
         ],
     )?;
-    let view = Submenu::with_items(app, text.view, true, &[&reload, &open])?;
+    let view_sep = PredefinedMenuItem::separator(app)?;
+    let dev_mode = CheckMenuItem::with_id(
+        app,
+        "dev-mode",
+        text.dev_mode,
+        true,
+        dev_mode_for(app),
+        None::<&str>,
+    )?;
+    let view = Submenu::with_items(
+        app,
+        text.view,
+        true,
+        &[&reload, &open, &view_sep, &dev_mode],
+    )?;
     let gateway_menu = Submenu::with_items(app, text.gateway_menu, true, &gateway_rows)?;
     let app_menu = Submenu::with_items(app, "niq", true, &app_rows)?;
     Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
+}
+
+/// Whether the window the menu currently acts on is showing the Vite dev
+/// server. The checkmark follows the focused window; each window keeps its own
+/// choice.
+fn dev_mode_for(app: &impl tauri::Manager<tauri::Wry>) -> bool {
+    let window = app
+        .webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .or_else(|| app.get_webview_window("main"));
+    let Some(window) = window else {
+        return false;
+    };
+    app.state::<Shell>()
+        .windows
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .map(|state| state.dev_mode)
+        .unwrap_or(false)
+}
+
+/// Update the View menu's checkmark after a toggle or a focus change, without
+/// rebuilding the whole menu.
+fn sync_dev_menu(app: &AppHandle) {
+    let Some(menu) = app.menu() else { return };
+    let Some(item) = menu.get("dev-mode") else {
+        return;
+    };
+    let Some(check) = item.as_check_menuitem() else {
+        return;
+    };
+    if let Err(error) = check.set_checked(dev_mode_for(app)) {
+        gateway::log(&format!("sync dev menu: {error}"));
+    }
+}
+
+/// Flip one window between the gateway-served WebUI and the local Vite dev
+/// server without restarting anything. The gateway is already running; only
+/// the page origin changes, preserving the current project path.
+fn toggle_dev_mode(app: &AppHandle, label: &str) {
+    let (enabled, gateway_url) = with_window(app, label, |st| {
+        st.dev_mode = !st.dev_mode;
+        (st.dev_mode, st.gateway_url.clone())
+    });
+    let Some(gateway_url) = gateway_url else {
+        // Still booting: boot() reads `dev_mode` when the gateway answers.
+        sync_dev_menu(app);
+        return;
+    };
+    let current = app.get_webview_window(label).and_then(|w| w.url().ok());
+    if enabled {
+        match gateway::dev_webui_url(&gateway_url) {
+            Ok(dev_url) => {
+                let url = switched_webui_url(current.as_ref(), &gateway_url, &dev_url);
+                show_webui(app, label, url);
+            }
+            Err(error) => {
+                // Keep the mode selected so 重试 (and the menu toggle) can
+                // pick it up once the Vite server is running; show the error
+                // on the splash rather than silently leaving the old page.
+                with_window(app, label, |st| st.error = Some(error));
+                flush(app, label);
+            }
+        }
+    } else {
+        let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gateway_url);
+        show_webui(app, label, url);
+    }
+    sync_dev_menu(app);
 }
 
 fn install_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -785,6 +998,9 @@ fn build_tray_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = build_tray_menu(app.handle())?;
 
+    // Menu events for the tray (like every menu in the app) are delivered to
+    // the app-level `on_menu_event`; adding one here too would run each action
+    // twice — a toggle would cancel itself out.
     let tray = tauri::tray::TrayIconBuilder::with_id("main")
         .icon_templated(
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
@@ -793,7 +1009,6 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
         .tooltip("niq")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| handle_menu(app, event.id().0.as_str()))
         .build(app)?;
     app.manage(Tray(tray));
     Ok(())
@@ -831,7 +1046,9 @@ fn handle_menu(app: &AppHandle, id: &str) {
         }
         "reload" | "tray-reload" => {
             if let Some(window) = target_window(app) {
-                let _ = window.eval("window.location.reload()");
+                if let Err(error) = window.reload() {
+                    gateway::log(&format!("reload: {error}"));
+                }
             }
         }
         "open" | "tray-open" => {
@@ -840,6 +1057,11 @@ fn handle_menu(app: &AppHandle, id: &str) {
                 if let Some(url) = url {
                     open_external(&url);
                 }
+            }
+        }
+        "dev-mode" => {
+            if let Some(window) = target_window(app) {
+                toggle_dev_mode(app, window.label());
             }
         }
         id if id.starts_with("gw:") => {
@@ -856,7 +1078,10 @@ fn handle_menu(app: &AppHandle, id: &str) {
             // and boot is allowed to navigate as soon as the gateway answers.
             refresh_menu(app);
             if let Some(window) = target_window(app) {
-                with_window(app, window.label(), |st| st.ui_ready = true);
+                with_window(app, window.label(), |st| {
+                    st.ui_ready = true;
+                    st.restore_project = false;
+                });
                 boot(app.clone(), window.label().to_string());
             }
         }
@@ -930,6 +1155,23 @@ fn open_external(url: &str) {
 /// Build one top-level window: the same shell UI, its own handshake state and
 /// its own navigation guard. Every window is an instance -- a different
 /// gateway, or the same one on another page.
+/// The native window title mirrors the WebUI page title. Older WebUI bundles
+/// prefix a project name with "niq · "; the app name is already on the window
+/// (and in the Dock), so the prefix is dropped here too.
+fn page_window_title(title: &str) -> &str {
+    let title = title.trim();
+    let title = title
+        .strip_prefix("niq · ")
+        .or_else(|| title.strip_prefix("niq ·"))
+        .unwrap_or(title)
+        .trim();
+    if title.is_empty() {
+        "niq"
+    } else {
+        title
+    }
+}
+
 fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     // The window is built here, not in tauri.conf.json, so it can carry the
     // notification-click script (see NOTIFICATION_CLICKS) and reopen at the
@@ -941,7 +1183,13 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
     let origin_state = app.state::<Shell>().granted.clone();
     let own_label = label.to_string();
     let window = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
-        .title("")
+        .title("niq")
+        // Keep the native window title in sync with the page's document.title
+        // (the WebUI sets it to the project name while a project is open and
+        // "niq" on the gateway/control page).
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(page_window_title(&title));
+        })
         .inner_size(width, height)
         .min_inner_size(900.0, 600.0)
         .center()
@@ -1012,10 +1260,11 @@ fn open_new_window(app: &AppHandle) {
     }
 }
 
-// ── Window size persistence ──
+// ── Window size and last-project persistence ──
 //
-// The shell reopens at the size the user left it. The file lives in the app's
-// config directory; a missing or unreadable file simply means "use the
+// The shell reopens at the size the user left it, and after a quit it tries to
+// return the main window to the project that was open. The file lives in the
+// app's config directory; a missing or unreadable file simply means "use the
 // default", so a damaged state can never keep the app from starting.
 
 fn window_state_path(app: &AppHandle) -> Option<std::path::PathBuf> {
@@ -1045,34 +1294,356 @@ fn load_window_size(app: &AppHandle) -> Option<(f64, f64)> {
     Some((width.max(900.0), height.max(600.0)))
 }
 
-/// Persist the window's current logical size. Called when the window is put
-/// away and on exit: those are the two moments the size is final.
-fn save_window_size(app: &AppHandle) {
+/// The project to reopen after a quit, scoped to the gateway that served it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SavedProject {
+    gateway_url: String,
+    path: String,
+}
+
+/// A project page is `/p/<id>/...`; query and fragment are kept so the exact
+/// view (`?view=events`, split talk, ...) comes back too.
+fn is_project_path(path: &str) -> bool {
+    let path_only = path.split(['?', '#']).next().unwrap_or(path);
+    let Some(rest) = path_only.strip_prefix("/p/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let Some(id) = parts.next() else {
+        return false;
+    };
+    if id.is_empty() || id == "." || id == ".." {
+        return false;
+    }
+    if parts.any(|segment| segment == "." || segment == "..") {
+        return false;
+    }
+    !path.chars().any(|c| c.is_control() || c == '\\')
+}
+
+fn project_path_from_url(url: &tauri::Url) -> Option<String> {
+    let mut path = url.path().to_string();
+    if let Some(query) = url.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+    if let Some(fragment) = url.fragment() {
+        path.push('#');
+        path.push_str(fragment);
+    }
+    is_project_path(&path).then_some(path)
+}
+
+fn normalize_base(url: &str) -> &str {
+    url.trim_end_matches('/')
+}
+
+fn load_saved_project(app: &AppHandle) -> Option<SavedProject> {
+    let text = std::fs::read_to_string(window_state_path(app)?).ok()?;
+    let state: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let gateway_url = state.get("gateway_url")?.as_str()?.trim().to_string();
+    let path = state.get("project_path")?.as_str()?.to_string();
+    if gateway_url.is_empty() || !is_project_path(&path) {
+        return None;
+    }
+    Some(SavedProject { gateway_url, path })
+}
+
+/// The URL a fresh main window should open on after relaunch: the saved
+/// project path when the gateway matches and the path is still a project
+/// page, otherwise the base URL itself.
+fn restored_project_url(
+    base: &str,
+    gateway_url: &str,
+    saved: Option<&SavedProject>,
+) -> String {
+    let Some(saved) = saved else {
+        return base.to_string();
+    };
+    if normalize_base(&saved.gateway_url) != normalize_base(gateway_url) {
+        return base.to_string();
+    }
+    if !is_project_path(&saved.path) {
+        return base.to_string();
+    }
+    let Ok(relative) = tauri::Url::parse(&format!("http://niq.invalid{}", saved.path)) else {
+        return base.to_string();
+    };
+    if !is_project_path(relative.path()) {
+        return base.to_string();
+    }
+    let Ok(mut target) = tauri::Url::parse(base) else {
+        return base.to_string();
+    };
+    target.set_path(relative.path());
+    target.set_query(relative.query());
+    target.set_fragment(relative.fragment());
+    target.to_string()
+}
+
+fn same_origin_str(url: &tauri::Url, base: &str) -> bool {
+    tauri::Url::parse(base)
+        .map(|base| same_origin(url, &base))
+        .unwrap_or(false)
+}
+
+/// What the main window's current page says about the project to remember.
+enum ProjectSnapshot {
+    /// On a project page: remember it for the gateway serving it.
+    Project { gateway_url: String, path: String },
+    /// On the WebUI's root/control page: no project is open, so clear it.
+    None,
+    /// On the splash/manager or an unknown page: leave the saved value alone.
+    Unknown,
+}
+
+fn project_snapshot(
+    window: &WebviewWindow,
+    gateway_url: Option<&str>,
+    dev_mode: bool,
+    base: Option<&str>,
+) -> ProjectSnapshot {
+    let Ok(current) = window.url() else {
+        return ProjectSnapshot::Unknown;
+    };
+    if let Some(base) = base {
+        if on_shell_page(window, base) {
+            return ProjectSnapshot::Unknown;
+        }
+    }
+    let Some(gateway_url) = gateway_url else {
+        return ProjectSnapshot::Unknown;
+    };
+    let on_gateway = same_origin_str(&current, gateway_url);
+    let on_dev = dev_mode && same_origin_str(&current, gateway::DEV_WEBUI_URL);
+    if !on_gateway && !on_dev {
+        return ProjectSnapshot::Unknown;
+    }
+    match project_path_from_url(&current) {
+        Some(path) => ProjectSnapshot::Project {
+            gateway_url: normalize_base(gateway_url).to_string(),
+            path,
+        },
+        None => ProjectSnapshot::None,
+    }
+}
+
+/// Persist the main window's current logical size and project. Called when the
+/// window is put away and on exit: those are the moments the state is final.
+fn save_window_state(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     // A maximized or fullscreen window's size says nothing about the size the
     // reader chose; keep the last normal one.
-    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
-        return;
-    }
-    let Ok(size) = window.inner_size() else {
-        return;
+    let size = if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        None
+    } else {
+        window.inner_size().ok().and_then(|size| {
+            let scale = window.scale_factor().unwrap_or(1.0);
+            let width = size.width as f64 / scale;
+            let height = size.height as f64 / scale;
+            (width >= 200.0 && height >= 150.0).then_some((width, height))
+        })
     };
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let width = size.width as f64 / scale;
-    let height = size.height as f64 / scale;
-    if width < 200.0 || height < 150.0 {
-        return;
-    }
+    let (gateway_url, dev_mode, base) = with_window(app, "main", |st| {
+        (st.gateway_url.clone(), st.dev_mode, st.base.clone())
+    });
+    let project = project_snapshot(&window, gateway_url.as_deref(), dev_mode, base.as_deref());
     let Some(path) = window_state_path(app) else {
         return;
     };
+    let mut state = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    if let Some((width, height)) = size {
+        state.insert("width".into(), serde_json::json!(width));
+        state.insert("height".into(), serde_json::json!(height));
+    }
+    match project {
+        ProjectSnapshot::Project { gateway_url, path } => {
+            state.insert("gateway_url".into(), serde_json::json!(gateway_url));
+            state.insert("project_path".into(), serde_json::json!(path));
+        }
+        ProjectSnapshot::None => {
+            state.remove("gateway_url");
+            state.remove("project_path");
+        }
+        ProjectSnapshot::Unknown => {}
+    }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let state = serde_json::json!({ "width": width, "height": height });
-    let _ = std::fs::write(path, state.to_string());
+    let _ = std::fs::write(path, serde_json::Value::Object(state).to_string());
+}
+
+// MARK: - macOS Dock menu
+
+/// The Dock's right-click menu is an `NSApplicationDelegate` method
+/// (`applicationDockMenu:`), which Tauri 2 / Tao does not expose. The app's
+/// delegate is already installed by Tao, so the methods are added to that class
+/// at runtime. The menu holds only "New Window": AppKit itself prepends the
+/// app's open windows (with a checkmark on the active one) and appends the
+/// standard Dock items, so adding another window list here would duplicate it.
+#[cfg(target_os = "macos")]
+mod dock_menu {
+    use super::*;
+    use objc2::ffi;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem};
+    use objc2_foundation::NSString;
+    use std::ffi::{c_void, CStr};
+    use std::ptr;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::sync::OnceLock;
+
+    /// The menu returned by `applicationDockMenu:`, kept alive for the app's
+    /// lifetime. Its items are cleared and rebuilt on every Dock menu request,
+    /// so a language switch is reflected the next time the Dock asks.
+    static DOCK_MENU: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    const DOCK_MENU_SEL: &CStr = c"applicationDockMenu:";
+    const NEW_WINDOW_SEL: &CStr = c"niqNewWindowFromDock:";
+
+    fn ensure_menu(mtm: MainThreadMarker) -> *mut c_void {
+        let existing = DOCK_MENU.load(Ordering::SeqCst);
+        if !existing.is_null() {
+            return existing;
+        }
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+        menu.setAutoenablesItems(false);
+        let raw = Retained::into_raw(menu) as *mut c_void;
+        DOCK_MENU.store(raw, Ordering::SeqCst);
+        raw
+    }
+
+    fn rebuild_menu(menu: &NSMenu, app: &AppHandle, mtm: MainThreadMarker, delegate: *mut AnyObject) {
+        let lang = *app.state::<Shell>().language.lock().unwrap();
+        let text = strings(lang);
+        menu.removeAllItems();
+        let Some(target): Option<&AnyObject> = (unsafe { delegate.as_ref() }) else {
+            return;
+        };
+        let new_item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(text.new_window),
+                Some(Sel::register(NEW_WINDOW_SEL)),
+                &NSString::from_str(""),
+            )
+        };
+        new_item.setEnabled(true);
+        unsafe { new_item.setTarget(Some(target)) };
+        menu.addItem(&new_item);
+    }
+
+    unsafe extern "C-unwind" fn application_dock_menu(
+        this: *mut AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) -> *mut c_void {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return ptr::null_mut();
+        };
+        let raw = ensure_menu(mtm);
+        if raw.is_null() || this.is_null() {
+            return raw;
+        }
+        if let Some(app) = APP_HANDLE.get() {
+            let menu: &NSMenu = unsafe { &*(raw as *const NSMenu) };
+            rebuild_menu(menu, app, mtm, this);
+        }
+        raw
+    }
+
+    unsafe extern "C-unwind" fn new_window_from_dock(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) {
+        if let Some(app) = APP_HANDLE.get() {
+            handle_menu(app, "new-window");
+        }
+    }
+
+    fn add_method(cls: &'static AnyClass, sel: Sel, func: Imp, types: &CStr) {
+        if cls.instance_method(sel).is_some() {
+            return;
+        }
+        let ok = unsafe {
+            ffi::class_addMethod(
+                cls as *const AnyClass as *mut AnyClass,
+                sel,
+                func,
+                types.as_ptr(),
+            )
+        };
+        if !ok.as_bool() {
+            gateway::log(&format!("dock menu: could not add method {sel}"));
+        }
+    }
+
+    fn delegate_ptr(mtm: MainThreadMarker) -> Option<*mut AnyObject> {
+        let app = NSApplication::sharedApplication(mtm);
+        let delegate = app.delegate()?;
+        let obj: &AnyObject = delegate.as_ref();
+        // NSApplication retains its delegate for the life of the process.
+        Some(obj as *const AnyObject as *mut AnyObject)
+    }
+
+    pub fn install(app: &AppHandle) {
+        let _ = APP_HANDLE.set(app.clone());
+        let Some(mtm) = MainThreadMarker::new() else {
+            gateway::log("dock menu: not on the main thread");
+            return;
+        };
+        let Some(delegate) = delegate_ptr(mtm) else {
+            gateway::log("dock menu: application has no delegate");
+            return;
+        };
+        let cls = unsafe { &*delegate }.class();
+        add_method(
+            cls,
+            Sel::register(DOCK_MENU_SEL),
+            unsafe {
+                std::mem::transmute::<
+                    unsafe extern "C-unwind" fn(
+                        *mut AnyObject,
+                        Sel,
+                        *mut AnyObject,
+                    ) -> *mut c_void,
+                    Imp,
+                >(application_dock_menu)
+            },
+            c"@@:@",
+        );
+        add_method(
+            cls,
+            Sel::register(NEW_WINDOW_SEL),
+            unsafe {
+                std::mem::transmute::<
+                    unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                    Imp,
+                >(new_window_from_dock)
+            },
+            c"v@:@",
+        );
+        refresh(app);
+    }
+
+    pub fn refresh(app: &AppHandle) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || refresh(&handle));
+            return;
+        };
+        let _ = ensure_menu(mtm);
+    }
 }
 
 fn main() {
@@ -1097,12 +1668,15 @@ fn main() {
         .setup(|app| {
             *app.state::<Shell>().language.lock().unwrap() = Lang::system();
             install_menu(app)?;
+            #[cfg(target_os = "macos")]
+            dock_menu::install(app.handle());
             let watch_app = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(2));
                 refresh_menu(&watch_app);
             });
             build_shell_window(app.handle(), "main")?;
+            with_window(app.handle(), "main", |st| st.restore_project = true);
             install_tray(app)?;
             boot(app.handle().clone(), "main".to_string());
             Ok(())
@@ -1120,10 +1694,11 @@ fn main() {
                 // the reader opened; closing one closes it.
                 tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                     api.prevent_close();
-                    save_window_size(window.app_handle());
+                    save_window_state(window.app_handle());
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {}
+                tauri::WindowEvent::Focused(true) => sync_dev_menu(window.app_handle()),
                 tauri::WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
                 _ => {}
             }
@@ -1132,13 +1707,13 @@ fn main() {
         .expect("error while running niq");
 
     app.run(|_app, _event| {
-        // The last chance to record the window size: ⌘Q and the menu's quit
+        // The last chance to record the window state: ⌘Q and the menu's quit
         // both end here.
         if matches!(
             _event,
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
         ) {
-            save_window_size(_app);
+            save_window_state(_app);
         }
         // Clicking the Dock icon (or otherwise re-opening the app) with nothing
         // on screen brings the hidden window back. macOS only.
@@ -1166,5 +1741,114 @@ mod plist_tests {
         let plist = include_str!("../Info.plist");
         assert!(plist.contains("<key>NSAppTransportSecurity</key>"));
         assert!(plist.contains("<key>NSAllowsArbitraryLoadsInWebContent</key>"));
+    }
+}
+
+#[cfg(test)]
+mod webui_tests {
+    use super::*;
+
+    #[test]
+    fn switching_origin_keeps_the_project_page() {
+        let current =
+            tauri::Url::parse("http://127.0.0.1:9527/p/demo/?x=1#chat").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&current), gateway::DEFAULT_URL, gateway::DEV_WEBUI_URL),
+            "http://localhost:5173/p/demo/?x=1#chat"
+        );
+        let on_dev = tauri::Url::parse("http://localhost:5173/p/demo/?x=1#chat").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&on_dev), gateway::DEV_WEBUI_URL, gateway::DEFAULT_URL),
+            "http://127.0.0.1:9527/p/demo/?x=1#chat"
+        );
+    }
+
+    #[test]
+    fn switching_from_the_splash_starts_at_the_new_root() {
+        let splash = tauri::Url::parse("tauri://localhost/index.html").unwrap();
+        assert_eq!(
+            switched_webui_url(Some(&splash), gateway::DEFAULT_URL, gateway::DEV_WEBUI_URL),
+            "http://localhost:5173/"
+        );
+    }
+
+    #[test]
+    fn window_title_has_no_app_name_prefix() {
+        assert_eq!(page_window_title("niq · test"), "test");
+        assert_eq!(page_window_title("test"), "test");
+        assert_eq!(page_window_title("niq"), "niq");
+        assert_eq!(page_window_title("niq · "), "niq");
+        assert_eq!(page_window_title("  "), "niq");
+        // Only the exact prefix is removed, not a project named "niq".
+        assert_eq!(page_window_title("niq · niq-dev"), "niq-dev");
+    }
+
+    #[test]
+    fn project_paths_only_match_project_pages() {
+        let url = tauri::Url::parse("http://127.0.0.1:9527/p/demo/?view=events#x").unwrap();
+        assert_eq!(
+            project_path_from_url(&url).as_deref(),
+            Some("/p/demo/?view=events#x")
+        );
+        let root = tauri::Url::parse("http://127.0.0.1:9527/").unwrap();
+        assert_eq!(project_path_from_url(&root), None);
+        assert!(!is_project_path("/p/"));
+        assert!(!is_project_path("/p/../x"));
+        assert!(!is_project_path("/p/demo/../x"));
+        assert!(!is_project_path("/projects/x"));
+        assert!(is_project_path("/p/demo/"));
+    }
+
+    #[test]
+    fn restoring_a_project_requires_the_same_gateway() {
+        let saved = SavedProject {
+            gateway_url: "http://127.0.0.1:9527/".into(),
+            path: "/p/demo/?view=events".into(),
+        };
+        assert_eq!(
+            restored_project_url(
+                "http://127.0.0.1:9527",
+                "http://127.0.0.1:9527",
+                Some(&saved)
+            ),
+            "http://127.0.0.1:9527/p/demo/?view=events"
+        );
+        // Development mode changes the page origin but not the gateway the
+        // project belongs to.
+        assert_eq!(
+            restored_project_url(
+                "http://localhost:5173",
+                "http://127.0.0.1:9527",
+                Some(&saved)
+            ),
+            "http://localhost:5173/p/demo/?view=events"
+        );
+        // A different active gateway starts at its own root.
+        assert_eq!(
+            restored_project_url(
+                "http://127.0.0.1:9999",
+                "http://127.0.0.1:9999",
+                Some(&saved)
+            ),
+            "http://127.0.0.1:9999"
+        );
+        assert_eq!(
+            restored_project_url("http://127.0.0.1:9527", "http://127.0.0.1:9527", None),
+            "http://127.0.0.1:9527"
+        );
+        // Project ids are already percent-encoded in the URL; keep them that
+        // way instead of encoding the percent signs a second time.
+        let encoded = SavedProject {
+            gateway_url: "http://127.0.0.1:9527".into(),
+            path: "/p/%E4%B8%AD/?view=events".into(),
+        };
+        assert_eq!(
+            restored_project_url(
+                "http://127.0.0.1:9527",
+                "http://127.0.0.1:9527",
+                Some(&encoded)
+            ),
+            "http://127.0.0.1:9527/p/%E4%B8%AD/?view=events"
+        );
     }
 }
