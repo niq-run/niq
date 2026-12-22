@@ -12,30 +12,11 @@ import WidthChoices from '../theme/WidthChoices'
 import TextButton from '../ui/TextButton'
 import QuickSend from './QuickSend'
 import { useFullscreenLive } from './fullscreenLive'
+import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import type { EventPayload } from '../../types'
 
-// useMetaKey tracks the macOS Command key while it is held, so a reply card can
-// show a click affordance (a hover tint + pointer cursor) only while the modifier
-// is down. It resets on window blur, so Cmd+Tab away does not leave a stuck tint.
-function useMetaKey() {
-  const [down, setDown] = useState(false)
-  useEffect(() => {
-    const kd = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(true) }
-    const ku = (e: KeyboardEvent) => { if (e.key === 'Meta') setDown(false) }
-    const blur = () => setDown(false)
-    window.addEventListener('keydown', kd)
-    window.addEventListener('keyup', ku)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', kd)
-      window.removeEventListener('keyup', ku)
-      window.removeEventListener('blur', blur)
-    }
-  }, [])
-  return down
-}
 
 interface ResponseBlockProps {
   evt: EventPayload
@@ -436,6 +417,9 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // the reading view (the same fullscreen the footer link opens).
   const cmdDown = useMetaKey()
   const [hovering, setHovering] = useState(false)
+  // A mermaid diagram owns the Cmd+hover affordance while the pointer is over
+  // it (its block tints itself); the surrounding reply card must not also tint.
+  const [hoverMermaid, setHoverMermaid] = useState(false)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
@@ -449,7 +433,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // While Cmd is held the card is a click target: a translucent tint over the
   // surface is the hover affordance. The tint is a background-image gradient, so
   // the text layered above it is untouched.
-  const tint = cmdDown && hovering
+  const tint = cmdDown && hovering && !hoverMermaid
     ? (dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)')
     : undefined
 
@@ -465,7 +449,11 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         setMenu({ x: e.clientX, y: e.clientY, link: anchor?.href || undefined, selection, anchor: anchor ?? undefined })
       }}
       onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
+      onMouseLeave={() => { setHovering(false); setHoverMermaid(false) }}
+      onMouseOver={(e) => {
+        const over = !!(e.target as Element | null)?.closest?.('.niq-mermaid')
+        setHoverMermaid((prev) => (prev === over ? prev : over))
+      }}
       onClick={(e) => {
         // Cmd+click opens the reading view (the same fullscreen the footer
         // link opens). The back-to-top gesture lives on the whole row, not

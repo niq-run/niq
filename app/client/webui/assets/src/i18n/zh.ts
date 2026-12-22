@@ -705,6 +705,8 @@ export const zh: Record<StringKey, string> = {
   'mermaid.copying': '复制中…',
   'mermaid.copied': '已复制',
   'mermaid.copyFailed': '复制失败',
+  'mermaid.wheelZoom': '滚轮缩放',
+  'mermaid.wheelZoomHint': '开启后滚轮缩放图表，Cmd/Ctrl+滚轮移动，Shift+滚轮左右移动',
 
   'payload.copy.tooltip': '复制原始载荷到剪贴板',
   'payload.copied': '已复制',

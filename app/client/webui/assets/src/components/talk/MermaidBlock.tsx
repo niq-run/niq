@@ -25,6 +25,8 @@ import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import { isMacPlatform } from '../../shortcuts'
 import { copySvgAsPng } from './mermaidExport'
+import { useMetaKey } from '../../hooks/useMetaKey'
+import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 
 interface MermaidBlockProps {
   code: string
@@ -35,6 +37,8 @@ interface MermaidBlockProps {
 const MAX_ZOOM = 4
 const clampMax = (z: number) => Math.min(MAX_ZOOM, z)
 const ZONE_CLASS = 'niq-mermaid-zone'
+const WHEEL_ZOOM_KEY = 'niq-mermaid-wheel-zoom'
+const WHEEL_ZOOM_EVENT = 'niq:mermaid-wheel-zoom'
 
 // Monotonic id so several diagrams on one page never collide in mermaid's own
 // element ids.
@@ -139,10 +143,14 @@ interface PendingZoom {
 
 export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) {
   const { t } = useI18n()
+  const projectScope = useProjectScope()
   const [svg, setSvg] = useState('')
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState(1)
   const [full, setFull] = useState(false)
+  const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
+  const cmdDown = useMetaKey()
+  const [hoverDiagram, setHoverDiagram] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'working' | 'copied' | 'error'>('idle')
   const copyTimerRef = useRef(0)
 
@@ -220,6 +228,23 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
 
+  // Wheel-zoom mode is a project-scoped preference shared by all diagrams in
+  // the current project; a custom event keeps every mounted diagram in sync.
+  useEffect(() => {
+    const load = () => setWheelZoom(getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
+    load()
+    window.addEventListener(WHEEL_ZOOM_EVENT, load)
+    return () => window.removeEventListener(WHEEL_ZOOM_EVENT, load)
+  }, [projectScope])
+  const toggleWheelZoom = () => {
+    const next = !wheelZoom
+    setWheelZoom(next)
+    setProjectStorage(WHEEL_ZOOM_KEY, next ? '1' : '0', projectScope)
+    window.dispatchEvent(new Event(WHEEL_ZOOM_EVENT))
+  }
+  const wheelZoomRef = useRef(wheelZoom)
+  wheelZoomRef.current = wheelZoom
+
   const copyPng = useCallback(async () => {
     if (!svg || copyState === 'working') return
     window.clearTimeout(copyTimerRef.current)
@@ -285,17 +310,42 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       return byPoint || null
     }
 
-    const onWheel = (e: WheelEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return
-      const vp = zoneOf(e)
-      if (!vp) return
-      e.preventDefault()
+    const zoomByWheel = (vp: HTMLElement, e: WheelEvent) => {
       // Smooth, proportional zoom: a small coefficient so a trackpad's many
       // small deltas feel gentle, with a wide clamp that keeps a coarse mouse
       // notch from jumping. Frames are committed once (rAF in scheduleZoom).
       const raw = Math.exp(-e.deltaY * 0.0025)
       const factor = Math.min(1.5, Math.max(0.7, raw))
       applyRef.current(vp, zoomRef.current * factor, e.clientX, e.clientY)
+    }
+    const onWheel = (e: WheelEvent) => {
+      const vp = zoneOf(e)
+      if (!vp) return
+      // Shift+wheel always scrolls the diagram horizontally (plain Shift, no
+      // Cmd/Ctrl needed), in both wheel modes.
+      if (e.shiftKey) {
+        e.preventDefault()
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+        vp.scrollLeft += delta
+        return
+      }
+      const mod = e.metaKey || e.ctrlKey
+      if (wheelZoomRef.current) {
+        e.preventDefault()
+        if (mod) {
+          // In wheel-zoom mode, Cmd/Ctrl+wheel pans the diagram instead of
+          // zooming it: vertical wheel moves up/down, trackpad deltas move
+          // both axes.
+          vp.scrollTop += e.deltaY
+          vp.scrollLeft += e.deltaX
+        } else {
+          zoomByWheel(vp, e)
+        }
+        return
+      }
+      if (!mod) return
+      e.preventDefault()
+      zoomByWheel(vp, e)
     }
     document.addEventListener('wheel', onWheel, { passive: false, capture: true })
     return () => {
@@ -402,13 +452,38 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     e.stopPropagation()
     setFull(true)
   }
+  const cmdHover = cmdDown && hoverDiagram
+  const hoverTint = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)'
   const diagram = (
     <div
       className="niq-mermaid"
       onClick={openFullscreenFromClick}
+      onMouseOver={() => setHoverDiagram(true)}
+      onMouseOut={(e) => {
+        const related = e.relatedTarget as Node | null
+        if (!related || !e.currentTarget.contains(related)) setHoverDiagram(false)
+      }}
       style={{ width: `${zoom * 100}%`, margin: zoom <= 1 ? '0 auto' : 0 }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
+  )
+
+  const wheelZoomBtn = (
+    <button
+      className="btn-hover"
+      aria-pressed={wheelZoom}
+      data-mermaid-wheel-zoom=""
+      onClick={toggleWheelZoom}
+      title={t('mermaid.wheelZoomHint')}
+      style={{
+        ...btn,
+        color: wheelZoom ? colors.accent : colors.textDim,
+        borderColor: wheelZoom ? colors.accent : colors.border,
+        background: wheelZoom ? colors.accentBg : 'transparent',
+      }}
+    >
+      {t('mermaid.wheelZoom')}
+    </button>
   )
 
   const copyLabel =
@@ -436,6 +511,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current * 1.25)} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
       <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
       <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
+      {wheelZoomBtn}
       {copyBtn}
     </>
   )
@@ -449,8 +525,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           border: '1px solid ' + colors.border, borderRadius: 4,
           // The page's own surface, not a darker plate: a darker frame made
           // the diagram's fills (which are the page colour) read as brighter
-          // than they are. The border still marks the block.
+          // than they are. The border still marks the block. Cmd+hover tints
+          // THIS block while the reply card suppresses its own tint, so it is
+          // clear that the click opens the diagram rather than the message.
           background: colors.bg,
+          backgroundImage: cmdHover ? `linear-gradient(${hoverTint}, ${hoverTint})` : undefined,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
@@ -467,7 +546,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             // No border of its own: the block already draws one, and two
             // nested frames read as noise.
             overflow: 'auto', maxHeight: '70vh', borderRadius: 4,
-            cursor: dragging ? 'grabbing' : 'grab',
+            cursor: cmdDown ? 'pointer' : dragging ? 'grabbing' : 'grab',
             userSelect: dragging ? 'none' : undefined,
           }}
         >
