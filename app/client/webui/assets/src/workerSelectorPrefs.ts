@@ -53,10 +53,7 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
-// v2: the default changed from multi to single. The old unversioned key was
-// written with the previous default on every mount, so it cannot distinguish a
-// deliberate multi choice from the old default; ignore it and start at single.
-const MODE_KEY = 'niq-sidebar-worker-select-mode:v2'
+const MODE_KEY = 'niq-sidebar-worker-select-mode'
 const SAVED_VIEWS_KEY = 'niq-sidebar-saved-views'
 const COLLAPSED_WS_KEY = 'niq-sidebar-collapsed-workspaces'
 const GROUP_ORDER_KEY = 'niq-sidebar-group-order'
