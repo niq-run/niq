@@ -87,9 +87,10 @@ interface TalkViewProps {
   // verdict to the HIW (App wires it to the decisions API).
   onDecide?: (id: string, approved: boolean, note?: string) => void
   // Pending approval requests, shown as a pill in the header. Clicking it
-  // opens a compact approve/reject list; onOpenApprovals switches to the full
-  // approvals view.
+  // opens a compact list; each item can jump to the full approvals view
+  // focused on that request, and onOpenApprovals opens the whole inbox.
   pendingApprovals?: ApprovalEntry[]
+  onOpenApproval?: (id: string) => void
   onOpenApprovals?: () => void
   // Bumped by App each time the user sends a message. Sending is a strong
   // "return to the live bottom" signal: even if the user had scrolled up to
@@ -125,7 +126,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -275,14 +276,17 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // (workspace → approver): include when that caller is in scope. UI-
       // initiated chains (caller = the human UI) are outside the reason
       // conversation; the Approvals view owns them.
-      if (evt.type === 'approval.request') {
+      if (evt.type === 'approval.request' || evt.type === 'elicitation.request') {
         // The human's own requests always belong to the conversation they are
         // sitting in (this is the send-event form / an inline approval they
         // raised), whatever the origin field says. Worker-raised chains ride on
         // the originating caller instead: origin is the current field name,
         // worker_id the pre-rename spelling still present in persisted history.
         if (evt.worker_id === humanId) return true
-        const caller = evt.payload?.origin ?? evt.payload?.worker_id
+        const ctx = evt.type === 'elicitation.request' && evt.payload?.context && typeof evt.payload.context === 'object'
+          ? evt.payload.context
+          : undefined
+        const caller = ctx?.origin ?? evt.payload?.origin ?? ctx?.worker_id ?? evt.payload?.worker_id
         return typeof caller === 'string' && inReasonScope(caller)
       }
       if (talkWorkers.size === 0 && !workerTypesLoaded) return true
@@ -314,7 +318,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     for (const evt of events) {
       if (evt.request_id) {
         if (isToolResult(evt.type)) results[evt.request_id] = evt
-        else if (evt.type === 'approval.decision') decisions[evt.request_id] = evt
+        else if (evt.type === 'approval.decision' || evt.type === 'elicitation.response') decisions[evt.request_id] = evt
       }
     }
     return { results, decisions }
@@ -442,8 +446,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Approval pill, rendered in the header right after the title (no shadow —
   // the header row is flat like the rest of the chrome). It opens a compact
   // approve/reject list in place; the full view is one more click away.
-  const approvalPill = pendingApprovals.length > 0 && onOpenApprovals && onDecide ? (
-    <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApprovals={onOpenApprovals} />
+  const approvalPill = pendingApprovals.length > 0 && onOpenApprovals ? (
+    <ApprovalPopover approvals={pendingApprovals} onOpenApproval={onOpenApproval} onOpenApprovals={onOpenApprovals} />
   ) : null
 
   // The gap left above a row the arrows land on. Back-to-top uses 0 instead

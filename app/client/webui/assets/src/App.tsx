@@ -14,6 +14,7 @@ import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
 import { SidebarRevealContext } from './components/shell/SidebarReveal'
+import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
 import Onboarding from './components/shell/Onboarding'
@@ -42,10 +43,12 @@ import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
 import { isDesktopShell, readDesktopPaste } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
-import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchApprovals, decideApproval, fetchCredentialPrompts, submitCredentialPrompt, cancelCredentialPrompt, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
+import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
 import CredentialPromptModal from './views/CredentialPromptModal'
 import { parseWorkerJson } from './components/worker/workerJson'
-import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ApprovalEntry, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
+import { approvalsFromElicitations } from './components/elicitation/utils'
+import type { ElicitationAnswer } from './components/elicitation/ElicitationCard'
+import { isTalkPartnerType, isWorkerWorking, TALK_PARTNER_TYPES, USER_WORKER_ID, RESPONSE_ONLY_TYPES, type ElicitationEntry, type ElicitationListResult, type ContextInfo, type EventPayload, type InputContent, type ProjectInfo, type OnboardingState, type StagedAttachment, type ViewMode, type ViewSettings, type ViewSettingKey, type WatchEntry, type WorkerDetailTab, type WorkerInfo } from './types'
 
 // How many history events the WebUI pages back per /api/events/before call
 // (both the initial watermark backfill and the load-more pagination).
@@ -53,6 +56,8 @@ const HISTORY_PAGE = 100
 // The turn-usage backfill pages through only the accounting event types (see
 // TURN_USAGE_EVENT_TYPES); this is its page size, not a count of raw events.
 const TURN_BACKFILL_PAGE = 20
+const EMPTY_ELICITATIONS: ElicitationListResult = { pending: [], decided: [] }
+
 // Older events are merged into the timeline in small frames rather than as one
 // 100-row commit. A single commit spends ~100ms mounting rows and parsing
 // markdown, which is a visible hitch (especially at 120Hz); the scroll anchor
@@ -359,7 +364,7 @@ function viewFromLocation(): ViewMode | null {
 // entry per switch, so Back/Forward walk the pages you visited (and a reload
 // lands where you were). panel and view are exclusive; talk is the default view
 // and is left out, which keeps a project's plain URL its plain URL.
-function pushLocation(panel: Panel | null, view: ViewMode | null) {
+function pushLocation(panel: Panel | null, view: ViewMode | null, backToTalk = false) {
   const url = new URL(window.location.href)
   if (panel) url.searchParams.set('panel', panel)
   else url.searchParams.delete('panel')
@@ -368,8 +373,11 @@ function pushLocation(panel: Panel | null, view: ViewMode | null) {
 
   const next = url.pathname + url.search + url.hash
   const current = window.location.pathname + window.location.search + window.location.hash
-  if (next === current) return
-  window.history.pushState({ panel, view }, '', next)
+  if (next === current) {
+    window.history.replaceState({ panel, view, backToTalk }, '', next)
+    return
+  }
+  window.history.pushState({ panel, view, backToTalk }, '', next)
 }
 
 // FreezeWhenHidden keeps a cached conversation view mounted but stops it from
@@ -448,6 +456,13 @@ export default function App() {
     return legacy?.id ?? USER_WORKER_ID
   }, [workers])
   const [view, setView] = useState<ViewMode>(() => viewFromLocation() ?? 'talk')
+  // Header "Back to Talk" is only shown after a dedicated jump out of the
+  // conversation (approval items, trace links, …), never after a manual view
+  // switch in the sidebar. The history flag keeps that state across back/forward.
+  const [backToTalk, setBackToTalk] = useState(false)
+  const [focusedElicitationId, setFocusedElicitationId] = useState<string | null>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
   const [context, setContext] = useState<ContextInfo>({ mode: 'project' })
   // False until the first /api/context answer: the talk view is on screen
   // before the project API base is known, and it is still loading then.
@@ -502,8 +517,14 @@ export default function App() {
   // view behind.
   useEffect(() => {
     const onPop = () => {
+      const nextView = viewFromLocation() ?? 'talk'
+      const isProjectPath = /^\/p\/[^/]+/.test(window.location.pathname)
+      const st = window.history.state as { backToTalk?: boolean } | null
+      setBackToTalk(!!st?.backToTalk && isProjectPath && nextView !== 'talk')
+      if (nextView !== 'approvals') setFocusedElicitationId(null)
+      viewRef.current = nextView
       setPanel(panelFromLocation())
-      setView(viewFromLocation() ?? 'talk')
+      setView(nextView)
       refreshContext()
     }
     window.addEventListener('popstate', onPop)
@@ -1071,6 +1092,7 @@ export default function App() {
   // reload / back behave like pages. Leaving the panels drops the parameter
   // again.
   const selectPanel = (next: Panel) => {
+    setBackToTalk(false)
     setPanel(next)
     pushLocation(next, null)
   }
@@ -1088,6 +1110,8 @@ export default function App() {
     // Carry the project we came from so the control page can offer a direct
     // way back in its footer.
     const from = projectName ? '?from=' + encodeURIComponent(projectName) : ''
+    setBackToTalk(false)
+    setFocusedElicitationId(null)
     window.history.pushState({ spa: true }, '', CONTROL + '/' + from)
     setPanel(null)
     refreshContext()
@@ -1095,7 +1119,10 @@ export default function App() {
 
   const openProject = useCallback((id: string) => {
     window.history.pushState({ spa: true }, '', projectPath(id))
+    setBackToTalk(false)
+    setFocusedElicitationId(null)
     setPanel(null)
+    viewRef.current = 'talk'
     setView('talk')
     refreshContext()
   }, [refreshContext])
@@ -1175,14 +1202,37 @@ export default function App() {
     } catch {}
   }, [archived])
 
-  // Picking a View (talk/events/workers) leaves the management panels and
-  // closes the mobile drawer.
-  const selectView = (v: ViewMode) => {
+  // Shared view switch. `back` is true only for dedicated jumps out of the
+  // conversation; sidebar/manual switches leave it false.
+  const showView = useCallback((v: ViewMode, back: boolean, focusId: string | null) => {
+    setBackToTalk(v !== 'talk' && back)
+    setFocusedElicitationId(v === 'approvals' ? focusId : null)
+    viewRef.current = v
     setPanel(null)
     setView(v)
-    pushLocation(null, v)
+    pushLocation(null, v, v !== 'talk' && back)
     setSidebarOpen(false)
-  }
+  }, [])
+
+  // Manual view switching from the sidebar (or any ordinary navigation): no
+  // "Back to Talk" affordance is carried to the destination.
+  const selectView = useCallback((v: ViewMode) => {
+    showView(v, false, null)
+  }, [showView])
+
+  // A dedicated in-conversation entry point (approval item, trace link, …):
+  // preserve the back affordance only when the jump really starts in Talk.
+  const jumpFromTalk = useCallback((v: ViewMode, focusId: string | null = null) => {
+    showView(v, viewRef.current === 'talk', focusId)
+  }, [showView])
+
+  const openAllApprovals = useCallback(() => {
+    jumpFromTalk('approvals', null)
+  }, [jumpFromTalk])
+
+  const openApprovalElicitation = useCallback((id: string) => {
+    jumpFromTalk('approvals', id)
+  }, [jumpFromTalk])
 
   // ── SSE stream key ──
   // The SSE is a *project-level* subscription to the event stream. It
@@ -1383,10 +1433,16 @@ export default function App() {
     } catch { /* next poll retries */ }
   }, [workersURL])
 
-  // ── Approvals: the HIW tracks boundary-expansion approval requests; the
-  // app polls them for the nav badge and passes them to the approvals view and
-  // the talk view's inline quick-approve.
-  const [approvals, setApprovals] = useState<ApprovalEntry[]>([])
+  // ── Human elicitations: the user worker owns one unified inbox for
+  // decisions, schema-driven forms and URL/OAuth flows. The app polls it for
+  // the inbox view, nav badge, credential auto-prompts and browser
+  // notifications; legacy ApprovalEntry projections feed the talk quick-approve
+  // pill and the existing notification hook.
+  const [elicitations, setElicitations] = useState<ElicitationListResult>(EMPTY_ELICITATIONS)
+  const approvals = useMemo(
+    () => approvalsFromElicitations(elicitations.pending, elicitations.decided),
+    [elicitations],
+  )
   // Browser notifications for newly arrived approval requests. The scope is
   // the attached project, so switching projects does not announce the other
   // project's backlog.
@@ -1397,70 +1453,83 @@ export default function App() {
     toggle: toggleNotify,
     announce: announceApprovals,
     announceResponse,
-  } = useApprovalNotifications(notifyScope, view, () => selectView('approvals'))
+  } = useApprovalNotifications(notifyScope, view, openAllApprovals)
   announceResponseRef.current = announceResponse
+  const applyElicitations = useCallback((r: ElicitationListResult) => {
+    const next: ElicitationListResult = { pending: r.pending ?? [], decided: r.decided ?? [] }
+    setElicitations(next)
+    announceApprovals(approvalsFromElicitations(next.pending, next.decided))
+  }, [announceApprovals])
   useEffect(() => {
-    if (mode !== 'project') { setApprovals([]); return }
+    if (mode !== 'project') { setElicitations(EMPTY_ELICITATIONS); return }
     let alive = true
-    const load = () => fetchApprovals()
-      .then(r => {
-        if (!alive) return
-        const list = r.approvals ?? []
-        setApprovals(list)
-        announceApprovals(list)
-      })
-      .catch(() => { /* next poll retries */ })
-    load()
-    const t = setInterval(load, 5000)
-    return () => { alive = false; clearInterval(t) }
-  }, [mode, projectBase, announceApprovals])
-
-  const pendingApprovalCount = approvals.filter(a => !a.decision).length
-
-  // ── Credential prompts: pending token entry / OAuth device authorization
-  // flows from the credential worker. Polled per attached project.
-  const [credentialPrompts, setCredentialPrompts] = useState<import('./services/api').CredentialPrompt[]>([])
-  const reloadCredentialPrompts = useCallback(() => {
-    if (mode !== 'project') { setCredentialPrompts([]); return }
-    fetchCredentialPrompts()
-      .then(r => setCredentialPrompts(r.prompts ?? []))
-      .catch(() => { /* credential worker may be offline; next poll retries */ })
-  }, [mode])
-  useEffect(() => {
-    if (mode !== 'project') { setCredentialPrompts([]); return }
-    let alive = true
-    const load = () => fetchCredentialPrompts()
-      .then(r => { if (alive) setCredentialPrompts(r.prompts ?? []) })
+    const load = () => fetchElicitations()
+      .then(r => { if (alive) applyElicitations(r) })
       .catch(() => { /* next poll retries */ })
     load()
     const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }
-  }, [mode, projectBase])
-  const handleSubmitCredentialPrompt = useCallback(async (id: string, value: string) => {
-    await submitCredentialPrompt(id, { value })
-    reloadCredentialPrompts()
-  }, [reloadCredentialPrompts])
-  const handleCancelCredentialPrompt = useCallback(async (id: string) => {
-    await cancelCredentialPrompt(id)
-    reloadCredentialPrompts()
-  }, [reloadCredentialPrompts])
+  }, [mode, projectBase, applyElicitations])
 
-  // decide resolves one approval through HIW and refreshes immediately so the
-  // views reflect the decision without waiting for the next poll.
+  const pendingElicitationCount = elicitations.pending.length
+  const refreshElicitations = useCallback(async () => {
+    if (mode !== 'project') return
+    await fetchElicitations().then(applyElicitations).catch(() => {})
+  }, [mode, applyElicitations])
+
+  // answerElicitation routes one human response from the inbox or auto-prompt.
+  // Credential token values are written directly to the credential store, and
+  // other secret-marked form fields are stored the same way; only vault://
+  // references cross the bus.
+  const answerElicitation = useCallback(async (entry: ElicitationEntry, answer: ElicitationAnswer) => {
+    try {
+      if (entry.purpose === 'credential.token') {
+        if (answer.action === 'accept') {
+          const value = answer.secretValues?.token ?? Object.values(answer.secretValues ?? {})[0] ?? ''
+          if (!value) throw new Error(t('credentialPrompt.valueRequired'))
+          await submitCredentialPrompt(entry.id, { value })
+        } else {
+          await cancelCredentialPrompt(entry.id)
+        }
+        return
+      }
+      if (answer.action === 'accept' && answer.secretValues && Object.keys(answer.secretValues).length > 0) {
+        const content: Record<string, any> = { ...(answer.content ?? {}) }
+        const props = entry.requested_schema?.properties ?? {}
+        for (const [field, value] of Object.entries(answer.secretValues)) {
+          const schema = props?.[field]
+          const storeName = typeof schema?.['x-niq-secret-store'] === 'string' && schema['x-niq-secret-store']
+            ? schema['x-niq-secret-store']
+            : field
+          await putVault(storeName, value)
+          content[field] = 'vault://' + storeName
+        }
+        await respondElicitation(entry.id, { action: answer.action, content, note: answer.note })
+        return
+      }
+      await respondElicitation(entry.id, {
+        action: answer.action,
+        content: answer.content,
+        note: answer.note,
+      })
+    } finally {
+      await refreshElicitations()
+    }
+  }, [refreshElicitations, t])
+
+  const credentialPromptEntry = useMemo(
+    () => elicitations.pending.find(e => e.purpose === 'credential.token' || e.purpose === 'credential.oauth_device') ?? null,
+    [elicitations.pending],
+  )
+
+  // decide resolves one decision elicitation through the user worker and
+  // refreshes immediately so the views reflect it without waiting for a poll.
   const handleDecide = useCallback(async (id: string, approved: boolean, note = '') => {
     try {
-      await decideApproval(id, approved, note)
+      await respondElicitation(id, { action: approved ? 'accept' : 'decline', note })
     } catch { /* surfaced via the entry's state on next poll */ }
-    // The refresh goes through the same path as the poll, so a request that
-    // arrived meanwhile is announced right away instead of on the next tick.
-    fetchApprovals()
-      .then(r => {
-        const list = r.approvals ?? []
-        setApprovals(list)
-        announceApprovals(list)
-      })
-      .catch(() => {})
-  }, [announceApprovals])
+    await refreshElicitations()
+  }, [refreshElicitations])
 
   // A talk partner by id — the workers a message can be addressed to.
   const isPartnerId = useCallback((id: string) => {
@@ -1771,8 +1840,7 @@ export default function App() {
     if (!raw) return
     setClipboardWorkerPrompt(null)
     setPendingWorkerCreate({ raw, seq: Date.now() + Math.random() })
-    setView('workers')
-    pushLocation(null, 'workers')
+    selectView('workers')
   }
 
   // ResizablePanel reports width changes during drag; mark as dragged so the
@@ -1802,9 +1870,8 @@ export default function App() {
 
   const handleTraceClick = useCallback((traceId: string) => {
     setTraceFilter(traceId)
-    setView('events')
-    pushLocation(null, 'events')
-  }, [])
+    jumpFromTalk('events')
+  }, [jumpFromTalk])
 
   // Mentioning a worker from a talk badge appends @id to the input — an explicit
   // mention, so it does show up in the text. Kept stable (useCallback) so the
@@ -1897,19 +1964,25 @@ export default function App() {
   }, [])
 
   // Jump from a worker list / worker ID link into that worker's event stream.
+  // This stays inside the events view: a previously granted return target (e.g.
+  // from a trace jump) is preserved; a manual arrival has none.
   const handleSelectWorker = useCallback((id: string) => {
     setFilterWorkers(new Set([id]))
-    setView('events')
-    pushLocation(null, 'events')
-  }, [])
+    if (viewRef.current !== 'events') showView('events', false, null)
+  }, [showView])
 
   // Same jump, but from the detail drawer's Info tab: clear any open panel
   // first so the events list isn't covered by the drawer that launched it.
+  // When the drawer was opened over Talk, this is still a dedicated jump from
+  // the conversation and keeps the "Back to Talk" affordance.
   const openWorkerEvents = useCallback((id: string) => {
     setDetailOverlayId(null)
     setSelectedWorkerId(null)
-    handleSelectWorker(id)
-  }, [handleSelectWorker])
+    setFilterWorkers(new Set([id]))
+    if (viewRef.current === 'events') return
+    if (viewRef.current === 'talk') { jumpFromTalk('events'); return }
+    showView('events', false, null)
+  }, [jumpFromTalk, showView])
 
   // Toggle one traffic role (sent/received) in the events filter. Both roles
   // checked is the default and matches the unfiltered-by-role behavior.
@@ -2246,10 +2319,8 @@ export default function App() {
       setLeftWorkers(new Set([id]))
       focusPane(0)
     }
-    setView('talk')
-    setPanel(null)
-    pushLocation(null, 'talk')
-  }, [split, activePane, enterSplit, focusPane])
+    selectView('talk')
+  }, [split, activePane, enterSplit, focusPane, selectView])
   // The split's per-side hint/menu entries: open the worker in the named pane
   // (from the single view there is only the split action, so it falls back to
   // the same thing).
@@ -2258,10 +2329,8 @@ export default function App() {
     if (pi === 0) setLeftWorkers(new Set([id]))
     else setRightWorkers(new Set([id]))
     focusPane(pi)
-    setView('talk')
-    setPanel(null)
-    pushLocation(null, 'talk')
-  }, [split, openWorkerInSplit, focusPane])
+    selectView('talk')
+  }, [split, openWorkerInSplit, focusPane, selectView])
   // Closing a split window keeps the other pane and promotes it to the single
   // full-width view (Vim's :close / :only). Closing the left pane moves the
   // right pane's conversation, composer and view settings into the single view.
@@ -2356,9 +2425,7 @@ export default function App() {
   // focus to it; o/Enter then opens into the last focused talk pane.
   const focusTree = useCallback(() => {
     if (view !== 'talk' || panel) {
-      setPanel(null)
-      setView('talk')
-      pushLocation(null, 'talk')
+      selectView('talk')
     }
     setSidebarHidden(false)
     if (isMobile) {
@@ -2366,7 +2433,7 @@ export default function App() {
       return
     }
     focusSidebar()
-  }, [view, panel, isMobile, sidebarHidden, focusSidebar])
+  }, [view, panel, isMobile, sidebarHidden, focusSidebar, selectView])
   const exCommands: ExItem[] = useMemo(() => [
     {
       id: 'target',
@@ -2470,11 +2537,9 @@ export default function App() {
   const switchToWorker = useCallback((id: string) => {
     clearWorkerUnread(id)
     selectOnlyWorker(id)
-    setView('talk')
-    pushLocation(null, 'talk')
+    selectView('talk')
     setPaletteOpen(false)
-    setSidebarOpen(false)
-  }, [clearWorkerUnread, selectOnlyWorker])
+  }, [clearWorkerUnread, selectOnlyWorker, selectView])
   // Drag the mid divider: it sets the share of the row the left pane takes,
   // clamped so neither side can be dragged away.
   const startSplitDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -2705,7 +2770,8 @@ export default function App() {
         isMobile={isMobile}
         onDecide={handleDecide}
         pendingApprovals={approvals.filter(a => !a.decision)}
-        onOpenApprovals={() => selectView('approvals')}
+        onOpenApproval={openApprovalElicitation}
+        onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
         // A pane that is not the active one must not steer the other: only the
@@ -2741,7 +2807,15 @@ export default function App() {
     backgroundImage: bgUrl, backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
     opacity: imageOpacity,
   }
+  const viewBack = useMemo(() => {
+    if (!backToTalk || mode !== 'project' || panel || view === 'talk') return null
+    return {
+      onBack: () => { setFocusedElicitationId(null); selectView('talk') },
+      title: t('nav.backToTalk'),
+    }
+  }, [backToTalk, mode, panel, view, selectView, t])
   return (
+    <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
     <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
     {appBackground && (
@@ -2790,7 +2864,7 @@ export default function App() {
         panel={panel}
         onSelectPanel={selectPanel}
         archived={archived}
-        pendingApprovals={pendingApprovalCount}
+        pendingApprovals={pendingElicitationCount}
         notifyPermission={notifyPermission}
         notifyOn={notifyOn}
         onToggleNotify={toggleNotify}
@@ -2840,6 +2914,7 @@ export default function App() {
                 <span style={{ width: 14, height: 2, background: colors.textDim, borderRadius: 4 }} />
               </span>
             </button>
+            <ViewBackButton compact />
             <strong style={{ fontSize: fontSizes.md, color: colors.text }}>
               {panel === 'templates' ? t('sidebar.templates')
                 : panel === 'providers' ? t('sidebar.providers')
@@ -3063,7 +3138,7 @@ export default function App() {
           </div>
         ) : view === 'approvals' ? (
           <div key="approvals" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <ApprovalsView approvals={approvals} onDecide={handleDecide} isMobile={isMobile} />
+            <ApprovalsView pending={elicitations.pending} decided={elicitations.decided} onAnswer={answerElicitation} isMobile={isMobile} focusId={focusedElicitationId} />
           </div>
         ) : view === 'mcp' ? (
           <div key="mcp" className="fade-in" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -3266,9 +3341,8 @@ export default function App() {
         <ExCommandPalette prefix={exMenu} commands={exCommands} onClose={() => setExMenu(null)} />
       )}
       <CredentialPromptModal
-        prompt={credentialPrompts[0] ?? null}
-        onSubmitToken={handleSubmitCredentialPrompt}
-        onCancel={handleCancelCredentialPrompt}
+        entry={credentialPromptEntry}
+        onAnswer={answerElicitation}
       />
       {clipboardWorkerPrompt && (
         <div
@@ -3311,5 +3385,6 @@ export default function App() {
     </div>
     </SidebarRevealContext.Provider>
     </FocusProvider>
+    </ViewBackContext.Provider>
   )
 }

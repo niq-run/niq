@@ -306,6 +306,41 @@ export interface ApprovalListResult {
   approvals: ApprovalEntry[]
 }
 
+// Unified human elicitation protocol (core/itfs/elicitation):
+// decision approvals, schema-driven forms and URL/OAuth flows share one
+// user-worker-owned inbox and one response shape.
+export type ElicitationMode = 'decision' | 'form' | 'url'
+export type ElicitationAction = 'accept' | 'decline' | 'cancel'
+
+export interface ElicitationResponse {
+  action: ElicitationAction
+  content?: Record<string, any>
+  note?: string
+  timestamp?: number
+}
+
+export interface ElicitationEntry {
+  id: string
+  worker_id: string
+  trace_id?: string
+  mode: ElicitationMode
+  purpose?: string
+  message?: string
+  requested_schema?: Record<string, any>
+  url?: string
+  presentation?: Record<string, any>
+  context?: Record<string, any>
+  expires_at?: string
+  ephemeral?: boolean
+  timestamp: number
+  response?: ElicitationResponse | null
+}
+
+export interface ElicitationListResult {
+  pending: ElicitationEntry[]
+  decided: ElicitationEntry[]
+}
+
 export type ViewMode = 'talk' | 'events' | 'approvals' | 'workers' | 'mcp' | 'programs'
 
 // McpServerInfo is one remote MCP server as mcp.server.list reports it. An mcp

@@ -281,6 +281,7 @@ export function isToolInvocation(type: string): boolean {
     case 'reason.thinking':
     case 'reason.response':
     case 'approval.request':
+    case 'elicitation.request':
       return false
     default:
       return true

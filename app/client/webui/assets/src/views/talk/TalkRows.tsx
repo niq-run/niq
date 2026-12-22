@@ -434,9 +434,17 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         const quotePending = !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
         return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending} turnUsage={turnUsage[evt.id]} />
       }
-      case 'approval.request': {
-        const decision = decisionByRequestId[toolCallId(evt)]
-        return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />
+      case 'approval.request':
+      case 'elicitation.request': {
+        if (evt.type === 'approval.request' || evt.payload?.mode === 'decision') {
+          const decision = decisionByRequestId[toolCallId(evt)]
+          return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />
+        }
+        const callId = toolCallId(evt)
+        const resultEvt = resultsForRows[callId]
+        const partial = toolPartials[callId] || ''
+        const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
       }
       default: {
         const callId = toolCallId(evt)

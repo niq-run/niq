@@ -19,7 +19,7 @@ export interface BlockRowFact {
 // content (human input, model response) plus the process signals a reader must
 // not lose inside a chip (approvals, aborts, timeouts).
 export const KEEP_VISIBLE = new Set([
-  'worker.input', 'reason.response', 'approval.request', 'worker.abort', 'timer.timeout',
+  'worker.input', 'reason.response', 'elicitation.request', 'approval.request', 'worker.abort', 'timer.timeout',
 ])
 
 // keepsVisible decides whether an event renders as its own row or folds into the

@@ -16,16 +16,16 @@ export type WorkerCreateMode = 'managed' | 'external' | 'remote'
 // subAllowFromParams's defaults). Keep this table in sync with those builders:
 //
 //   reason            resolveReasonFamily       publish *  / allow.ready-gone-discover-abort-input
-//   workspace        buildWorkspaceSpec        request.*, worker.ready, approval.request / worker.discover
+//   workspace        buildWorkspaceSpec        request.*, worker.ready, elicitation.request / worker.discover
 //   niq              buildNIQSpec              worker.input, request.*, worker.ready / worker.input, worker.discover
-//   mcp              buildMCPSpec              request.*, worker.ready, approval.request, mcp.event, credential.ensure / worker.health, worker.ready, worker.gone
+//   mcp              buildMCPSpec              request.*, worker.ready, elicitation.request, mcp.event, credential.ensure / worker.health, worker.ready, worker.gone
 const MANAGED_DEFAULTS: Record<string, { publish: string[]; subscribe: string[] }> = {
   reason: {
     publish: ['*'],
     subscribe: ['worker.ready', 'worker.gone', 'worker.discover', 'worker.abort', 'worker.input'],
   },
   workspace: {
-    publish: ['request.*', 'worker.ready', 'approval.request'],
+    publish: ['request.*', 'worker.ready', 'elicitation.request'],
     subscribe: ['worker.discover'],
   },
   niq: {
@@ -33,7 +33,7 @@ const MANAGED_DEFAULTS: Record<string, { publish: string[]; subscribe: string[] 
     subscribe: ['worker.input', 'worker.discover'],
   },
   mcp: {
-    publish: ['request.*', 'worker.ready', 'approval.request', 'mcp.event', 'credential.ensure'],
+    publish: ['request.*', 'worker.ready', 'elicitation.request', 'mcp.event', 'credential.ensure'],
     subscribe: ['worker.health', 'worker.ready', 'worker.gone'],
   },
 }

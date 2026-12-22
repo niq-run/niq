@@ -521,8 +521,13 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
 
 function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
-  const approved = decision?.payload?.approved === true
+  const approved = decision?.type === 'elicitation.response'
+    ? decision.payload?.action === 'accept'
+    : decision?.payload?.approved === true
   const note = typeof decision?.payload?.note === 'string' ? decision.payload.note : ''
+  const requestCtx = evt.type === 'elicitation.request' && evt.payload?.context && typeof evt.payload.context === 'object'
+    ? evt.payload.context
+    : evt.payload ?? {}
   // A pending request starts open — it is asking for a decision. Once decided
   // it starts folded: the verdict line still shows under the header, the
   // payload stays one click away. expandedContent holds the ids whose state
@@ -534,8 +539,11 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   // The trigger, not the workspace that forwarded the request: that is who the
   // human is being asked to vouch for. The target path is the other half of
   // the decision.
-  const origin = typeof evt.payload?.origin === 'string' && evt.payload.origin !== '' ? evt.payload.origin : evt.worker_id
-  const targetPath = typeof evt.payload?.path === 'string' ? evt.payload.path : ''
+  const origin = typeof requestCtx?.origin === 'string' && requestCtx.origin !== '' ? requestCtx.origin : evt.worker_id
+  const targetPath = typeof requestCtx?.path === 'string' ? requestCtx.path : ''
+  const reason = typeof evt.payload?.message === 'string' && evt.payload.message !== ''
+    ? evt.payload.message
+    : t(requestCtx?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')
   return (
     <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -552,7 +560,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
         {targetPath && (
           <div style={{ marginTop: 6, fontFamily: 'monospace', fontSize: fontSizes.sm, color: colors.text, wordBreak: 'break-all' }}>{targetPath}</div>
         )}
-        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{t(evt.payload?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')}</div>
+        <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{reason}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
           <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />

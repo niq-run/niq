@@ -7,16 +7,16 @@ import type { ApprovalEntry } from '../../types'
 interface ApprovalPopoverProps {
   // Pending requests only (the caller filters decided history out).
   approvals: ApprovalEntry[]
-  onDecide: (id: string, approved: boolean, note?: string) => void
-  // Opens the full approvals view, where a note can be written.
+  // Opens the full approvals view focused on one request, where the complete
+  // context/schema and note controls live.
+  onOpenApproval?: (id: string) => void
   onOpenApprovals: () => void
 }
 
 // ApprovalPopover is the header's approval indicator: a pill that opens a
-// compact list right under it, so a pending boundary request can be approved or
-// rejected without leaving the conversation. The full view stays one click
-// away for the history and for a note.
-export default function ApprovalPopover({ approvals, onDecide, onOpenApprovals }: ApprovalPopoverProps) {
+// compact list right under it. Each item links into the full approvals page
+// focused on that request, where the whole elicitation can be handled.
+export default function ApprovalPopover({ approvals, onOpenApproval, onOpenApprovals }: ApprovalPopoverProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -127,8 +127,18 @@ export default function ApprovalPopover({ approvals, onDecide, onOpenApprovals }
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <span onClick={() => onDecide(a.id, true)} className="btn-hover" style={btn(true)}>{t('talk.approval.approve')}</span>
-                  <span onClick={() => onDecide(a.id, false)} className="btn-hover" style={btn(false)}>{t('talk.approval.reject')}</span>
+                  <span
+                    role="button"
+                    onClick={() => {
+                      setOpen(false)
+                      if (onOpenApproval) onOpenApproval(a.id)
+                      else onOpenApprovals()
+                    }}
+                    className="btn-hover"
+                    style={btn(true)}
+                  >
+                    {t('talk.approvalPopover.review')}
+                  </span>
                 </div>
               </div>
             )

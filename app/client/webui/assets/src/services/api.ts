@@ -3,6 +3,8 @@ import type {
   ApprovalListResult,
   ContextInfo,
   CreateWorkerResult,
+  ElicitationAction,
+  ElicitationListResult,
   EventPayload,
   EventPattern,
   InputContent,
@@ -643,11 +645,34 @@ export async function mutateWorkerMount(id: string, action: 'add' | 'remove', pa
 }
 
 // fetchApprovals lists the approval entries the HIW tracks (pending first,
-// then the decided history).
+// then the decided history). Kept for compatibility; new UI reads the unified
+// elicitation inbox below.
 export async function fetchApprovals(): Promise<ApprovalListResult> {
   const res = await fetch(p('/api/approvals'))
   if (!res.ok) throw new Error('approvals failed: ' + res.status)
   return res.json()
+}
+
+// fetchElicitations lists the user worker's unified human-action inbox:
+// pending decision/form/url requests plus the durable decided history.
+export async function fetchElicitations(): Promise<ElicitationListResult> {
+  const res = await fetch(p('/api/elicitations'))
+  if (!res.ok) throw new Error((await res.text()).trim() || 'elicitations failed: ' + res.status)
+  return res.json()
+}
+
+// respondElicitation answers one pending elicitation through the user worker.
+// Credential token prompts are rejected here and use submitCredentialPrompt.
+export async function respondElicitation(
+  id: string,
+  body: { action: ElicitationAction; content?: Record<string, unknown>; note?: string },
+): Promise<void> {
+  const res = await fetch(p(`/api/elicitations/${encodeURIComponent(id)}/respond`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || 'respond elicitation failed: ' + res.status)
 }
 
 // decideApproval forwards the human's verdict for one pending approval (by its

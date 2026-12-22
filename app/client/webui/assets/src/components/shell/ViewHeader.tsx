@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, withAlphaColor } from '../../theme'
 import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
+import ViewBackButton from './ViewBack'
 
 // Height aligned with the sidebar logo area (16px sidebar padding + 36px
 // logo + 4px margin): every view's bottom border sits on the same line as
@@ -77,6 +78,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
         {lead}
       </div>
       <div style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}>
+        <ViewBackButton />
         <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
         {count !== undefined && <span style={{ color: colors.textMuted, fontSize: fontSizes.md }}>({count})</span>}
         {after}
