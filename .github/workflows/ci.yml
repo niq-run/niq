@@ -27,18 +27,18 @@ permissions:
   contents: read
 
 jobs:
-  # The Go suites, on both platforms the product ships for and the ones whose
-  # behaviour differs where it matters: process signals, port holders, loopback
-  # binds. `-race` is the point of this job, not an extra: the bus is a
-  # concurrent event system and a race there kills a process, not a test.
+  # The Go suites. Unix behaviour (process signals, port holders, loopback
+  # binds) is covered on Linux; platform-specific Go files are either unix or
+  # windows and are compile-checked by the cross job. macOS-specific product
+  # code is the desktop shell, covered by the desktop build job when it changes.
+  # `-race` is the point of this job, not an extra: the bus is a concurrent
+  # event system and a race there kills a process, not a test. Keeping this
+  # off GitHub's capacity-constrained macOS runners avoids blocking PRs on a
+  # runner that never starts.
   go:
-    name: go test -race (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: go test -race (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -56,13 +56,9 @@ jobs:
   # because they observe the process boundary, not the packages: a green unit job
   # says nothing about whether `niq start` still records an address.
   e2e:
-    name: e2e (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: e2e (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -97,6 +93,8 @@ jobs:
       - run: GOOS=linux GOARCH=arm64 go build ./...
 
       - run: GOOS=darwin GOARCH=amd64 go build ./...
+
+      - run: GOOS=darwin GOARCH=arm64 go build ./...
 
   # The SDK is versioned and published separately, but it is still code in this
   # repository and its tests are fast.
