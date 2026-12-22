@@ -35,9 +35,9 @@ func buildMCPSpec(ctx builtin.BuildContext, cfg coreworker.WorkerConfig) (corewo
 		[]event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
-			// Elicitation approval goes to the configured approver; remote MCP
-			// events are delivered directed to the subscribing worker.
-			event.NewPublishPattern("approval.request"),
+			// Elicitation goes to the configured responder; remote MCP events are
+			// delivered directed to the subscribing worker.
+			event.NewPublishPattern(event.TypeElicitationRequest),
 			event.NewPublishPattern("mcp.event"),
 			// Auth configs ask the credential broker for tokens/OAuth flows.
 			event.NewPublishPattern("credential.ensure"),

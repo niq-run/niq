@@ -61,7 +61,7 @@ on-disk templates (including legacy template bodies). Their state directories
 under `workers/<id>/` are kept so snapshots such as armed timers survive the
 transition. Identities for fixed builtin ids are left for the assembly to
 refresh at boot; identities of removed custom ids (e.g. `timer2`) are retired.
-The step is idempotent; `CompatibilityVersion` 5 gates its one-time run.
+The step is idempotent; `CompatibilityVersion` 6 gates its one-time run (which also upgrades the default mcp/workspace publish grants from the legacy approval events to `elicitation.request`).
 
 ## Convert once, with a marker
 

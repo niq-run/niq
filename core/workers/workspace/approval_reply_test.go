@@ -9,12 +9,13 @@ import (
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
-// replyBlock pulls the self-describing reply block out of an approval.request.
+// replyBlock pulls the self-describing reply block out of an elicitation.request context.
 func replyBlock(t *testing.T, payload map[string]any) map[string]any {
 	t.Helper()
-	raw, ok := payload["reply"]
+	ctx, _ := payload["context"].(map[string]any)
+	raw, ok := ctx["reply"]
 	if !ok {
-		t.Fatalf("approval.request payload has no reply block: %+v", payload)
+		t.Fatalf("elicitation.request payload has no context.reply block: %+v", payload)
 	}
 	// The block has to survive the bus's JSON round-trip; re-decode so the
 	// assertion sees what a peer would see.
@@ -40,8 +41,8 @@ func TestApprovalRequestCarriesReplyHint(t *testing.T) {
 	req := h.ch.sent[0]
 	reply := replyBlock(t, req.Payload)
 
-	if reply["event"] != string(event.TypeApprovalDecision) || reply["target"] != "ws-approval" {
-		t.Fatalf("reply = %+v, want event approval.decision targeting ws-approval", reply)
+	if reply["event"] != string(event.TypeElicitationResponse) || reply["target"] != "ws-approval" {
+		t.Fatalf("reply = %+v, want event elicitation.response targeting ws-approval", reply)
 	}
 	tmpl, ok := reply["payload_template"].(map[string]any)
 	if !ok {
@@ -50,11 +51,11 @@ func TestApprovalRequestCarriesReplyHint(t *testing.T) {
 	if tmpl["request_id"] != req.ID {
 		t.Fatalf("template request_id = %v, want the event id %s", tmpl["request_id"], req.ID)
 	}
-	if _, ok := tmpl["approved"]; !ok {
-		t.Fatalf("template must show the approved argument: %+v", tmpl)
+	if _, ok := tmpl["action"]; !ok {
+		t.Fatalf("template must show the action argument: %+v", tmpl)
 	}
 	hint, _ := reply["hint"].(string)
-	if !strings.Contains(hint, "approval.decision") || !strings.Contains(hint, "request_id") {
+	if !strings.Contains(hint, "elicitation.response") || !strings.Contains(hint, "request_id") {
 		t.Fatalf("hint does not explain the answer: %q", hint)
 	}
 	if approved, _ := reply["approved_effect"].(string); !strings.Contains(approved, "mounted") {
@@ -65,7 +66,7 @@ func TestApprovalRequestCarriesReplyHint(t *testing.T) {
 	extra := t.TempDir()
 	h.ch.reset()
 	h.w.handleMountAdd(event.New(TypeMountAdd, "reason-1", map[string]any{"path": extra}))
-	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeApprovalRequest {
+	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeElicitationRequest {
 		t.Fatalf("sent = %+v, want one approval.request", h.ch.sent)
 	}
 	mountReply := replyBlock(t, h.ch.sent[0].Payload)
@@ -87,8 +88,8 @@ func TestDecisionAsCapabilityCall(t *testing.T) {
 	h.w.dispatchHandler(context.Background(), toolCall("read", "caller-1", map[string]any{"path": h.outsideFile}))
 	req := h.ch.sent[0]
 
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{
-		"request_id": req.ID, "approved": true,
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{
+		"request_id": req.ID, "action": "accept",
 	})
 	decision.RequestId = "approver-call-1"
 	if !h.w.DispatchExtension(decision) {
@@ -100,7 +101,7 @@ func TestDecisionAsCapabilityCall(t *testing.T) {
 	if !ok {
 		t.Fatalf("no request.completed for the approver's call")
 	}
-	if answered.Payload["request_id"] != req.ID || answered.Payload["approved"] != true || answered.Payload["resolved"] != true {
+	if answered.Payload["request_id"] != req.ID || answered.Payload["action"] != "accept" || answered.Payload["resolved"] != true {
 		t.Fatalf("approver reply = %+v", answered.Payload)
 	}
 	if mounted, _ := answered.Payload["mounted"].(string); mounted == "" {
@@ -129,14 +130,14 @@ func TestDecisionCapabilityCallErrors(t *testing.T) {
 		sender  string
 		want    string
 	}{
-		{"unknown request", map[string]any{"request_id": "nope", "approved": true}, "approver-w", "unknown approval request"},
-		{"missing verdict", map[string]any{"request_id": req.ID}, "approver-w", "approved (bool) is required"},
-		{"not the approver", map[string]any{"request_id": req.ID, "approved": true}, "intruder", "not the approver"},
+		{"unknown request", map[string]any{"request_id": "nope", "action": "accept"}, "approver-w", "unknown approval request"},
+		{"missing action", map[string]any{"request_id": req.ID}, "approver-w", "action (accept|decline|cancel) is required"},
+		{"not the approver", map[string]any{"request_id": req.ID, "action": "accept"}, "intruder", "not the approver"},
 	}
 	for i, c := range cases {
-		evt := event.New(event.TypeApprovalDecision, c.sender, c.payload)
+		evt := event.New(event.TypeElicitationResponse, c.sender, c.payload)
 		evt.RequestId = "approver-call-" + c.name
-		h.w.handleApprovalDecision(evt)
+		h.w.handleElicitationResponse(evt)
 		reply, ok := h.ch.waitForReplyTo(evt.RequestId, event.TypeRequestFailed, testTimeout)
 		if !ok {
 			t.Fatalf("%s: no request.failed for the approver's call %d", c.name, i)
@@ -150,11 +151,11 @@ func TestDecisionCapabilityCallErrors(t *testing.T) {
 		t.Fatalf("pending approvals = %d, want the request still parked", len(h.w.parkedApprovals()))
 	}
 	// The real approver still resolves it.
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{
-		"request_id": req.ID, "approved": false, "note": "still no",
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{
+		"request_id": req.ID, "action": "decline", "note": "still no",
 	})
 	decision.RequestId = "approver-call-final"
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 	if _, ok := h.ch.waitForReplyTo("caller-1-read", event.TypeRequestFailed, testTimeout); !ok {
 		t.Fatal("the parked call was not failed after the denial")
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/niq-run/niq/app/standalone/credentials"
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/secret"
 )
@@ -18,13 +19,18 @@ import (
 type captureChannel struct {
 	mu   sync.Mutex
 	sent []event.Event
+	ack  func(event.Event)
 }
 
 func (c *captureChannel) ID() string { return "capture" }
 func (c *captureChannel) Send(_ context.Context, evt event.Event, _ ...string) error {
 	c.mu.Lock()
 	c.sent = append(c.sent, evt)
+	ack := c.ack
 	c.mu.Unlock()
+	if ack != nil {
+		go ack(evt)
+	}
 	return nil
 }
 func (c *captureChannel) Broadcast(context.Context, event.Event) error { return nil }
@@ -78,6 +84,17 @@ func (c *captureChannel) replyFailed(t *testing.T, requestID string) string {
 	return ""
 }
 
+func (c *captureChannel) findSent(pred func(event.Event) bool) (event.Event, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, evt := range c.sent {
+		if pred(evt) {
+			return evt, true
+		}
+	}
+	return event.Event{}, false
+}
+
 func newTestWorker(t *testing.T, resolve func(string) string) (*Worker, *captureChannel, *credentials.Store) {
 	t.Helper()
 	store := credentials.New(t.TempDir())
@@ -91,6 +108,19 @@ func newTestWorker(t *testing.T, resolve func(string) string) (*Worker, *capture
 		Secrets: store,
 		Resolve: resolve,
 	})
+	// The user worker's immediate "received" ack for elicitation.request.
+	ch.ack = func(evt event.Event) {
+		if evt.Type != event.TypeElicitationRequest || evt.RequestId == "" {
+			return
+		}
+		ack := event.New(event.TypeRequestCompleted, "user", map[string]any{
+			"elicitation_id": evt.RequestId,
+			"status":         "received",
+		})
+		ack.RequestId = evt.RequestId
+		ack.TraceID = evt.TraceID
+		w.Step(ack)
+	}
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -106,14 +136,10 @@ func ensure(t *testing.T, w *Worker, ch *captureChannel, rid string, payload map
 	return ch.reply(t, rid)
 }
 
-func completePrompt(t *testing.T, w *Worker, ch *captureChannel, rid, flowID, status, ref string) map[string]any {
-	t.Helper()
-	evt := event.New(EvtPromptComplete, "user", map[string]any{
-		"flow_id": flowID, "status": status, "secret_ref": ref,
-	})
-	evt.RequestId = rid
-	w.handlePromptComplete(context.Background(), evt)
-	return ch.reply(t, rid)
+func respondPrompt(w *Worker, flowID string, resp elicitation.Response) {
+	evt := event.New(event.TypeElicitationResponse, "user", resp.Payload())
+	evt.RequestId = flowID
+	w.handleElicitationResponse(context.Background(), evt)
 }
 
 func TestEnsureTokenPromptReusesStore(t *testing.T) {
@@ -141,33 +167,52 @@ func TestEnsureTokenPromptReusesStore(t *testing.T) {
 	if flowID == "" {
 		t.Fatalf("missing flow_id: %#v", pending)
 	}
+	// The prompt action was submitted to the user worker as an elicitation
+	// request (and acked by the fake channel helper in newTestWorker).
+	promptReq, ok := ch.findSent(func(e event.Event) bool {
+		return e.Type == event.TypeElicitationRequest && e.RequestId == flowID
+	})
+	if !ok {
+		t.Fatal("elicitation.request was not sent to the user worker")
+	}
+	if promptReq.Payload["mode"] != elicitation.ModeForm || promptReq.Payload["purpose"] != elicitation.PurposeCredentialToken || promptReq.Payload["ephemeral"] != true {
+		t.Fatalf("token elicitation payload = %#v", promptReq.Payload)
+	}
+	ctxMap, _ := promptReq.Payload["context"].(map[string]any)
+	if ctxMap["name"] != "token/notion" || ctxMap["label"] != "Notion" {
+		t.Fatalf("token elicitation context = %#v", ctxMap)
+	}
+	schema, _ := promptReq.Payload["requested_schema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	field, _ := props["token"].(map[string]any)
+	if field[elicitation.SchemaWidget] != elicitation.WidgetSecret || field[elicitation.SchemaSecretStore] != "token/notion" {
+		t.Fatalf("token schema field = %#v", field)
+	}
+	rawPrompt, _ := json.Marshal(promptReq.Payload)
+	for _, forbidden := range []string{"ntn_secret", "device_code", "client_secret", "access_token"} {
+		if strings.Contains(string(rawPrompt), forbidden) {
+			t.Fatalf("token elicitation leaked %q: %s", forbidden, rawPrompt)
+		}
+	}
 
-	listEvt := event.New(EvtPromptsList, "user", map[string]any{})
-	listEvt.RequestId = "list-1"
-	w.handlePromptsList(context.Background(), listEvt)
-	list := ch.reply(t, "list-1")
-	prompts, _ := list["prompts"].([]any)
-	if len(prompts) != 1 {
-		t.Fatalf("prompts = %#v, want 1", prompts)
-	}
-	pv := prompts[0].(map[string]any)
-	if pv["kind"] != "token" || pv["name"] != "token/notion" || pv["label"] != "Notion" || pv["flow_id"] != flowID {
-		t.Fatalf("prompt view = %#v", pv)
-	}
-	if _, leaked := pv["value"]; leaked {
-		t.Fatalf("prompt view leaked value: %#v", pv)
-	}
-
-	// The WebUI/API writes the token to the store directly, then completes with
+	// The WebUI/API writes the token to the store directly, then responds with
 	// only the reference over the bus.
 	if err := store.PutEntry("token/notion", &secret.Secret{
 		Kind: secret.KindToken, Data: map[string]any{"value": "ntn_secret"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	done := completePrompt(t, w, ch, "complete", flowID, "saved", "vault://token/notion")
-	if done["status"] != "completed" || done["secret_ref"] != "vault://token/notion" {
-		t.Fatalf("prompt complete = %#v", done)
+	respondPrompt(w, flowID, elicitation.Response{
+		Action:  elicitation.ActionAccept,
+		Content: map[string]any{"secret_ref": "vault://token/notion"},
+	})
+	if _, ok := ch.findSent(func(e event.Event) bool {
+		return e.Type == event.TypeElicitationDismiss && e.Payload["elicitation_id"] == flowID && e.Payload["status"] == flowCompleted
+	}); !ok {
+		t.Fatal("elicitation.dismiss was not sent after completion")
+	}
+	if f := w.getFlow(flowID); f == nil || f.Status != flowCompleted || f.SecretRef != "vault://token/notion" {
+		t.Fatalf("flow after response = %+v", f)
 	}
 	ready = ensure(t, w, ch, "ready", map[string]any{"kind": "token", "name": "token/notion"})
 	if ready["status"] != "ready" || ready["secret_ref"] != "vault://token/notion" {
@@ -187,9 +232,9 @@ func TestEnsureTokenPromptReusesStore(t *testing.T) {
 		t.Fatalf("force ensure = %#v", force)
 	}
 	forceID := force["flow_id"].(string)
-	cancel := completePrompt(t, w, ch, "cancel", forceID, "cancelled", "")
-	if cancel["status"] != flowCancelled {
-		t.Fatalf("cancel = %#v", cancel)
+	respondPrompt(w, forceID, elicitation.Response{Action: elicitation.ActionCancel})
+	if f := w.getFlow(forceID); f == nil || f.Status != flowCancelled {
+		t.Fatalf("flow after cancel = %+v", f)
 	}
 	// Cancelled prompt doesn't remove the existing valid token.
 	ready = ensure(t, w, ch, "after-cancel", map[string]any{"kind": "token", "name": "token/notion"})
@@ -198,17 +243,21 @@ func TestEnsureTokenPromptReusesStore(t *testing.T) {
 	}
 }
 
-func TestPromptCompleteSavedRequiresTokenSecret(t *testing.T) {
+func TestElicitationResponseRequiresTokenSecret(t *testing.T) {
 	w, ch, store := newTestWorker(t, nil)
 	p := ensure(t, w, ch, "p1", map[string]any{"kind": "token", "name": "token/x"})
 	flowID := p["flow_id"].(string)
-	evt := event.New(EvtPromptComplete, "user", map[string]any{
-		"flow_id": flowID, "status": "saved", "secret_ref": "vault://token/x",
+	respondPrompt(w, flowID, elicitation.Response{
+		Action:  elicitation.ActionAccept,
+		Content: map[string]any{"secret_ref": "vault://token/x"},
 	})
-	evt.RequestId = "bad"
-	w.handlePromptComplete(context.Background(), evt)
-	if msg := ch.replyFailed(t, "bad"); !strings.Contains(msg, "not readable") {
-		t.Fatalf("missing secret error = %q", msg)
+	if f := w.getFlow(flowID); f == nil || f.Status != flowPending {
+		t.Fatalf("missing secret completed flow: %+v", f)
+	}
+	if _, ok := ch.findSent(func(e event.Event) bool {
+		return e.Type == event.TypeElicitationDismiss && e.Payload["elicitation_id"] == flowID
+	}); ok {
+		t.Fatal("missing secret sent a dismiss")
 	}
 	// Wrong kind is rejected too.
 	if err := store.PutEntry("token/x", &secret.Secret{
@@ -216,13 +265,12 @@ func TestPromptCompleteSavedRequiresTokenSecret(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	evt2 := event.New(EvtPromptComplete, "user", map[string]any{
-		"flow_id": flowID, "status": "saved", "secret_ref": "vault://token/x",
+	respondPrompt(w, flowID, elicitation.Response{
+		Action:  elicitation.ActionAccept,
+		Content: map[string]any{"secret_ref": "vault://token/x"},
 	})
-	evt2.RequestId = "bad2"
-	w.handlePromptComplete(context.Background(), evt2)
-	if msg := ch.replyFailed(t, "bad2"); !strings.Contains(msg, "not a non-empty token") {
-		t.Fatalf("wrong kind error = %q", msg)
+	if f := w.getFlow(flowID); f == nil || f.Status != flowPending {
+		t.Fatalf("wrong kind completed flow: %+v", f)
 	}
 }
 
@@ -300,23 +348,24 @@ func TestOAuthDeviceFlowStoreRefreshAndPrompts(t *testing.T) {
 	}
 	flowID := pending["flow_id"].(string)
 
-	// Prompt list while pending: safe display metadata only.
-	listEvt := event.New(EvtPromptsList, "user", map[string]any{})
-	listEvt.RequestId = "plist"
-	w.handlePromptsList(context.Background(), listEvt)
-	list := ch.reply(t, "plist")
-	prompts := list["prompts"].([]any)
-	if len(prompts) != 1 {
-		t.Fatalf("oauth prompts = %#v", prompts)
+	// OAuth device prompt is a URL-mode elicitation with safe presentation only.
+	promptReq, ok := ch.findSent(func(e event.Event) bool {
+		return e.Type == event.TypeElicitationRequest && e.RequestId == flowID
+	})
+	if !ok {
+		t.Fatal("oauth elicitation.request not sent")
 	}
-	pv := prompts[0].(map[string]any)
-	if pv["kind"] != "oauth" || pv["user_code"] != "ABCD-1234" || pv["flow_id"] != flowID {
-		t.Fatalf("oauth prompt view = %#v", pv)
+	if promptReq.Payload["mode"] != elicitation.ModeURL || promptReq.Payload["purpose"] != elicitation.PurposeCredentialOAuthDevice || promptReq.Payload["ephemeral"] != true {
+		t.Fatalf("oauth elicitation payload = %#v", promptReq.Payload)
 	}
-	raw, _ := json.Marshal(pv)
+	pres, _ := promptReq.Payload["presentation"].(map[string]any)
+	if pres["kind"] != elicitation.WidgetOAuthDevice || pres["user_code"] != "ABCD-1234" || pres["flow_id"] != flowID {
+		t.Fatalf("oauth presentation = %#v", pres)
+	}
+	raw, _ := json.Marshal(promptReq.Payload)
 	for _, forbidden := range []string{"device-secret-XYZ", "client-shh", "access-1", "refresh-1"} {
 		if strings.Contains(string(raw), forbidden) {
-			t.Fatalf("prompt view leaked %q: %s", forbidden, raw)
+			t.Fatalf("oauth elicitation leaked %q: %s", forbidden, raw)
 		}
 	}
 
@@ -369,6 +418,20 @@ func TestOAuthDeviceFlowStoreRefreshAndPrompts(t *testing.T) {
 	}
 	if entry.Data["resource"] != srv.URL+"/mcp" || entry.Data["issuer"] != srv.URL {
 		t.Fatalf("stored oauth metadata = %#v", entry.Data)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := ch.findSent(func(e event.Event) bool {
+			return e.Type == event.TypeElicitationDismiss && e.Payload["elicitation_id"] == flowID
+		}); ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := ch.findSent(func(e event.Event) bool {
+		return e.Type == event.TypeElicitationDismiss && e.Payload["elicitation_id"] == flowID
+	}); !ok {
+		t.Fatal("oauth elicitation.dismiss was not sent after device completion")
 	}
 
 	// expires_in=1 is inside the 30s refresh skew, so the next ensure refreshes

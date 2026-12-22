@@ -3,13 +3,15 @@
 //
 // It is an ordinary worker with two jobs: publishing the user's input on the bus
 // (the surface does that through the embedded BaseWorker's Send/Request) and
-// serving approvals — parking what a peer asks a user to confirm, and answering
-// with the user's decision. Everything that faces a person sits outside, next
-// to the surface that renders it, and installs this worker as its bus handle.
+// holding the unified elicitation inbox — parking what a peer asks a user to
+// decide, fill in, or authorize, and answering with the user's response.
+// Everything that faces a person sits outside, next to the surface that renders
+// the inbox, and installs this worker as its bus handle.
 package user
 
 import (
 	"context"
+	"fmt"
 
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/kit/baseworker"
@@ -25,15 +27,16 @@ type Config struct {
 	Description string
 	// Bus is the worker-side channel, provided by the assembly.
 	Bus corebus.WorkerSideChannel
-	// OnDurableChange is invoked when the approval inbox changed and must
+	// OnDurableChange is invoked when durable elicitations changed and must
 	// survive a restart. Nil leaves signalling off.
 	OnDurableChange func()
 }
 
-// Worker is the user worker: approvals plus the bus participation every worker
-// gets from baseworker.
+// Worker is the user worker: the unified elicitation inbox plus the bus
+// participation every worker gets from baseworker.
 type Worker struct {
 	baseworker.BaseWorker
+	elicitations *elicitationInbox
 }
 
 // New builds the worker. It does not touch the bus: Start does.
@@ -44,17 +47,17 @@ func New(cfg Config) *Worker {
 	}
 	desc := cfg.Description
 	if desc == "" {
-		desc = "Human interface worker: WebUI input, approvals, and conversation."
+		desc = "Human interface worker: WebUI input, elicitations, and conversation."
 	}
-	w := &Worker{}
+	w := &Worker{elicitations: newElicitationInbox()}
 	w.BaseWorker = baseworker.NewBaseWorker(cfg.ID, cfg.Bus)
 	w.SetPresence(baseworker.Presence{Type: typ, Description: desc})
-	// The user answers approvals here: the worker declares the capability in
-	// its watch contract and parks requests for the surface to render.
-	w.EnableApprovals()
 	if cfg.OnDurableChange != nil {
 		w.SetOnDurableChange(cfg.OnDurableChange)
 	}
+	// The user answers elicitations here: the worker declares the capability in
+	// its watch contract and parks requests for the surface to render.
+	w.registerElicitationExtensions()
 	return w
 }
 
@@ -72,13 +75,18 @@ func (w *Worker) Stop() error {
 	return nil
 }
 
-// Snapshot captures what must survive a restart: the approval inbox.
+// Snapshot captures what must survive a restart: durable elicitations (and
+// their decided history). Ephemeral credential prompts are deliberately absent.
 func (w *Worker) Snapshot() ([]byte, error) {
-	return w.SnapshotApprovals()
+	return w.elicitations.snapshot()
 }
 
-// Restore rehydrates the approval inbox. Called after construction, before
-// Start, so a request parked before the restart is still answerable.
+// Restore rehydrates durable elicitations. Called after construction, before
+// Start, so a request parked before restart is still answerable. Ephemeral
+// prompts are never restored.
 func (w *Worker) Restore(state []byte) error {
-	return w.RestoreApprovals(state)
+	if err := w.elicitations.restore(state); err != nil {
+		return fmt.Errorf("user: restore elicitations: %w", err)
+	}
+	return nil
 }

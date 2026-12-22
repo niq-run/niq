@@ -6,7 +6,7 @@
 //
 // The event loop must stay free while approval is pending — the decision
 // arrives on the same channel — so requestApproval returns instead of
-// blocking, and handleApprovalDecision completes the work.
+// blocking, and handleElicitationResponse completes the work.
 package workspace
 
 import (
@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	backend "github.com/niq-run/niq/core/kit/wsbackend"
@@ -55,7 +56,7 @@ func (p *pendingApproval) toolCall() baseworker.ToolCall {
 
 // requestApproval parks the tool call and asks the approver to expand the
 // boundary (mount the escaped path). The call is NOT answered here — it stays
-// open until the approval.decision resolves it. Without an approver the call
+// open until the elicitation.response resolves it. Without an approver the call
 // fails immediately (the historical behaviour).
 //
 // The approved object is the escaped path ITSELF — existence is not checked
@@ -75,20 +76,23 @@ func (w *WorkspaceWorker) requestApproval(ctx context.Context, tc baseworker.Too
 	// operation in motion, and which directory the boundary must grow by. The
 	// rest of a tool call (its name, arguments, the current mount list) is
 	// noise in the inbox; the reply block below is the machine contract.
-	payload := map[string]any{
-		"origin": tc.CallerID, // who set this in motion (reason worker / human UI)
-		"action": "mount.add",
-		"path":   escapedPath,
-	}
-	evt := event.New(event.TypeApprovalRequest, w.ID(), payload)
+	evt := event.New(event.TypeElicitationRequest, w.ID(), map[string]any{})
 	evt.RequestId = evt.ID // the decision echoes this back
 	evt.TraceID = tc.TraceID
-	// Self-describing reply contract: the approver may be an automated worker
-	// (a reason worker) whose model must be able to answer from the request
-	// alone.
-	evt.Payload["reply"] = approvalReplyHint(w.ID(), evt.ID,
-		"the escaped path (its directory, for a file) is mounted and the parked "+tc.Name+" call is retried; the retried call's own reply goes to the original caller",
-		"the parked "+tc.Name+" call fails with the denial note")
+	req := elicitation.Request{
+		Mode:    elicitation.ModeDecision,
+		Purpose: elicitation.PurposeWorkspaceApproval,
+		Message: "Allow mounting " + escapedPath + " for " + tc.CallerID + "?",
+		Context: map[string]any{
+			"origin": tc.CallerID, // who set this in motion (reason worker / human UI)
+			"action": "mount.add",
+			"path":   escapedPath,
+			"reply": approvalReplyHint(w.ID(), evt.ID,
+				"the escaped path (its directory, for a file) is mounted and the parked "+tc.Name+" call is retried; the retried call's own reply goes to the original caller",
+				"the parked "+tc.Name+" call fails with the denial note"),
+		},
+	}
+	evt.Payload = req.Payload()
 	if err := w.Channel.Send(ctx, evt, approver); err != nil {
 		log.Printf("[workspace %s] approval request to %s: %v", w.ID(), approver, err)
 		w.ReplyFailed(tc.CallerID, tc.CallID, "approval request failed: "+err.Error(), tc.TraceID)
@@ -113,7 +117,7 @@ func (w *WorkspaceWorker) requestApproval(ctx context.Context, tc baseworker.Too
 }
 
 // approvalReplyHint is the "reply" block carried inside every
-// approval.request payload. It exists because the approver may be an
+// elicitation.request context. It exists because the responder may be an
 // automated worker: a reason worker's model sees the payload as JSON and must
 // be able to produce the decision from the request alone, without reading the
 // workspace's source. The block names the answer event, the target, an exact
@@ -122,53 +126,52 @@ func approvalReplyHint(workspaceID, requestID, approveEffect, denyEffect string)
 	// Reason workers expose a peer capability as <worker>__<event with dots as
 	// underscores>; naming it here saves the model from mapping one to the
 	// other. The capability's own description stays authoritative.
-	toolName := workspaceID + "__" + strings.ReplaceAll(string(event.TypeApprovalDecision), ".", "_")
+	toolName := workspaceID + "__" + strings.ReplaceAll(string(event.TypeElicitationResponse), ".", "_")
 	return map[string]any{
-		"event":  string(event.TypeApprovalDecision),
+		"event":  string(event.TypeElicitationResponse),
 		"target": workspaceID,
 		"payload_template": map[string]any{
 			"request_id": requestID,
-			"approved":   "<bool>",
+			"action":     "accept|decline|cancel",
 			"note":       "<optional string: why, shown to the requester on denial>",
 		},
 		"approved_effect": approveEffect,
 		"denied_effect":   denyEffect,
 		"hint": fmt.Sprintf(
-			"Answer by calling this worker's approval.decision capability (tool %s from a reason worker, or an approval.decision "+
-				"event sent to %s) with the payload above; request_id is this request's id. One verdict resolves this request "+
+			"Answer by calling this worker's elicitation.response capability (tool %s from a reason worker, or an elicitation.response "+
+				"event sent to %s) with the payload above; request_id is this elicitation's id. One response resolves this request "+
 				"once — do not answer the original requester, the workspace resolves the parked operation itself.", toolName, workspaceID),
 	}
 }
 
-// registerApprovalDecisionExtension declares the approving side of the
-// approval protocol as a CALLABLE capability, so an automated approver has a
-// discoverable tool instead of having to know the protocol. The human UI's
-// interface worker sends the same event as a plain directed reply (echoing the
-// request id, without a request_id argument); both forms land here.
-func (w *WorkspaceWorker) registerApprovalDecisionExtension() {
+// registerElicitationResponseExtension declares the approving side of the
+// elicitation protocol as a CALLABLE capability, so an automated responder has a
+// discoverable tool instead of having to know the protocol. The human UI's user
+// worker sends the same event as a plain directed reply (echoing the request id).
+func (w *WorkspaceWorker) registerElicitationResponseExtension() {
 	w.Register(baseworker.Extension{
-		Event: event.TypeApprovalDecision,
+		Event: event.TypeElicitationResponse,
 		Response: baseworker.ObjectSchema(map[string]any{
-			"request_id": map[string]any{"type": "string", "description": "the approval request that was resolved"},
-			"approved":   map[string]any{"type": "boolean"},
-			"resolved":   map[string]any{"type": "boolean", "description": "true when a parked operation was completed by this verdict"},
+			"request_id": map[string]any{"type": "string", "description": "the elicitation request that was resolved"},
+			"action":     map[string]any{"type": "string", "enum": []any{elicitation.ActionAccept, elicitation.ActionDecline, elicitation.ActionCancel}},
+			"resolved":   map[string]any{"type": "boolean", "description": "true when a parked operation was completed by this response"},
 		}),
-		Description: "Decide one pending boundary approval of this workspace. Call it with the request_id carried by the approval.request's reply block. Approving mounts the requested path (the boundary expands) and the parked call — or the original mount.add request — completes; denying fails it with your note. Only the approver that received the request (or the workspace's current approver) may decide it; anyone else is refused and the request stays parked.",
+		Description: "Respond to one pending boundary elicitation of this workspace. Call it with the request_id carried by the elicitation.request context.reply block. action=accept mounts the requested path (the boundary expands) and the parked call — or the original mount.add request — completes; decline/cancel fails it with your note. Only the responder that received the request (or the workspace's current approver) may answer it; anyone else is refused and the request stays parked.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
-			"request_id": map[string]any{"type": "string", "description": "The request id from the approval.request (its \"reply\" block repeats it)."},
-			"approved":   map[string]any{"type": "boolean", "description": "true = expand the boundary by mounting the path; false = reject."},
-			"note":       map[string]any{"type": "string", "description": "Optional reason; on denial it is appended to the error the requester sees."},
-		}, "required": []any{"request_id", "approved"}},
-	}, w.handleApprovalDecision)
+			"request_id": map[string]any{"type": "string", "description": "The request id from the elicitation.request (its context.reply block repeats it)."},
+			"action":     map[string]any{"type": "string", "enum": []any{elicitation.ActionAccept, elicitation.ActionDecline, elicitation.ActionCancel}},
+			"note":       map[string]any{"type": "string", "description": "Optional reason; on decline/cancel it is appended to the error the requester sees."},
+		}, "required": []any{"request_id", "action"}},
+	}, w.handleElicitationResponse)
 }
 
-// handleApprovalDecision resolves a parked operation with the approver's
-// verdict. It serves both wire forms:
+// handleElicitationResponse resolves a parked operation with the responder's
+// elicitation response. It serves both wire forms:
 //   - a capability call (what an automated approver does): the payload carries
 //     request_id, the event's own RequestId is the CALLER's call id, and the
 //     caller gets a request.completed/failed for its call;
-//   - a plain directed reply (what the human UI's worker does): payload
-//     {approved, note}, RequestId = the approval request, no answer expected.
+//   - a plain directed response (what the human UI's user worker does): payload
+//     {action, content?, note?}, RequestId = the elicitation request, no answer expected.
 //
 // Both flows first expand the boundary (mount the path — itself if a
 // directory, else its parent); they differ afterwards:
@@ -177,8 +180,18 @@ func (w *WorkspaceWorker) registerApprovalDecisionExtension() {
 //   - without one (a direct mount.add request): the update itself was the
 //     whole request — reply completed (with the resulting mount set) to the
 //     requesting worker.
-func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
-	approved, hasVerdict := evt.Payload["approved"].(bool)
+func (w *WorkspaceWorker) handleElicitationResponse(evt event.Event) {
+	action, _ := evt.Payload["action"].(string)
+	action = strings.ToLower(strings.TrimSpace(action))
+	if action == "" {
+		if approved, ok := evt.Payload["approved"].(bool); ok {
+			if approved {
+				action = elicitation.ActionAccept
+			} else {
+				action = elicitation.ActionDecline
+			}
+		}
+	}
 	note, _ := evt.Payload["note"].(string)
 	requestID, _ := evt.Payload["request_id"].(string)
 	// A capability call carries request_id and waits for an answer; a plain
@@ -197,8 +210,14 @@ func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
 	if !toolCall {
 		requestID = evt.RequestId
 	}
-	if !hasVerdict {
-		answer(errors.New("approved (bool) is required"), nil)
+	var approved bool
+	switch action {
+	case elicitation.ActionAccept:
+		approved = true
+	case elicitation.ActionDecline, elicitation.ActionCancel:
+		approved = false
+	default:
+		answer(errors.New("action (accept|decline|cancel) is required"), nil)
 		return
 	}
 
@@ -231,7 +250,7 @@ func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
 			msg += ": " + note
 		}
 		w.ReplyFailed(pending.CallerID, pending.CallID, msg, pending.TraceID)
-		answer(nil, map[string]any{"request_id": requestID, "approved": false, "resolved": true})
+		answer(nil, map[string]any{"request_id": requestID, "action": action, "resolved": true})
 		return
 	}
 
@@ -270,7 +289,7 @@ func (w *WorkspaceWorker) handleApprovalDecision(evt event.Event) {
 	log.Printf("[workspace %s] approval granted: mounted %s", w.ID(), mountTarget)
 	answer(nil, map[string]any{
 		"request_id": requestID,
-		"approved":   true,
+		"action":     action,
 		"resolved":   true,
 		"mounted":    mountTarget,
 	})

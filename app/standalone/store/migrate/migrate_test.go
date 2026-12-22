@@ -505,6 +505,17 @@ func TestRepairMCPCredentialGrant(t *testing.T) {
 				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"}}},
 			map[string]any{"worker_id": "mcp2", "type": "mcp",
 				"publish_allow": []any{map[string]any{"type": "request.*", "target": "*"}}},
+			map[string]any{"worker_id": "mcp-v4", "type": "mcp",
+				"publish_allow": []any{
+					map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"},
+					map[string]any{"type": "approval.request", "target": "*"}, map[string]any{"type": "mcp.event", "target": "*"},
+					map[string]any{"type": "credential.ensure", "target": "*"},
+				}},
+			map[string]any{"worker_id": "ws", "type": "workspace",
+				"publish_allow": []any{
+					map[string]any{"type": "request.*", "target": "*"}, map[string]any{"type": "worker.ready", "target": "*"},
+					map[string]any{"type": "approval.request", "target": "*"},
+				}},
 		},
 	})
 	for run := 0; run < 2; run++ {
@@ -512,9 +523,14 @@ func TestRepairMCPCredentialGrant(t *testing.T) {
 			t.Fatalf("repairMCPCredentialGrant run %d: %v", run, err)
 		}
 	}
-	mcp := identityOf(t, dir, "mcp")
-	if got := strings.Join(grantKeys(t, mcp, "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,approval.request|*,mcp.event|*,credential.ensure|*" {
-		t.Fatalf("mcp publish = %v, want the new default events appended", got)
+	for _, id := range []string{"mcp", "mcp-v4"} {
+		idt := identityOf(t, dir, id)
+		if got := strings.Join(grantKeys(t, idt, "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,elicitation.request|*,mcp.event|*,credential.ensure|*" {
+			t.Fatalf("%s publish = %v, want unified elicitation grant", id, got)
+		}
+	}
+	if got := strings.Join(grantKeys(t, identityOf(t, dir, "ws"), "publish_allow", "target"), ","); got != "request.*|*,worker.ready|*,elicitation.request|*" {
+		t.Fatalf("workspace publish = %v, want elicitation.request", got)
 	}
 	custom := identityOf(t, dir, "mcp2")
 	if got := strings.Join(grantKeys(t, custom, "publish_allow", "target"), ","); got != "request.*|*" {

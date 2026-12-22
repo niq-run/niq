@@ -72,13 +72,13 @@ func TestNotesCoverEveryEvent(t *testing.T) {
 		{EvtServerUpdate, []string{"# mcp.server.update", "headers replace"}},
 		{EvtToolList, []string{"# mcp.tool.list", "## Workflow", "mcp.tool.desc"}},
 		{EvtToolDesc, []string{"# mcp.tool.desc", "JSON schema", "\"tools\"", "request order"}},
-		{EvtToolCall, []string{"# mcp.tool.call", "input schema", "reconnects on the next call", "approval.request"}},
+		{EvtToolCall, []string{"# mcp.tool.call", "input schema", "reconnects on the next call", "elicitation.request"}},
 		{EvtEventList, []string{"# mcp.event.list", "poll/push/webhook", "2026-07-28"}},
 		{EvtEventSubscribe, []string{"# mcp.event.subscribe", "directed mcp.event", "subscription_id"}},
 		{EvtEventUnsubscribe, []string{"# mcp.event.unsubscribe", "subscription_id"}},
 		{EvtEventSubscriptions, []string{"# mcp.event.subscriptions", "cursor"}},
 		{evtApproverSet, []string{"# approver.set", "params.approver", "immediately declined"}},
-		{event.TypeApprovalDecision, []string{"# approval.decision", "ElicitResult", "content"}},
+		{event.TypeElicitationResponse, []string{"# elicitation.response", "ElicitResult", "content"}},
 	}
 	for _, tc := range cases {
 		text := noteOf(t, w, ch, string(tc.event), nil)

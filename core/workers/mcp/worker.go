@@ -35,7 +35,7 @@ type WorkerConfig struct {
 	// AllowedTools, when non-empty, restricts the exposed tools to these names
 	// (see Config.AllowedTools).
 	AllowedTools []string
-	// Approver is the worker id that receives approval.request for MCP
+	// Approver is the worker id that receives elicitation.request for MCP
 	// elicitation. Empty disables the approval flow (elicitation requests are
 	// declined immediately). The app builder defaults this to the user worker
 	// and persists approver.set back into params.approver, mirroring workspace.
@@ -386,6 +386,13 @@ func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 }
 
 func (w *Worker) process(evt event.Event) {
+	// A human-worker acknowledgement of our elicitation.request is not a tool
+	// reply; the real answer arrives later as elicitation.response.
+	if evt.Type == event.TypeRequestCompleted {
+		if _, ok := evt.Payload["elicitation_id"]; ok {
+			return
+		}
+	}
 	switch evt.Type {
 	case event.TypeWorkerGone:
 		// Recycle event subscriptions whose subscriber left the bus.
@@ -489,8 +496,8 @@ starts from now) and belong to one server + one subscriber.
 
 Remote elicitation/create requests are routed to the configured approver
 (params.approver; the app defaults it to the user worker, explicit "" disables
-the flow) as approval.request {action:"mcp.elicitation", ...}. The approver
-answers with approval.decision {request_id, approved, content?}; approved=true
+the flow) as elicitation.request {purpose:"mcp.elicitation", ...}. The responder
+answers with elicitation.response {request_id, action, content?}; action=accept
 returns accept (form content optional) and retries the original call, false
 declines. approver.set { approver } hands the role to another worker.
 

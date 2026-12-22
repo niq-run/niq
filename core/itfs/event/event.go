@@ -55,15 +55,26 @@ const (
 	TypeRequestProgressed EventType = "request.progressed"
 	TypeRequestCancel     EventType = "request.cancel"
 
-	// Approval protocol: a worker requests approval from a configured approver
-	// worker before performing an operation beyond its granted boundary (e.g.
-	// mounting an additional directory). approval.request is directed to the
-	// approver — which may be any worker (a human UI worker, or an automated
-	// one); approval.decision is the approver's directed reply, echoing the
-	// request's RequestId. TraceID, when present, ties the pair to the
-	// operation context that raised it.
+	// Unified human elicitation protocol (see core/itfs/elicitation): a worker
+	// requests a decision, form input or external/URL action. elicitation.request
+	// is directed to the responder (user worker or an automated approver), which
+	// immediately acknowledges receipt; the answer later arrives as
+	// elicitation.response with action accept|decline|cancel. Requester workers
+	// retract pending requests with elicitation.dismiss.
+	TypeElicitationRequest  EventType = "elicitation.request"
+	TypeElicitationResponse EventType = "elicitation.response"
+	TypeElicitationDismiss  EventType = "elicitation.dismiss"
+
+	// Legacy approval event names kept for reading old event logs / tests.
+	// New code emits and handles elicitation.* only.
 	TypeApprovalRequest  EventType = "approval.request"
 	TypeApprovalDecision EventType = "approval.decision"
+
+	// Legacy credential-prompt event names retained for compatibility with old
+	// event logs. New code uses elicitation.request/response/dismiss.
+	TypeCredentialPromptRequest  EventType = "credential.prompt.request"
+	TypeCredentialPromptComplete EventType = "credential.prompt.complete"
+	TypeCredentialPromptDismiss  EventType = "credential.prompt.dismiss"
 )
 
 // EventStatus represents an event's lifecycle stage.

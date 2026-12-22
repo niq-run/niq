@@ -356,7 +356,7 @@ func (w *WorkspaceWorker) registerExtensions() {
 	w.registerModeExtension()
 	w.registerSkillsExtension()
 	w.registerApproverExtension()
-	w.registerApprovalDecisionExtension()
+	w.registerElicitationResponseExtension()
 	w.registerReadme()
 }
 

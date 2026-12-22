@@ -26,7 +26,7 @@ func TestRegistrationIncludesDiscoveryAndManagement(t *testing.T) {
 		string(EvtServerList), string(EvtToolList), string(EvtToolDesc), string(EvtToolCall),
 		string(EvtServerAdd), string(EvtServerRemove), string(EvtServerUpdate),
 		string(EvtEventList), string(EvtEventSubscribe), string(EvtEventUnsubscribe), string(EvtEventSubscriptions),
-		string(evtApproverSet), string(event.TypeApprovalDecision),
+		string(evtApproverSet), string(event.TypeElicitationResponse),
 		string(event.TypeWorkerReadme),
 	} {
 		if !have[evt] {

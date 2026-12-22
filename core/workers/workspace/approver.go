@@ -4,7 +4,7 @@
 // UI worker) and can be handed over at runtime through approver.set — e.g. to a
 // reason worker that decides out-of-mount requests itself instead of a human
 // approving each one. The protocol is unchanged: the approver is only an
-// address that approval.request is sent to.
+// address that elicitation.request is sent to.
 //
 // Handover is gated so it cannot be used to self-approve: once an approver is
 // configured, only that approver may reassign the role (delegation). With no
@@ -34,7 +34,7 @@ func (w *WorkspaceWorker) registerApproverExtension() {
 		}),
 		Description: "Hand the boundary-approval role to another worker — e.g. a reason worker that decides out-of-mount requests itself, so a human no longer approves each one. Only the current approver may reassign it (delegation); when no approver is configured any worker may install one, which only narrows the gate. An empty approver disables the flow: boundary escapes fail immediately and mount.add applies directly. Pending requests keep the approver they were sent to.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
-			"approver": map[string]any{"type": "string", "description": "Worker id to send approval.request to from now on; empty string removes the approver."},
+			"approver": map[string]any{"type": "string", "description": "Worker id to send elicitation.request to from now on; empty string removes the approver."},
 			"reason":   map[string]any{"type": "string", "description": "Optional note for the log explaining the handover (not validated, not forwarded)."},
 		}, "required": []any{"approver"}},
 	}, w.handleApproverSet)

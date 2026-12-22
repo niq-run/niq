@@ -28,7 +28,7 @@ type Config struct {
 	Bus     corebus.WorkerSideChannel
 	Backend any
 	Mode    Mode
-	// Approver is the worker ID boundary-expansion requests (approval.request)
+	// Approver is the worker ID that receives boundary-expansion elicitations
 	// are sent to when a tool path escapes every mount. Empty disables the
 	// approval flow — escapes fail immediately. It is configuration
 	// (params.approver) seeded at construction; a runtime handover
@@ -60,7 +60,7 @@ type WorkspaceWorker struct {
 	cancelRun context.CancelFunc
 	mu        sync.Mutex
 
-	// approver receives approval.request events for boundary expansion; it is
+	// approver receives elicitation.request events for boundary expansion; it is
 	// reassignable at runtime (approver.set), so it is guarded by mu — tool
 	// dispatch and Snapshot both read it off the event loop.
 	// pendingApprovals parks the tool calls awaiting a decision (keyed by the
@@ -196,13 +196,20 @@ func (w *WorkspaceWorker) process(ctx context.Context, evt event.Event) {
 	if w.failUndeliveredApproval(evt) {
 		return
 	}
+	// A human-worker acknowledgement of our elicitation.request is not a tool
+	// reply; the real answer arrives later as elicitation.response.
+	if evt.Type == event.TypeRequestCompleted {
+		if _, ok := evt.Payload["elicitation_id"]; ok {
+			return
+		}
+	}
 	switch evt.Type {
 	case event.TypeRequestCancel:
 		callID := evt.RequestId
 		log.Printf("[workspace %s] cancel requested for %s (best-effort)", w.ID(), callID)
 	default:
-		// approval.decision arrives here too: it is a registered extension (the
-		// approving side of the protocol is a discoverable capability, so an
+		// elicitation.response arrives here too: it is a registered extension (the
+		// answering side of the protocol is a discoverable capability, so an
 		// automated approver can call it like any other tool).
 		if !w.DispatchExtension(evt) {
 			log.Printf("[workspace %s] no extension for event %s", w.ID(), evt.Type)

@@ -52,7 +52,7 @@ const SecretsCompatibilityVersion = 1
 // because a derivative state file was temporarily unreadable leaves the marker
 // at its old version so the next startup retries. When the migration code is
 // retired at release, this file and the compatibility gate go with it.
-const CompatibilityVersion = 5
+const CompatibilityVersion = 6
 
 // compatibilityFile is the single version marker for all file shapes in dir.
 const compatibilityFile = ".compatibility"
@@ -977,13 +977,18 @@ func repairPresenceGrants(dir string) error {
 	return nil
 }
 
-// repairMCPCredentialGrant extends the legacy default mcp publish grant with
-// the events added since: approval.request / mcp.event (elicitation approval
-// and MCP events delivery) and credential.ensure (token/OAuth credential
-// worker). Only the exact pre-extension default is matched, so a user's
-// customized grant list stays authoritative (add the missing grants manually
-// if needed). Idempotent: after extending, the list no longer matches the
-// legacy shape.
+// repairMCPCredentialGrant migrates the default publish grants of the
+// declarative workers whose elicitation protocol was unified:
+//
+//   - mcp: legacy default + the earlier v4 extension (approval.request /
+//     mcp.event / credential.ensure) become elicitation.request / mcp.event /
+//     credential.ensure.
+//   - workspace: the old default approval.request grant becomes
+//     elicitation.request.
+//
+// Only the exact legacy default lists are matched, so a user's customized
+// grant list stays authoritative (add the new grant manually if needed).
+// Idempotent: after migration the list no longer matches a legacy shape.
 func repairMCPCredentialGrant(dir string) error {
 	path := filepath.Join(dir, "identities.json")
 	if !fileExists(path) {
@@ -997,32 +1002,32 @@ func repairMCPCredentialGrant(dir string) error {
 	if err != nil {
 		return err
 	}
-	legacy := []string{"request.*|*", "worker.ready|*"}
+	mcpLegacy := []string{"request.*|*", "worker.ready|*"}
+	mcpV4 := []string{"request.*|*", "worker.ready|*", "approval.request|*", "mcp.event|*", "credential.ensure|*"}
+	workspaceLegacy := []string{"request.*|*", "worker.ready|*", "approval.request|*"}
 	var changed []corebus.Identity
 	for _, idt := range all {
-		if idt.Type != "mcp" {
-			continue
-		}
 		keys := publishKeys(idt.PublishAllow)
-		if !sameKeys(keys, legacy) {
-			continue
-		}
-		next := append([]event.PublishPattern(nil), idt.PublishAllow...)
-		for _, typ := range []event.EventType{"approval.request", "mcp.event", "credential.ensure"} {
-			present := false
-			for _, e := range next {
-				if e.Type == typ {
-					present = true
-					break
-				}
+		switch idt.Type {
+		case "mcp":
+			if !sameKeys(keys, mcpLegacy) && !sameKeys(keys, mcpV4) {
+				continue
 			}
-			if !present {
-				next = append(next, event.PublishPattern{Type: typ, Target: "*"})
+			idt.PublishAllow = rewritePublishGrants(idt.PublishAllow,
+				map[event.EventType]event.EventType{"approval.request": event.TypeElicitationRequest},
+				[]event.EventType{"elicitation.request", "mcp.event", "credential.ensure"})
+			log.Printf("[migrate] %s: %s (mcp): extended default publish grants", dir, idt.WorkerID)
+			changed = append(changed, idt)
+		case "workspace":
+			if !sameKeys(keys, workspaceLegacy) {
+				continue
 			}
+			idt.PublishAllow = rewritePublishGrants(idt.PublishAllow,
+				map[event.EventType]event.EventType{"approval.request": event.TypeElicitationRequest},
+				[]event.EventType{"elicitation.request"})
+			log.Printf("[migrate] %s: %s (workspace): migrated default publish grant to elicitation.request", dir, idt.WorkerID)
+			changed = append(changed, idt)
 		}
-		idt.PublishAllow = next
-		log.Printf("[migrate] %s: %s (mcp): extended default publish grants", dir, idt.WorkerID)
-		changed = append(changed, idt)
 	}
 	if len(changed) == 0 {
 		return nil
@@ -1031,6 +1036,32 @@ func repairMCPCredentialGrant(dir string) error {
 		return fmt.Errorf("migrate: write identities: %w", err)
 	}
 	return nil
+}
+
+// rewritePublishGrants renames exact publish-grant types and appends any
+// required types not already present. Existing targets are preserved.
+func rewritePublishGrants(entries []event.PublishPattern, rename map[event.EventType]event.EventType, ensure []event.EventType) []event.PublishPattern {
+	out := make([]event.PublishPattern, 0, len(entries)+len(ensure))
+	present := map[event.EventType]bool{}
+	for _, e := range entries {
+		if to, ok := rename[e.Type]; ok {
+			e.Type = to
+		}
+		// Drop the legacy name if a rename target already exists later/earlier.
+		if present[e.Type] {
+			continue
+		}
+		present[e.Type] = true
+		out = append(out, e)
+	}
+	for _, typ := range ensure {
+		if present[typ] {
+			continue
+		}
+		present[typ] = true
+		out = append(out, event.PublishPattern{Type: typ, Target: "*"})
+	}
+	return out
 }
 
 // publishKeys flattens publish grants to "type|target" (an empty target is the

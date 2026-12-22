@@ -108,7 +108,7 @@ func TestRequestApprovalParksCall(t *testing.T) {
 		t.Fatalf("parked call must not be answered yet, got %v", h.ch.lastTerminalReply())
 	}
 	// Exactly one directed approval.request to the approver.
-	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeApprovalRequest {
+	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeElicitationRequest {
 		t.Fatalf("sent = %+v, want one approval.request", h.ch.sent)
 	}
 	req := h.ch.sent[0]
@@ -118,15 +118,19 @@ func TestRequestApprovalParksCall(t *testing.T) {
 	if req.RequestId == "" || req.RequestId != req.ID {
 		t.Fatalf("RequestId must be the event's own id, got %q", req.RequestId)
 	}
-	if req.Payload["path"] != h.outsideFile || req.Payload["action"] != "mount.add" ||
-		req.Payload["origin"] != "caller-1" {
-		t.Fatalf("payload = %+v", req.Payload)
+	ctx, _ := req.Payload["context"].(map[string]any)
+	if ctx["path"] != h.outsideFile || ctx["action"] != "mount.add" ||
+		ctx["origin"] != "caller-1" {
+		t.Fatalf("payload = %+v context=%+v", req.Payload, ctx)
+	}
+	if req.Payload["mode"] != "decision" || req.Payload["purpose"] == "" {
+		t.Fatalf("elicitation envelope = %+v", req.Payload)
 	}
 	// The inbox carries the decision, not the tool call's internals: only the
 	// trigger, the action and the target path (plus the reply contract).
 	for _, noise := range []string{"requested_by", "tool", "args", "mounts", "exists"} {
-		if _, ok := req.Payload[noise]; ok {
-			t.Fatalf("payload carries %q: %+v", noise, req.Payload)
+		if _, ok := ctx[noise]; ok {
+			t.Fatalf("context carries %q: %+v", noise, ctx)
 		}
 	}
 	// The payload must be JSON-marshalable: the bus persists events via
@@ -145,9 +149,9 @@ func TestApprovalDecisionApproved(t *testing.T) {
 	h.w.dispatchHandler(context.Background(), toolCall("read", "caller-1", map[string]any{"path": h.outsideFile}))
 	req := h.ch.sent[0]
 
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": true})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "accept"})
 	decision.RequestId = req.RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 
 	// The escaped path's directory is now mounted and the call completed.
 	// The re-dispatch runs on its own goroutine, so wait for its reply.
@@ -175,9 +179,9 @@ func TestApprovalDecisionRejected(t *testing.T) {
 	req := h.ch.sent[0]
 	mountsBefore := len(h.b.Mounts())
 
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": false, "note": "no"})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "decline", "note": "no"})
 	decision.RequestId = req.RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 
 	last := h.ch.sent[len(h.ch.sent)-1]
 	if last.Type != event.TypeRequestFailed || last.RequestId != "caller-1-read" {
@@ -272,23 +276,25 @@ func TestMountAddFromOtherWorkerWaitsForApproval(t *testing.T) {
 	if h.ch.lastTerminalReply() != "" {
 		t.Fatalf("parked request must not be answered yet, got %v", h.ch.lastTerminalReply())
 	}
-	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeApprovalRequest {
+	if len(h.ch.sent) != 1 || h.ch.sent[0].Type != event.TypeElicitationRequest {
 		t.Fatalf("sent = %+v, want one approval.request", h.ch.sent)
 	}
 	if len(h.ch.targets[0]) != 1 || h.ch.targets[0][0] != "approver-w" {
 		t.Fatalf("targets = %v, want [approver-w]", h.ch.targets[0])
 	}
-	if payload := h.ch.sent[0].Payload; payload["action"] != "mount.add" || payload["path"] != extra || payload["origin"] != "reason-1" {
+	if payload := h.ch.sent[0].Payload; payload["mode"] != "decision" {
 		t.Fatalf("payload = %+v", payload)
+	} else if ctx, _ := payload["context"].(map[string]any); ctx["action"] != "mount.add" || ctx["path"] != extra || ctx["origin"] != "reason-1" {
+		t.Fatalf("context = %+v", ctx)
 	}
 	if len(h.w.parkedApprovals()) != 1 {
 		t.Fatalf("pending approvals = %d, want 1", len(h.w.parkedApprovals()))
 	}
 
 	// Approval applies the mount and answers the requester.
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": true})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "accept"})
 	decision.RequestId = h.ch.sent[0].RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 	if !mountsContain(h.b.Mounts(), extra) {
 		t.Fatalf("mounts = %v, want %s", h.b.Mounts(), extra)
 	}
@@ -310,9 +316,9 @@ func TestMountAddFromOtherWorkerDenied(t *testing.T) {
 	mountsBefore := len(h.b.Mounts())
 
 	h.w.handleMountAdd(event.New(TypeMountAdd, "reason-1", map[string]any{"path": extra}))
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": false, "note": "no"})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "decline", "note": "no"})
 	decision.RequestId = h.ch.sent[0].RequestId
-	h.w.handleApprovalDecision(decision)
+	h.w.handleElicitationResponse(decision)
 
 	last := h.ch.sent[len(h.ch.sent)-1]
 	if last.Type != event.TypeRequestFailed {
@@ -432,9 +438,9 @@ func TestSnapshotCarriesModeAndPendings(t *testing.T) {
 	if len(w2.parkedApprovals()) != 1 {
 		t.Fatalf("restored pendings = %d, want 1", len(w2.parkedApprovals()))
 	}
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{"approved": true})
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{"action": "accept"})
 	decision.RequestId = req.RequestId
-	w2.handleApprovalDecision(decision)
+	w2.handleElicitationResponse(decision)
 	if !mountsContain(b2.Mounts(), filepath.Dir(h.outsideFile)) {
 		t.Fatalf("restored worker did not mount %s: %v", filepath.Dir(h.outsideFile), b2.Mounts())
 	}

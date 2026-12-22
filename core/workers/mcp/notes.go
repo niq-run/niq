@@ -10,19 +10,19 @@ import (
 // event is used does not depend on which server or tool is involved.
 func (w *Worker) registerNotes() {
 	w.RegisterCapabilityNotes(map[event.EventType]baseworker.CapabilityNoteFunc{
-		EvtServerList:              staticNote(serverListHelp),
-		EvtServerAdd:               staticNote(serverAddHelp),
-		EvtServerRemove:            staticNote(serverRemoveHelp),
-		EvtServerUpdate:            staticNote(serverUpdateHelp),
-		EvtToolList:                staticNote(toolListHelp),
-		EvtToolDesc:                staticNote(toolDescHelp),
-		EvtToolCall:                staticNote(toolCallHelp),
-		EvtEventList:               staticNote(eventListHelp),
-		EvtEventSubscribe:          staticNote(eventSubscribeHelp),
-		EvtEventUnsubscribe:        staticNote(eventUnsubscribeHelp),
-		EvtEventSubscriptions:      staticNote(eventSubscriptionsHelp),
-		evtApproverSet:             staticNote(approverSetHelp),
-		event.TypeApprovalDecision: staticNote(approvalDecisionHelp),
+		EvtServerList:                 staticNote(serverListHelp),
+		EvtServerAdd:                  staticNote(serverAddHelp),
+		EvtServerRemove:               staticNote(serverRemoveHelp),
+		EvtServerUpdate:               staticNote(serverUpdateHelp),
+		EvtToolList:                   staticNote(toolListHelp),
+		EvtToolDesc:                   staticNote(toolDescHelp),
+		EvtToolCall:                   staticNote(toolCallHelp),
+		EvtEventList:                  staticNote(eventListHelp),
+		EvtEventSubscribe:             staticNote(eventSubscribeHelp),
+		EvtEventUnsubscribe:           staticNote(eventUnsubscribeHelp),
+		EvtEventSubscriptions:         staticNote(eventSubscriptionsHelp),
+		evtApproverSet:                staticNote(approverSetHelp),
+		event.TypeElicitationResponse: staticNote(approvalDecisionHelp),
 	})
 }
 
@@ -190,8 +190,8 @@ truncated, last_error and last_poll_at.`
 const approverSetHelp = `# approver.set
 
 Hand the MCP elicitation approval role to another worker (persisted to
-params.approver). The approver receives approval.request for server
-elicitation/create and answers approval.decision.
+params.approver). The approver receives elicitation.request for server
+elicitation/create and answers elicitation.response.
 
 ` + "```json" + `
 {"approver": "user"}
@@ -201,20 +201,19 @@ elicitation/create and answers approval.decision.
 - An explicit empty approver disables the flow: elicitation requests are
   immediately declined.`
 
-const approvalDecisionHelp = `# approval.decision
+const approvalDecisionHelp = `# elicitation.response
 
-Decide a pending MCP elicitation approval (the request_id carried by the
-approval.request reply block). Approved=true returns ElicitResult action=accept
-to the remote server and the original MCP call retries; approved=false returns
-decline.
+Answer a pending MCP elicitation (the request_id carried by the
+elicitation.request context.reply block). action=accept returns ElicitResult
+action=accept to the remote server and the original MCP call retries;
+decline/cancel declines it.
 
 ` + "```json" + `
-{"request_id": "evt_...", "approved": true, "content": {"ticket": "INC-42"}}
+{"request_id": "evt_...", "action": "accept", "content": {"ticket": "INC-42"}}
 ` + "```" + `
 
-content is optional form data matching requested_schema (or action:
-accept/decline/cancel to set the action explicitly). Only the approver that
-received the request, or the current approver, may decide it.`
+content is optional form data matching requested_schema. Only the responder
+that received the request, or the current approver, may answer it.`
 
 const toolCallHelp = `# mcp.tool.call
 
@@ -237,6 +236,6 @@ Call one tool on a remote MCP server.
 - Tools hidden by an allowed_tools allowlist are rejected as not allowed by
   config.
 - If the remote tool raises an elicitation (elicitation/create), the worker
-  asks its configured approver via approval.request/approval.decision and
+  asks its configured approver via elicitation.request/elicitation.response and
   retries the call with the verdict; a remote isError:true becomes
   request.failed.`

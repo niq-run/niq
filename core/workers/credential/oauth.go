@@ -168,6 +168,10 @@ func (w *Worker) startDeviceFlow(ctx context.Context, name string, cfg *oauthCon
 	flowCtx, cancel := context.WithCancel(w.ctx())
 	f.cancel = cancel
 	w.addFlow(f)
+	if err := w.requestPrompt(ctx, f); err != nil {
+		w.cancelFlow(f.ID)
+		return nil, fmt.Errorf("credential.ensure: deliver device prompt to user worker %s: %w", w.cfg.UserWorkerID, err)
+	}
 	go w.pollDevice(flowCtx, f.ID, name, cfg, out.DeviceCode, time.Duration(interval)*time.Second, f.ExpiresAt)
 	return pendingFlowResult(f), nil
 }

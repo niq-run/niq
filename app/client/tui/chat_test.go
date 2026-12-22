@@ -886,8 +886,8 @@ func TestTalkScopeMirrorsWebUI(t *testing.T) {
 		{ID: "in", Type: "worker.input", WorkerID: userWorkerID, TargetWorkerID: "niq", Recipients: []string{"niq"}},
 		{ID: "call", Type: "tool.call", WorkerID: "niq", TargetWorkerID: "ws", Recipients: []string{"ws"}},
 		{ID: "reply", Type: "request.completed", WorkerID: "ws", RequestID: "call", Recipients: []string{"niq"}},
-		{ID: "ok-user", Type: "approval.request", WorkerID: userWorkerID, Recipients: []string{"cred"}},
-		{ID: "ok-origin", Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "niq"}},
+		{ID: "ok-user", Type: "elicitation.request", WorkerID: userWorkerID, Recipients: []string{"cred"}},
+		{ID: "ok-origin", Type: "elicitation.request", WorkerID: "ws", Payload: map[string]any{"mode": "decision", "context": map[string]any{"origin": "niq"}}},
 	}
 	drop := []contract.Event{
 		{ID: "cred-poll", Type: "credential.prompts.list", WorkerID: userWorkerID, Recipients: []string{"cred"}},
@@ -895,7 +895,7 @@ func TestTalkScopeMirrorsWebUI(t *testing.T) {
 		{ID: "ui-discover", Type: "worker.discover", WorkerID: userWorkerID, Recipients: []string{"ws"}},
 		{ID: "ui-readme", Type: "worker.readme", WorkerID: userWorkerID, Recipients: []string{"ws"}},
 		{ID: "ws-internal", Type: "workspace.internal", WorkerID: "ws", TargetWorkerID: "ws"},
-		{ID: "drop-approval", Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "ws"}},
+		{ID: "drop-approval", Type: "elicitation.request", WorkerID: "ws", Payload: map[string]any{"mode": "decision", "context": map[string]any{"origin": "ws"}}},
 	}
 	for _, ev := range keep {
 		if !c.addLive(ev) {
@@ -950,11 +950,11 @@ func TestHumanHousekeepingQueriesAreNoise(t *testing.T) {
 // view: the human's own requests always belong to the conversation, and a
 // worker chain belongs to its originating caller.
 func TestApprovalMatchesScope(t *testing.T) {
-	human := contract.Event{Type: "approval.request", WorkerID: userWorkerID, TargetWorkerID: "other"}
+	human := contract.Event{Type: "elicitation.request", WorkerID: userWorkerID, TargetWorkerID: "other"}
 	if !matchesFilter(human, "niq") {
 		t.Fatal("human approval was hidden in a scoped view")
 	}
-	origin := contract.Event{Type: "approval.request", WorkerID: "ws", Payload: map[string]any{"origin": "niq"}}
+	origin := contract.Event{Type: "elicitation.request", WorkerID: "ws", Payload: map[string]any{"mode": "decision", "context": map[string]any{"origin": "niq"}}}
 	if !matchesFilter(origin, "niq") {
 		t.Fatal("approval with origin niq was hidden in niq's view")
 	}

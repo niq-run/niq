@@ -31,6 +31,7 @@ import (
 
 	projbuiltin "github.com/niq-run/niq/app/standalone/worker/builtin"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/itfs/worker"
@@ -249,19 +250,22 @@ func New(el *eventbusapi.EventLog, engine *eventbus.Engine, catalog worker.Manif
 	// payload. The bus ACL still applies (HIW must be granted the type).
 	mux.HandleFunc("POST /api/workers/{id}/event", s.handleWorkerEvent)
 
-	// Approvals: the HIW owns the approval state (it receives the
-	// approval.request events); the server is a thin view — list what HIW
-	// tracks, and forward the user's decision through the user worker.
+	// Legacy approval projection: pending/decided decision elicitations owned by
+	// the user worker. The server is a thin view and forwards the verdict.
 	mux.HandleFunc("GET /api/approvals", s.handleApprovals)
 	mux.HandleFunc("POST /api/approvals/{id}/decision", s.handleApprovalDecision)
 
-	// Credential prompts: pending token entry / OAuth device authorization
-	// prompts from the credential worker. Token values are written directly to
-	// the shared secret store here; only the secret reference goes back over
-	// the bus.
+	// Legacy credential-prompt projection over ephemeral form/url elicitations
+	// owned by the user worker. Token values are written directly to the shared
+	// secret store here; only the secret reference goes back over the bus.
 	mux.HandleFunc("GET /api/credentials/prompts", s.handleCredentialPrompts)
 	mux.HandleFunc("POST /api/credentials/prompts/{id}/submit", s.handleCredentialPromptSubmit)
 	mux.HandleFunc("POST /api/credentials/prompts/{id}/cancel", s.handleCredentialPromptCancel)
+
+	// Unified elicitation inbox: pending/decided requests plus generic response
+	// (credential token prompts stay on the secret-writing endpoint above).
+	mux.HandleFunc("GET /api/elicitations", s.handleElicitations)
+	mux.HandleFunc("POST /api/elicitations/{id}/respond", s.handleElicitationRespond)
 
 	// Mode context: tells the single SPA whether this WebUI is a control plane
 	// or a project instance, and where the control plane lives.
@@ -2034,32 +2038,85 @@ func (s *Server) handleCredentialPrompts(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(map[string]any{"prompts": prompts})
 }
 
-func (s *Server) credentialPrompts(ctx context.Context) ([]map[string]any, error) {
-	evt := event.New("credential.prompts.list", "", map[string]any{})
-	evt.RequestId = evt.ID
-	reply, err := s.ask(ctx, projbuiltin.DefaultCredentialWorkerID, evt)
-	if err != nil {
-		return nil, err
-	}
-	if err := replyFailedErr(reply); err != nil {
-		return nil, err
-	}
-	payload := reply.Payload
-	if res, ok := payload["result"].(map[string]any); ok {
-		payload = res
-	}
-	raw, _ := payload["prompts"].([]any)
-	out := make([]map[string]any, 0, len(raw))
-	for _, item := range raw {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
+// credentialPrompts projects credential-owned elicitations from the user
+// worker's local inbox into the legacy WebUI modal shape. Like approvals, this
+// is an in-process read: polling the HTTP endpoint never generates bus traffic.
+func (s *Server) credentialPrompts(context.Context) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, 2)
+	for _, e := range s.pendingElicitations() {
+		if e.Purpose != elicitation.PurposeCredentialToken && e.Purpose != elicitation.PurposeCredentialOAuthDevice {
+			continue
 		}
-	}
-	// Also tolerate a typed Go slice if the reply was produced in-process.
-	if typed, ok := payload["prompts"].([]map[string]any); ok {
-		out = append(out, typed...)
+		m := map[string]any{"flow_id": e.ID}
+		kind := "token"
+		if e.Purpose == elicitation.PurposeCredentialOAuthDevice {
+			kind = "oauth"
+		}
+		m["kind"] = kind
+		for _, k := range []string{
+			"name", "label", "provider", "resource", "issuer", "reason", "message",
+			"verification_uri", "verification_uri_complete", "user_code", "expires_at",
+		} {
+			if v, ok := e.Context[k]; ok {
+				m[k] = v
+			}
+		}
+		for _, k := range []string{"verification_uri", "verification_uri_complete", "user_code", "expires_at"} {
+			if v, ok := e.Presentation[k]; ok && v != nil && v != "" {
+				m[k] = v
+			}
+		}
+		out = append(out, m)
 	}
 	return out, nil
+}
+
+func (s *Server) handleElicitations(w http.ResponseWriter, r *http.Request) {
+	pending := s.pendingElicitations()
+	if pending == nil {
+		pending = []*elicitation.Entry{}
+	}
+	decided := s.decidedElicitations()
+	if decided == nil {
+		decided = []*elicitation.Entry{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"pending": pending, "decided": decided})
+}
+
+func (s *Server) handleElicitationRespond(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Action  string         `json:"action"`
+		Content map[string]any `json:"content,omitempty"`
+		Note    string         `json:"note,omitempty"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	owner, err := s.elicitationOwner()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	entry, ok := owner.ElicitationByID(id)
+	if !ok {
+		http.Error(w, "unknown elicitation "+id, http.StatusNotFound)
+		return
+	}
+	if entry.Purpose == elicitation.PurposeCredentialToken {
+		http.Error(w, "credential token prompts must be submitted through /api/credentials/prompts/{id}/submit", http.StatusBadRequest)
+		return
+	}
+	if err := owner.RespondElicitation(r.Context(), id, elicitation.Response{
+		Action: body.Action, Content: body.Content, Note: body.Note,
+	}); err != nil {
+		http.Error(w, "respond elicitation: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"done": true})
 }
 
 func replyFailedErr(evt event.Event) error {
@@ -2150,18 +2207,10 @@ func (s *Server) handleCredentialPromptSubmit(w http.ResponseWriter, r *http.Req
 		http.Error(w, "value or secret_ref is required", http.StatusBadRequest)
 		return
 	}
-	evt := event.New("credential.prompt.complete", "", map[string]any{
-		"flow_id":    id,
-		"status":     "saved",
-		"secret_ref": secretRef,
-	})
-	evt.RequestId = evt.ID
-	reply, err := s.ask(r.Context(), projbuiltin.DefaultCredentialWorkerID, evt)
-	if err != nil {
-		http.Error(w, "complete credential prompt: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	if err := replyFailedErr(reply); err != nil {
+	if err := s.respondElicitation(r.Context(), id, elicitation.Response{
+		Action:  elicitation.ActionAccept,
+		Content: map[string]any{"secret_ref": secretRef},
+	}); err != nil {
 		http.Error(w, "complete credential prompt: "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -2172,17 +2221,9 @@ func (s *Server) handleCredentialPromptSubmit(w http.ResponseWriter, r *http.Req
 // handleCredentialPromptCancel cancels one pending credential prompt/flow.
 func (s *Server) handleCredentialPromptCancel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	evt := event.New("credential.prompt.complete", "", map[string]any{
-		"flow_id": id,
-		"status":  "cancelled",
-	})
-	evt.RequestId = evt.ID
-	reply, err := s.ask(r.Context(), projbuiltin.DefaultCredentialWorkerID, evt)
-	if err != nil {
-		http.Error(w, "cancel credential prompt: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	if err := replyFailedErr(reply); err != nil {
+	if err := s.respondElicitation(r.Context(), id, elicitation.Response{
+		Action: elicitation.ActionCancel,
+	}); err != nil {
 		http.Error(w, "cancel credential prompt: "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -2192,7 +2233,7 @@ func (s *Server) handleCredentialPromptCancel(w http.ResponseWriter, r *http.Req
 
 // handleApprovalDecision serves POST /api/approvals/{id}/decision: forward the
 // user's verdict through the user worker to the requesting worker. The entry is looked up
-// by its approval.request event id; the requester must still be online.
+// by its elicitation id; the requester must still be online.
 func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {

@@ -224,6 +224,15 @@ func describe(ev contract.Event, width int) (rendered, bool) {
 		return eventLine("cancel", cancelDetail(ev), evWarn, width), true
 	case "approval.request":
 		return eventLine("approval", text.StringField(ev.Payload, "action"), evOther, width), true
+	case "elicitation.request":
+		detail := ""
+		if ctx, ok := ev.Payload["context"].(map[string]any); ok {
+			detail, _ = ctx["action"].(string)
+		}
+		if detail == "" {
+			detail, _ = ev.Payload["purpose"].(string)
+		}
+		return eventLine("elicitation", detail, evOther, width), true
 	}
 	// Everything else is a tool invocation or a request result: a single labelled
 	// line so the stream reads as an event log without flooding the conversation.
@@ -329,7 +338,7 @@ func toolLike(ev contract.Event) bool {
 	switch ev.Type {
 	case "worker.input", "worker.abort", "timer.timeout", "request.cancel",
 		"reason.interrupted", "reason.thinking", "reason.response",
-		"approval.request":
+		"approval.request", "elicitation.request":
 		return false
 	}
 	return true

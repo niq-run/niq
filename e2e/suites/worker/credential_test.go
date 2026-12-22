@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 )
 
@@ -79,6 +80,11 @@ func TestE2ECredentialTokenPromptAndOAuthClientCredentials(t *testing.T) {
 	if ensure["status"] != "pending" || ensure["flow_id"] == "" {
 		t.Fatalf("ensure missing token = %#v, want pending flow", ensure)
 	}
+	// The credential worker proactively parked the prompt on the user worker;
+	// no polling request should exist on the bus.
+	stream.Await(t, "credential token elicitation.request", 5*time.Second, func(evt event.Event) bool {
+		return evt.Type == event.TypeElicitationRequest && containsText(payloadOf(evt), elicitation.PurposeCredentialToken)
+	})
 
 	// The WebUI prompt list exposes display metadata only.
 	code, body := g.Get(t, "/p/"+project+"/api/credentials/prompts")
@@ -93,6 +99,11 @@ func TestE2ECredentialTokenPromptAndOAuthClientCredentials(t *testing.T) {
 	}
 	if len(listed.Prompts) != 1 {
 		t.Fatalf("credential prompts = %#v, want 1 pending prompt", listed.Prompts)
+	}
+	for _, evt := range stream.Events() {
+		if evt.Type == "credential.prompts.list" {
+			t.Fatalf("GET credential prompts queried the bus: %s", payloadOf(evt))
+		}
 	}
 	prompt := listed.Prompts[0]
 	if prompt["flow_id"] == "" || prompt["kind"] != "token" || prompt["name"] != tokenName || prompt["label"] != "E2E Token" {
@@ -121,13 +132,17 @@ func TestE2ECredentialTokenPromptAndOAuthClientCredentials(t *testing.T) {
 	if submitted.FlowID != flowID || submitted.SecretRef != "vault://"+tokenName {
 		t.Fatalf("submit reply = %+v, want flow %s and vault://%s", submitted, flowID, tokenName)
 	}
-	completed := stream.Await(t, "credential.prompt.complete event", 10*time.Second, func(evt event.Event) bool {
-		return evt.Type == "credential.prompt.complete" &&
+	completed := stream.Await(t, "elicitation.response event", 10*time.Second, func(evt event.Event) bool {
+		return evt.Type == event.TypeElicitationResponse &&
+			evt.WorkerId == "user" &&
 			containsText(payloadOf(evt), "vault://"+tokenName)
 	})
 	if strings.Contains(payloadOf(completed), tokenValue) {
-		t.Fatalf("token value leaked in completion event: %s", payloadOf(completed))
+		t.Fatalf("token value leaked in elicitation response: %s", payloadOf(completed))
 	}
+	stream.Await(t, "elicitation.dismiss", 5*time.Second, func(evt event.Event) bool {
+		return evt.Type == event.TypeElicitationDismiss && containsText(payloadOf(evt), flowID)
+	})
 
 	// The vault now holds the structured kind=token envelope, owner-only.
 	vaultPath := filepath.Join(s.Home, "common", "vault", filepath.FromSlash(tokenName))
@@ -238,7 +253,13 @@ func TestE2ECredentialTokenPromptAndOAuthClientCredentials(t *testing.T) {
 		t.Fatalf("stored oauth entry = %#v", oauthStored)
 	}
 
-	// Neither the pasted token nor the OAuth access token appeared on the bus.
+	// Neither the pasted token nor the OAuth access token appeared on the bus,
+	// and polling never issued credential.prompts.list.
 	time.Sleep(50 * time.Millisecond) // let the SSE handler flush the last reply
 	assertNoBusLeak(t, stream, tokenValue, "oauth-e2e-access-token")
+	for _, evt := range stream.Events() {
+		if evt.Type == "credential.prompts.list" {
+			t.Fatalf("credential prompts polling leaked to the bus: %s", payloadOf(evt))
+		}
+	}
 }

@@ -391,7 +391,7 @@ func runAssembly(opts assemblyOptions) error {
 	}
 	if opts.WebUIAddr != "" {
 		if err := cp.RegisterHostedBuiltin(projbuiltin.DefaultUserWorkerID, projbuiltin.TypeUser,
-			"Human interface worker: WebUI input, approvals, and conversation."); err != nil {
+			"Human interface worker: WebUI input, elicitations, and conversation."); err != nil {
 			return fmt.Errorf("project: register user worker: %w", err)
 		}
 	}
@@ -574,6 +574,8 @@ func joinCredentialWorker(ctx context.Context, creds *credspkg.Store, listener *
 		PublishAllow: []event.PublishPattern{
 			event.NewPublishPattern("request.*"),
 			event.NewPublishPattern("worker.ready"),
+			event.NewPublishPattern(event.TypeElicitationRequest),
+			event.NewPublishPattern(event.TypeElicitationDismiss),
 		},
 		SubscribeAllow: []event.EventPattern{event.NewPattern("worker.health")},
 	}
@@ -615,15 +617,16 @@ func joinWebUIWorker(
 	identity := corebus.Identity{
 		WorkerID: id,
 		Type:     projbuiltin.TypeUser,
-		// The human's voice: input, arbitrary worker events, approval decisions,
+		// The human's voice: input, arbitrary worker events, elicitation responses,
 		// and the replies to its own asks. `*` is required for the "drive a worker
 		// with one of its declared events" endpoint, whose type is by definition
 		// not enumerable here.
 		PublishAllow: []event.PublishPattern{event.NewPublishPattern("*")},
 		SubscribeAllow: []event.EventPattern{
 			event.NewPattern(event.TypeWorkerInput),
-			event.NewPattern(event.TypeApprovalRequest),
-			event.NewPattern(event.TypeApprovalDecision),
+			event.NewPattern(event.TypeElicitationRequest),
+			event.NewPattern(event.TypeElicitationResponse),
+			event.NewPattern(event.TypeElicitationDismiss),
 			event.NewPattern("worker.health"),
 			event.NewPattern("worker.discover"),
 		},
@@ -651,10 +654,10 @@ func joinWebUIWorker(
 	}
 
 	var w *user.Worker
-	// Persist the worker's own state (the approval inbox) through the control
-	// plane, which owns runtime state for the project. It is a signal, not a
-	// policy: the worker says "my state changed", the control plane decides when
-	// it lands.
+	// Persist the worker's durable elicitations (approval decisions) through the
+	// control plane, which owns runtime state for the project. It is a signal,
+	// not a policy: the worker says "my durable state changed", the control
+	// plane decides when it lands.
 	save := func() {
 		if w == nil {
 			return
@@ -673,8 +676,8 @@ func joinWebUIWorker(
 		Type:        projbuiltin.TypeUser,
 		Description: "User interface worker: WebUI input, approvals, and conversation.",
 		Bus:         ch,
-		// The human answers approvals here: the worker declares the capability in
-		// its watch contract and parks requests for the app to render.
+		// The human answers elicitations here: the worker declares the capability
+		// in its watch contract and parks requests for the app to render.
 		OnDurableChange: save,
 	})
 	// The app is the surface of this worker: every bus write it makes goes

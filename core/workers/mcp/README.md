@@ -33,7 +33,7 @@ remote session, and the result comes back as `request.completed` /
 | `mcp.event.unsubscribe` | Cancel one of your subscriptions and stop its poll loop (`{ subscription_id }`). |
 | `mcp.event.subscriptions` | List active subscriptions and their poll state (`{ server? }`). |
 | `approver.set` | Hand the MCP elicitation approver role to another worker, persisted in `params.approver` (`{ approver }`; empty disables). |
-| `approval.decision` | The approver's verdict on a pending MCP elicitation (`{ request_id, approved, note?, content?, action? }`). |
+| `elicitation.response` | The responder's answer to a pending MCP elicitation (`{ request_id, action: accept|decline|cancel, note?, content? }`). |
 | `worker.readme` | Return this worker's usage guide plus a snapshot of its servers (the agent-facing "skill card"). |
 
 ### MCP Events (poll)
@@ -62,10 +62,10 @@ the user worker serves and WebUI renders — niq has no separate approval kernel
   (`builtin.DefaultUserWorkerID`), explicit `""` disables the flow (immediate
   `decline`). `approver.set` hands the role over with the same rules
   (current-approver-gated, cannot self-assign, persisted through `PatchConfig`).
-- On elicitation, the worker sends `approval.request` to the approver with
+- On elicitation, the worker sends `elicitation.request` to the responder with
   `{ action:"mcp.elicitation", server, tool, mode, message, origin,
   requested_schema|url, request_id, reply }`, keeps the remote call parked
-  (async, does not block the loop), and waits for `approval.decision` from the
+  (async, does not block the loop), and waits for `elicitation.response` from the
   approver that received it or the current approver.
 - `approved:true` returns `ElicitResult{action:"accept"}` (form `content` is
   forwarded when supplied), `false` returns `decline`; the SDK MRTR middleware
@@ -293,7 +293,7 @@ demand.
 | `client_test.go` | the SDK client wrapper against a local test server |
 | `events_client.go` | stateless Streamable HTTP JSON-RPC for MCP Events (`events/list`, `events/poll`) with per-request `_meta`/headers and `x-mcp-header` args |
 | `events.go` | `mcp.event.*` extensions, poll loops, cursor/dedupe/backoff, directed `mcp.event` delivery and cleanup |
-| `elicitation.go` | approver config role, `approver.set`, `approval.request`/`approval.decision`, SDK `ElicitationHandler` bridge |
+| `elicitation.go` | responder config role, `approver.set`, `elicitation.request`/`elicitation.response`, SDK `ElicitationHandler` bridge |
 | `events_test.go` / `elicitation_test.go` | fake stateless events server, directed delivery/dedupe/cancel tests, approver flow and MRTR round-trip tests |
 
 ## Notes

@@ -26,8 +26,9 @@ access/refresh tokens stay inside the worker/store.
 | `credential.status` | Flow status by `flow_id` (`pending|completed|failed|cancelled`, `secret_ref`, `error`). |
 | `credential.refresh` | Refresh a `kind=oauth` secret via its stored refresh_token, updating the store in place. |
 | `credential.cancel` | Cancel a pending flow. |
-| `credential.prompts.list` | Safe list of pending token/device prompts for the WebUI modal. |
-| `credential.prompt.complete` | The management API reports a token prompt saved (`secret_ref` only) or cancelled. |
+| `elicitation.request` | Directed to the user worker when a pending token/device prompt is created (`purpose=credential.token|credential.oauth_device`, `ephemeral=true`). Payload carries schema/presentation markers and safe display metadata only; the user worker parks it and immediately acks (`request.completed` `{status:"received", elicitation_id}`). |
+| `elicitation.response` | The user worker answers with `action=accept` + `content.secret_ref` for a saved token (reference only), or `decline`/`cancel`. Never carries a raw secret value. |
+| `elicitation.dismiss` | Directed to the user worker when a flow completes, fails, expires or is cancelled; retracts the parked prompt. |
 
 ## OAuth rules
 
@@ -43,6 +44,11 @@ access/refresh tokens stay inside the worker/store.
   refresh falls through to a fresh authorization when config allows.
 - Pending flows are in-memory/ephemeral. On worker stop or cancel the flow
   context is cancelled; completed results live in the secret store.
+- Prompt actions are elicitation.request events pushed to the user worker
+  (memory-only inbox) with an immediate received-ack; elicitation.response
+  answers them and elicitation.dismiss retracts them on every terminal state.
+  Secret values never enter those events; token forms use schema markers and
+  return only a `vault://` reference.
 
 ## Wiring
 
@@ -60,6 +66,6 @@ access/refresh tokens stay inside the worker/store.
 
 | File | Responsibility |
 |---|---|
-| `worker.go` | Worker lifecycle, event extensions, token prompt flows, prompts list/complete, cancel/status |
+| `worker.go` | Worker lifecycle, event extensions, token prompt flows, elicitation request/response/dismiss, cancel/status |
 | `oauth.go` | Device authorization + client credentials + refresh, token persistence into `kind=oauth` secrets |
 | `credential_test.go` | Prompt flow, reuse of manual secrets, device flow pending/poll/prompt redaction, refresh, client credentials, literal-secret rejection |

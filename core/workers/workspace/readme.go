@@ -82,8 +82,8 @@ Boundary and mode:
   for approval; the approver's own request applies directly.
 - mount.list {} — the current mount set (the first is the primary).
 - mount.remove { path } — unmount; the last remaining mount cannot be removed.
-- approval.decision { request_id, approved, note? } — the approver's verdict on a
-  pending approval.request; approving mounts the path and retries the parked
+- elicitation.response { request_id, action: accept|decline|cancel, note? } — the responder's answer to a
+  pending elicitation.request; accepting mounts the path and retries the parked
   call. Only the request's approver (or the current one) may decide.
 - approver.set { approver } — hand the approval role to another worker (e.g. a
   reason worker that decides out-of-mount requests itself). Only the current
@@ -96,7 +96,7 @@ Boundary and mode:
 - Relative paths resolve against the primary (first) mount.
 - Absolute paths are accepted when they fall inside any mounted directory.
 - A path that escapes every mount fails; with an approver configured it becomes
-  an approval.request, and once approved that path is mounted and the call is
+  an elicitation.request, and once accepted that path is mounted and the call is
   retried. The request's payload carries a "reply" block with the exact answer
   (event, target, request_id, payload template) — an automated approver can
   decide from the request alone.

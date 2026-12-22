@@ -46,7 +46,7 @@ func TestElicitationApprovalFlow(t *testing.T) {
 	var approvalReq sentEvent
 	waitFor(t, "approval.request", func() bool {
 		for _, s := range ch.snapshot() {
-			if s.Event.Type == event.TypeApprovalRequest {
+			if s.Event.Type == event.TypeElicitationRequest {
 				approvalReq = s
 				return true
 			}
@@ -57,25 +57,27 @@ func TestElicitationApprovalFlow(t *testing.T) {
 		t.Fatalf("approval target = %v, want configured approver", approvalReq.Targets)
 	}
 	p := approvalReq.Event.Payload
-	if p["action"] != "mcp.elicitation" || p["server"] != "github" || p["tool"] != "deploy" || p["origin"] != "reason" || p["mode"] != "form" || p["message"] != "Approve deploy?" {
-		t.Fatalf("approval payload = %#v", p)
+	ctxMap, _ := p["context"].(map[string]any)
+	if p["mode"] != "form" || p["purpose"] != "mcp.elicitation" || p["message"] != "Approve deploy?" ||
+		ctxMap["action"] != "mcp.elicitation" || ctxMap["server"] != "github" || ctxMap["tool"] != "deploy" || ctxMap["origin"] != "reason" {
+		t.Fatalf("elicitation payload = %#v", p)
 	}
 	if _, ok := p["requested_schema"].(map[string]any); !ok {
 		t.Fatalf("requested_schema missing: %#v", p["requested_schema"])
 	}
-	requestID, _ := p["request_id"].(string)
+	requestID, _ := ctxMap["request_id"].(string)
 	if requestID == "" || requestID != approvalReq.Event.RequestId {
 		t.Fatalf("request_id = %q, event RequestId = %q", requestID, approvalReq.Event.RequestId)
 	}
-	reply, _ := p["reply"].(map[string]any)
-	if reply["event"] != string(event.TypeApprovalDecision) || reply["target"] != "mcp" {
+	reply, _ := ctxMap["reply"].(map[string]any)
+	if reply["event"] != string(event.TypeElicitationResponse) || reply["target"] != "mcp" {
 		t.Fatalf("reply hint = %#v", reply)
 	}
 
 	// A non-approver cannot resolve the pending elicitation.
-	intruder := event.New(event.TypeApprovalDecision, "intruder", map[string]any{"approved": true})
+	intruder := event.New(event.TypeElicitationResponse, "intruder", map[string]any{"action": "accept"})
 	intruder.RequestId = approvalReq.Event.RequestId
-	w.handleApprovalDecision(context.Background(), intruder)
+	w.handleElicitationResponse(context.Background(), intruder)
 	select {
 	case o := <-done:
 		t.Fatalf("intruder resolved elicitation: %+v", o)
@@ -83,12 +85,12 @@ func TestElicitationApprovalFlow(t *testing.T) {
 	}
 
 	// The configured approver's plain directed reply resolves it.
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{
-		"approved": true,
-		"content":  map[string]any{"ticket": "INC-42"},
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{
+		"action":  "accept",
+		"content": map[string]any{"ticket": "INC-42"},
 	})
 	decision.RequestId = approvalReq.Event.RequestId
-	w.handleApprovalDecision(context.Background(), decision)
+	w.handleElicitationResponse(context.Background(), decision)
 	select {
 	case o := <-done:
 		if o.err != nil {
@@ -111,7 +113,7 @@ func TestElicitationApprovalFlow(t *testing.T) {
 	waitFor(t, "second approval.request", func() bool {
 		all := ch.snapshot()
 		for i := len(all) - 1; i >= 0; i-- {
-			if all[i].Event.Type == event.TypeApprovalRequest && all[i].Event.ID != approvalReq.Event.ID {
+			if all[i].Event.Type == event.TypeElicitationRequest && all[i].Event.ID != approvalReq.Event.ID {
 				approval2 = all[i]
 				return true
 			}
@@ -122,12 +124,12 @@ func TestElicitationApprovalFlow(t *testing.T) {
 		t.Fatalf("url mode payload = %#v", approval2.Event.Payload)
 	}
 	// Capability-call decision form carries request_id and gets an ack reply.
-	capDecision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{
+	capDecision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{
 		"request_id": approval2.Event.RequestId,
-		"approved":   false,
+		"action":     "decline",
 	})
 	capDecision.RequestId = "cap-call-1"
-	w.handleApprovalDecision(context.Background(), capDecision)
+	w.handleElicitationResponse(context.Background(), capDecision)
 	select {
 	case o := <-done2:
 		if o.err != nil || o.res == nil || o.res.Action != "decline" {
@@ -165,7 +167,7 @@ func TestApproverGoneDeclinesPendingElicitation(t *testing.T) {
 	}()
 	waitFor(t, "approval.request", func() bool {
 		for _, s := range ch.snapshot() {
-			if s.Event.Type == event.TypeApprovalRequest {
+			if s.Event.Type == event.TypeElicitationRequest {
 				return true
 			}
 		}
@@ -311,7 +313,7 @@ func TestToolCallElicitationRoundTrip(t *testing.T) {
 	var approval sentEvent
 	waitFor(t, "approval.request from tool call", func() bool {
 		for _, s := range ch.snapshot() {
-			if s.Event.Type == event.TypeApprovalRequest {
+			if s.Event.Type == event.TypeElicitationRequest {
 				approval = s
 				return true
 			}
@@ -319,15 +321,16 @@ func TestToolCallElicitationRoundTrip(t *testing.T) {
 		return false
 	})
 	p := approval.Event.Payload
-	if p["server"] != "test" || p["tool"] != "deploy" || p["origin"] != "caller" || p["mode"] != "form" {
-		t.Fatalf("approval payload = %#v", p)
+	ctxMap, _ := p["context"].(map[string]any)
+	if p["mode"] != "form" || ctxMap["server"] != "test" || ctxMap["tool"] != "deploy" || ctxMap["origin"] != "caller" {
+		t.Fatalf("elicitation payload = %#v", p)
 	}
-	decision := event.New(event.TypeApprovalDecision, "approver-w", map[string]any{
-		"approved": true,
-		"content":  map[string]any{"ticket": "INC-42"},
+	decision := event.New(event.TypeElicitationResponse, "approver-w", map[string]any{
+		"action":  "accept",
+		"content": map[string]any{"ticket": "INC-42"},
 	})
 	decision.RequestId = approval.Event.RequestId
-	w.handleApprovalDecision(context.Background(), decision)
+	w.handleElicitationResponse(context.Background(), decision)
 
 	var completed sentEvent
 	waitFor(t, "tool call completion", func() bool {

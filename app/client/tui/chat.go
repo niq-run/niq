@@ -805,6 +805,30 @@ func (c *chat) ensureTalkers() map[string]bool {
 	return c.talkers
 }
 
+// isElicitationRequest reports whether ev is a human elicitation (new
+// unified protocol, or legacy approval.request for old history pages).
+func isElicitationRequest(ev contract.Event) bool {
+	return ev.Type == "elicitation.request" || ev.Type == "approval.request"
+}
+
+// elicitationOrigin reads the origin from the unified envelope's context, or
+// the legacy approval payload.
+func elicitationOrigin(ev contract.Event) string {
+	if ctx, ok := ev.Payload["context"].(map[string]any); ok {
+		for _, key := range []string{"origin", "worker_id"} {
+			if caller, _ := ctx[key].(string); caller != "" {
+				return caller
+			}
+		}
+	}
+	for _, key := range []string{"origin", "worker_id"} {
+		if caller, _ := ev.Payload[key].(string); caller != "" {
+			return caller
+		}
+	}
+	return ""
+}
+
 // inTalkScope mirrors the WebUI's relevantEvents scope: an event belongs to the
 // conversation when a reason / niq partner sent it, is its target, or is among
 // its recipients. The human's own approval requests are always in scope; worker
@@ -816,14 +840,12 @@ func (c *chat) inTalkScope(ev contract.Event) bool {
 	if talkers == nil {
 		return true
 	}
-	if ev.Type == "approval.request" {
+	if isElicitationRequest(ev) {
 		if ev.WorkerID == userWorkerID {
 			return true
 		}
-		for _, key := range []string{"origin", "worker_id"} {
-			if caller, _ := ev.Payload[key].(string); caller != "" {
-				return talkers[caller]
-			}
+		if caller := elicitationOrigin(ev); caller != "" {
+			return talkers[caller]
 		}
 	}
 	if talkers[ev.WorkerID] || talkers[ev.TargetWorkerID] {
@@ -938,14 +960,12 @@ func matchesFilter(ev contract.Event, filter string) bool {
 	if filter == "" {
 		return true
 	}
-	if ev.Type == "approval.request" {
+	if isElicitationRequest(ev) {
 		if ev.WorkerID == userWorkerID {
 			return true
 		}
-		for _, key := range []string{"origin", "worker_id"} {
-			if caller, _ := ev.Payload[key].(string); caller == filter {
-				return true
-			}
+		if elicitationOrigin(ev) == filter {
+			return true
 		}
 	}
 	if ev.WorkerID == filter || ev.TargetWorkerID == filter {

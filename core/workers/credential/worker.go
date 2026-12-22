@@ -25,13 +25,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	corebus "github.com/niq-run/niq/core/itfs/bus"
+	"github.com/niq-run/niq/core/itfs/elicitation"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
 	"github.com/niq-run/niq/core/kit/secret"
@@ -39,12 +39,10 @@ import (
 
 // Event types served by the credential worker.
 const (
-	EvtEnsure         event.EventType = "credential.ensure"
-	EvtStatus         event.EventType = "credential.status"
-	EvtRefresh        event.EventType = "credential.refresh"
-	EvtCancel         event.EventType = "credential.cancel"
-	EvtPromptsList    event.EventType = "credential.prompts.list"
-	EvtPromptComplete event.EventType = "credential.prompt.complete"
+	EvtEnsure  event.EventType = "credential.ensure"
+	EvtStatus  event.EventType = "credential.status"
+	EvtRefresh event.EventType = "credential.refresh"
+	EvtCancel  event.EventType = "credential.cancel"
 )
 
 const (
@@ -202,21 +200,19 @@ func (w *Worker) registerExtensions() {
 		Parameters:  obj(map[string]any{"flow_id": map[string]any{"type": "string"}}),
 	}, w.handleCancel)
 	w.serve(baseworker.Extension{
-		Event:       EvtPromptsList,
-		Response:    baseworker.ObjectSchema(map[string]any{"prompts": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}),
-		Description: "List pending user-facing credential prompts (token entry prompts and OAuth device authorization prompts). Contains only safe display metadata, never secrets.",
-		Parameters:  obj(map[string]any{}),
-	}, w.handlePromptsList)
-	w.serve(baseworker.Extension{
-		Event:       EvtPromptComplete,
-		Response:    baseworker.ObjectSchema(map[string]any{"flow_id": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "secret_ref": map[string]any{"type": "string"}}),
-		Description: "Complete a token prompt after the WebUI/API wrote the secret directly into the secret store. Payload carries flow_id, status=saved|cancelled and secret_ref — never the secret value.",
-		Parameters: obj(map[string]any{
-			"flow_id":    map[string]any{"type": "string"},
-			"status":     map[string]any{"type": "string", "enum": []string{"saved", "cancelled"}},
-			"secret_ref": map[string]any{"type": "string"},
+		Event: event.TypeElicitationResponse,
+		Response: baseworker.ObjectSchema(map[string]any{
+			"flow_id": map[string]any{"type": "string"},
+			"status":  map[string]any{"type": "string"},
 		}),
-	}, w.handlePromptComplete)
+		Description: "Human answer to a credential prompt elicitation: action accept with content.secret_ref for a token prompt, or decline/cancel. Never carries a raw secret value.",
+		Parameters: obj(map[string]any{
+			"elicitation_id": map[string]any{"type": "string"},
+			"action":         map[string]any{"type": "string", "enum": []any{elicitation.ActionAccept, elicitation.ActionDecline, elicitation.ActionCancel}},
+			"content":        map[string]any{"type": "object"},
+			"note":           map[string]any{"type": "string"},
+		}),
+	}, w.handleElicitationResponse)
 }
 
 func (w *Worker) serve(ext baseworker.Extension, h func(context.Context, event.Event)) {
@@ -289,9 +285,9 @@ func (f *flow) statusPending() bool { return f != nil && f.Status == flowPending
 
 func (w *Worker) watch(ctx context.Context, busCh <-chan event.Event) {
 	w.ServeEvents(ctx, busCh, func(_ context.Context, evt event.Event) {
-		if !w.DispatchExtension(evt) {
-			log.Printf("[credential %s] no extension for event %s", w.ID(), evt.Type)
-		}
+		// Step resolves replies to our own requests (the prompt ack) before
+		// dispatching extensions, unlike DispatchExtension alone.
+		w.Step(evt)
 	})
 }
 
@@ -345,7 +341,7 @@ func (w *Worker) handleEnsure(ctx context.Context, evt event.Event) {
 	}
 }
 
-func (w *Worker) ensureToken(_ context.Context, name string, args map[string]any, force bool) (map[string]any, error) {
+func (w *Worker) ensureToken(ctx context.Context, name string, args map[string]any, force bool) (map[string]any, error) {
 	if w.cfg.Secrets == nil {
 		return nil, fmt.Errorf("credential.ensure: no secret store configured")
 	}
@@ -397,6 +393,10 @@ func (w *Worker) ensureToken(_ context.Context, name string, args map[string]any
 		f.Label = firstNonEmpty(f.Provider, name)
 	}
 	w.addFlow(f)
+	if err := w.requestPrompt(ctx, f); err != nil {
+		w.cancelFlow(f.ID)
+		return nil, fmt.Errorf("credential.ensure: deliver prompt to user worker %s: %w", w.cfg.UserWorkerID, err)
+	}
 	return pendingFlowResult(f), nil
 }
 
@@ -444,88 +444,69 @@ func (w *Worker) handleCancel(_ context.Context, evt event.Event) {
 	w.replyOK(evt, map[string]any{"flow_id": id, "status": f.Status})
 }
 
-func (w *Worker) handlePromptsList(_ context.Context, evt event.Event) {
-	w.mu.Lock()
-	flows := make([]*flow, 0, len(w.flows))
-	for _, f := range w.flows {
-		if f.Status == flowPending {
-			flows = append(flows, f)
-		}
+func (w *Worker) handleElicitationResponse(ctx context.Context, evt event.Event) {
+	_ = ctx
+	resp, err := elicitation.ResponseFromEvent(evt)
+	if err != nil {
+		log.Printf("[credential %s] elicitation.response ignored: %v", w.ID(), err)
+		return
 	}
-	sort.Slice(flows, func(i, j int) bool { return flows[i].CreatedAt.Before(flows[j].CreatedAt) })
-	prompts := make([]any, 0, len(flows))
-	for _, f := range flows {
-		prompts = append(prompts, promptView(f))
-	}
-	w.mu.Unlock()
-	w.replyOK(evt, map[string]any{"prompts": prompts})
-}
-
-func (w *Worker) handlePromptComplete(_ context.Context, evt event.Event) {
-	id := str(evt.Payload["flow_id"])
-	status := str(evt.Payload["status"])
+	id := str(evt.Payload["elicitation_id"])
 	if id == "" {
-		w.replyError(evt, fmt.Errorf("credential.prompt.complete: flow_id is required"))
+		id = evt.RequestId
+	}
+	if id == "" {
 		return
 	}
 	f := w.getFlow(id)
 	if f == nil {
-		w.replyError(evt, fmt.Errorf("credential.prompt.complete: unknown flow %q", id))
+		log.Printf("[credential %s] elicitation.response for unknown flow %s", w.ID(), id)
 		return
 	}
 	if f.Status != flowPending {
-		w.replyError(evt, fmt.Errorf("credential.prompt.complete: flow %s is %s", id, f.Status))
+		log.Printf("[credential %s] elicitation.response for flow %s in status %s (ignored)", w.ID(), id, f.Status)
 		return
 	}
-	switch status {
-	case "cancelled":
-		if done := w.cancelFlow(id); done == nil {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: unknown flow %q", id))
-			return
-		}
-		w.replyOK(evt, map[string]any{"flow_id": id, "status": flowCancelled})
+	switch resp.Action {
+	case elicitation.ActionCancel, elicitation.ActionDecline:
+		w.cancelFlow(id)
 		return
-	case "saved":
+	case elicitation.ActionAccept:
 		if f.Kind != string(secret.KindToken) {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: flow %s does not take a pasted secret", id))
+			log.Printf("[credential %s] elicitation.response accept for non-token flow %s (ignored)", w.ID(), id)
 			return
 		}
-		ref := str(evt.Payload["secret_ref"])
+		ref, _ := resp.Content["secret_ref"].(string)
 		name := secret.NameFromRef(ref)
 		if name == "" {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: secret_ref is required"))
+			log.Printf("[credential %s] elicitation.response for flow %s lacks secret_ref", w.ID(), id)
 			return
 		}
 		if w.cfg.Secrets == nil {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: no secret store configured"))
+			log.Printf("[credential %s] elicitation.response: no secret store configured", w.ID())
 			return
 		}
 		entry, err := w.cfg.Secrets.GetEntry(name)
 		if err != nil {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: secret %q not readable: %w", name, err))
+			log.Printf("[credential %s] elicitation.response secret %q: %v", w.ID(), name, err)
 			return
 		}
 		if _, ok := secret.TokenValue(entry); !ok {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: secret %q is not a non-empty token", name))
+			log.Printf("[credential %s] elicitation.response secret %q is not a token", w.ID(), name)
 			return
 		}
+		done := false
 		w.mu.Lock()
 		if cur := w.flows[id]; cur == f && f.Status == flowPending {
 			f.SecretRef = secret.Ref(name)
 			f.Status = flowCompleted
 			f.Error = ""
-		} else {
-			f = nil
+			done = true
 		}
 		w.mu.Unlock()
-		if f == nil {
-			w.replyError(evt, fmt.Errorf("credential.prompt.complete: flow %s changed concurrently", id))
-			return
+		if done {
+			w.dismissPrompt(id, flowCompleted, "")
 		}
-		w.replyOK(evt, map[string]any{"flow_id": id, "status": flowCompleted, "secret_ref": f.SecretRef})
-		return
-	default:
-		w.replyError(evt, fmt.Errorf("credential.prompt.complete: status must be saved or cancelled"))
 	}
 }
 
@@ -603,13 +584,17 @@ func (w *Worker) cancelFlow(id string) *flow {
 	}
 	cancel := f.cancel
 	w.mu.Unlock()
-	if changed && cancel != nil {
-		cancel()
+	if changed {
+		if cancel != nil {
+			cancel()
+		}
+		w.dismissPrompt(id, flowCancelled, "")
 	}
 	return f
 }
 
 func (w *Worker) markFlowDone(id string, status, secretRef, errMsg string) {
+	changed := false
 	w.mu.Lock()
 	f := w.flows[id]
 	if f != nil && f.Status == flowPending {
@@ -617,8 +602,131 @@ func (w *Worker) markFlowDone(id string, status, secretRef, errMsg string) {
 		f.SecretRef = secretRef
 		f.Error = errMsg
 		f.cancel = nil
+		changed = true
 	}
 	w.mu.Unlock()
+	if changed {
+		w.dismissPrompt(id, status, errMsg)
+	}
+}
+
+// promptRequest builds the elicitation action for one pending credential flow.
+// The payload carries display metadata and schema/presentation markers only; no
+// token, device code or client secret is ever placed in it.
+func promptRequest(f *flow) elicitation.Request {
+	ctx := promptView(f)
+	if f.Kind == string(secret.KindOAuth) {
+		url := f.VerificationURI
+		if f.VerificationURIComplete != "" {
+			url = f.VerificationURIComplete
+		}
+		msg := f.Message
+		if msg == "" {
+			msg = "Open the authorization page and enter the code to continue."
+		}
+		exp := ""
+		if !f.ExpiresAt.IsZero() {
+			exp = f.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		return elicitation.Request{
+			Mode:      elicitation.ModeURL,
+			Purpose:   elicitation.PurposeCredentialOAuthDevice,
+			Message:   msg,
+			URL:       url,
+			Context:   ctx,
+			Ephemeral: true,
+			ExpiresAt: exp,
+			Presentation: map[string]any{
+				"kind":                      elicitation.WidgetOAuthDevice,
+				"flow_id":                   f.ID,
+				"verification_uri":          f.VerificationURI,
+				"verification_uri_complete": f.VerificationURIComplete,
+				"user_code":                 f.UserCode,
+				"expires_at":                exp,
+			},
+		}
+	}
+	label := f.Label
+	if label == "" {
+		label = f.Name
+	}
+	msg := f.Reason
+	if msg == "" {
+		msg = "Enter the token for " + f.Name
+	}
+	return elicitation.Request{
+		Mode:    elicitation.ModeForm,
+		Purpose: elicitation.PurposeCredentialToken,
+		Message: msg,
+		RequestedSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"token": map[string]any{
+					"type":                        "string",
+					"title":                       label,
+					"format":                      "password",
+					elicitation.SchemaWidget:      elicitation.WidgetSecret,
+					elicitation.SchemaSecretStore: f.Name,
+				},
+			},
+			"required": []any{"token"},
+		},
+		Context:   ctx,
+		Ephemeral: true,
+		Presentation: map[string]any{
+			"kind": elicitation.WidgetSecret,
+			"name": f.Name,
+		},
+	}
+}
+
+// requestPrompt hands one pending action to the user worker and waits for its
+// immediate "received" ack. The flow is cancelled if the user worker is absent
+// or rejects the request.
+func (w *Worker) requestPrompt(ctx context.Context, f *flow) error {
+	if w.cfg.UserWorkerID == "" {
+		return nil
+	}
+	req := promptRequest(f)
+	evt := event.New(event.TypeElicitationRequest, w.ID(), req.Payload())
+	evt.RequestId = f.ID
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	reply, err := w.Request(reqCtx, w.cfg.UserWorkerID, evt)
+	if err != nil {
+		return err
+	}
+	if reply.Type != event.TypeRequestCompleted {
+		return fmt.Errorf("user worker replied %s", reply.Type)
+	}
+	if status, _ := reply.Payload["status"].(string); status != "received" {
+		return fmt.Errorf("user worker did not acknowledge elicitation (status=%q)", status)
+	}
+	if id, _ := reply.Payload["elicitation_id"].(string); id != f.ID {
+		return fmt.Errorf("user worker acknowledged elicitation %q, want %q", id, f.ID)
+	}
+	return nil
+}
+
+// dismissPrompt retracts a pending action from the user worker's inbox. It is
+// best-effort: a restart or an offline UI must not block the credential flow.
+func (w *Worker) dismissPrompt(flowID, status, errMsg string) {
+	if w.cfg.UserWorkerID == "" || flowID == "" {
+		return
+	}
+	payload := map[string]any{
+		"elicitation_id": flowID,
+		"status":         status,
+	}
+	if errMsg != "" {
+		payload["error"] = errMsg
+	}
+	evt := event.New(event.TypeElicitationDismiss, w.ID(), payload)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := w.Send(ctx, evt, w.cfg.UserWorkerID); err != nil {
+		log.Printf("[credential %s] dismiss elicitation %s: %v", w.ID(), flowID, err)
+	}
 }
 
 func readyResult(kind, name string) map[string]any {

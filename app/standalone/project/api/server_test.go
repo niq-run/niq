@@ -520,7 +520,6 @@ func (h stubHandler) Broadcast(_ context.Context, evt event.Event) error {
 func (h stubHandler) Request(context.Context, string, event.Event) (event.Event, error) {
 	return event.Event{}, nil
 }
-func (h stubHandler) Inbox() baseworker.Inbox { return nil }
 
 func postInput(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
