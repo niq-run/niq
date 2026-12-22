@@ -1,182 +1,144 @@
-# niq v0.25.0
+# niq v0.26.0
 
-Themes become something you can edit: a local theme directory with a scheme
-selector, custom palettes, classic presets, and per-scheme background images
-with their own enable switch, all managed from a new scheme drawer. The talk
-composer learns slash references to experiences, skills and programs, with a
-multi-level menu anchored where you type and chips that echo what you picked.
-Model requests now carry session, trace and request headers, and reasoning
-effort is set per model across eight canonical levels. The WebUI's split view
-and full-screen reader get a round of polish, the sidebar reports what each
-worker is actually doing, and the desktop app runs one instance per window in
-Chinese and English. The TUI stops shaking when you scroll with a trackpad.
+A foundational release for workers and the desktop client. Approvals, credential
+prompts and MCP human-in-the-loop requests now share one elicitation protocol;
+a new `credential` builtin worker handles token and OAuth acquisition; the MCP
+worker gains dual-era protocol support, events and per-server auth. The WebUI
+gets project-scoped configuration, richer worker forms, saved views and a
+sizable Mermaid upgrade, while the desktop shell adds a gateway manager, Dock
+menus and project-aware window titles. The TUI and theme system get another
+round of polish, and the CI gate drops its redundant macOS matrix jobs.
 
-95 commits since v0.24.1.
+98 commits since v0.25.0.
 
 ## Highlights
 
-- **A theme system you can extend.** Themes live in a local directory with a
-  scheme selector, custom palettes and per-scheme backgrounds. Classic presets
-  remain, an accent logo follows the scheme, and a new scheme drawer edits the
-  palette while a background drawer sets each scheme's image (with its own
-  enable switch). Code, tables, markdown and mermaid all follow the theme, and
-  custom palettes expose every colour those renderers read.
-- **Slash references in the composer.** Typing `/` opens a generic multi-level
-  menu anchored at the slash. Skills, programs and experiences resolve through
-  workspace workers, the program list is flat, and each choice echoes back as a
-  reference chip. Attach is part of the same menu, and the experience card folds
-  with it.
-- **Request metadata and reasoning efforts.** Every model request can send
-  session, trace and request headers (with request-scoped templates and an
-  `auto_headers` config), and reasoning effort is now a per-model subset of
-  eight canonical levels instead of one global setting. The provider model UI
-  is rebuilt around inline multi-selects and a shared `EditableList`.
-- **The sidebar says what workers are doing.** Reason workers self-report
-  activity facts (reasoning, queued work, awaited tools, compaction,
-  rate-limit backoff), the project API caches them, and the sidebar shows one
-  label per worker plus an unread dot when a task finishes while you are
-  elsewhere.
-- **Split view and the reader.** Each pane keeps its own settings and stream
-  subscription, the divider's pill opens a share/swap menu (left click or right
-  click), and the header names the conversation. The full-screen reader gains a
-  quick message box (Space opens it) and puts its controls in the corners.
-- **Desktop: one instance per window, bilingual.** Window state is per window,
-  Cmd+N opens another (each may sit on a different gateway), and the menu bar,
-  tray and manager page follow the system language or the reader's choice.
-- **TUI: trackpad scrolling.** Horizontal wheel reports no longer read as
-  up/down, and a queued burst of wheel events becomes one net scroll and one
-  redraw.
+- **Unified elicitations.** One protocol (`core/itfs/elicitation`) now covers
+  decision, form and URL prompts for approvals, credential entry and MCP
+  server elicitations. The human inbox lives in the user worker; workspace/MCP
+  approvals and credential prompts use `elicitation.request / response /
+  dismiss`, with durable approvals checkpointed and credential prompts kept
+  memory-only.
+- **Credential worker.** New builtin `credential` worker acquires tokens and
+  OAuth credentials on demand (RFC 8628 device flow and client credentials),
+  stores structured `niq.secret.v1` envelopes, refreshes tokens in place, and
+  never puts raw secret material on the bus. The shared vault migrates to the
+  structured schema at startup.
+- **MCP worker upgrades.** Dual-era MCP client (stateless `2026-07-28` with
+  fallback to the legacy `initialize` handshake), poll-based MCP Events
+  subscriptions, elicitation approval bridging with a configurable approver,
+  per-server auth via the credential worker, config validation and expanded
+  docs/tests.
+- **Builtins and reason.** `host`, `directory`, `history`, `timer` and
+  `program` are injected directly into the assembly with code-owned ACLs;
+  the coding worker is merged into `reason`; workspace mount is a base reason
+  capability. Legacy projects, identities and templates migrate cleanly.
+- **Project-scoped WebUI configuration.** Worker filters, talk split state,
+  theme, language, input modes, target memory, sidebar views/prefs, worker
+  order/sleep and saved server-side files are isolated per project and reload
+  when switching projects in the SPA.
+- **WebUI workflow polish.** Worker creation/detail forms, JSON import and
+  clipboard prefill, saved views and view editor, MCP form improvements,
+  single-select defaults, command palette, keyboard focus model, and a
+  long-list dropdown scroll fix.
+- **Mermaid.** Copy diagram as PNG, fullscreen shortcuts (`f` fit, `r` reset),
+  Cmd/Ctrl+click fullscreen, a project-scoped wheel-zoom mode (wheel zooms,
+  Cmd/Ctrl+wheel pans, Shift+wheel scrolls horizontally), and native SVG
+  labels for reliable WebKit rasterization.
+- **Desktop shell.** Gateway manager with token-cookie auth, per-window Vite
+  dev-mode toggle, bilingual menus, macOS Dock window list, project-aware
+  window titles, last-project restore and external link/history shortcuts.
+- **TUI.** Talk-partner-scoped transcript, worker mention chips, stop and
+  process folding, ex-command support and terminal theme/color updates.
 
-## Theme
+## Workers, core and storage
 
-- `4a423949` local theme directory, scheme selector, custom palettes and
-  per-scheme backgrounds; `35245423` classic presets, per-scheme background
-  drawers, accent logo; `cdb42355` per-scheme background enable switch.
-- `216b34fd` background image settings in the scheme drawer and translucent
-  surfaces with opaque text; `bad681ce` click-to-open scheme submenu and
-  double-click the split divider to center it.
-- `2b6cb3d0` aligned Solarized text ramp and theme-aware code, tables and
-  mermaid; `921f6ce0` custom palettes expose every markdown/mermaid colour.
-- `1ddf8fe0` only the background image fades, sidebar opacity, opaque tool
-  cards and a compact tool header; `199560b9` opaque thinking cards and the
-  header canvas following the sidebar's transparency.
-
-## Talk: composer, references and chips
-
-- `af8507b5` a generic multi-level slash menu anchored at the slash;
-  `44df6952` skill references inserted through workspace workers;
-  `09eb6b95` slash experience references in both WebUI and TUI;
-  `7c4ed9ee` direct skill/program slash root, flat programs, echoed reference
-  chips.
-- `a3c0febe` experience folded with attach and attachment added to the slash
-  menu; `34b5767e` clearer placeholders for `@` worker and `/` reference;
-  `cf6f9694` `工作单元` in the mention copy.
-- `cd39717a` placeholder chips unified with hover cards and the send/mode
-  control split; `d2939e84` gradient interactive hover cards and sent text
-  dropped from experience cards; `496e019d` hover cards fade in and out on a
-  solid surface; `7507d457`, `b795c4c4`, `b80f0378` chip label centering.
-- `9066b1ea` the deferred composer caret is clamped to the current document.
-
-## Talk: rows, reader and split view
-
-- `f3a282ad` per-pane settings, the divider menu, and an adaptive composer that
-  folds Attach/mode into a More menu before it drops the model readout;
-  `1a392549` single mode trims each pane to one worker and the split menu opens
-  upward; `fc230e6d` the header names the conversation and the split handle
-  toggles its menu; `8c7b2260` a handle on the divider opens the share menu;
-  `af4b4fcf` right click on the handle opens it too.
-- `4ccab2ab` a quick message box in the full-screen reader; `3ad2f1aa` Space
-  opens it; `cf64ccf9` / `5f2448be` reader controls settle in the corners;
-  `70be9b00` the response reveals fullscreen with top actions on hover.
-- `2eb15299` back to a reply's top (footer, right-click, shift+click), with
-  cmd-click on the header arrows for replies; `022c66a7`, `924c742b`,
-  `fb466588`, `12e51a89`, `ae8fe8d1`, `ddaabd06` refine the gesture to
-  opt+click on the whole reply row, claim mousedown so it does not select, and
-  land flush or on the reply card as appropriate.
-- `fe3874d5` jump-to-bottom animates for working workers and unread messages;
-  `97133eb6` the breathing glow runs only while working and unread stays a
-  static dot; `5834ee29` human action-run timing is frozen and the header title
-  opens worker detail.
+- **Elicitations and approvals.** Added `core/itfs/elicitation`; moved the
+  inbox out of `BaseWorker` into the user worker; migrated workspace/MCP
+  approvals and credential token/OAuth prompts onto the unified event surface;
+  compatibility v6 upgrades default workspace/MCP grants from approval events
+  to `elicitation.request`. Legacy approval API views are projected from the
+  unified inbox.
+- **Credential broker.** New `core/workers/credential` with token prompts,
+  device authorization, client credentials, refresh-token rotation and
+  single-flight refresh; shared secret store uses `niq.secret.v1` envelopes
+  with a startup vault migration and redacted prompt payloads.
+- **MCP.** Dual-era client negotiation, server metadata (`protocol_version`,
+  `server_info`), MCP Events list/subscribe/unsubscribe/subscriptions with
+  cursors, dedup and backoff, elicitation approver handoff, auth config and
+  credential resolution, and a large increase in unit/integration coverage.
+- **Direct builtins.** The assembler injects fixed builtins with code-owned
+  identities; compatibility v5 retires legacy declarations from projects and
+  templates while preserving state directories. Added direct-builtin tests and
+  read-only roster handling.
+- **Reason/workspace.** Merged `coding` into `reason` (schema v3 migration),
+  made workspace attach/detach a base reason capability, restored lazy state
+  before transient state queries, and added context-status/workspace-ledger
+  coverage.
+- **Gateway/storage.** Generic WebUI storage API for themes, views and
+  backgrounds, credential prompt API updates, bus/server route changes, UI
+  asset serving updates and migration tests.
 
 ## WebUI
 
-- `36213cf0` a faster first screen (the stream and history are scoped by
-  worker type instead of matching every event), gzip + ETag + immutable caching
-  for the embedded assets, and loading dots. `ca7ef0d4` rebuilds the bundle.
-- `792525e2` the composer's context usage follows every LLM round, including
-  tool-only ones; `8d118496` and `6eb1c2f9` the model tip explains itself on
-  hover with a fixed height and a per-worker cache.
-- Mermaid: `36fbbe86` a block is as tall as its diagram, `e6c59ae6` one frame,
-  `84118494` the block sits on the page, `a4beae02` the canvas takes the
-  conversation's surface.
-- Sidebar: `51dbfa35` hover transitions, cmd/ctrl+click to open a worker in a
-  split, and a rebuilt timeline that fades in; `5bae8d41` every page header
-  shares the show-sidebar button; `e1b77ab5` the shortcut is cmd+B on macOS and
-  ctrl+B elsewhere; `322167df` the unread dot.
-- `e57b57a3` off-window reply quotes resolve by trace instead of staying
-  pending; `5783fb98` sending keeps a scrolled-up reader's place.
-- `bbc84efa` rolling counters for a live run; `93d67309` seconds stay at hour
-  scale and the edge grips get slimmer; `3917f710` quieter counters and a still
-  conversation behind the reader.
+- **Themes and surfaces.** Unified popup shadows, global background image,
+  per-scheme enable switch, scheme ordering, custom scheme CSS, theme manager
+  with edit/restore, searchable/scrollable scheme picker, many new/refined
+  schemes (Classic, Carbon, Monokai, Cobalt2, Ayu, One, Gruvbox, DesertEx,
+  GitHub, Dracula, Nord, Tokyo Night, Catppuccin, Rosé Pine, Terminal,
+  niq CRT), accent foreground contrast and translucent surface controls.
+- **Architecture and shell.** Components grouped by feature with shared UI
+  primitives; unified `PopupMenu`; command palette, shortcut help, Vim-style
+  ex command line and explicit keyboard focus ownership; adaptive/resizable
+  workspace and program pickers; refreshed onboarding with provider discovery.
+- **Talk and composer.** Mentions as references, explicit targets, placeholder
+  chips, single-select addressing, response quotes, Vim command line, context
+  usage ring/report, usage metadata folding, responsive model labels, split
+  view alignment, fullscreen reader live working/unread status and history
+  navigation.
+- **Workers and MCP.** Worker creation/detail forms, split create button, JSON
+  import and clipboard prefill, tag editor, placement terminology
+  (`内置 / 托管进程 / 外部进程`), type colors, model picker, MCP shared card
+  header, header-key suggestions and protocol note.
+- **Sidebar and saved views.** Saved views, editor/quick custom views,
+  default single-select mode (task and resident presets force single-select),
+  project-scoped prefs and fixed filter/split leakage across projects.
+- **Mermaid.** PNG copy with theme background and padding, fullscreen `f`/`r`
+  shortcuts, Cmd/Ctrl+click fullscreen, Cmd-hover highlight confined to the
+  diagram, wheel-zoom mode, and native SVG labels for WebKit-safe export.
+- **Fixes.** Long model dropdowns no longer jitter or snap back on wheel
+  scroll; nested dropdown placement and sizing fixed; split send/mode seam
+  stays 1px across theme switches; scroll-to-bottom breathing survives theme
+  changes.
 
-## Providers, requests and reasoning
+## Desktop shell (Tauri)
 
-- `008259af` session/trace/request observability headers, per-model reasoning
-  effort subsets with eight canonical levels, a rebuilt provider model UI with
-  inline multi-selects and a shared `EditableList`, and `auto_headers` with
-  request-scoped header templates.
-- `core/kit/provider/internal/reqheaders` owns header assembly for the
-  Anthropic, OpenAI and OpenAI Responses providers; `core/kit/helper/sessionid`
-  provides the session id those headers carry; `core/itfs/llm/requestmeta.go`
-  defines the request metadata.
-
-## Workers, workspaces and the store
-
-- `6b4844ca` coding workers serve `workspace.attach` / `workspace.detach` as
-  data-plane events, the binding lives only in `params.workspaces`, and the
-  sidebar gains manual vs last-active sorting, an auxiliary slot, and shared
-  workspace pickers.
-- `d402025f` the approver is configuration, not state: `approver.set` patches
-  the declaration, snapshots migrate at load, and an undeliverable approval
-  request fails the parked call instead of waiting forever.
-- `c15fd2b3` worker activity facts (see Highlights); `ab09daf7` reason state is
-  restored lazily on the first stateful event.
-- Store: `60eaa944` a `(trace_id, timestamp, id)` index for trace lookups;
-  `c815719c` recipient ordering keys backfilled on open; `ad05fe31` indexes for
-  worker history branches and recipient time keys; `7957e597` compatibility
-  migration at startup behind a single version marker.
-
-## Desktop
-
-- `f6308bb8` one instance per window (per-window boot state, stream, gateway
-  commands and notification grants), Cmd+N for a new window, and a bilingual
-  shell whose menu bar, tray and manager page follow the resolved language. The
-  manager page's theme and language choices move into one settings popover.
-- `bed26f4c` every gateway row is clickable and the title drops its count.
+- Gateway manager for adding, editing, deleting and switching gateways, with
+  token cookies and remote probing.
+- One instance per window; bilingual shell; menu event handling fixed so the
+  dev-mode toggle sticks.
+- View menu toggles each window between gateway WebUI and local Vite server.
+- macOS: external links open in the system browser; `⌘[`/`⌘]` walk webview
+  history; Dock menu lists open windows (click to focus/unminimize); native
+  window title follows the open project; last project restores after relaunch.
+- Release bundling/universal macOS validation updated and covered by local
+  verification.
 
 ## TUI
 
-- `ee4a55d4` trackpad scrolling no longer shakes: horizontal wheel reports
-  (buttons 66/67) decode as other instead of up/down, and the event loop folds
-  a queued burst of wheel reports into one net scroll and one redraw.
-- `09eb6b95` slash experience references, `7c4ed9ee` reference chips, and
-  `a3c0febe` attach in the slash menu are shared with the WebUI.
+- Transcript scoped to talk partners with housekeeping events dropped.
+- Worker mention chips, stop action and brief process folding.
+- Ex-command/keymap updates, terminal color/theme support and expanded tests.
+- Updated for unified elicitations and the coding-to-reason migration.
 
-## Notes for upgrade
+## Compatibility and migration
 
-- **Workspace bindings.** The mounted set lives in `params.workspaces`; legacy
-  `params.workspace` and the retired cwd fields migrate on open.
-- **Approver.** It is read from the declaration now. A state snapshot's
-  approver moves into it at load (renamed through the retired worker ids), and
-  an empty-but-present approver still disables the approval flow.
-- **Store.** Compatibility migrations run at startup behind a single version
-  marker; old projects are upgraded in place on first open.
-- **Headers.** `auto_headers` is optional; without it requests send the default
-  metadata headers only.
-- **Themes.** Schemes now come from the local theme directory; the classic
-  presets are still available from the scheme selector.
-
-## Verification
-
-- `go build ./...` passes.
-- `go test ./app/... ./core/...` on the release commit.
+- Project compatibility migrations v3 (`coding` → `reason`), v5 (direct
+  builtins retired from manifests/templates), v6 (default grants moved to
+  `elicitation.request`).
+- Shared vault migrates legacy raw-string entries to structured `niq.secret.v1`
+  envelopes.
+- WebUI persisted configuration is now scoped per project; old unscoped keys
+  are intentionally ignored to prevent cross-project leakage.
+- CI now runs Go tests and e2e once on Ubuntu, keeps desktop builds on all
+  three OSes, and cross-compiles both Darwin architectures.
