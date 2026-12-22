@@ -323,12 +323,32 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   const fitRef = useRef(fitToScreen)
   fitRef.current = fitToScreen
+  const resetRef = useRef(resetZoom)
+  resetRef.current = resetZoom
   useLayoutEffect(() => {
     if (svg) fitRef.current()
   }, [svg])
   useLayoutEffect(() => {
     if (full && svg) fitRef.current()
   }, [full, svg])
+
+  // Full-screen diagram shortcuts: F fits the diagram to the viewport, R
+  // restores the 100% zoom. Capture phase so keys do not leak to the reader
+  // (or composer) underneath the full-screen layer.
+  useEffect(() => {
+    if (!full) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const key = e.key.toLowerCase()
+      if (key !== 'f' && key !== 'r') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (key === 'f') fitRef.current()
+      else resetRef.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [full])
 
   if (error) {
     return (

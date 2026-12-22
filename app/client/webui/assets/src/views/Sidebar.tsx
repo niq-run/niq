@@ -962,6 +962,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     setSelectedPreset(grouping)
     setSelectedSavedViewId(null)
     setSelectedQuickCustom(false)
+    // Both built-in presets (task mode / resident mode) are single-select views.
+    onWorkerSelectModeChange('single')
     setWorkerFilter((prev) => ({ ...prev, groupBy: grouping }))
   }
   const deleteSavedView = (id: string) => {

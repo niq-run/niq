@@ -53,7 +53,10 @@ export const DEFAULT_WORKER_FILTER: WorkerFilter = {
 }
 
 const FILTER_KEY = 'niq-sidebar-worker-filter'
-const MODE_KEY = 'niq-sidebar-worker-select-mode'
+// v2: the default changed from multi to single. The old unversioned key was
+// written with the previous default on every mount, so it cannot distinguish a
+// deliberate multi choice from the old default; ignore it and start at single.
+const MODE_KEY = 'niq-sidebar-worker-select-mode:v2'
 const SAVED_VIEWS_KEY = 'niq-sidebar-saved-views'
 const COLLAPSED_WS_KEY = 'niq-sidebar-collapsed-workspaces'
 const GROUP_ORDER_KEY = 'niq-sidebar-group-order'
@@ -191,7 +194,7 @@ export function workerFilterActive(filter: WorkerFilter): boolean {
 }
 
 export function loadWorkerSelectMode(project?: string): WorkerSelectMode {
-  return getProjectStorage(MODE_KEY, project) === 'single' ? 'single' : 'multi'
+  return getProjectStorage(MODE_KEY, project) === 'multi' ? 'multi' : 'single'
 }
 
 export function saveWorkerSelectMode(mode: WorkerSelectMode, project?: string): void {
