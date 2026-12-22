@@ -83,6 +83,7 @@ struct Strings {
     about: &'static str,
     quit: &'static str,
     new_window: &'static str,
+    untitled_window: &'static str,
     reload: &'static str,
     open_browser: &'static str,
     dev_mode: &'static str,
@@ -112,6 +113,7 @@ fn strings(lang: Lang) -> Strings {
             about: "关于 niq",
             quit: "退出 niq",
             new_window: "新建窗口",
+            untitled_window: "未命名窗口",
             reload: "重新加载",
             open_browser: "在浏览器中打开",
             dev_mode: "开发模式 (Vite :5173)",
@@ -138,6 +140,7 @@ fn strings(lang: Lang) -> Strings {
             about: "About niq",
             quit: "Quit niq",
             new_window: "New Window",
+            untitled_window: "Untitled Window",
             reload: "Reload",
             open_browser: "Open in Browser",
             dev_mode: "Development Mode (Vite :5173)",
@@ -1166,7 +1169,13 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
     let origin_state = app.state::<Shell>().granted.clone();
     let own_label = label.to_string();
     let window = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
-        .title("")
+        .title("niq")
+        // Keep the native window title in sync with the page's document.title
+        // (the WebUI sets it to "niq · <project>" while a project is open and
+        // "niq" on the gateway/control page).
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
         .inner_size(width, height)
         .min_inner_size(900.0, 600.0)
         .center()
@@ -1460,9 +1469,10 @@ fn save_window_state(app: &AppHandle) {
 
 /// The Dock's right-click menu is an `NSApplicationDelegate` method
 /// (`applicationDockMenu:`), which Tauri 2 / Tao does not expose. The app's
-/// delegate is already installed by Tao, so the two methods are added to that
-/// class at runtime and the menu item calls back into the shell's one menu
-/// handler. The menu is rebuilt when the shell's language changes.
+/// delegate is already installed by Tao, so the methods are added to that class
+/// at runtime. The menu is rebuilt each time the Dock asks for it: "New Window"
+/// plus one item per currently open shell window (clicking one brings that
+/// window to the front), followed by AppKit's standard Dock items.
 #[cfg(target_os = "macos")]
 mod dock_menu {
     use super::*;
@@ -1475,23 +1485,123 @@ mod dock_menu {
     use std::ffi::{c_void, CStr};
     use std::ptr;
     use std::sync::atomic::{AtomicPtr, Ordering};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
 
-    /// The menu returned by `applicationDockMenu:`; kept alive for the app's
-    /// lifetime (a language switch replaces it and intentionally leaks the old
-    /// one, which AppKit may still be holding).
+    /// The menu returned by `applicationDockMenu:`, kept alive for the app's
+    /// lifetime. Its items are cleared and rebuilt on every Dock menu request,
+    /// so window additions/closures and title changes are always reflected.
     static DOCK_MENU: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+    /// Window labels in the same order as the menu items they belong to; the
+    /// item's tag is the index into this list.
+    static DOCK_WINDOW_LABELS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
     const DOCK_MENU_SEL: &CStr = c"applicationDockMenu:";
     const NEW_WINDOW_SEL: &CStr = c"niqNewWindowFromDock:";
+    const FOCUS_WINDOW_SEL: &CStr = c"niqFocusWindowFromDock:";
+
+    fn ensure_menu(mtm: MainThreadMarker) -> *mut c_void {
+        let existing = DOCK_MENU.load(Ordering::SeqCst);
+        if !existing.is_null() {
+            return existing;
+        }
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+        menu.setAutoenablesItems(false);
+        let raw = Retained::into_raw(menu) as *mut c_void;
+        DOCK_MENU.store(raw, Ordering::SeqCst);
+        raw
+    }
+
+    fn window_order_key(label: &str) -> (u8, u64, String) {
+        if label == "main" {
+            (0, 0, String::new())
+        } else if let Some(n) = label.strip_prefix("main-").and_then(|s| s.parse::<u64>().ok()) {
+            (1, n, String::new())
+        } else {
+            (2, 0, label.to_string())
+        }
+    }
+
+    fn open_windows(app: &AppHandle, untitled: &str) -> Vec<(String, String)> {
+        let mut windows: Vec<_> = app.webview_windows().into_iter().collect();
+        windows.sort_by(|(a, _), (b, _)| window_order_key(a).cmp(&window_order_key(b)));
+        windows
+            .into_iter()
+            .map(|(label, window)| {
+                let title = window.title().unwrap_or_default();
+                let title = title.trim();
+                let title = if title.is_empty() { untitled.to_string() } else { title.to_string() };
+                (label, title)
+            })
+            .collect()
+    }
+
+    fn rebuild_menu(menu: &NSMenu, app: &AppHandle, mtm: MainThreadMarker, delegate: *mut AnyObject) {
+        let lang = *app.state::<Shell>().language.lock().unwrap();
+        let text = strings(lang);
+        menu.removeAllItems();
+        let Some(target): Option<&AnyObject> = (unsafe { delegate.as_ref() }) else {
+            return;
+        };
+        let new_item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(text.new_window),
+                Some(Sel::register(NEW_WINDOW_SEL)),
+                &NSString::from_str(""),
+            )
+        };
+        new_item.setEnabled(true);
+        unsafe { new_item.setTarget(Some(target)) };
+        menu.addItem(&new_item);
+
+        let windows = open_windows(app, text.untitled_window);
+        let labels: Vec<String> = windows.iter().map(|(label, _)| label.clone()).collect();
+        if let Some(store) = DOCK_WINDOW_LABELS.get() {
+            if let Ok(mut guard) = store.lock() {
+                *guard = labels;
+            }
+        } else {
+            let _ = DOCK_WINDOW_LABELS.set(Mutex::new(labels));
+        }
+        if windows.is_empty() {
+            return;
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let focus_action = Sel::register(FOCUS_WINDOW_SEL);
+        for (index, (_, title)) in windows.into_iter().enumerate() {
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(&title),
+                    Some(focus_action),
+                    &NSString::from_str(""),
+                )
+            };
+            item.setEnabled(true);
+            item.setTag(index as isize);
+            unsafe { item.setTarget(Some(target)) };
+            menu.addItem(&item);
+        }
+    }
 
     unsafe extern "C-unwind" fn application_dock_menu(
-        _this: *mut AnyObject,
+        this: *mut AnyObject,
         _cmd: Sel,
         _sender: *mut AnyObject,
     ) -> *mut c_void {
-        DOCK_MENU.load(Ordering::SeqCst)
+        let Some(mtm) = MainThreadMarker::new() else {
+            return ptr::null_mut();
+        };
+        let raw = ensure_menu(mtm);
+        if raw.is_null() || this.is_null() {
+            return raw;
+        }
+        if let Some(app) = APP_HANDLE.get() {
+            let menu: &NSMenu = unsafe { &*(raw as *const NSMenu) };
+            rebuild_menu(menu, app, mtm, this);
+        }
+        raw
     }
 
     unsafe extern "C-unwind" fn new_window_from_dock(
@@ -1502,6 +1612,36 @@ mod dock_menu {
         if let Some(app) = APP_HANDLE.get() {
             handle_menu(app, "new-window");
         }
+    }
+
+    unsafe extern "C-unwind" fn focus_window_from_dock(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        sender: *mut AnyObject,
+    ) {
+        let Some(app) = APP_HANDLE.get() else {
+            return;
+        };
+        if sender.is_null() {
+            return;
+        }
+        let tag = unsafe { (&*(sender as *const NSMenuItem)).tag() };
+        if tag < 0 {
+            return;
+        }
+        let label = DOCK_WINDOW_LABELS
+            .get()
+            .and_then(|store| store.lock().ok())
+            .and_then(|labels| labels.get(tag as usize).cloned());
+        let Some(label) = label else {
+            return;
+        };
+        let Some(window) = app.get_webview_window(&label) else {
+            return;
+        };
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 
     fn add_method(cls: &'static AnyClass, sel: Sel, func: Imp, types: &CStr) {
@@ -1566,6 +1706,17 @@ mod dock_menu {
             },
             c"v@:@",
         );
+        add_method(
+            cls,
+            Sel::register(FOCUS_WINDOW_SEL),
+            unsafe {
+                std::mem::transmute::<
+                    unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
+                    Imp,
+                >(focus_window_from_dock)
+            },
+            c"v@:@",
+        );
         refresh(app);
     }
 
@@ -1575,27 +1726,7 @@ mod dock_menu {
             let _ = app.run_on_main_thread(move || refresh(&handle));
             return;
         };
-        let Some(delegate) = delegate_ptr(mtm) else {
-            return;
-        };
-        let lang = *app.state::<Shell>().language.lock().unwrap();
-        let text = strings(lang);
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
-        menu.setAutoenablesItems(false);
-        let action = Sel::register(NEW_WINDOW_SEL);
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(text.new_window),
-                Some(action),
-                &NSString::from_str(""),
-            )
-        };
-        item.setEnabled(true);
-        unsafe { item.setTarget(Some(&*delegate)) };
-        menu.addItem(&item);
-        let raw = Retained::into_raw(menu) as *mut c_void;
-        DOCK_MENU.store(raw, Ordering::SeqCst);
+        let _ = ensure_menu(mtm);
     }
 }
 
