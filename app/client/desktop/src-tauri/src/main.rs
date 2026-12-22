@@ -83,7 +83,6 @@ struct Strings {
     about: &'static str,
     quit: &'static str,
     new_window: &'static str,
-    untitled_window: &'static str,
     reload: &'static str,
     open_browser: &'static str,
     dev_mode: &'static str,
@@ -113,7 +112,6 @@ fn strings(lang: Lang) -> Strings {
             about: "关于 niq",
             quit: "退出 niq",
             new_window: "新建窗口",
-            untitled_window: "未命名窗口",
             reload: "重新加载",
             open_browser: "在浏览器中打开",
             dev_mode: "开发模式 (Vite :5173)",
@@ -140,7 +138,6 @@ fn strings(lang: Lang) -> Strings {
             about: "About niq",
             quit: "Quit niq",
             new_window: "New Window",
-            untitled_window: "Untitled Window",
             reload: "Reload",
             open_browser: "Open in Browser",
             dev_mode: "Development Mode (Vite :5173)",
@@ -1470,9 +1467,9 @@ fn save_window_state(app: &AppHandle) {
 /// The Dock's right-click menu is an `NSApplicationDelegate` method
 /// (`applicationDockMenu:`), which Tauri 2 / Tao does not expose. The app's
 /// delegate is already installed by Tao, so the methods are added to that class
-/// at runtime. The menu is rebuilt each time the Dock asks for it: "New Window"
-/// plus one item per currently open shell window (clicking one brings that
-/// window to the front), followed by AppKit's standard Dock items.
+/// at runtime. The menu holds only "New Window": AppKit itself prepends the
+/// app's open windows (with a checkmark on the active one) and appends the
+/// standard Dock items, so adding another window list here would duplicate it.
 #[cfg(target_os = "macos")]
 mod dock_menu {
     use super::*;
@@ -1485,20 +1482,16 @@ mod dock_menu {
     use std::ffi::{c_void, CStr};
     use std::ptr;
     use std::sync::atomic::{AtomicPtr, Ordering};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::OnceLock;
 
     /// The menu returned by `applicationDockMenu:`, kept alive for the app's
     /// lifetime. Its items are cleared and rebuilt on every Dock menu request,
-    /// so window additions/closures and title changes are always reflected.
+    /// so a language switch is reflected the next time the Dock asks.
     static DOCK_MENU: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
-    /// Window labels in the same order as the menu items they belong to; the
-    /// item's tag is the index into this list.
-    static DOCK_WINDOW_LABELS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
     const DOCK_MENU_SEL: &CStr = c"applicationDockMenu:";
     const NEW_WINDOW_SEL: &CStr = c"niqNewWindowFromDock:";
-    const FOCUS_WINDOW_SEL: &CStr = c"niqFocusWindowFromDock:";
 
     fn ensure_menu(mtm: MainThreadMarker) -> *mut c_void {
         let existing = DOCK_MENU.load(Ordering::SeqCst);
@@ -1510,30 +1503,6 @@ mod dock_menu {
         let raw = Retained::into_raw(menu) as *mut c_void;
         DOCK_MENU.store(raw, Ordering::SeqCst);
         raw
-    }
-
-    fn window_order_key(label: &str) -> (u8, u64, String) {
-        if label == "main" {
-            (0, 0, String::new())
-        } else if let Some(n) = label.strip_prefix("main-").and_then(|s| s.parse::<u64>().ok()) {
-            (1, n, String::new())
-        } else {
-            (2, 0, label.to_string())
-        }
-    }
-
-    fn open_windows(app: &AppHandle, untitled: &str) -> Vec<(String, String)> {
-        let mut windows: Vec<_> = app.webview_windows().into_iter().collect();
-        windows.sort_by(|(a, _), (b, _)| window_order_key(a).cmp(&window_order_key(b)));
-        windows
-            .into_iter()
-            .map(|(label, window)| {
-                let title = window.title().unwrap_or_default();
-                let title = title.trim();
-                let title = if title.is_empty() { untitled.to_string() } else { title.to_string() };
-                (label, title)
-            })
-            .collect()
     }
 
     fn rebuild_menu(menu: &NSMenu, app: &AppHandle, mtm: MainThreadMarker, delegate: *mut AnyObject) {
@@ -1554,35 +1523,6 @@ mod dock_menu {
         new_item.setEnabled(true);
         unsafe { new_item.setTarget(Some(target)) };
         menu.addItem(&new_item);
-
-        let windows = open_windows(app, text.untitled_window);
-        let labels: Vec<String> = windows.iter().map(|(label, _)| label.clone()).collect();
-        if let Some(store) = DOCK_WINDOW_LABELS.get() {
-            if let Ok(mut guard) = store.lock() {
-                *guard = labels;
-            }
-        } else {
-            let _ = DOCK_WINDOW_LABELS.set(Mutex::new(labels));
-        }
-        if windows.is_empty() {
-            return;
-        }
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
-        let focus_action = Sel::register(FOCUS_WINDOW_SEL);
-        for (index, (_, title)) in windows.into_iter().enumerate() {
-            let item = unsafe {
-                NSMenuItem::initWithTitle_action_keyEquivalent(
-                    NSMenuItem::alloc(mtm),
-                    &NSString::from_str(&title),
-                    Some(focus_action),
-                    &NSString::from_str(""),
-                )
-            };
-            item.setEnabled(true);
-            item.setTag(index as isize);
-            unsafe { item.setTarget(Some(target)) };
-            menu.addItem(&item);
-        }
     }
 
     unsafe extern "C-unwind" fn application_dock_menu(
@@ -1612,36 +1552,6 @@ mod dock_menu {
         if let Some(app) = APP_HANDLE.get() {
             handle_menu(app, "new-window");
         }
-    }
-
-    unsafe extern "C-unwind" fn focus_window_from_dock(
-        _this: *mut AnyObject,
-        _cmd: Sel,
-        sender: *mut AnyObject,
-    ) {
-        let Some(app) = APP_HANDLE.get() else {
-            return;
-        };
-        if sender.is_null() {
-            return;
-        }
-        let tag = unsafe { (&*(sender as *const NSMenuItem)).tag() };
-        if tag < 0 {
-            return;
-        }
-        let label = DOCK_WINDOW_LABELS
-            .get()
-            .and_then(|store| store.lock().ok())
-            .and_then(|labels| labels.get(tag as usize).cloned());
-        let Some(label) = label else {
-            return;
-        };
-        let Some(window) = app.get_webview_window(&label) else {
-            return;
-        };
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
     }
 
     fn add_method(cls: &'static AnyClass, sel: Sel, func: Imp, types: &CStr) {
@@ -1703,17 +1613,6 @@ mod dock_menu {
                     unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
                     Imp,
                 >(new_window_from_dock)
-            },
-            c"v@:@",
-        );
-        add_method(
-            cls,
-            Sel::register(FOCUS_WINDOW_SEL),
-            unsafe {
-                std::mem::transmute::<
-                    unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
-                    Imp,
-                >(focus_window_from_dock)
             },
             c"v@:@",
         );

@@ -199,7 +199,9 @@ app/client/desktop/
   shell adds that method (and its action) to Tao's application delegate class at
   runtime with `objc2`, and builds the `NSMenu` directly; the action goes through
   the same `handle_menu("new-window")` path as the menu bar and tray. The item
-  follows the shell's language when 设置 → 语言 changes.
+  follows the shell's language when 设置 → 语言 changes. The menu contains only
+  this item: AppKit prepends the app's open windows (with the active one
+  checked) and appends Options / Show All Windows / Hide / Quit on its own.
 - **Last project after quit.** The main window writes `window.json` in the app
   config directory on close and on exit: its size plus the current project page
   (`/p/<id>/...`, including query and fragment) and the gateway URL that served
