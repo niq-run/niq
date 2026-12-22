@@ -171,7 +171,11 @@ export default function Dropdown<T extends string = string>({
     const r = el.getBoundingClientRect()
     // A dialog or another floating panel is the boundary when there is one: a
     // menu opened inside a popover belongs to that popover, not to the window.
-    const dialog = el.closest('[role="dialog"],[data-popover]') as HTMLElement | null
+    // Another dropdown's portal panel (a ModelPicker popover, a filter panel)
+    // is a floating surface, not a clipping dialog: treating it as the boundary
+    // made a nested long list tiny. Skip it so placement falls through to the
+    // window (portal panels are siblings in body, not descendants of the modal).
+    const dialog = el.closest('[role="dialog"]:not([data-dropdown-panel]),[data-popover]:not([data-dropdown-panel])') as HTMLElement | null
     const card = dialog?.getBoundingClientRect()
     const limitTop = card ? Math.max(8, card.top) : 8
     const limitBottom = card ? Math.min(window.innerHeight, card.bottom) : window.innerHeight
@@ -185,7 +189,12 @@ export default function Dropdown<T extends string = string>({
     // long list open toward the roomier side instead of a side that merely has
     // a few rows' worth of space left.
     const rowH = 31
-    const wanted = Math.min(cap, opts.length * rowH + (searchable ? 40 : 0) + (allowClear ? rowH : 0) + 2)
+    // A custom panel (ModelPicker, filters, …) has no option rows to estimate
+    // from: use its cap so it can open toward the roomier side instead of
+    // being treated as a 2px list and squashed against the nearer edge.
+    const wanted = panelContent
+      ? cap
+      : Math.min(cap, opts.length * rowH + (searchable ? 40 : 0) + (allowClear ? rowH : 0) + 2)
     const up = spaceBelow < Math.min(wanted, spaceAbove) && spaceAbove > spaceBelow
     const room = Math.max(0, up ? spaceAbove : spaceBelow)
     // Never claim more than the chosen side has: the old floor of PANEL_MIN_H
@@ -213,7 +222,7 @@ export default function Dropdown<T extends string = string>({
       }
     }
     width = Math.min(width, Math.max(120, window.innerWidth - 16))
-    setPos({
+    const next: PanelPos = {
       left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
       width,
       up,
@@ -221,7 +230,22 @@ export default function Dropdown<T extends string = string>({
       bottom: up ? window.innerHeight - r.top + PANEL_GAP : undefined,
       maxHeight: height,
       z: cardZ ? cardZ + 2 : 200,
-    })
+    }
+    // Keep the previous object when geometry did not change: a scroll/resize
+    // listener calls place() often, and a fresh object on every tick re-renders
+    // the panel and re-runs its active-row scroll effect for no reason.
+    setPos((prev) =>
+      prev
+      && prev.left === next.left
+      && prev.width === next.width
+      && prev.up === next.up
+      && prev.top === next.top
+      && prev.bottom === next.bottom
+      && prev.maxHeight === next.maxHeight
+      && prev.z === next.z
+        ? prev
+        : next,
+    )
   }
 
   // Place before the first paint so the panel never flashes at the wrong side.
@@ -243,7 +267,14 @@ export default function Dropdown<T extends string = string>({
   // seen too.
   useEffect(() => {
     if (!open) return
-    const onScroll = () => place()
+    const onScroll = (e: Event) => {
+      // The list's own scrolling must not re-place the panel: place() would
+      // update pos and the active-row effect would pull the scroll position
+      // back toward the hovered row while the wheel is still moving it.
+      const target = e.target as Node | null
+      if (target && panelRef.current?.contains(target)) return
+      place()
+    }
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', onScroll)
     return () => {
@@ -339,8 +370,21 @@ export default function Dropdown<T extends string = string>({
     getScroller: scrollRows,
     getRow: (i) => panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${i}"]`),
   })
+  // Hovering a row only moves the highlight; it must not scroll the list.
+  // Wheel scrolling changes the row under a stationary pointer (and fires
+  // mouseenter), and pulling that partially visible row into view on every
+  // tick fought the wheel and made long lists jitter/oscillate. Keyboard
+  // navigation scrolls explicitly (centred); open/query transitions still use
+  // the nearest-row effect below.
+  const activeRowRef = useRef(activeRow)
+  activeRowRef.current = activeRow
+  const hoverHighlightRef = useRef(false)
   useLayoutEffect(() => {
     if (!open) return
+    if (hoverHighlightRef.current) {
+      hoverHighlightRef.current = false
+      return
+    }
     scrollMenuRow(scrollRows(), panelRef.current?.querySelector<HTMLElement>(`[data-dd-row="${activeRow}"]`), 'nearest')
   }, [open, activeRow, shown.length, pos])
   const pickActive = () => {
@@ -450,7 +494,11 @@ export default function Dropdown<T extends string = string>({
             title={o.title}
             className="dd-row"
             onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => { if (!o.disabled) setActiveRow(i) }}
+            onMouseEnter={() => {
+              if (o.disabled || i === activeRowRef.current) return
+              hoverHighlightRef.current = true
+              setActiveRow(i)
+            }}
             onClick={() => { if (!o.disabled) pick(o.value) }}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,

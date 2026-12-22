@@ -708,6 +708,10 @@ export const en = {
   'mermaid.fit': 'fit',
   'mermaid.zoomIn': 'zoom in',
   'mermaid.zoomOut': 'zoom out',
+  'mermaid.copyPng': 'Copy as PNG',
+  'mermaid.copying': 'Copying…',
+  'mermaid.copied': 'Copied',
+  'mermaid.copyFailed': 'Copy failed',
 
   // ── Payload gate ──
   'payload.copy.tooltip': 'copy the raw payload to the clipboard',

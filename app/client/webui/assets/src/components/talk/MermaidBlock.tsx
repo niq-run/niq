@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
+import { copySvgAsPng } from './mermaidExport'
 
 interface MermaidBlockProps {
   code: string
@@ -48,6 +49,10 @@ async function renderMermaid(code: string, dark: boolean, colors: any): Promise<
     // silently redraw every flowchart.
     layout: 'dagre',
     look: 'classic',
+    // Keep labels as native SVG <text> rather than <foreignObject> HTML: the
+    // diagram can then be serialized and rasterized into a PNG on the clipboard
+    // reliably in WebKit/Safari/WKWebView as well as Chromium.
+    htmlLabels: false,
     // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
     // "default" theme whose purple nodes clash with the app's light palette.
     theme: dark ? 'dark' : 'neutral',
@@ -137,6 +142,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState(1)
   const [full, setFull] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'working' | 'copied' | 'error'>('idle')
+  const copyTimerRef = useRef(0)
 
   const vpRef = useRef<HTMLDivElement>(null)
   const fullVpRef = useRef<HTMLDivElement>(null)
@@ -207,6 +214,23 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     // the first Escape without also closing the full-screen reply beneath it.
     return pushEscape(() => setFull(false))
   }, [full])
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
+
+  const copyPng = useCallback(async () => {
+    if (!svg || copyState === 'working') return
+    window.clearTimeout(copyTimerRef.current)
+    setCopyState('working')
+    try {
+      const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
+      await copySvgAsPng(svg, { background: colors.bg, fontFamily })
+      setCopyState('copied')
+    } catch (err) {
+      console.error('copy mermaid png failed', err)
+      setCopyState('error')
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
+  }, [svg, colors.bg, copyState])
 
   const activeVp = () => (full ? fullVpRef.current : vpRef.current)
 
@@ -353,6 +377,24 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     />
   )
 
+  const copyLabel =
+    copyState === 'working' ? t('mermaid.copying')
+      : copyState === 'copied' ? t('mermaid.copied')
+        : copyState === 'error' ? t('mermaid.copyFailed')
+          : t('mermaid.copyPng')
+  const copyBtn = (
+    <button
+      className="btn-hover"
+      data-mermaid-copy-png=""
+      onClick={copyPng}
+      disabled={copyState === 'working'}
+      title={t('mermaid.copyPng')}
+      style={{ ...btn, cursor: copyState === 'working' ? 'default' : 'pointer', opacity: copyState === 'working' ? 0.6 : 1 }}
+    >
+      {copyLabel}
+    </button>
+  )
+
   const zoomControls = (
     <>
       <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current / 1.25)} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
@@ -360,6 +402,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current * 1.25)} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
       <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
       <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
+      {copyBtn}
     </>
   )
 

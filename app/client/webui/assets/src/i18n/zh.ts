@@ -701,6 +701,10 @@ export const zh: Record<StringKey, string> = {
   'mermaid.fit': '适应',
   'mermaid.zoomIn': '放大',
   'mermaid.zoomOut': '缩小',
+  'mermaid.copyPng': '复制为 PNG',
+  'mermaid.copying': '复制中…',
+  'mermaid.copied': '已复制',
+  'mermaid.copyFailed': '复制失败',
 
   'payload.copy.tooltip': '复制原始载荷到剪贴板',
   'payload.copied': '已复制',
