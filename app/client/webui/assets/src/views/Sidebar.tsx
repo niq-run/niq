@@ -21,7 +21,7 @@ import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, parseSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
@@ -883,14 +883,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // sidebar search; those are views of one project's worker set.
   useEffect(() => {
     setSelectedSavedViewId(null)
-    setSelectedPreset(null)
-    setSelectedQuickCustom(false)
     setSearchOpen(false)
   }, [projectScope])
-  const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
+  // The two pre-created views are seeded in the current language, then live in
+  // the saved list like any user-made view: editable and removable.
+  const defaultViews = () => defaultSavedWorkerViews({
+    workspaceName: t('sidebar.workerSelector.big.workspace'),
+    workspaceDescription: t('sidebar.workerSelector.big.workspaceHint'),
+    residentName: t('sidebar.workerSelector.big.resident'),
+    residentDescription: t('sidebar.workerSelector.big.residentHint'),
+  })
+  const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(() => loadSavedWorkerViews(projectScope, defaultViews()))
   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
-  const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
-  const [selectedQuickCustom, setSelectedQuickCustom] = useState(false)
   const [savedViewsLoaded, setSavedViewsLoaded] = useState(false)
   const viewsStoragePath = workerViewsStoragePath(projectScope)
   useEffect(() => {
@@ -899,19 +903,19 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       .then((text) => {
         if (cancelled) return
         if (text !== null) {
-          const parsed = parseSavedWorkerViews(text)
-          setSavedViews(parsed)
-          saveSavedWorkerViews(parsed, projectScope)
+          const resolved = resolveSavedWorkerViews(text, defaultViews())
+          setSavedViews(resolved)
+          saveSavedWorkerViews(resolved, projectScope)
         } else {
-          const legacy = loadSavedWorkerViews(projectScope)
-          setSavedViews(legacy)
-          if (legacy.length > 0) void writeWebUIStorage(viewsStoragePath, JSON.stringify(legacy)).catch(() => {})
+          // No gateway copy yet: keep the local copy (seeding the defaults
+          // when there is none); the persistence effect below publishes it.
+          setSavedViews(loadSavedWorkerViews(projectScope, defaultViews()))
         }
         setSavedViewsLoaded(true)
       })
       .catch(() => {
         if (cancelled) return
-        setSavedViews(loadSavedWorkerViews(projectScope))
+        setSavedViews(loadSavedWorkerViews(projectScope, defaultViews()))
         setSavedViewsLoaded(true)
       })
     return () => { cancelled = true }
@@ -919,12 +923,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     if (!savedViewsLoaded) return
     saveSavedWorkerViews(savedViews, projectScope)
-    void writeWebUIStorage(viewsStoragePath, JSON.stringify(savedViews)).catch(() => {})
+    void writeWebUIStorage(viewsStoragePath, encodeSavedWorkerViews(savedViews)).catch(() => {})
   }, [savedViews, savedViewsLoaded])
-  const createSavedView = (name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+  const applyViewConfig = (filter: WorkerFilter, mode: WorkerSelectMode) => {
+    setWorkerFilter(cloneWorkerFilter(filter))
+    onWorkerSelectModeChange(mode)
+    setSearchOpen(filter.query.trim() !== '')
+  }
+  const createSavedView = (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
     const trimmed = name.trim()
     if (!trimmed) return
-    const snapshot = { filter: cloneWorkerFilter(filter), mode }
+    const snapshot = { description: description.trim(), filter: cloneWorkerFilter(filter), mode }
     const existing = savedViews.find((v) => v.name.trim().toLowerCase() === trimmed.toLowerCase())
     const id = existing?.id ?? 'view-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
     if (existing) {
@@ -933,38 +942,19 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       setSavedViews((prev) => [...prev, { id, name: trimmed, ...snapshot }])
     }
     setSelectedSavedViewId(id)
-    setSelectedPreset(null)
-    setSelectedQuickCustom(false)
+    applyViewConfig(snapshot.filter, mode)
   }
-  const editSavedView = (id: string, name: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+  const editSavedView = (id: string, name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
     const trimmed = name.trim()
     if (!trimmed) return
-    const snapshot = { filter: cloneWorkerFilter(filter), mode }
+    const snapshot = { description: description.trim(), filter: cloneWorkerFilter(filter), mode }
     setSavedViews((prev) => prev.map((v) => v.id === id ? { ...v, name: trimmed, ...snapshot } : v))
     setSelectedSavedViewId(id)
-    setSelectedPreset(null)
-    setSelectedQuickCustom(false)
+    applyViewConfig(snapshot.filter, mode)
   }
   const applySavedView = (v: SavedWorkerView) => {
-    setWorkerFilter(cloneWorkerFilter(v.filter))
-    onWorkerSelectModeChange(v.mode)
+    applyViewConfig(v.filter, v.mode)
     setSelectedSavedViewId(v.id)
-    setSelectedPreset(null)
-    setSelectedQuickCustom(false)
-    setSearchOpen(v.filter.query.trim() !== '')
-  }
-  const selectQuickCustomView = () => {
-    setSelectedQuickCustom(true)
-    setSelectedPreset(null)
-    setSelectedSavedViewId(null)
-  }
-  const selectPresetView = (grouping: WorkerGrouping) => {
-    setSelectedPreset(grouping)
-    setSelectedSavedViewId(null)
-    setSelectedQuickCustom(false)
-    // Both built-in presets (task mode / resident mode) are single-select views.
-    onWorkerSelectModeChange('single')
-    setWorkerFilter((prev) => ({ ...prev, groupBy: grouping }))
   }
   const deleteSavedView = (id: string) => {
     setSavedViews((prev) => prev.filter((v) => v.id !== id))
@@ -3330,10 +3320,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           tags={selectorTags}
           savedViews={savedViews}
           selectedSavedViewId={selectedSavedViewId}
-          selectedPreset={selectedPreset}
-          selectedQuickCustom={selectedQuickCustom}
-          onSelectPreset={selectPresetView}
-          onSelectQuickCustom={selectQuickCustomView}
           onCreateSavedView={createSavedView}
           onEditSavedView={editSavedView}
           onApplyView={applySavedView}

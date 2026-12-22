@@ -5,7 +5,6 @@ import { useI18n } from '../../i18n'
 import { cloneWorkerFilter, workerFiltersEqual, type WorkerFilter, type WorkerSelectMode, type SavedWorkerView } from '../../workerSelectorPrefs'
 import TagFilterDropdown from '../ui/TagFilterDropdown'
 import SegmentedControl from '../ui/SegmentedControl'
-import PopupMenu from '../ui/PopupMenu'
 import type { WorkerGrouping, WorkerRowAux, WorkerSortMode } from '../../workerSelectorPrefs'
 
 interface WorkerViewMenuProps {
@@ -17,12 +16,8 @@ interface WorkerViewMenuProps {
   tags: string[]
   savedViews: SavedWorkerView[]
   selectedSavedViewId: string | null
-  selectedPreset: WorkerGrouping | null
-  selectedQuickCustom: boolean
-  onSelectPreset: (grouping: WorkerGrouping) => void
-  onSelectQuickCustom: () => void
-  onCreateSavedView: (name: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
-  onEditSavedView: (id: string, name: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
+  onCreateSavedView: (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
+  onEditSavedView: (id: string, name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
   onApplyView: (view: SavedWorkerView) => void
   onDeleteView: (id: string) => void
   onClose: () => void
@@ -32,42 +27,31 @@ type FormState = { kind: 'new' } | { kind: 'edit'; id: string }
 
 export default function WorkerViewMenu({
   anchor, filter, onFilterChange, mode, onModeChange, tags, savedViews,
-  selectedSavedViewId, selectedPreset, selectedQuickCustom,
-  onSelectPreset, onSelectQuickCustom, onCreateSavedView, onEditSavedView, onApplyView, onDeleteView, onClose,
+  selectedSavedViewId, onCreateSavedView, onEditSavedView, onApplyView, onDeleteView, onClose,
 }: WorkerViewMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 260 })
 
-  // The built-in quick custom view expands its live option controls in place.
-  const [quickOpen, setQuickOpen] = useState(false)
-  // "New" and "edit" both use the lower inline form (name + options + actions).
+  // "New" and "edit" share the inline form below the list (name, description,
+  // options and actions).
   const [form, setForm] = useState<FormState | null>(null)
   const [draftName, setDraftName] = useState('')
+  const [draftDescription, setDraftDescription] = useState('')
   const [draftFilter, setDraftFilter] = useState<WorkerFilter>(() => cloneWorkerFilter(filter))
   const [draftMode, setDraftMode] = useState<WorkerSelectMode>(mode)
   const draftNameRef = useRef<HTMLInputElement>(null)
-  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; view: SavedWorkerView } | null>(null)
 
   const matchingSavedView = savedViews.find((v) => v.mode === mode && workerFiltersEqual(v.filter, filter))
   const selectedSavedView = savedViews.find((v) => v.id === selectedSavedViewId)
-  const activeSavedView = selectedSavedView ?? ((!selectedPreset && !selectedQuickCustom) ? matchingSavedView : undefined)
-  const grouping: WorkerGrouping = filter.groupBy ?? 'none'
-  const fallbackPreset: WorkerGrouping | null = grouping === 'workspace' || grouping === 'none' ? grouping : null
-  const activePreset: WorkerGrouping | null = activeSavedView ? null : selectedQuickCustom ? null : (selectedPreset ?? (matchingSavedView ? null : fallbackPreset))
-  const activeCustom = !activeSavedView && !activePreset
+  const activeSavedView = selectedSavedView ?? matchingSavedView
 
   useEffect(() => {
     if (!form) return
     const id = window.setTimeout(() => { draftNameRef.current?.focus(); draftNameRef.current?.select() }, 0)
     return () => window.clearTimeout(id)
   }, [form])
-
-  const bigCards: { value: WorkerGrouping; label: string; hint: string }[] = [
-    { value: 'workspace', label: t('sidebar.workerSelector.big.workspace'), hint: t('sidebar.workerSelector.big.workspaceHint') },
-    { value: 'none', label: t('sidebar.workerSelector.big.resident'), hint: t('sidebar.workerSelector.big.residentHint') },
-  ]
 
   useLayoutEffect(() => {
     const margin = 8
@@ -87,7 +71,6 @@ export default function WorkerViewMenu({
       const target = e.target as Element | null
       if (target?.closest?.('[data-worker-view-trigger]')) return
       if (panelRef.current && panelRef.current.contains(target as Node)) return
-      if (target?.closest?.('[data-popup-menu]')) return
       const dropdownPanel = target?.closest?.('[data-dropdown-panel]') as HTMLElement | null
       const dropdownId = dropdownPanel?.getAttribute('data-dropdown-panel')
       if (dropdownId && panelRef.current?.querySelector(`[data-dropdown-id="${CSS.escape(dropdownId)}"]`)) return
@@ -96,7 +79,6 @@ export default function WorkerViewMenu({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (form) { setForm(null); return }
-      if (quickOpen) { setQuickOpen(false); return }
       onClose()
     }
     window.addEventListener('click', onClick, true)
@@ -105,19 +87,19 @@ export default function WorkerViewMenu({
       window.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKey)
     }
-  }, [onClose, form, quickOpen])
+  }, [onClose, form])
 
   const startNewView = () => {
-    setQuickOpen(false)
     setForm({ kind: 'new' })
     setDraftName('')
+    setDraftDescription('')
     setDraftFilter(cloneWorkerFilter(filter))
     setDraftMode(mode)
   }
   const startEditView = (v: SavedWorkerView) => {
-    setQuickOpen(false)
     setForm({ kind: 'edit', id: v.id })
     setDraftName(v.name)
+    setDraftDescription(v.description)
     setDraftFilter(cloneWorkerFilter(v.filter))
     setDraftMode(v.mode)
   }
@@ -125,8 +107,9 @@ export default function WorkerViewMenu({
     if (!form) return
     const name = draftName.trim()
     if (!name) return
-    if (form.kind === 'new') onCreateSavedView(name, cloneWorkerFilter(draftFilter), draftMode)
-    else onEditSavedView(form.id, name, cloneWorkerFilter(draftFilter), draftMode)
+    const description = draftDescription.trim()
+    if (form.kind === 'new') onCreateSavedView(name, description, cloneWorkerFilter(draftFilter), draftMode)
+    else onEditSavedView(form.id, name, description, cloneWorkerFilter(draftFilter), draftMode)
     setForm(null)
   }
 
@@ -240,18 +223,13 @@ export default function WorkerViewMenu({
     )
   }
 
-  const fullViewCardStyle = (selected: boolean): CSSProperties => ({
-    width: '100%', boxSizing: 'border-box', minHeight: 64,
-    padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 10,
-    border: '1px solid ' + (selected ? colors.accent : colors.border),
-    borderRadius: 4,
-    background: selected ? colors.selectedBg : colors.trackBg,
-    cursor: 'pointer', userSelect: 'none',
-    transition: 'border-color 0.12s, background 0.12s',
-  })
+  const formInputStyle: CSSProperties = {
+    width: '100%', boxSizing: 'border-box', padding: '6px 8px',
+    background: colors.inputBg, border: '1px solid ' + colors.border,
+    borderRadius: 4, color: colors.text, fontSize: fontSizes.sm, outline: 'none',
+  }
 
-  return (<>
-    {createPortal(
+  return createPortal(
     <div
       ref={panelRef}
       data-popover=""
@@ -264,115 +242,96 @@ export default function WorkerViewMenu({
         padding: '12px 12px 10px',
       }}
     >
-      {/* Row 1: the two built-in preset views. */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-        {bigCards.map((card) => {
-          const on = activePreset === card.value
+      {/* Every view, including the two pre-created defaults, is one row. The
+          hover actions sit above the row text with an opaque backdrop, so the
+          right-hand buttons always win over a long description. Visibility is
+          CSS-driven so a click that leaves the pointer on the row keeps the
+          actions shown; their backdrop and labels fade like worker rows. */}
+      <div>
+        {savedViews.map((v) => {
+          const selected = activeSavedView?.id === v.id
           return (
             <div
-              key={card.value}
-              data-preset-view={card.value}
+              key={v.id}
+              data-saved-view={v.id}
+              data-selected={selected ? '' : undefined}
+              className="saved-view-row"
               onClick={() => {
-                onSelectPreset(card.value)
-                setQuickOpen(false)
+                onApplyView(v)
                 setForm(null)
               }}
+              title={v.description || v.name}
               style={{
-                flex: '1 1 0', minWidth: 0, boxSizing: 'border-box',
-                minHeight: 78, padding: '10px 10px',
-                display: 'flex', flexDirection: 'column', gap: 4,
-                cursor: 'pointer', userSelect: 'none',
-                border: '1px solid ' + (on ? colors.accent : colors.border),
+                position: 'relative',
+                width: '100%', boxSizing: 'border-box',
+                padding: '7px 10px', marginBottom: 6,
                 borderRadius: 4,
-                background: on ? colors.selectedBg : colors.trackBg,
-                transition: 'border-color 0.12s, background 0.12s',
-              }}
+                cursor: 'pointer', userSelect: 'none',
+                '--saved-view-bg': selected ? colors.selectedBg : colors.trackBg,
+                '--saved-view-hover-bg': selected ? colors.selectedBg : colors.bgLight,
+                '--saved-view-border': selected ? colors.accent : colors.border,
+              } as CSSProperties}
             >
-              <span style={{ fontSize: fontSizes.md, fontWeight: 600, color: on ? colors.accent : colors.text }}>
-                {card.label}
-              </span>
-              <span style={{ fontSize: fontSizes.xs, lineHeight: 1.4, color: colors.textDimmed, flex: 1 }}>
-                {card.hint}
-              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{
+                  fontSize: fontSizes.sm, fontWeight: 600, lineHeight: '18px',
+                  color: selected ? colors.accent : colors.text,
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}>
+                  {v.name}
+                </div>
+                {v.description && (
+                  <div style={{
+                    fontSize: fontSizes.xs, lineHeight: '16px', color: colors.textDimmed, marginTop: 2,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>
+                    {v.description}
+                  </div>
+                )}
+              </div>
+              <div
+                data-saved-view-actions=""
+                className="saved-view-row-actions"
+                style={{ color: colors.textDim }}
+              >
+                <span
+                  role="button"
+                  title={t('sidebar.workerSelector.savedViews.editText')}
+                  className="text-action"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); startEditView(v) }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', whiteSpace: 'nowrap' }}
+                >
+                  {t('sidebar.workerSelector.savedViews.editText')}
+                </span>
+                <span
+                  role="button"
+                  title={t('sidebar.workerSelector.savedViews.deleteText')}
+                  className="text-action"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (form?.kind === 'edit' && form.id === v.id) setForm(null)
+                    onDeleteView(v.id)
+                  }}
+                  style={{ fontSize: fontSizes.sm, lineHeight: '18px', whiteSpace: 'nowrap' }}
+                >
+                  {t('sidebar.workerSelector.savedViews.deleteText')}
+                </span>
+              </div>
             </div>
           )
         })}
       </div>
 
-      {/* Row 2: the built-in quick custom view (full row, taller than presets). */}
-      <div
-        data-quick-custom-view=""
-        onClick={() => {
-          onSelectQuickCustom()
-          setForm(null)
-          setQuickOpen(!(activeCustom && quickOpen))
-        }}
-        style={{ ...fullViewCardStyle(activeCustom), marginBottom: 8 }}
-      >
-        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-          <div style={{ fontSize: fontSizes.md, fontWeight: 600, color: activeCustom ? colors.accent : colors.text }}>
-            {t('sidebar.workerSelector.custom.title')}
-          </div>
-          <div style={{ fontSize: fontSizes.xs, lineHeight: 1.4, color: colors.textDimmed, marginTop: 3 }}>
-            {t('sidebar.workerSelector.custom.hint')}
-          </div>
-        </div>
-      </div>
-
-      {/* User saved views: same full-row taller cards, stacked below. */}
-      {savedViews.map((v) => {
-        const selected = activeSavedView?.id === v.id
-        return (
-          <div
-            key={v.id}
-            data-saved-view={v.id}
-            className="btn-hover saved-view-row"
-            onClick={() => {
-              onApplyView(v)
-              setQuickOpen(false)
-              setForm(null)
-            }}
-            title={v.name}
-            style={{ ...fullViewCardStyle(selected), marginBottom: 8 }}
-          >
-            <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-              <div style={{ fontSize: fontSizes.md, fontWeight: 600, color: selected ? colors.accent : colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {v.name}
-              </div>
-            </div>
-            <span
-              role="button"
-              aria-label={t('sidebar.workerSelector.savedViews.more')}
-              title={t('sidebar.workerSelector.savedViews.more')}
-              className={rowMenu?.view.id === v.id ? 'btn-hover is-active saved-view-menu-btn' : 'btn-hover saved-view-menu-btn'}
-              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-              onClick={(e) => {
-                e.stopPropagation()
-                const r = e.currentTarget.getBoundingClientRect()
-                setRowMenu((prev) => prev?.view.id === v.id ? null : { x: r.left + r.width / 2, y: r.bottom, view: v })
-              }}
-              style={{
-                flexShrink: 0, width: 24, height: 24, borderRadius: 4,
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                gap: 1.5, color: colors.textDim,
-              }}
-            >
-              {[0, 1, 2].map((i) => (
-                <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
-              ))}
-            </span>
-          </div>
-        )
-      })}
-
-      {/* Add button sits below the user-created views list. */}
+      {/* New view sits at the bottom of the list. */}
       <div
         role="button"
         data-add-custom-view=""
         onClick={startNewView}
         className="btn-hover"
         style={{
-          width: '100%', boxSizing: 'border-box', height: 32, marginBottom: 8,
+          width: '100%', boxSizing: 'border-box', height: 30, marginTop: savedViews.length ? 6 : 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           border: '1px dashed ' + colors.border, borderRadius: 4,
           color: colors.textDim, fontSize: fontSizes.sm, cursor: 'pointer', userSelect: 'none',
@@ -381,30 +340,10 @@ export default function WorkerViewMenu({
         {t('sidebar.workerSelector.savedViews.add')}
       </div>
 
-      {/* Quick custom settings: live options, no save needed. */}
-      {quickOpen && activeCustom && !form && (
-        <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 12 }}>
-          {renderFilterOptions(filter, mode, onFilterChange, onModeChange)}
-          <div style={{ borderTop: '1px solid ' + colors.border, margin: '10px -12px -10px' }}>
-            <span
-              onClick={() => onFilterChange({ ...filter, query: '', tags: [], online: 'online' })}
-              className="btn-hover"
-              style={{
-                display: 'block', width: '100%', boxSizing: 'border-box',
-                textAlign: 'center', padding: '8px 12px',
-                color: colors.textDim, fontSize: fontSizes.sm,
-                cursor: 'pointer', userSelect: 'none',
-              }}
-            >
-              {t('sidebar.workerSelector.view.reset')}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* New / edit form: name on top, options in the middle, actions at bottom. */}
+      {/* New / edit form: name and description on top, options in the middle,
+          actions at the bottom. */}
       {form && (
-        <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 12 }}>
+        <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 10, paddingTop: 12 }}>
           <input
             ref={draftNameRef}
             value={draftName}
@@ -417,12 +356,20 @@ export default function WorkerViewMenu({
             placeholder={t('sidebar.workerSelector.savedViews.namePlaceholder')}
             maxLength={40}
             className="niq-input"
-            style={{
-              width: '100%', boxSizing: 'border-box', padding: '6px 8px',
-              background: colors.inputBg, border: '1px solid ' + colors.border,
-              borderRadius: 4, color: colors.text, fontSize: fontSizes.sm, outline: 'none',
-              marginBottom: 12,
+            style={{ ...formInputStyle, marginBottom: 8 }}
+          />
+          <input
+            value={draftDescription}
+            onChange={(e) => setDraftDescription(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') { e.preventDefault(); saveForm() }
+              else if (e.key === 'Escape') { e.preventDefault(); setForm(null) }
             }}
+            placeholder={t('sidebar.workerSelector.savedViews.descriptionPlaceholder')}
+            maxLength={160}
+            className="niq-input"
+            style={{ ...formInputStyle, marginBottom: 12 }}
           />
           {renderFilterOptions(draftFilter, draftMode, setDraftFilter, setDraftMode)}
           <div style={{ borderTop: '1px solid ' + colors.border, margin: '10px -12px 0', padding: '10px 12px 0', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
@@ -456,18 +403,5 @@ export default function WorkerViewMenu({
       )}
     </div>,
     document.body,
-    )}
-    {rowMenu && (
-      <PopupMenu
-        x={rowMenu.x}
-        y={rowMenu.y}
-        zIndex={450}
-        items={[
-          { label: t('sidebar.workerSelector.savedViews.editText'), accent: true, onSelect: () => { const v = rowMenu.view; setRowMenu(null); startEditView(v) } },
-          { label: t('sidebar.workerSelector.savedViews.deleteText'), onSelect: () => { const id = rowMenu.view.id; setRowMenu(null); onDeleteView(id) } },
-        ]}
-        onClose={() => setRowMenu(null)}
-      />
-    )}
-  </>)
+  )
 }

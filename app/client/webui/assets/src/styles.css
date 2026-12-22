@@ -247,6 +247,33 @@ button.btn-round { border-radius: 50% !important; }
 .text-action { color: inherit; cursor: pointer; user-select: none; transition: color 0.12s ease; }
 .text-action:hover { color: var(--niq-accent, rgb(60, 120, 180)); }
 
+/* Saved-view rows in the view overlay: the whole row is a bordered card, and
+   the two hover actions cover the right-hand text with a backdrop matching the
+   current row fill. The actions fade in/out with the pointer (CSS :hover so a
+   click that leaves the pointer on the row never drops them), matching the
+   worker rows' reveal timing. */
+.saved-view-row {
+  background: var(--saved-view-bg);
+  border: 1px solid var(--saved-view-border);
+  transition: background 0.16s ease, border-color 0.12s ease;
+}
+.saved-view-row:hover { background: var(--saved-view-hover-bg); }
+.saved-view-row-actions {
+  position: absolute; right: 0; top: 0; bottom: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 10px 0 18px;
+  background: inherit;
+  border-radius: 0 4px 4px 0;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+.saved-view-row:hover .saved-view-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* The entry animation when the conversation is rebuilt (another worker
    selected, the filter changed). A scheme may override it for the same class
    -- the Terminal scheme plays a CRT power-on instead of this fade. */
@@ -599,8 +626,3 @@ input[type='checkbox']:disabled {
   .tool-opt-dir { display: none !important; }
 }
 
-/* The user-view overflow "..." button appears on hover/focus. */
-.saved-view-row .saved-view-menu-btn { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
-.saved-view-row:hover .saved-view-menu-btn,
-.saved-view-row:focus-within .saved-view-menu-btn,
-.saved-view-row .saved-view-menu-btn.is-active { opacity: 1; pointer-events: auto; }

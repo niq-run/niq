@@ -135,8 +135,41 @@ export function saveWorkerFilter(filter: WorkerFilter, project?: string): void {
 export interface SavedWorkerView {
   id: string
   name: string
+  description: string
   filter: WorkerFilter
   mode: WorkerSelectMode
+}
+
+/** IDs of the two views every project starts with. They are ordinary saved
+ *  views once seeded: the user can adjust or delete them like any other. */
+export const BUILTIN_WORKSPACE_VIEW_ID = 'builtin-workspace'
+export const BUILTIN_RESIDENT_VIEW_ID = 'builtin-resident'
+
+export interface DefaultWorkerViews {
+  workspaceName: string
+  workspaceDescription: string
+  residentName: string
+  residentDescription: string
+}
+
+/** Build the pre-created task / resident views in the caller's language. */
+export function defaultSavedWorkerViews(text: DefaultWorkerViews): SavedWorkerView[] {
+  return [
+    {
+      id: BUILTIN_WORKSPACE_VIEW_ID,
+      name: text.workspaceName,
+      description: text.workspaceDescription,
+      filter: { ...normalizeWorkerFilter(DEFAULT_WORKER_FILTER), groupBy: 'workspace' },
+      mode: 'single',
+    },
+    {
+      id: BUILTIN_RESIDENT_VIEW_ID,
+      name: text.residentName,
+      description: text.residentDescription,
+      filter: { ...normalizeWorkerFilter(DEFAULT_WORKER_FILTER), groupBy: 'none' },
+      mode: 'single',
+    },
+  ]
 }
 
 // Saved views live in the gateway's common WebUI storage, so the path carries
@@ -146,39 +179,82 @@ export function workerViewsStoragePath(project?: string): string {
   return scope ? `views/${scope}/worker-selector.json` : 'views/worker-selector.json'
 }
 
-export function parseSavedWorkerViews(raw: string | null | undefined): SavedWorkerView[] {
-  if (!raw) return []
+// Version 2 stores the two pre-created views as part of the saved list. Older
+// files were a bare array without them, so loading prepends any missing
+// default. Once versioned, an empty list stays empty: deleting every view is a
+// user choice and must not resurrect the defaults.
+const SAVED_VIEWS_VERSION = 2
+
+function parseWorkerViewArray(parsed: unknown[]): SavedWorkerView[] {
+  const out: SavedWorkerView[] = []
+  const seen = new Set<string>()
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue
+    const raw = item as Record<string, unknown>
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!name) continue
+    let id = typeof raw.id === 'string' && raw.id ? raw.id : ''
+    if (!id || seen.has(id)) id = 'view-' + Date.now().toString(36) + '-' + out.length
+    seen.add(id)
+    out.push({
+      id,
+      name,
+      description: typeof raw.description === 'string' ? raw.description.trim() : '',
+      filter: normalizeWorkerFilter(raw.filter as Partial<WorkerFilter> | null | undefined),
+      mode: raw.mode === 'single' ? 'single' : 'multi',
+    })
+  }
+  return out
+}
+
+interface ParsedSavedWorkerViews {
+  views: SavedWorkerView[]
+  legacy: boolean
+}
+
+function parseSavedWorkerViewsState(raw: string | null | undefined): ParsedSavedWorkerViews | null {
+  if (!raw) return null
   try {
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const out: SavedWorkerView[] = []
-    const seen = new Set<string>()
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue
-      const name = typeof item.name === 'string' ? item.name.trim() : ''
-      if (!name) continue
-      let id = typeof item.id === 'string' && item.id ? item.id : ''
-      if (!id || seen.has(id)) id = 'view-' + Date.now().toString(36) + '-' + out.length
-      seen.add(id)
-      out.push({
-        id,
-        name,
-        filter: normalizeWorkerFilter(item.filter),
-        mode: item.mode === 'single' ? 'single' : 'multi',
-      })
+    if (Array.isArray(parsed)) return { views: parseWorkerViewArray(parsed), legacy: true }
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { views?: unknown }).views)) {
+      return { views: parseWorkerViewArray((parsed as { views: unknown[] }).views), legacy: false }
     }
-    return out
+    return null
   } catch {
-    return []
+    return null
   }
 }
 
-export function loadSavedWorkerViews(project?: string): SavedWorkerView[] {
-  return parseSavedWorkerViews(getProjectStorage(SAVED_VIEWS_KEY, project))
+export function parseSavedWorkerViews(raw: string | null | undefined): SavedWorkerView[] {
+  return parseSavedWorkerViewsState(raw)?.views ?? []
+}
+
+/** Resolve a stored payload into the list to render, seeding the pre-created
+ *  views only when the payload is absent or predates the versioned format. */
+export function resolveSavedWorkerViews(
+  raw: string | null | undefined,
+  defaults: SavedWorkerView[] = [],
+): SavedWorkerView[] {
+  const state = parseSavedWorkerViewsState(raw)
+  const copies = (views: SavedWorkerView[]) =>
+    views.map((v) => ({ ...v, filter: cloneWorkerFilter(v.filter) }))
+  if (!state) return copies(defaults)
+  if (!state.legacy) return state.views
+  const present = new Set(state.views.map((v) => v.id))
+  return [...copies(defaults.filter((v) => !present.has(v.id))), ...state.views]
+}
+
+export function encodeSavedWorkerViews(views: SavedWorkerView[]): string {
+  return JSON.stringify({ version: SAVED_VIEWS_VERSION, views })
+}
+
+export function loadSavedWorkerViews(project?: string, defaults?: SavedWorkerView[]): SavedWorkerView[] {
+  return resolveSavedWorkerViews(getProjectStorage(SAVED_VIEWS_KEY, project), defaults)
 }
 
 export function saveSavedWorkerViews(views: SavedWorkerView[], project?: string): void {
-  setProjectStorage(SAVED_VIEWS_KEY, JSON.stringify(views), project)
+  setProjectStorage(SAVED_VIEWS_KEY, encodeSavedWorkerViews(views), project)
 }
 
 /** Whether any rule differs from the default (online-only, no query/tags). */
