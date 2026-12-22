@@ -42,6 +42,15 @@ interface WorkersViewProps {
   onPendingCreateConsumed?: () => void
 }
 
+// Canonical placement of a worker; the legacy managed/unmanaged/remote booleans
+// are kept as a fallback for older payloads.
+function placementOf(w: WorkerInfo): 'in-process' | 'managed-process' | 'unmanaged-process' {
+  if (w.placement === 'in-process' || w.placement === 'managed-process' || w.placement === 'unmanaged-process') return w.placement
+  if (w.managed) return 'in-process'
+  if (w.unmanaged && !w.remote) return 'managed-process'
+  return 'unmanaged-process'
+}
+
 // One worker as a compact panel card. The card carries the same identity,
 // connection, lifecycle, hosting and tag facts the old table columns did,
 // arranged so several cards can sit in a responsive grid.
@@ -67,11 +76,12 @@ function WorkerCard({ w, colors, selected, isArchived, onSelect }: {
         ? { key: suspended ? 'suspended' : 'running', text: suspended ? t('worker.suspended') : t('worker.running'), color: suspended ? colors.textDimmed : colors.toolCompleted }
         : null
 
-  const hosting = w.managed
-    ? { text: w.builtin ? t('worker.builtin') : t('worker.managed'), title: w.builtin ? t('worker.builtin.tooltip') : t('worker.managed.tooltip') }
-    : w.unmanaged && !w.remote
-      ? { text: t('worker.subprocess'), title: t('worker.subprocess.tooltip') }
-      : { text: t('worker.external'), title: t('worker.external.tooltip') }
+  const placement = placementOf(w)
+  const hosting = placement === 'managed-process'
+    ? { text: t('worker.placement.managedProcess'), title: t('worker.placement.managedProcess.tooltip') }
+    : placement === 'unmanaged-process'
+      ? { text: t('worker.placement.unmanagedProcess'), title: t('worker.placement.unmanagedProcess.tooltip') }
+      : { text: t('worker.placement.inProcess'), title: t('worker.placement.inProcess.tooltip') }
 
   return (
     <div
@@ -272,12 +282,11 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
         : key === 'stopped' ? t('worker.stopped')
           : key === 'archived' ? t('worker.archived')
             : t('workers.group.other')
-  const hostingKey = (w: WorkerInfo): 'managed' | 'subprocess' | 'external' =>
-    w.managed ? 'managed' : w.unmanaged && !w.remote ? 'subprocess' : 'external'
+  const hostingKey = (w: WorkerInfo): 'in-process' | 'managed-process' | 'unmanaged-process' => placementOf(w)
   const hostingLabel = (key: string) =>
-    key === 'managed' ? t('worker.managed')
-      : key === 'subprocess' ? t('worker.subprocess')
-        : t('worker.external')
+    key === 'managed-process' ? t('worker.placement.managedProcess')
+      : key === 'unmanaged-process' ? t('worker.placement.unmanagedProcess')
+        : t('worker.placement.inProcess')
 
   const buildGroups = (): WorkerGroup[] => {
     if (groupBy === 'none') return []
@@ -288,8 +297,12 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
       else map.set(key, [w])
     }
     for (const w of sorted) {
-      if (groupBy === 'type') push(w.type || '__untyped__', w)
-      else if (groupBy === 'tag') {
+      if (groupBy === 'type') {
+        // System-injected workers (host, directory, history, timer, program,
+        // user, credential …) are one built-in bucket instead of one group
+        // per infrastructure type.
+        push(w.builtin ? '__builtin__' : (w.type || '__untyped__'), w)
+      } else if (groupBy === 'tag') {
         // Same rule as the sidebar: a worker sits under its first tag's
         // top-level segment, so it appears in exactly one group.
         const tag = groupingTags(w)[0]?.split('/')[0]
@@ -300,7 +313,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
     }
     const order = groupBy === 'status' ? ['online', 'offline']
       : groupBy === 'lifecycle' ? ['running', 'suspended', 'stopped', 'archived', 'other']
-        : groupBy === 'hosting' ? ['managed', 'subprocess', 'external']
+        : groupBy === 'hosting' ? ['in-process', 'managed-process', 'unmanaged-process']
           : []
     const keys = [...map.keys()]
     if (order.length > 0) {
@@ -310,14 +323,11 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
       })
     } else {
       const tail = groupBy === 'type' ? '__untyped__' : '__untagged__'
-      keys.sort((a, b) => {
-        if (a === tail) return 1
-        if (b === tail) return -1
-        return a.localeCompare(b)
-      })
+      const specialRank = (k: string) => k === tail ? 2 : (groupBy === 'type' && k === '__builtin__') ? 1 : 0
+      keys.sort((a, b) => specialRank(a) - specialRank(b) || a.localeCompare(b))
     }
     const labelOf = (key: string) => {
-      if (groupBy === 'type') return key === '__untyped__' ? t('workers.group.untyped') : key
+      if (groupBy === 'type') return key === '__builtin__' ? t('workers.group.builtin') : key === '__untyped__' ? t('workers.group.untyped') : key
       if (groupBy === 'tag') return key === '__untagged__' ? t('workers.group.untagged') : '#' + key
       if (groupBy === 'status') return key === 'online' ? t('worker.online') : t('worker.offline')
       if (groupBy === 'lifecycle') return lifecycleLabel(key)

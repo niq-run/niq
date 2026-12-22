@@ -591,7 +591,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         </div>
         <div style={field}>
           <label style={fieldLabel}>{t('workers.create.id')}</label>
-          <input style={input} value={id} onChange={e => setId(e.target.value)} placeholder="my-worker" />
+          <input style={input} value={id} onChange={e => setId(e.target.value)} />
         </div>
 
         {/* Display metadata: shared by every worker kind and type. */}
@@ -601,7 +601,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         </div>
         <div style={field}>
           <label style={fieldLabel}>{t('workers.create.description')}</label>
-          <input style={input} value={description} onChange={e => setDescription(e.target.value)} placeholder={t('workers.create.description.placeholder')} />
+          <input style={input} value={description} onChange={e => setDescription(e.target.value)} />
         </div>
         <div style={field}>
           <label style={fieldLabel}>{t('workers.create.tags')}</label>

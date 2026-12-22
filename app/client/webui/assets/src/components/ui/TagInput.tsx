@@ -148,7 +148,7 @@ export default function TagInput({ value, onChange, suggestions = [], placeholde
           style={{
             flex: '1 1 90px', minWidth: 90,
             background: 'transparent', border: 'none', outline: 'none',
-            color: colors.text, fontSize: fontSizes.sm, padding: '2px 0',
+            color: colors.text, fontSize: fontSizes.md, padding: '2px 0',
           }}
         />
       </div>

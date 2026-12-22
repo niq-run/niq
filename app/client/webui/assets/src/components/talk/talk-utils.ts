@@ -471,20 +471,26 @@ export function summaryText(evt: EventPayload): string {
 
 const BUILTIN_TYPES = new Set([
   'host',
-  'workspace',
   'timer',
-  'mcp',
   'directory',
   'history',
   'program',
-  'niq',
   'user',
 ])
 
 export function getWorkerTypeColor(type: string, colors: import('../../theme').Palette): string {
-  if (type === 'reason') return colors.typeTag.reason
-  if (BUILTIN_TYPES.has(type)) return colors.typeTag.builtin
-  return colors.typeTag.external
+  // Swap the reason (BaseReasonWorker) and system-builtin tag hues: reason
+  // takes the neutral blue, while the generic built-ins carry the purple.
+  if (type === 'reason') return colors.typeTag.builtin
+  // Workspace carries the warm yellow; MCP and niq have their own hues, and
+  // unknown third-party types get a distinct teal instead of sharing
+  // workspace's yellow.
+  if (type === 'workspace') return colors.typeTag.external
+  if (type === 'mcp') return colors.typeTag.mcp
+  if (type === 'niq') return colors.typeTag.niq
+  if (type === 'credential') return colors.typeTag.reason
+  if (BUILTIN_TYPES.has(type)) return colors.typeTag.reason
+  return colors.typeTag.other
 }
 
 // ── Target summary (truncate to 14 chars) ──

@@ -14,6 +14,7 @@ import WorkerIOSection, { isAgentBridgeType } from './WorkerIO'
 import DetailRow from '../components/ui/DetailRow'
 import Modal from '../components/ui/Modal'
 import CollapsibleCode from '../components/ui/CollapsibleCode'
+import TagInput from '../components/ui/TagInput'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
@@ -117,7 +118,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
       : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
   const [draftLabel, setDraftLabel] = useState('')
-  const [draftTags, setDraftTags] = useState('')
+  const [draftTags, setDraftTags] = useState<string[]>([])
   const [draftDesc, setDraftDesc] = useState('')
   const [draftParams, setDraftParams] = useState('')
   // Set after a params save: params are build-time input, so the edit only
@@ -169,7 +170,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
   // change immediately.
   const saveMeta = async () => {
     setMetaNote('')
-    const tags = draftTags.split(',').map(x => x.trim()).filter(Boolean)
+    const tags = draftTags.map(x => x.trim()).filter(Boolean)
     let params: Record<string, unknown> = {}
     if (draftParams.trim() !== '') {
       let parsed: unknown
@@ -452,7 +453,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   Opening it hydrates the drafts from the current values. */}
               {!readOnly && (
                 <TextButton
-                  onClick={() => { if (!editingMeta) { setDraftLabel(worker.label || ''); setDraftTags((worker.tags || []).join(', ')); setDraftDesc(worker.description || ''); setDraftParams(JSON.stringify(worker.params ?? {}, null, 2)); setMetaNote(''); setParamsSaved('') } setEditingMeta(v => !v) }}
+                  onClick={() => { if (!editingMeta) { setDraftLabel(worker.label || ''); setDraftTags([...(worker.tags || [])]); setDraftDesc(worker.description || ''); setDraftParams(JSON.stringify(worker.params ?? {}, null, 2)); setMetaNote(''); setParamsSaved('') } setEditingMeta(v => !v) }}
                   style={{ marginLeft: 'auto' }}
                 >
                   {editingMeta ? t('wd.meta.cancel') : t('wd.meta.edit')}
@@ -465,7 +466,12 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
                   <TextInput value={draftLabel} onChange={e => setDraftLabel(e.target.value)} placeholder={t('wd.label.placeholder')} />
                 </Field>
                 <Field label={t('wd.meta.tags')} hint={t('wd.meta.tags.hint')} style={{ marginBottom: 10 }}>
-                  <TextInput value={draftTags} onChange={e => setDraftTags(e.target.value)} placeholder="ops/backup, work" />
+                  <TagInput
+                    value={draftTags}
+                    onChange={setDraftTags}
+                    suggestions={Array.from(new Set((allWorkers ?? []).flatMap(w => w.tags ?? []))).sort()}
+                    placeholder={t('workers.create.tags.placeholder')}
+                  />
                 </Field>
                 <Field label={t('wd.meta.desc')} style={{ marginBottom: 10 }}>
                   <TextInput value={draftDesc} onChange={e => setDraftDesc(e.target.value)} />

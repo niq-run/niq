@@ -99,6 +99,9 @@ export interface Palette {
     builtin: string
     reason: string
     external: string
+    mcp: string
+    niq: string
+    other: string
   }
   // Event table
   eventRowBorder: string
@@ -161,6 +164,9 @@ const darkPalette: Palette = {
     builtin: '#8fa9d1',
     reason: '#c896d4',
     external: '#c4a26e',
+    mcp: '#7ec8a0',
+    niq: '#e08b78',
+    other: '#62b6c4',
   },
   eventRowBorder: '#383838',
   detailBg: '#383838',
@@ -215,6 +221,9 @@ const lightPalette: Palette = {
     builtin: '#375c92',
     reason: '#863a99',
     external: '#73562b',
+    mcp: '#2f7a55',
+    niq: '#a34836',
+    other: '#1f7280',
   },
   eventRowBorder: '#d0d0d0',
   detailBg: '#e3e3e3',
@@ -789,7 +798,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       eventType: {
         completed: '#33ff33', failed: '#ff6b5e', reason: '#a6ff66', request: '#c9d96a', other: '#5f9f5f',
       },
-      typeTag: { builtin: '#66ff80', reason: '#b4ff66', external: '#8fffb0' },
+      typeTag: { builtin: '#66ff80', reason: '#b4ff66', external: '#8fffb0', mcp: '#7fffa0', niq: '#d7ff9e', other: '#66d9c9' },
       usage: {
         system: '#5f9f6f', program: '#7fb85a', tools: '#a9cf6f',
         messages: '#4f8f5f', toolCalls: '#6fae7f', thinking: '#8fbf9f', output: '#9a9a9a',
