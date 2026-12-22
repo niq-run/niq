@@ -38,6 +38,7 @@ export const en = {
   'sidebar.workerSelector.savedViews.update': 'Update saved view…',
   'sidebar.workerSelector.savedViews.updatePick': 'Choose a view to update',
   'sidebar.workerSelector.savedViews.namePlaceholder': 'View name…',
+  'sidebar.workerSelector.savedViews.defaultName': 'New view',
   'sidebar.workerSelector.savedViews.descriptionPlaceholder': 'Describe this view…',
   'sidebar.workerSelector.savedViews.saveConfirm': 'save',
   'sidebar.workerSelector.savedViews.cancel': 'cancel',

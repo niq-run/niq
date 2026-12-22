@@ -16,14 +16,13 @@ interface WorkerViewMenuProps {
   tags: string[]
   savedViews: SavedWorkerView[]
   selectedSavedViewId: string | null
-  onCreateSavedView: (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
+  onCreateSavedView: (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => string
   onEditSavedView: (id: string, name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => void
   onApplyView: (view: SavedWorkerView) => void
   onDeleteView: (id: string) => void
   onClose: () => void
 }
 
-type FormState = { kind: 'new' } | { kind: 'edit'; id: string }
 
 export default function WorkerViewMenu({
   anchor, filter, onFilterChange, mode, onModeChange, tags, savedViews,
@@ -34,9 +33,9 @@ export default function WorkerViewMenu({
   const panelRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 260 })
 
-  // "New" and "edit" share the inline form below the list (name, description,
-  // options and actions).
-  const [form, setForm] = useState<FormState | null>(null)
+  // The inline editor below the list; every edit writes straight to the saved
+  // view and the live sidebar configuration, so there is no save/cancel step.
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
   const [draftDescription, setDraftDescription] = useState('')
   const [draftFilter, setDraftFilter] = useState<WorkerFilter>(() => cloneWorkerFilter(filter))
@@ -46,12 +45,13 @@ export default function WorkerViewMenu({
   const matchingSavedView = savedViews.find((v) => v.mode === mode && workerFiltersEqual(v.filter, filter))
   const selectedSavedView = savedViews.find((v) => v.id === selectedSavedViewId)
   const activeSavedView = selectedSavedView ?? matchingSavedView
+  const editingView = editingId ? savedViews.find((v) => v.id === editingId) : undefined
 
   useEffect(() => {
-    if (!form) return
+    if (!editingId) return
     const id = window.setTimeout(() => { draftNameRef.current?.focus(); draftNameRef.current?.select() }, 0)
     return () => window.clearTimeout(id)
-  }, [form])
+  }, [editingId])
 
   useLayoutEffect(() => {
     const margin = 8
@@ -78,7 +78,7 @@ export default function WorkerViewMenu({
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (form) { setForm(null); return }
+      if (editingId) { setEditingId(null); return }
       onClose()
     }
     window.addEventListener('click', onClick, true)
@@ -87,30 +87,56 @@ export default function WorkerViewMenu({
       window.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKey)
     }
-  }, [onClose, form])
+  }, [onClose, editingId])
 
   const startNewView = () => {
-    setForm({ kind: 'new' })
-    setDraftName('')
+    const base = t('sidebar.workerSelector.savedViews.defaultName')
+    const used = new Set(savedViews.map((v) => v.name.trim().toLowerCase()))
+    let name = base
+    let suffix = 2
+    while (used.has(name.toLowerCase())) name = `${base} ${suffix++}`
+    const nextFilter = cloneWorkerFilter(filter)
+    const id = onCreateSavedView(name, '', nextFilter, mode)
+    if (!id) return
+    setEditingId(id)
+    setDraftName(name)
     setDraftDescription('')
-    setDraftFilter(cloneWorkerFilter(filter))
+    setDraftFilter(nextFilter)
     setDraftMode(mode)
   }
   const startEditView = (v: SavedWorkerView) => {
-    setForm({ kind: 'edit', id: v.id })
+    setEditingId(v.id)
     setDraftName(v.name)
     setDraftDescription(v.description)
     setDraftFilter(cloneWorkerFilter(v.filter))
     setDraftMode(v.mode)
   }
-  const saveForm = () => {
-    if (!form) return
-    const name = draftName.trim()
+  // Write every change through immediately. A temporarily blank name keeps the
+  // saved name until the field is filled again.
+  const liveUpdate = (patch: {
+    name?: string
+    description?: string
+    filter?: WorkerFilter
+    mode?: WorkerSelectMode
+  } = {}) => {
+    if (!editingId) return
+    const name = (patch.name ?? draftName).trim() || editingView?.name.trim() || ''
     if (!name) return
-    const description = draftDescription.trim()
-    if (form.kind === 'new') onCreateSavedView(name, description, cloneWorkerFilter(draftFilter), draftMode)
-    else onEditSavedView(form.id, name, description, cloneWorkerFilter(draftFilter), draftMode)
-    setForm(null)
+    onEditSavedView(
+      editingId,
+      name,
+      (patch.description ?? draftDescription).trim(),
+      patch.filter ?? draftFilter,
+      patch.mode ?? draftMode,
+    )
+  }
+  const updateDraftFilter = (next: WorkerFilter) => {
+    setDraftFilter(next)
+    liveUpdate({ filter: next })
+  }
+  const updateDraftMode = (next: WorkerSelectMode) => {
+    setDraftMode(next)
+    liveUpdate({ mode: next })
   }
 
   const toggleTagFor = (f: WorkerFilter, setF: (next: WorkerFilter) => void, tag: string) => {
@@ -258,7 +284,7 @@ export default function WorkerViewMenu({
               className="saved-view-row"
               onClick={() => {
                 onApplyView(v)
-                setForm(null)
+                setEditingId(null)
               }}
               title={v.description || v.name}
               style={{
@@ -311,7 +337,7 @@ export default function WorkerViewMenu({
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation()
-                    if (form?.kind === 'edit' && form.id === v.id) setForm(null)
+                    if (editingId === v.id) setEditingId(null)
                     onDeleteView(v.id)
                   }}
                   style={{ fontSize: fontSizes.sm, lineHeight: '18px', whiteSpace: 'nowrap' }}
@@ -340,18 +366,21 @@ export default function WorkerViewMenu({
         {t('sidebar.workerSelector.savedViews.add')}
       </div>
 
-      {/* New / edit form: name and description on top, options in the middle,
-          actions at the bottom. */}
-      {form && (
+      {/* Inline editor for the selected view: name and description on top,
+          options below. Changes apply immediately. */}
+      {editingId && editingView && (
         <div style={{ borderTop: '1px solid ' + colors.border, marginTop: 10, paddingTop: 12 }}>
           <input
             ref={draftNameRef}
             value={draftName}
-            onChange={(e) => setDraftName(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setDraftName(next)
+              liveUpdate({ name: next })
+            }}
             onKeyDown={(e) => {
               e.stopPropagation()
-              if (e.key === 'Enter') { e.preventDefault(); saveForm() }
-              else if (e.key === 'Escape') { e.preventDefault(); setForm(null) }
+              if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingId(null) }
             }}
             placeholder={t('sidebar.workerSelector.savedViews.namePlaceholder')}
             maxLength={40}
@@ -360,45 +389,21 @@ export default function WorkerViewMenu({
           />
           <input
             value={draftDescription}
-            onChange={(e) => setDraftDescription(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setDraftDescription(next)
+              liveUpdate({ description: next })
+            }}
             onKeyDown={(e) => {
               e.stopPropagation()
-              if (e.key === 'Enter') { e.preventDefault(); saveForm() }
-              else if (e.key === 'Escape') { e.preventDefault(); setForm(null) }
+              if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingId(null) }
             }}
             placeholder={t('sidebar.workerSelector.savedViews.descriptionPlaceholder')}
             maxLength={160}
             className="niq-input"
             style={{ ...formInputStyle, marginBottom: 12 }}
           />
-          {renderFilterOptions(draftFilter, draftMode, setDraftFilter, setDraftMode)}
-          <div style={{ borderTop: '1px solid ' + colors.border, margin: '10px -12px 0', padding: '10px 12px 0', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
-            <span
-              onClick={() => setForm(null)}
-              className="btn-hover"
-              style={{
-                display: 'inline-flex', alignItems: 'center', cursor: 'pointer', userSelect: 'none',
-                border: '1px solid transparent', borderRadius: 4, padding: '3px 12px',
-                color: colors.textDim, fontSize: fontSizes.sm, lineHeight: '20px',
-              }}
-            >
-              {t('sidebar.workerSelector.savedViews.cancel')}
-            </span>
-            <span
-              onClick={saveForm}
-              className={draftName.trim() ? 'btn-hover' : undefined}
-              style={{
-                display: 'inline-flex', alignItems: 'center',
-                cursor: draftName.trim() ? 'pointer' : 'default', userSelect: 'none',
-                border: '1px solid ' + (draftName.trim() ? colors.accent : colors.border),
-                borderRadius: 4, padding: '3px 14px', lineHeight: '20px',
-                color: draftName.trim() ? colors.accent : colors.textDimmed,
-                fontSize: fontSizes.sm, opacity: draftName.trim() ? 1 : 0.6,
-              }}
-            >
-              {t('sidebar.workerSelector.savedViews.saveConfirm')}
-            </span>
-          </div>
+          {renderFilterOptions(draftFilter, draftMode, updateDraftFilter, updateDraftMode)}
         </div>
       )}
     </div>,

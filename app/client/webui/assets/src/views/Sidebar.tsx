@@ -930,9 +930,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     onWorkerSelectModeChange(mode)
     setSearchOpen(filter.query.trim() !== '')
   }
-  const createSavedView = (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
+  const createSavedView = (name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode): string => {
     const trimmed = name.trim()
-    if (!trimmed) return
+    if (!trimmed) return ''
     const snapshot = { description: description.trim(), filter: cloneWorkerFilter(filter), mode }
     const existing = savedViews.find((v) => v.name.trim().toLowerCase() === trimmed.toLowerCase())
     const id = existing?.id ?? 'view-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
@@ -943,6 +943,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     setSelectedSavedViewId(id)
     applyViewConfig(snapshot.filter, mode)
+    return id
   }
   const editSavedView = (id: string, name: string, description: string, filter: WorkerFilter, mode: WorkerSelectMode) => {
     const trimmed = name.trim()

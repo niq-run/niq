@@ -38,6 +38,7 @@ export const zh: Record<StringKey, string> = {
   'sidebar.workerSelector.savedViews.update': '更新到已保存视图…',
   'sidebar.workerSelector.savedViews.updatePick': '选择要更新的视图',
   'sidebar.workerSelector.savedViews.namePlaceholder': '输入视图名称…',
+  'sidebar.workerSelector.savedViews.defaultName': '新视图',
   'sidebar.workerSelector.savedViews.descriptionPlaceholder': '输入视图描述…',
   'sidebar.workerSelector.savedViews.saveConfirm': '保存',
   'sidebar.workerSelector.savedViews.cancel': '取消',
