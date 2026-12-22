@@ -1149,9 +1149,9 @@ export default function App() {
   const returnToProject = useCallback(() => {
     if (fromProject) openProject(fromProject)
   }, [fromProject, openProject])
-  // Page title: append the attached project name when there is one.
+  // Page title: just the attached project name when there is one.
   useEffect(() => {
-    document.title = projectName ? `niq · ${projectName}` : 'niq'
+    document.title = projectName || 'niq'
   }, [projectName])
 
   // Is the attached project actually running? Polled from the control plane

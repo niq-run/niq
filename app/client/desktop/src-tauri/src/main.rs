@@ -1155,6 +1155,23 @@ fn open_external(url: &str) {
 /// Build one top-level window: the same shell UI, its own handshake state and
 /// its own navigation guard. Every window is an instance -- a different
 /// gateway, or the same one on another page.
+/// The native window title mirrors the WebUI page title. Older WebUI bundles
+/// prefix a project name with "niq · "; the app name is already on the window
+/// (and in the Dock), so the prefix is dropped here too.
+fn page_window_title(title: &str) -> &str {
+    let title = title.trim();
+    let title = title
+        .strip_prefix("niq · ")
+        .or_else(|| title.strip_prefix("niq ·"))
+        .unwrap_or(title)
+        .trim();
+    if title.is_empty() {
+        "niq"
+    } else {
+        title
+    }
+}
+
 fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     // The window is built here, not in tauri.conf.json, so it can carry the
     // notification-click script (see NOTIFICATION_CLICKS) and reopen at the
@@ -1168,10 +1185,10 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
     let window = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
         .title("niq")
         // Keep the native window title in sync with the page's document.title
-        // (the WebUI sets it to "niq · <project>" while a project is open and
+        // (the WebUI sets it to the project name while a project is open and
         // "niq" on the gateway/control page).
         .on_document_title_changed(|window, title| {
-            let _ = window.set_title(&title);
+            let _ = window.set_title(page_window_title(&title));
         })
         .inner_size(width, height)
         .min_inner_size(900.0, 600.0)
@@ -1753,6 +1770,17 @@ mod webui_tests {
             switched_webui_url(Some(&splash), gateway::DEFAULT_URL, gateway::DEV_WEBUI_URL),
             "http://localhost:5173/"
         );
+    }
+
+    #[test]
+    fn window_title_has_no_app_name_prefix() {
+        assert_eq!(page_window_title("niq · test"), "test");
+        assert_eq!(page_window_title("test"), "test");
+        assert_eq!(page_window_title("niq"), "niq");
+        assert_eq!(page_window_title("niq · "), "niq");
+        assert_eq!(page_window_title("  "), "niq");
+        // Only the exact prefix is removed, not a project named "niq".
+        assert_eq!(page_window_title("niq · niq-dev"), "niq-dev");
     }
 
     #[test]
