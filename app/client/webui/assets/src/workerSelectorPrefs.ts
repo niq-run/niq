@@ -106,9 +106,18 @@ export function workerFiltersEqual(a: WorkerFilter, b: WorkerFilter): boolean {
   )
 }
 
-export function loadWorkerFilter(): WorkerFilter {
+// The live filter is scoped to one project: tags are project-local, so a tag
+// filter that matched workers in one project would hide everything after a
+// switch to another (localStorage is shared by every /p/<id>/ page). The
+// unkeyed legacy key is deliberately left behind rather than migrated, since it
+// carries no project identity.
+function filterStorageKey(project?: string): string {
+  return project ? `${FILTER_KEY}:${project}` : FILTER_KEY
+}
+
+export function loadWorkerFilter(project?: string): WorkerFilter {
   try {
-    const raw = globalThis.localStorage?.getItem(FILTER_KEY)
+    const raw = globalThis.localStorage?.getItem(filterStorageKey(project))
     if (!raw) return emptyFilter()
     return normalizeWorkerFilter(JSON.parse(raw) as Partial<WorkerFilter>)
   } catch {
@@ -116,9 +125,9 @@ export function loadWorkerFilter(): WorkerFilter {
   }
 }
 
-export function saveWorkerFilter(filter: WorkerFilter): void {
+export function saveWorkerFilter(filter: WorkerFilter, project?: string): void {
   try {
-    globalThis.localStorage?.setItem(FILTER_KEY, JSON.stringify(filter))
+    globalThis.localStorage?.setItem(filterStorageKey(project), JSON.stringify(filter))
   } catch {
     // Storage can be unavailable (private mode); the in-memory state still works.
   }

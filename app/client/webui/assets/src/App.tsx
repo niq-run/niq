@@ -285,10 +285,18 @@ function clampSplitRatio(v: number | undefined): number {
   if (v === undefined || !Number.isFinite(v)) return 0.5
   return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, v))
 }
-function loadSplitState(): SavedSplit {
+// The split arrangement (on/off, ratio, active pane and each pane's selected
+// workers) is project-local: worker ids only exist in one project, and the
+// localStorage origin is shared by every /p/<id>/ page. The unkeyed legacy key
+// is ignored for the same reason as the worker filter: it carries no project.
+function splitStorageKey(projectBase: string): string {
+  return `${SPLIT_KEY}:${projectBase}`
+}
+function loadSplitState(projectBase: string): SavedSplit {
   const empty: SavedSplit = { split: false, activePane: 0, left: [], right: [], ratio: 0.5 }
+  if (!projectBase) return empty
   try {
-    const raw = localStorage.getItem(SPLIT_KEY)
+    const raw = localStorage.getItem(splitStorageKey(projectBase))
     if (!raw) return empty
     const v = JSON.parse(raw) as Partial<SavedSplit>
     return {
@@ -300,8 +308,9 @@ function loadSplitState(): SavedSplit {
     }
   } catch { return empty }
 }
-function saveSplitState(v: SavedSplit) {
-  try { localStorage.setItem(SPLIT_KEY, JSON.stringify(v)) } catch { /* ignore */ }
+function saveSplitState(v: SavedSplit, projectBase: string) {
+  if (!projectBase) return
+  try { localStorage.setItem(splitStorageKey(projectBase), JSON.stringify(v)) } catch { /* ignore */ }
 }
 // Local date-time stamp for the per-send timestamp reminder, e.g.
 // "2026-09-17 15:30:05". Kept locale-independent so the reason worker can
@@ -427,6 +436,9 @@ export default function App() {
   const { t } = useI18n()
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // The current project's API base ('' on the control surface), derived from
+  // the pathname at render time so an in-SPA project switch is seen at once.
+  const projectBase = getApiBase()
 
   // ── Theme sync ──
   useEffect(() => {
@@ -581,8 +593,9 @@ export default function App() {
   // Split view keeps one selection per pane: the sidebar and the composer act
   // on the ACTIVE pane (see talkWorkers below), and the stream subscribes to
   // the union so neither pane loses its events.
+  const [initialSplit] = useState<SavedSplit>(() => loadSplitState(projectBase))
   const [leftWorkers, setLeftWorkers] = useState<Set<string>>(() => {
-    const saved = loadSplitState()
+    const saved = initialSplit
     // A remembered split restores both panes exactly. The URL only mirrors the
     // ACTIVE pane (?talk=), so using it here would overwrite the left pane with
     // the right pane's filter after a reload.
@@ -590,14 +603,14 @@ export default function App() {
     const fromUrl = readTalkWorkersFromUrl()
     return fromUrl.size > 0 ? fromUrl : new Set(saved.left)
   })
-  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(loadSplitState().right))
-  const [split, setSplit] = useState(() => loadSplitState().split)
-  const [activePane, setActivePane] = useState<0 | 1>(() => loadSplitState().activePane)
+  const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(initialSplit.right))
+  const [split, setSplit] = useState(() => initialSplit.split)
+  const [activePane, setActivePane] = useState<0 | 1>(() => initialSplit.activePane)
   // The single owner of normal-mode keyboard input: the sidebar selector or
   // one pane. Ctrl+W moves it; every key handler checks it. activePane stays
   // the last focused pane while the sidebar owns keys, so sidebar o/Enter
   // opens into the window the user came from (NERDTree's previous window).
-  const [focusOwner, setFocusOwner] = useState<FocusOwner>(() => ((split && !isMobile) ? loadSplitState().activePane : 0))
+  const [focusOwner, setFocusOwner] = useState<FocusOwner>(() => ((initialSplit.split && !isMobile) ? initialSplit.activePane : 0))
   const prevFocusOwnerRef = useRef<FocusOwner | null>(null)
   const focusPane = useCallback((pi: 0 | 1) => {
     setFocusOwner(prev => {
@@ -628,7 +641,7 @@ export default function App() {
   const splitShown = split && !isMobile
   // Share of the row the left pane takes. The divider drag and the divider's
   // context menu write it; remembered with the rest of the arrangement.
-  const [splitRatio, setSplitRatio] = useState(() => loadSplitState().ratio)
+  const [splitRatio, setSplitRatio] = useState(() => initialSplit.ratio)
   // Where the divider's context menu was opened (viewport coordinates), or null
   // while it is closed.
   // above: the anchor is the menu's BOTTOM edge (the dots pill opens upward);
@@ -636,10 +649,14 @@ export default function App() {
   const [ratioMenu, setRatioMenu] = useState<{ x: number; y: number; above?: boolean } | null>(null)
   // Write the arrangement back on every change (split on/off, active pane, the
   // panes' share and each pane's filter), so reopening the app restores both
-  // conversations.
+  // conversations. The ref marks which project the in-memory state belongs to:
+  // on a project switch this effect is declared before the loader below, so it
+  // skips the stale arrangement and never writes it under the new project's key.
+  const splitSaveProjectRef = useRef(projectBase)
   useEffect(() => {
-    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio })
-  }, [split, activePane, leftWorkers, rightWorkers, splitRatio])
+    if (!projectBase || splitSaveProjectRef.current !== projectBase) return
+    saveSplitState({ split, activePane, left: [...leftWorkers], right: [...rightWorkers], ratio: splitRatio }, projectBase)
+  }, [split, activePane, leftWorkers, rightWorkers, splitRatio, projectBase])
   // One composer per pane (see ComposerState). The sidebar and @-mentions act on
   // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
   // wired to its own entry explicitly.
@@ -1073,9 +1090,10 @@ export default function App() {
   const showFirstRun = !!onboarding && !onboarding.done && !onboarding.skipped && mode === 'control' && !panel
   const finishOnboarding = async (viewMode: 'resident' | 'task', projectId?: string) => {
     try {
-      const raw = localStorage.getItem('niq-sidebar-worker-filter')
+      const filterKey = projectId ? 'niq-sidebar-worker-filter:' + projectId : 'niq-sidebar-worker-filter'
+      const raw = localStorage.getItem(filterKey)
       const f = raw ? JSON.parse(raw) : {}
-      localStorage.setItem('niq-sidebar-worker-filter', JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
+      localStorage.setItem(filterKey, JSON.stringify({ ...f, groupBy: viewMode === 'task' ? 'workspace' : 'none' }))
     } catch { /* ignore storage failure */ }
     const next: OnboardingState = { done: true, skipped: false }
     setOnboarding(next)
@@ -1097,7 +1115,6 @@ export default function App() {
     pushLocation(next, null)
   }
 
-  const projectBase = getApiBase()
   const projectName = context.project
   // Where the control page came from, if any: carried in ?from= by the footer
   // jump so its own footer can offer a direct way back.
@@ -1586,18 +1603,28 @@ export default function App() {
     if (!projectBase) return
     const prev = lastProjectBaseRef.current
     lastProjectBaseRef.current = projectBase
-    if (!prev || prev === projectBase) return
-    const empty = new Set<string>()
-    setLeftWorkers(empty)
-    setRightWorkers(empty)
-    focusPane(0)
-    writeTalkWorkersToUrl(empty)
+    if (prev === projectBase) return
+    // Restore this project's own split arrangement instead of carrying the
+    // previous project's panes/worker selection over. An empty saved state
+    // naturally returns the new project to a single, unselected talk view.
+    const saved = loadSplitState(projectBase)
+    const nextLeft = new Set(saved.left)
+    const nextRight = new Set(saved.right)
+    const nextActive: 0 | 1 = saved.activePane
+    setLeftWorkers(nextLeft)
+    setRightWorkers(nextRight)
+    setSplit(saved.split)
+    setActivePane(nextActive)
+    setSplitRatio(saved.ratio)
+    setFocusOwner(saved.split && !isMobile ? nextActive : 0)
+    splitSaveProjectRef.current = projectBase
+    writeTalkWorkersToUrl(saved.split && nextActive === 1 ? nextRight : nextLeft)
     setMentionTarget('')
     setOpenTalkViews([])
     talkDraftsRef.current = {}
     draftOwnerRef.current = ''
     autoSelectedRef.current = false
-  }, [projectBase])
+  }, [projectBase, isMobile])
 
   // ── Callbacks ──
   // Which reason worker the input is currently aimed at — drives the per-worker

@@ -860,8 +860,35 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   })
   // Worker-selector filter rules and select mode. Both persist in localStorage;
   // the expanded picker edits the same filter object the inline list renders.
-  const [workerFilter, setWorkerFilter] = useState<WorkerFilter>(loadWorkerFilter)
-  useEffect(() => { saveWorkerFilter(workerFilter) }, [workerFilter])
+  // The filter lives per project: keep the project it was loaded for in the
+  // same state so a project switch renders the new project's filter in the
+  // same commit (and never writes the old filter under the new project key).
+  const [filterState, setFilterState] = useState<{ project?: string; filter: WorkerFilter }>(
+    () => ({ project, filter: loadWorkerFilter(project) }),
+  )
+  const workerFilter = filterState.project === project ? filterState.filter : loadWorkerFilter(project)
+  const setWorkerFilter = (updater: WorkerFilter | ((prev: WorkerFilter) => WorkerFilter)) => {
+    setFilterState((prev) => {
+      const base = prev.project === project ? prev.filter : loadWorkerFilter(project)
+      return { project, filter: typeof updater === 'function' ? updater(base) : updater }
+    })
+  }
+  useEffect(() => {
+    if (filterState.project === project) return
+    setFilterState({ project, filter: loadWorkerFilter(project) })
+  }, [project, filterState.project])
+  useEffect(() => {
+    if (filterState.project !== project) return
+    saveWorkerFilter(filterState.filter, project)
+  }, [filterState, project])
+  // A project switch also resets any saved-view/form selection and an open
+  // sidebar search; those are views of one project's worker set.
+  useEffect(() => {
+    setSelectedSavedViewId(null)
+    setSelectedPreset(null)
+    setSelectedQuickCustom(false)
+    setSearchOpen(false)
+  }, [project])
   const [savedViews, setSavedViews] = useState<SavedWorkerView[]>(loadSavedWorkerViews)
   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null)
   const [selectedPreset, setSelectedPreset] = useState<WorkerGrouping | null>(null)
