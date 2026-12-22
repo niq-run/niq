@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 
@@ -7,12 +7,13 @@ interface SuggestInputProps {
   onChange: (next: string) => void
   suggestions?: string[]
   placeholder?: string
+  style?: CSSProperties
 }
 
 // SuggestInput is a reusable single-value combobox: the field shows the
 // selected value directly (no tag/chip styling), clicking opens a searchable
 // dropdown of preset choices, and typing a custom value plus Enter picks it.
-export default function SuggestInput({ value, onChange, suggestions = [], placeholder }: SuggestInputProps) {
+export default function SuggestInput({ value, onChange, suggestions = [], placeholder, style }: SuggestInputProps) {
   const { colors } = useTheme()
   const [draft, setDraft] = useState(value)
   const [open, setOpen] = useState(false)
@@ -120,6 +121,7 @@ export default function SuggestInput({ value, onChange, suggestions = [], placeh
           fontSize: fontSizes.md,
           lineHeight: 1.4,
           outline: 'none',
+          ...style,
         }}
       />
       {panelVisible && createPortal(

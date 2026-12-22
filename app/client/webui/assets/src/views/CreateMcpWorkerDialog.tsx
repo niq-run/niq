@@ -4,7 +4,6 @@ import { useI18n } from '../i18n'
 import { createWorker } from '../services/api'
 import { isValidMcpURL } from '../components/mcp/mcp-utils'
 import { buttonStyles, CONTROL_H, Field, TextInput } from '../components/ui/Form'
-import SelectDropdown from '../components/ui/SelectDropdown'
 import KeyValueList from '../components/ui/KeyValueList'
 import SecretInput from '../components/security/SecretInput'
 import TagInput from '../components/ui/TagInput'
@@ -12,6 +11,7 @@ import TextButton from '../components/ui/TextButton'
 import McpJsonImportDialog from '../components/mcp/McpJsonImportDialog'
 import Modal from '../components/ui/Modal'
 import { isValidWorkerId } from '../ids'
+import { CardHeader, cardHeaderRemoveStyle, MCP_HEADER_KEY_SUGGESTIONS } from '../components/mcp/mcp-ui'
 
 interface CreateMcpWorkerDialogProps {
   open: boolean
@@ -161,7 +161,7 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
       )}
     >
       <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: 1.5, marginBottom: 12 }}>
-        {t('mcp.create.intro')}
+        {t('mcp.create.intro')} {t('mcp.protocol.note')}
       </div>
 
       <Field label={t('mcp.create.id')}>
@@ -193,37 +193,26 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
 
       {servers.map((s, i) => (
         <div key={s.key} style={card}>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-            <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('mcp.create.serverN', { n: i + 1 })}</span>
-            <span style={{ marginLeft: 'auto' }}>
+          <CardHeader
+            title={t('mcp.create.serverN', { n: i + 1 })}
+            colors={colors}
+            action={(
               <TextButton
-                style={{ color: colors.toolFailed }}
+                style={cardHeaderRemoveStyle(colors)}
                 onClick={() => setServers((prev) => prev.filter((x) => x.key !== s.key))}
               >
                 {t('mcp.create.removeServer')}
               </TextButton>
-            </span>
-          </div>
+            )}
+          />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 168px', gap: '0 10px' }}>
-            <Field label={t('mcp.server.name')}>
-              <TextInput
-                value={s.name}
-                onChange={(e) => patchServer(s.key, { name: e.target.value })}
-                placeholder="github"
-              />
-            </Field>
-            <Field label={t('mcp.server.protocol')}>
-              <SelectDropdown
-                size="field"
-                value={s.protocol}
-                allowClear={false}
-                options={['streamable-http']}
-                placeholder="streamable-http"
-                onChange={(v) => patchServer(s.key, { protocol: v })}
-              />
-            </Field>
-          </div>
+          <Field label={t('mcp.server.name')}>
+            <TextInput
+              value={s.name}
+              onChange={(e) => patchServer(s.key, { name: e.target.value })}
+              placeholder="github"
+            />
+          </Field>
 
           <Field label={t('mcp.server.url')}>
             <TextInput
@@ -249,7 +238,8 @@ export default function CreateMcpWorkerDialog({ open, onClose, tagSuggestions = 
             <KeyValueList
               value={s.headers}
               onChange={(h) => patchServer(s.key, { headers: h })}
-              keyPlaceholder="Authorization"
+              keyPlaceholder={t('mcp.server.headers.keyPlaceholder')}
+              keySuggestions={MCP_HEADER_KEY_SUGGESTIONS}
               valuePlaceholder="Bearer ${vault://name}"
               showAdd={false}
               addNonce={headerAdd[s.key] || 0}

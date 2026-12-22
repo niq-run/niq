@@ -17,8 +17,11 @@ import {
   type DeclaredMcpServer,
 } from '../components/mcp/mcp-utils'
 import {
+  CardHeader,
   Chip,
+  MCP_HEADER_KEY_SUGGESTIONS,
   Section,
+  cardHeaderRemoveStyle,
   errText,
   hintStyle,
   monoFont,
@@ -668,42 +671,31 @@ export default function McpWorkerPanel({
         )}
 
         {/* Draft: one card per server, all values applied together on Save. */}
+        {editing && <div style={{ ...hintStyle(colors), marginBottom: 8 }}>{t('mcp.protocol.note')}</div>}
         {editing &&
           draftServers.map((r) => (
             <div key={r.key} style={cardStyle}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>
-                  {r.orig ? t('mcp.edit.existing') : t('mcp.edit.new')}
-                </span>
-                <span style={{ marginLeft: 'auto' }}>
+              <CardHeader
+                title={r.orig ? t('mcp.edit.existing') : t('mcp.edit.new')}
+                colors={colors}
+                marginBottom={12}
+                action={(
                   <TextButton
-                    style={{ color: colors.toolFailed }}
+                    style={cardHeaderRemoveStyle(colors)}
                     onClick={() => setDraftServers((prev) => prev.filter((x) => x.key !== r.key))}
                   >
                     {t('mcp.server.remove')}
                   </TextButton>
-                </span>
-              </div>
+                )}
+              />
 
-              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '0 14px' }}>
-                <Field label={t('mcp.server.name')}>
-                  <TextInput
-                    value={r.name}
-                    onChange={(e) => patchDraft(r.key, { name: e.target.value })}
-                    placeholder="github"
-                  />
-                </Field>
-                <Field label={t('mcp.server.protocol')}>
-                  <SelectDropdown
-                    size="field"
-                    value={r.protocol}
-                    options={['streamable-http']}
-                    allowClear={false}
-                    placeholder="streamable-http"
-                    onChange={(v) => patchDraft(r.key, { protocol: v })}
-                  />
-                </Field>
-              </div>
+              <Field label={t('mcp.server.name')}>
+                <TextInput
+                  value={r.name}
+                  onChange={(e) => patchDraft(r.key, { name: e.target.value })}
+                  placeholder="github"
+                />
+              </Field>
 
               <Field label={t('mcp.server.url')}>
                 <TextInput
@@ -730,7 +722,8 @@ export default function McpWorkerPanel({
                 <KeyValueList
                   value={r.headers}
                   onChange={(h) => patchDraft(r.key, { headers: h })}
-                  keyPlaceholder="Authorization"
+                  keyPlaceholder={t('mcp.server.headers.keyPlaceholder')}
+                  keySuggestions={MCP_HEADER_KEY_SUGGESTIONS}
                   valuePlaceholder="Bearer ${vault://name}"
                   showAdd={false}
                   addNonce={headerAdd[r.key] || 0}

@@ -90,3 +90,52 @@ export function preStyle(colors: Palette): CSSProperties {
   }
 }
 
+
+// CardHeader is the small header band of an editable card (the MCP server
+// cards in the create dialog and the worker's edit panel): a quiet caption on
+// the left and a right-aligned action cluster whose text edge sits flush with
+// the card's fields (the hover band spills into the card padding).
+export function CardHeader({
+  title,
+  action,
+  colors,
+  marginBottom = 10,
+}: {
+  title: ReactNode
+  action?: ReactNode
+  colors: Palette
+  marginBottom?: number
+}) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 24, marginBottom }}>
+      <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, lineHeight: '20px' }}>{title}</span>
+      {action && (
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', height: 24 }}>
+          {action}
+        </span>
+      )}
+    </div>
+  )
+}
+
+// cardHeaderRemoveStyle is the shared danger text-button shape for a card
+// header's trailing remove action: 24px tall (matching the header band) and
+// nudged right so its text aligns with the fields' right edge.
+export function cardHeaderRemoveStyle(colors: Palette): CSSProperties {
+  return {
+    color: colors.toolFailed,
+    height: 24,
+    padding: '0 8px',
+    marginRight: -8,
+  }
+}
+
+// Common HTTP header keys offered by the MCP header editor's searchable key
+// dropdown; the field still accepts a custom typed key.
+export const MCP_HEADER_KEY_SUGGESTIONS = [
+  'Authorization',
+  'X-API-Key',
+  'Content-Type',
+  'Accept',
+  'User-Agent',
+]

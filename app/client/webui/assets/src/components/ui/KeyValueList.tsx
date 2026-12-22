@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { fontSizes } from '../../theme'
 import { TextInput } from './Form'
+import SuggestInput from './SuggestInput'
 import EditableList from './EditableList'
 import { useI18n } from '../../i18n'
 
@@ -16,11 +17,14 @@ type Row = [string, string]
 // and an empty key is not representable in the map (it is dropped on the way
 // out), so deriving the list from the map made "add" look broken. The local rows
 // re-sync whenever the map changes from outside (a JSON edit, another card).
-export default function KeyValueList({ value, onChange, title, keyPlaceholder = 'KEY', valuePlaceholder = 'value', addLabel, showAdd = true, addNonce = 0, renderValue, emptyText }: {
+export default function KeyValueList({ value, onChange, title, keyPlaceholder = 'KEY', keySuggestions, valuePlaceholder = 'value', addLabel, showAdd = true, addNonce = 0, renderValue, emptyText }: {
   value: Record<string, string>
   onChange: (next: Record<string, string>) => void
   title?: ReactNode
   keyPlaceholder?: string
+  // When provided, the key cell becomes a searchable single-value combobox
+  // with these preset keys and still accepts a custom typed key.
+  keySuggestions?: string[]
   valuePlaceholder?: string
   addLabel?: string
   // Hide the built-in add action; the caller renders its own (e.g. on the field
@@ -79,12 +83,24 @@ export default function KeyValueList({ value, onChange, title, keyPlaceholder = 
         onRemove: () => commit(rows.filter((_, idx) => idx !== i)),
         content: (
           <>
-            <TextInput
-              value={k}
-              onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [e.target.value, row[1]] : row) as Row))}
-              placeholder={keyPlaceholder}
-              style={{ flex: '0 0 40%', minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
-            />
+            {keySuggestions && keySuggestions.length > 0 ? (
+              <div style={{ flex: '0 0 40%', minWidth: 0 }}>
+                <SuggestInput
+                  value={k}
+                  onChange={(next) => commit(rows.map((row, idx) => (idx === i ? [next, row[1]] : row) as Row))}
+                  suggestions={keySuggestions}
+                  placeholder={keyPlaceholder}
+                  style={{ fontFamily: 'monospace', fontSize: fontSizes.sm }}
+                />
+              </div>
+            ) : (
+              <TextInput
+                value={k}
+                onChange={(e) => commit(rows.map((row, idx) => (idx === i ? [e.target.value, row[1]] : row) as Row))}
+                placeholder={keyPlaceholder}
+                style={{ flex: '0 0 40%', minWidth: 0, fontFamily: 'monospace', fontSize: fontSizes.sm }}
+              />
+            )}
             <div style={{ flex: 1, minWidth: 0 }}>
               {renderValue ? (
                 renderValue(
