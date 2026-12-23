@@ -694,9 +694,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               onClick={onToggleSplit}
               title={split ? t('talk.unsplit') : t('talk.split')}
               // The close mark sits beside the jump arrows, so it takes a
-              // smaller glyph and a tighter frame: an X reads heavier than a
-              // chevron at the same size.
-              style={split ? { ...arrowBtn, padding: '0 7px' } : arrowBtn}
+              // smaller glyph: an X reads heavier than a chevron at the same
+              // size. The padding keeps the button's hover band the same 30px
+              // as the arrows despite the smaller icon.
+              style={split ? { ...arrowBtn, padding: '0 10px' } : arrowBtn}
             >
               {split ? (
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">

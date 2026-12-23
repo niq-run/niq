@@ -2099,6 +2099,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const splitHint = modHint && !splitShown && !!onOpenInSplit
     const showDetailHint = modHint && !sidesHint && !splitHint && !!onOpenDetail
     const hintKind: RowHint = sidesHint ? 'sides' : splitHint ? 'split' : showDetailHint ? 'detail' : null
+    // Match the row's own active/hover fill so the hint's fade-out backdrop
+    // blends into the row rather than painting a different shade behind it.
+    const hintBg = keyboardFocused && keyboardRowKey === rowKey
+      ? colors.bgLight
+      : isActive && workerSelectMode === 'single'
+        ? colors.bg
+        : colors.bgLight
     return (
       <ContextMenuSurface
         key={rowKey}
@@ -2122,7 +2129,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         {view === 'talk' ? (
           <>
             {nameNode(w, isActive, hintKind !== null, rowKey)}
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
           </>
         ) : (
           <>
@@ -2143,7 +2150,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 </span>
               ) : null}
             </span>
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
           </>
         )}
       </ContextMenuSurface>
@@ -2199,8 +2206,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // The row's right end in both modes: the hover dots (rowTrailing) and the
   // Cmd/Ctrl-held hint layered in the same slot. Switching between them
   // crossfades instead of snapping: the dots fade out while the hint fades in,
-  // with no sideways movement.
-  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string) => (
+  // with no sideways movement. A gradient backdrop fades the underlying row
+  // text out before the actions begin, so a long worker name never shows
+  // through between or behind the hint labels.
+  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string) => (
     <span
       style={{
         position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
@@ -2221,39 +2230,111 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         aria-hidden={!hint}
         style={{
           position: 'absolute', right: 0, top: 0, height: 18,
-          display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
+          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
           color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
           opacity: hint ? 1 : 0,
           transition: 'opacity 0.16s ease',
-          // The hint is the row's own action (detail / split) or its own two
+          // The hint is the row's own action (detail / split) or its own
           // actions (sides): let it take the pointer while shown so it can
           // accent on hover; hidden, it must not sit over the dots.
           pointerEvents: hint ? 'auto' : 'none',
         }}
       >
+        {hint && (
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
+              background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+              pointerEvents: 'none', zIndex: 0,
+            }}
+          />
+        )}
+        <span style={{
+          position: 'relative', zIndex: 1,
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+        }}>
         {hint === 'sides' ? (
-          // Two short text actions rather than the full sentences: the hint
-          // floats over the row's right end, and "在左侧打开 / 在右侧打开"
-          // would cover the whole name. The titles carry the full wording.
-          // Plain text (no frame), accenting on hover so they read as separate
-          // clickable things rather than as part of the row's own click.
-          ([0, 1] as const).map((pi) => (
+          // Short text actions rather than full sentences: the hint floats over
+          // the row's right end, and long labels would cover the whole name.
+          // View details sits to the left of the split-side choices. Plain text
+          // (no frame), accenting on hover so each reads as its own click.
+          <>
+            {onOpenDetail && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('badge.menu.detail')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClearWorkerUnread?.(w.id)
+                  onOpenDetail(w.id)
+                }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('badge.menu.detail')}
+              </span>
+            )}
+            {([0, 1] as const).map((pi) => (
+              <span
+                key={pi}
+                role="button"
+                className="text-action"
+                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+                onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+              </span>
+            ))}
+          </>
+        ) : hint === 'split' ? (
+          <>
+            {onOpenDetail && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('badge.menu.detail')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClearWorkerUnread?.(w.id)
+                  onOpenDetail(w.id)
+                }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('badge.menu.detail')}
+              </span>
+            )}
             <span
-              key={pi}
               role="button"
               className="text-action"
-              title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
-              onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+              title={t('sidebar.openSplitHint')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenInSplit?.(w.id)
+              }}
               style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
             >
-              {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+              {t('sidebar.openSplitHint')}
             </span>
-          ))
-        ) : hint === 'split' ? (
-          <span className="text-action">{t('sidebar.openSplitHint')}</span>
+          </>
         ) : hint === 'detail' ? (
-          <span className="text-action">{t('badge.menu.detail')}</span>
+          <span
+            role="button"
+            className="text-action"
+            title={t('badge.menu.detail')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClearWorkerUnread?.(w.id)
+              onOpenDetail?.(w.id)
+            }}
+            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+          >
+            {t('badge.menu.detail')}
+          </span>
         ) : null}
+        </span>
       </span>
     </span>
   )
