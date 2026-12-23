@@ -22,7 +22,7 @@ import { normalizeAgentEvents } from './agentEvents'
 import { resolveQuotes, type QuotedTrigger } from './quotes'
 import {
   InputRow, AbortRow, TimeoutRow,
-  CancelRow, ReasonStartRow, ReasonEndRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
+  CancelRow, ReasonStartRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
   RowBadge,
 } from './rows'
 
@@ -288,13 +288,15 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       const u = getUsageParts(evt, ctx.t)
       if (u.left || u.right) roundUsage.set(key, u)
       else roundUsage.delete(key)
+      // reason.end only closes the round's accounting; it is not a row.
+      continue
     }
-    // Response-only mode hides the intermediate process — reasoning start/end,
+    // Response-only mode hides the intermediate process — reasoning start,
     // thinking, reasoning interruptions, tool invocations (the domain-typed
     // request starters) and the request.* lifecycle (cancels). The
     // reason.response / worker.input terminal content is the only thing left
     // visible.
-    if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.end' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
+    if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
     // A terminal result answers an invocation and is merged into that
     // invocation's card; it never renders as its own row. Skipping it before
     // the avatar bookkeeping also avoids its callee worker id advancing the
@@ -423,8 +425,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.start':
         return <ReasonStartRow key={evt.id} evt={evt} ctx={ctx} />
-      case 'reason.end':
-        return <ReasonEndRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response': {

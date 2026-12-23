@@ -144,7 +144,7 @@ export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => 
     if (fact.evt.type === 'reason.thinking') run.thinking++
     else if (fact.evt.type === 'reason.response') run.replies++
     else if (
-      fact.evt.type === 'reason.start' || fact.evt.type === 'reason.end' ||
+      fact.evt.type === 'reason.start' ||
       fact.evt.type === 'reason.interrupted' || fact.evt.type === 'request.cancel'
     ) run.other++
     else run.tools++

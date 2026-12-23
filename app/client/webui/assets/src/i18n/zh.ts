@@ -555,7 +555,6 @@ export const zh: Record<StringKey, string> = {
   'talk.abort.hint': '请求该 worker 停下手上正在做的事（可能正在等工具返回）',
   'talk.tool.cancelled': '请求已取消',
   'talk.reasoning.started': '开始推理',
-  'talk.reasoning.completed': '推理完成',
   'talk.reasoning.interrupted': '推理被中断',
   'talk.call': '请求',
   'talk.subCalls': '本次运行有 {{n}} 个子调用',

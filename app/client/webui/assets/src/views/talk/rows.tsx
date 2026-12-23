@@ -417,11 +417,6 @@ function ReasonStartRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   return <ReasonBoundaryRow evt={evt} ctx={ctx} label={t('talk.reasoning.started')} />
 }
 
-function ReasonEndRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
-  const { t } = ctx
-  return <ReasonBoundaryRow evt={evt} ctx={ctx} label={t('talk.reasoning.completed')} />
-}
-
 function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
   const reason = (evt.payload?.reason as string) || ''
@@ -881,7 +876,6 @@ const MemoAbortRow = memo(AbortRow)
 const MemoTimeoutRow = memo(TimeoutRow)
 const MemoCancelRow = memo(CancelRow)
 const MemoReasonStartRow = memo(ReasonStartRow)
-const MemoReasonEndRow = memo(ReasonEndRow)
 const MemoInterruptedRow = memo(InterruptedRow)
 const MemoThinkingRow = memo(ThinkingRow)
 const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
@@ -900,7 +894,7 @@ const MemoToolRow = memo(ToolRowImpl,
 export {
   MemoInputRow as InputRow, MemoAbortRow as AbortRow,
   MemoTimeoutRow as TimeoutRow, MemoCancelRow as CancelRow, MemoReasonStartRow as ReasonStartRow,
-  MemoReasonEndRow as ReasonEndRow, MemoInterruptedRow as InterruptedRow,
+  MemoInterruptedRow as InterruptedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
 }
