@@ -326,6 +326,87 @@ func TestReasonFamilyRejectsUnknownProvider(t *testing.T) {
 	}
 }
 
+// captureBackend overrides only Update; the remaining Backend methods are
+// supplied by the embedded nil interface and are never called in this test.
+type captureBackend struct {
+	coreworker.Backend
+	last coreworker.WorkerPatch
+}
+
+func (b *captureBackend) Update(_ context.Context, _ string, patch coreworker.WorkerPatch) (coreworker.WorkerInfo, error) {
+	b.last = patch
+	return coreworker.WorkerInfo{}, nil
+}
+
+// TestResolveReasonFamilyContextWindow verifies params.context_window is read
+// and validated at spawn, and that provider.switch's declaration patch forwards
+// only the whitelisted keys (preserving nil as the clear marker).
+func TestResolveReasonFamilyContextWindow(t *testing.T) {
+	providers := &providerpkg.Config{Providers: []providerpkg.Entry{
+		{Name: "known", Type: "deepseek", APIKey: "k", Model: "m1"},
+	}}
+	backend := &captureBackend{}
+	bc := builtin.BuildContext{
+		NewProviderBinding: testProviderManager(providers.Providers...).NewBinding,
+		WorkerBackend:      backend,
+	}
+
+	in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+		ID: "r1",
+		Params: map[string]any{
+			"provider": "known", "model": "m1", "context_window": 65536,
+		},
+	}, "reason")
+	if err != nil {
+		t.Fatalf("resolve with cap: %v", err)
+	}
+	if in.contextWindow != 65536 {
+		t.Fatalf("contextWindow = %d, want 65536", in.contextWindow)
+	}
+	if in.patchConfig == nil {
+		t.Fatal("patchConfig not wired despite WorkerBackend")
+	}
+	if err := in.patchConfig(map[string]any{
+		"provider": "known", "model": "m1", "context_window": 65536, "instruction": "drop",
+	}); err != nil {
+		t.Fatalf("patchConfig: %v", err)
+	}
+	if backend.last.Params["context_window"] != 65536 {
+		t.Fatalf("patch params = %#v, want context_window=65536", backend.last.Params)
+	}
+	if _, ok := backend.last.Params["instruction"]; ok {
+		t.Fatalf("patch forwarded a non-whitelisted key: %#v", backend.last.Params)
+	}
+
+	// A nil value is the declaration delete marker and must survive the split.
+	if err := in.patchConfig(map[string]any{"context_window": nil}); err != nil {
+		t.Fatalf("clear patchConfig: %v", err)
+	}
+	if v, ok := backend.last.Params["context_window"]; !ok || v != nil {
+		t.Fatalf("clear patch params = %#v, want context_window=nil", backend.last.Params)
+	}
+
+	for _, bad := range []any{1000, 0.5, "65536", -1} {
+		_, err := resolveReasonFamily(bc, coreworker.WorkerConfig{
+			ID:     "r2",
+			Params: map[string]any{"provider": "known", "model": "m1", "context_window": bad},
+		}, "reason")
+		if err == nil {
+			t.Errorf("context_window %#v accepted, want error", bad)
+		}
+	}
+	// Zero (the cleared/default declaration value) and absent both mean model max.
+	for _, p := range []map[string]any{
+		{"provider": "known", "model": "m1"},
+		{"provider": "known", "model": "m1", "context_window": 0},
+	} {
+		in, err := resolveReasonFamily(bc, coreworker.WorkerConfig{ID: "r3", Params: p}, "reason")
+		if err != nil || in.contextWindow != 0 {
+			t.Fatalf("params %#v: contextWindow=%d err=%v, want 0/nil", p, in.contextWindow, err)
+		}
+	}
+}
+
 // memIdentityStore is a test-only bus.Store: identity persistence is exercised
 // by the project's file store, so these tests only need a map.
 type memIdentityStore struct {

@@ -14,6 +14,7 @@ export interface WorkerPrefill {
   provider: string
   model: string
   effort: string
+  contextWindow: number
   programInfos: ProgramInfo[]
   importedPrograms: Record<string, Record<string, unknown>>
   workspaceIds: Set<string>
@@ -176,7 +177,7 @@ export function buildWorkerPrefill(raw: Record<string, unknown>): WorkerPrefill 
     : ''
 
   const knownByType: Record<string, string[]> = {
-    reason: ['provider', 'model', 'reasoning_effort', 'programs', 'workspaces'],
+    reason: ['provider', 'model', 'reasoning_effort', 'context_window', 'programs', 'workspaces'],
     workspace: ['mounts', 'path'],
     niq: ['remote_url', 'remote_worker_id', 'remote_credential', 'recipient'],
     mcp: ['servers', 'allowed_tools'],
@@ -200,6 +201,9 @@ export function buildWorkerPrefill(raw: Record<string, unknown>): WorkerPrefill 
     provider: mode === 'managed' && type === 'reason' && typeof params.provider === 'string' ? params.provider : '',
     model: mode === 'managed' && type === 'reason' && typeof params.model === 'string' ? params.model : '',
     effort: mode === 'managed' && type === 'reason' && typeof params.reasoning_effort === 'string' ? params.reasoning_effort : '',
+    contextWindow: mode === 'managed' && type === 'reason' && typeof params.context_window === 'number' && Number.isFinite(params.context_window) && params.context_window > 0
+      ? Math.trunc(params.context_window)
+      : 0,
     programInfos,
     importedPrograms,
     workspaceIds,

@@ -15,15 +15,23 @@
 package reason
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	llm "github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/baseworker"
 )
+
+// MinContextWindow is the smallest context-window cap a reason worker accepts.
+// Below this a round's preflight (system prompt, tools, retained tail and an
+// output reserve) cannot fit usefully, so provider.switch and declarations
+// reject smaller caps. 0 still means "use the model maximum".
+const MinContextWindow = 32768
 
 // The provider management extensions use their own event types rather than
 // multiplexing into a single shared update event — these are reason-worker
@@ -44,14 +52,33 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 		return map[string]any{"type": "object", "properties": props}
 	}
 
+	modelDetailProps := map[string]any{
+		"id":                map[string]any{"type": "string"},
+		"context_window":    map[string]any{"type": "number"},
+		"max_output":        map[string]any{"type": "number"},
+		"reasoning":         map[string]any{"type": "boolean"},
+		"reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}),
+		"input_types":       baseworker.ArraySchema(map[string]any{"type": "string"}),
+	}
+	selectionProps := map[string]any{
+		"provider":             map[string]any{"type": "string"},
+		"model":                map[string]any{"type": "string"},
+		"effort":               map[string]any{"type": "string"},
+		"context_window":       map[string]any{"type": "number"},
+		"context_window_cap":   map[string]any{"type": "number"},
+		"model_context_window": map[string]any{"type": "number"},
+		"model_detail":         baseworker.ObjectSchema(modelDetailProps),
+	}
+
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderSwitch,
-		Response:    baseworker.StringSchema("confirmation naming the provider/model and/or thinking effort now in effect"),
-		Description: "Switch the active LLM provider/model and/or set the thinking intensity. Pass provider+model to switch models, effort (none|minimal|low|medium|high|xhigh|max|ultra) to change thinking depth, or both.",
+		Response:    baseworker.StringSchema("confirmation naming the provider/model, thinking effort and/or context window now in effect"),
+		Description: "Switch the active LLM provider/model, set the thinking intensity, and/or cap the context window. Pass provider+model to switch models, effort (none|minimal|low|medium|high|xhigh|max|ultra) to change thinking depth, and/or context_window (0 resets to the model maximum; otherwise at least 32768 tokens).",
 		Parameters: obj(map[string]any{
-			"provider": map[string]any{"type": "string", "description": "Provider name (required together with model when switching)"},
-			"model":    map[string]any{"type": "string", "description": "Model name (required together with provider when switching)"},
-			"effort":   map[string]any{"type": "string", "description": "Thinking intensity: none, minimal, low, medium, high, xhigh, max, ultra"},
+			"provider":       map[string]any{"type": "string", "description": "Provider name (required together with model when switching)"},
+			"model":          map[string]any{"type": "string", "description": "Model name (required together with provider when switching)"},
+			"effort":         map[string]any{"type": "string", "description": "Thinking intensity: none, minimal, low, medium, high, xhigh, max, ultra"},
+			"context_window": map[string]any{"type": "integer", "description": "Context-window cap in tokens (0 resets to the model maximum; otherwise at least 32768). Omit to leave unchanged."},
 		}),
 	}, func(evt event.Event) {
 		w.handleSetLLMProvider(evt)
@@ -59,16 +86,16 @@ func (w *BaseReasonWorker) registerBaseExtensions() {
 
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderList,
-		Response:    baseworker.ObjectSchema(map[string]any{"providers": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "default": map[string]any{"type": "string"}, "models": baseworker.ArraySchema(map[string]any{"type": "string"}), "model_details": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})}))})), "current": baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "model_detail": baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})})})}),
-		Description: "List available providers, their models (with capability detail) and the current provider/model/thinking effort.",
+		Response:    baseworker.ObjectSchema(map[string]any{"providers": baseworker.ArraySchema(baseworker.ObjectSchema(map[string]any{"name": map[string]any{"type": "string"}, "default": map[string]any{"type": "string"}, "models": baseworker.ArraySchema(map[string]any{"type": "string"}), "model_details": baseworker.ArraySchema(baseworker.ObjectSchema(modelDetailProps))})), "current": baseworker.ObjectSchema(selectionProps)}),
+		Description: "List available providers, their models (with capability detail) and the current provider/model/thinking effort/context window.",
 	}, func(evt event.Event) {
 		w.handleStatusQuery(evt)
 	})
 
 	w.Register(baseworker.Extension{
 		Event:       TypeProviderCurrent,
-		Response:    baseworker.ObjectSchema(map[string]any{"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "model_detail": baseworker.ObjectSchema(map[string]any{"id": map[string]any{"type": "string"}, "reasoning": map[string]any{"type": "boolean"}, "reasoning_efforts": baseworker.ArraySchema(map[string]any{"type": "string"}), "input_types": baseworker.ArraySchema(map[string]any{"type": "string"})})}),
-		Description: "Current provider/model and thinking effort.",
+		Response:    baseworker.ObjectSchema(selectionProps),
+		Description: "Current provider/model, thinking effort and context window.",
 	}, func(evt event.Event) {
 		w.handleStatusQuery(evt)
 	})
@@ -104,23 +131,26 @@ func (w *BaseReasonWorker) setActiveProvider(name, model string) error {
 	return nil
 }
 
-// resolveContextWindow sets w.contextWindow to the effective context-window size
-// for the currently selected provider/model, read from that model's reported
-// metadata. Called at init and on every provider switch.
+// resolveContextWindow sets w.contextWindow to the effective context-window
+// size for the currently selected provider/model, read from that model's reported
+// metadata and capped by the worker's selected context_window when set. Called
+// at init and on every provider switch.
 //
-// The derivation must run on EVERY switch, not just when the field is still
-// zero: the window is model-specific, and a previous resolution (say 1024k from
-// the startup model) would otherwise survive a switch to a 262k model and keep
-// reporting — and budgeting against — the old size.
+// Effective window = min(model max, worker cap); a worker cap of 0 disables the
+// cap and uses the model max. The derivation must run on EVERY switch, not just
+// when the field is still zero: the window is model-specific, and a previous
+// resolution (say 1024k from the startup model) would otherwise survive a switch
+// to a 262k model and keep reporting — and budgeting against — the old size.
 //
 // Only the exact selected model is consulted. Models on the same provider can
 // have very different windows, so borrowing another model's would silently
 // apply a wrong budget. If the selected model reports no window, w.contextWindow
 // stays 0 and budget handling remains disabled: the window is a property of the
 // model, so declaring one is provider.json's job (a per-model context_window),
-// not something a worker overrides.
+// and a worker cap can only lower a known model maximum, never invent one.
 func (w *BaseReasonWorker) resolveContextWindow() {
 	w.contextWindow = 0
+	w.modelContextWindow = 0
 	if w.providers == nil {
 		return
 	}
@@ -134,7 +164,11 @@ func (w *BaseReasonWorker) resolveContextWindow() {
 		}
 		for _, m := range info.ModelDetails {
 			if m.ID == model && m.ContextWindow > 0 {
+				w.modelContextWindow = m.ContextWindow
 				w.contextWindow = m.ContextWindow
+				if w.contextWindowCap > 0 && w.contextWindowCap < w.contextWindow {
+					w.contextWindow = w.contextWindowCap
+				}
 				return
 			}
 		}
@@ -189,7 +223,7 @@ func (w *BaseReasonWorker) activeModel() string {
 	return w.providerModel
 }
 
-// handleSetLLMProvider applies a provider.switch request. It unifies two
+// handleSetLLMProvider applies a provider.switch request. It unifies three
 // independent changes under one event:
 //
 //   - provider+model switch: both required together (an empty model is rejected
@@ -197,49 +231,33 @@ func (w *BaseReasonWorker) activeModel() string {
 //     from the next reasoning round.
 //   - thinking effort: a canonical llm.ReasoningEffort; changing it alone does
 //     not touch the provider.
+//   - context_window: a worker cap (0 clears it back to the model maximum);
+//     changing it alone does not touch the provider, and switching models keeps
+//     the cap and recomputes the effective min(model max, cap).
 //
-// At least one of the two must be present. A successful change is durable — the
-// worker notifies its persistence callback — and answers with
-// request.completed; a rejected change changes nothing and replies
-// request.failed.
+// At least one of the three must be present. A successful change is durable —
+// provider/model and context_window go through the declaration patch, effort
+// through the state snapshot — and answers with request.completed; a rejected
+// change changes nothing and replies request.failed.
 func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
 	providerArg, _ := evt.Payload["provider"].(string)
 	modelArg, _ := evt.Payload["model"].(string)
 	effortArg, hasEffort := evt.Payload["effort"].(string)
+	rawContextWindow, hasContextWindow := evt.Payload["context_window"]
 
 	switchingProvider := providerArg != "" || modelArg != ""
-	if !switchingProvider && !hasEffort {
+	if !switchingProvider && !hasEffort && !hasContextWindow {
 		w.ReplyFailed(evt.WorkerId, evt.RequestId,
-			"provider.switch needs provider+model or effort", evt.TraceID)
+			"provider.switch needs provider+model, effort, or context_window", evt.TraceID)
+		return
+	}
+	if switchingProvider && (providerArg == "" || modelArg == "") {
+		w.ReplyFailed(evt.WorkerId, evt.RequestId,
+			"provider and model are required together", evt.TraceID)
 		return
 	}
 
-	var providerChanged bool
-	if switchingProvider {
-		if providerArg == "" || modelArg == "" {
-			w.ReplyFailed(evt.WorkerId, evt.RequestId,
-				"provider and model are required together", evt.TraceID)
-			return
-		}
-		oldName, oldModel := w.providers.Current()
-		if err := w.setActiveProvider(providerArg, modelArg); err != nil {
-			log.Printf("[reason %s] set provider=%s model=%s err=%v", w.ID(), providerArg, modelArg, err)
-			w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
-			return
-		}
-		// The selection is configuration: write it to the declaration. A failed
-		// write reverts the in-memory switch so the worker and its declaration
-		// never disagree.
-		effName, effModel := w.providers.Current()
-		err := w.PatchConfig(map[string]any{"provider": effName, "model": effModel})
-		if err != nil && !errors.Is(err, baseworker.ErrConfigUnavailable) {
-			_ = w.setActiveProvider(oldName, oldModel)
-			w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist provider selection: "+err.Error(), evt.TraceID)
-			return
-		}
-		providerChanged = true
-	}
-
+	var newEffort *llm.ReasoningEffort
 	if hasEffort {
 		e, ok := llm.ParseReasoningEffort(effortArg)
 		if !ok {
@@ -247,25 +265,130 @@ func (w *BaseReasonWorker) handleSetLLMProvider(evt event.Event) {
 				fmt.Sprintf("unknown reasoning effort %q (want none|minimal|low|medium|high|xhigh|max|ultra)", effortArg), evt.TraceID)
 			return
 		}
-		w.reasoningEffort = &e
+		newEffort = &e
 	}
 
-	log.Printf("[reason %s] provider.switch provider=%s model=%s effort=%v",
-		w.ID(), w.providerName, w.providerModel, w.reasoningEffortValue())
+	newContextWindow := 0
+	if hasContextWindow {
+		v, err := parseContextWindowValue(rawContextWindow)
+		if err == nil {
+			err = validateContextWindow(v)
+		}
+		if err != nil {
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+			return
+		}
+		newContextWindow = v
+	}
+
+	oldName, oldModel := "", ""
+	if w.providers != nil {
+		oldName, oldModel = w.providers.Current()
+	}
+	oldCap := w.contextWindowCap
+	oldEffort := w.reasoningEffort
+
+	var providerChanged bool
+	if switchingProvider {
+		if err := w.setActiveProvider(providerArg, modelArg); err != nil {
+			log.Printf("[reason %s] set provider=%s model=%s err=%v", w.ID(), providerArg, modelArg, err)
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, err.Error(), evt.TraceID)
+			return
+		}
+		providerChanged = true
+	}
+	if hasContextWindow {
+		w.contextWindowCap = newContextWindow
+		w.resolveContextWindow()
+	}
+	if hasEffort {
+		w.reasoningEffort = newEffort
+	}
+
+	// The provider/model/context cap are configuration: write them to the
+	// declaration. A failed write reverts the in-memory change so the worker
+	// and its declaration never disagree.
+	patch := map[string]any{}
+	if switchingProvider {
+		effName, effModel := w.providers.Current()
+		patch["provider"] = effName
+		patch["model"] = effModel
+	}
+	if hasContextWindow {
+		if newContextWindow == 0 {
+			patch["context_window"] = nil // delete the key: model maximum
+		} else {
+			patch["context_window"] = newContextWindow
+		}
+	}
+	if len(patch) > 0 {
+		err := w.PatchConfig(patch)
+		if err != nil && !errors.Is(err, baseworker.ErrConfigUnavailable) {
+			w.contextWindowCap = oldCap
+			w.reasoningEffort = oldEffort
+			if switchingProvider {
+				_ = w.setActiveProvider(oldName, oldModel)
+			} else {
+				w.resolveContextWindow()
+			}
+			w.ReplyFailed(evt.WorkerId, evt.RequestId, "persist provider selection: "+err.Error(), evt.TraceID)
+			return
+		}
+	}
+
+	log.Printf("[reason %s] provider.switch provider=%s model=%s effort=%v context_window=%d cap=%d",
+		w.ID(), w.providerName, w.providerModel, w.reasoningEffortValue(), w.contextWindow, w.contextWindowCap)
 
 	// A provider switch starts on a fresh provider, whose prompt cache is cold
 	// anyway: the cheapest moment to settle the program ledger. An effort-only
-	// change leaves the prompt prefix intact, so it needs no ledger work.
+	// or context-window-only change leaves the prompt prefix intact, so it needs
+	// no ledger work.
 	if providerChanged {
 		w.applyProgramsLocked()
 	}
-	// The selection went to the declaration above; the thinking effort still
-	// rides the state snapshot, so only that half signals a checkpoint.
+	// Provider/model/context cap went to the declaration above; the thinking
+	// effort still rides the state snapshot, so only that half signals a
+	// checkpoint.
 	if hasEffort {
 		w.NotifyDurableChange()
 	}
 
-	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.selectionSummary(providerChanged, hasEffort), evt.TraceID)
+	w.ReplyCompleted(evt.WorkerId, evt.RequestId, w.selectionSummary(providerChanged, hasEffort, hasContextWindow), evt.TraceID)
+}
+
+// parseContextWindowValue converts a provider.switch context_window payload to
+// an integer. Event payloads decoded from JSON arrive as float64; direct tests
+// may pass int/int64.
+func parseContextWindowValue(raw any) (int, error) {
+	switch v := raw.(type) {
+	case int:
+		return v, nil
+	case int64:
+		return int(v), nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return 0, errors.New("context_window must be an integer")
+		}
+		return int(v), nil
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, errors.New("context_window must be an integer")
+		}
+		return int(n), nil
+	default:
+		return 0, errors.New("context_window must be a number")
+	}
+}
+
+// validateContextWindow enforces the worker-side cap guardrail: 0 clears the
+// cap, and a positive cap must be at least MinContextWindow so a round still
+// has room for the system prompt, tools, tail and a usable output reserve.
+func validateContextWindow(v int) error {
+	if v < 0 || (v > 0 && v < MinContextWindow) {
+		return fmt.Errorf("context_window must be 0 or at least %d (got %d)", MinContextWindow, v)
+	}
+	return nil
 }
 
 // reasoningEffortValue returns the desired effort as a string, or "" when unset.
@@ -277,13 +400,20 @@ func (w *BaseReasonWorker) reasoningEffortValue() string {
 }
 
 // selectionSummary builds the human-readable confirmation for a switch.
-func (w *BaseReasonWorker) selectionSummary(providerChanged, effortChanged bool) string {
+func (w *BaseReasonWorker) selectionSummary(providerChanged, effortChanged, contextChanged bool) string {
 	var parts []string
 	if providerChanged {
 		parts = append(parts, fmt.Sprintf("provider %s model %s", w.providerName, w.providerModel))
 	}
 	if effortChanged {
 		parts = append(parts, fmt.Sprintf("thinking effort %s", w.reasoningEffortValue()))
+	}
+	if contextChanged {
+		if w.contextWindowCap == 0 {
+			parts = append(parts, fmt.Sprintf("context window %d (model maximum)", w.contextWindow))
+		} else {
+			parts = append(parts, fmt.Sprintf("context window %d", w.contextWindow))
+		}
 	}
 	if len(parts) == 0 {
 		return "nothing changed"
@@ -323,8 +453,11 @@ func (w *BaseReasonWorker) handleStatusQuery(evt event.Event) {
 // control and any capability hints from one object.
 func (w *BaseReasonWorker) currentSnapshot() map[string]any {
 	m := map[string]any{
-		"provider": w.providerName,
-		"model":    w.providerModel,
+		"provider":             w.providerName,
+		"model":                w.providerModel,
+		"context_window":       w.contextWindow,
+		"context_window_cap":   w.contextWindowCap,
+		"model_context_window": w.modelContextWindow,
 	}
 	if w.reasoningEffort != nil {
 		m["effort"] = string(*w.reasoningEffort)

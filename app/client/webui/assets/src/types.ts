@@ -240,6 +240,12 @@ export interface ProviderSelection {
   provider: string
   model: string
   effort?: string
+  // context_window is the effective window (min of model maximum and worker
+  // cap; 0 = unknown); context_window_cap is the worker's selected cap (0 =
+  // use model maximum); model_context_window is the model's own maximum.
+  context_window?: number
+  context_window_cap?: number
+  model_context_window?: number
   model_detail?: ModelCapability
 }
 
@@ -254,6 +260,7 @@ export interface ProviderSwitchResult {
   done: boolean
   provider: string
   model: string
+  context_window?: number
   error?: string
 }
 
@@ -270,6 +277,8 @@ export interface ContextSection {
 // Usage fields are absent until the worker completes its first round.
 export interface WorkerContextStatus {
   context_window: number
+  model_context_window?: number
+  context_window_cap?: number
   transcript_tokens: number
   messages: number
   budget_soft: number

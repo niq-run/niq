@@ -85,6 +85,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   const [provider, setProvider] = useState(prefill?.provider ?? '')
   const [model, setModel] = useState(prefill?.model ?? '')
   const [reasoningEffort, setReasoningEffort] = useState(prefill?.effort ?? '')
+  const [contextWindow, setContextWindow] = useState(prefill?.contextWindow ?? 0)
   // Provider catalog for the three-level provider/model/effort picker.
   const [providerOptions, setProviderOptions] = useState<ProviderOption[]>([])
   const [providersLoading, setProvidersLoading] = useState(false)
@@ -252,6 +253,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
         if (provider.trim()) params.provider = provider.trim()
         if (model.trim()) params.model = model.trim()
         if (reasoningEffort) params.reasoning_effort = reasoningEffort
+        if (contextWindow > 0) params.context_window = contextWindow
         if (programsPayload && programsPayload.length > 0) params.programs = programsPayload
         if (workspaceIds.size > 0) params.workspaces = Array.from(workspaceIds)
       }
@@ -626,12 +628,14 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
                 provider={provider}
                 model={model}
                 effort={reasoningEffort}
+                contextWindow={contextWindow}
                 loading={providersLoading}
                 error={providersError}
                 onChange={(next) => {
                   setProvider(next.provider)
                   setModel(next.model)
                   setReasoningEffort(next.effort)
+                  setContextWindow(next.contextWindow)
                 }}
               />
             </div>

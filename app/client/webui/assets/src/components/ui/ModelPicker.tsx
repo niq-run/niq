@@ -1,17 +1,25 @@
-import type { CSSProperties } from 'react'
+import { useRef, type CSSProperties } from 'react'
 import { useTheme, fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { REASONING_EFFORTS, type ModelCapability, type ProviderOption, type ProviderSelection } from '../../types'
 import SelectDropdown from './SelectDropdown'
 import Dropdown from './Dropdown'
+import { CONTROL_H } from './Form'
+import { formatCompact } from '../talk/talk-utils'
+
+export const MIN_CONTEXT_WINDOW = 32768
+export const CONTEXT_WINDOW_STEP = 1024
 
 export interface ModelSelection {
   provider: string
   model: string
   effort: string
+  // contextWindow is the worker's selected cap in tokens; 0 means the model
+  // maximum (the default).
+  contextWindow: number
 }
 
-export type ModelChangeReason = 'provider' | 'model' | 'effort'
+export type ModelChangeReason = 'provider' | 'model' | 'effort' | 'context'
 
 // providerOptionsFromConfig turns the raw provider.json payload (the control
 // plane's GET /api/providers) into the ProviderOption[] shape the model picker
@@ -60,6 +68,10 @@ function supportedEfforts(detail?: ModelCapability): string[] {
   return REASONING_EFFORTS.filter((e) => !detail?.reasoning_efforts?.length || detail.reasoning_efforts.includes(e))
 }
 
+function formatContextWindow(n: number): string {
+  return n >= 1024 && n % 1024 === 0 ? n / 1024 + 'K' : formatCompact(n)
+}
+
 function clampEffort(effort: string, detail?: ModelCapability): string {
   const options = supportedEfforts(detail)
   const current = effort || 'medium'
@@ -68,14 +80,118 @@ function clampEffort(effort: string, detail?: ModelCapability): string {
   return options.includes('medium') ? 'medium' : options[0]
 }
 
-// ModelPickerFields is the three-level provider / model / thinking-effort
+// ContextWindowField is the shared context-window slider: range = [32K, model
+// max] in 1K steps, with the top of the range meaning "use the model maximum"
+// (the backend cap is cleared to 0). A model with no known maximum, or one below
+// the floor, has no adjustable window and hides the control.
+export function ContextWindowField({ modelMax, value, onChange, onCommit, fieldLabelColor }: {
+  modelMax: number
+  value: number
+  onChange: (contextWindow: number) => void
+  // onCommit fires once a drag or keyboard adjustment settles (pointerup,
+  // keyup, blur) with the final chosen cap, so live callers do not send a
+  // request for every intermediate step.
+  onCommit?: (contextWindow: number) => void
+  fieldLabelColor?: Palette['textDimmed']
+}) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const pending = useRef<number | null>(null)
+  if (!modelMax || modelMax < MIN_CONTEXT_WINDOW) return null
+  const effective = value > 0 ? Math.min(modelMax, value) : modelMax
+  // The top step may fall below an unaligned model maximum (e.g. 200000): the
+  // top stop still represents the model maximum and clears the cap (0).
+  const sliderMax = MIN_CONTEXT_WINDOW + Math.floor((modelMax - MIN_CONTEXT_WINDOW) / CONTEXT_WINDOW_STEP) * CONTEXT_WINDOW_STEP
+  const aligned = effective >= modelMax
+    ? sliderMax
+    : MIN_CONTEXT_WINDOW + Math.round((effective - MIN_CONTEXT_WINDOW) / CONTEXT_WINDOW_STEP) * CONTEXT_WINDOW_STEP
+  const sliderValue = Math.max(MIN_CONTEXT_WINDOW, Math.min(sliderMax, aligned))
+  const percent = Math.round((effective / modelMax) * 100)
+  const fillPercent = sliderMax > MIN_CONTEXT_WINDOW
+    ? ((sliderValue - MIN_CONTEXT_WINDOW) / (sliderMax - MIN_CONTEXT_WINDOW)) * 100
+    : 100
+  const readout = t('wd.contextWindow.value', {
+    window: formatContextWindow(effective),
+    max: formatContextWindow(modelMax),
+    percent,
+  })
+  const commit = () => {
+    if (pending.current === null) return
+    const next = pending.current
+    pending.current = null
+    onCommit?.(next)
+  }
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: fontSizes.xs, color: fieldLabelColor ?? colors.textDimmed }}>
+      <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+        <span>{t('wd.contextWindow')}</span>
+        <span style={{ color: colors.textDim, fontVariantNumeric: 'tabular-nums' }}>{readout}</span>
+      </span>
+      {/* Shaped like a form input: the filled background marks the selected
+          part of the range, and the native thumb is hidden in styles.css. */}
+      <div style={{ position: 'relative', width: '100%', height: CONTROL_H }}>
+        <input
+          type="range"
+          className="context-window-slider"
+          min={MIN_CONTEXT_WINDOW}
+          max={sliderMax}
+          step={CONTEXT_WINDOW_STEP}
+          value={sliderValue}
+          title={t('wd.contextWindow.hint')}
+          onChange={(e) => {
+            const v = Number(e.target.value)
+            const next = v >= sliderMax ? 0 : v
+            pending.current = next
+            onChange(next)
+          }}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+          style={{
+            display: 'block',
+            width: '100%',
+            boxSizing: 'border-box',
+            height: CONTROL_H,
+            padding: 0,
+            margin: 0,
+            border: '1px solid ' + colors.border,
+            borderRadius: 4,
+            cursor: 'pointer',
+            background: `linear-gradient(to right, ${colors.bgLight} 0%, ${colors.bgLight} ${fillPercent}%, ${colors.bg} ${fillPercent}%, ${colors.bg} 100%)`,
+          }}
+        />
+        <span
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            padding: '0 12px',
+            fontSize: fontSizes.sm,
+            color: colors.textDimmed,
+            pointerEvents: 'none',
+            userSelect: 'none',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+          }}
+        >
+          {t('wd.contextWindow.placeholder')}
+        </span>
+      </div>
+    </label>
+  )
+}
+
+// ModelPickerFields is the provider / model / thinking-effort / context-window
 // editor shared by the composer model popover and the create-worker form.
-export function ModelPickerFields({ providers, provider, model, effort, onChange, loading = false, error = '', busy = false, fieldLabelColor }: {
+export function ModelPickerFields({ providers, provider, model, effort, contextWindow, onChange, onContextWindowCommit, loading = false, error = '', busy = false, fieldLabelColor }: {
   providers: ProviderOption[]
   provider: string
   model: string
   effort: string
+  contextWindow: number
   onChange: (next: ModelSelection, reason: ModelChangeReason) => void
+  onContextWindowCommit?: (contextWindow: number) => void
   loading?: boolean
   error?: string
   busy?: boolean
@@ -101,11 +217,11 @@ export function ModelPickerFields({ providers, provider, model, effort, onChange
     const opt = providers.find((x) => x.name === name)
     const nextModel = opt?.default || opt?.models?.[0] || ''
     const nextDetail = opt?.model_details?.find((d) => d.id === nextModel)
-    onChange({ provider: name, model: nextModel, effort: clampEffort(effort, nextDetail) }, 'provider')
+    onChange({ provider: name, model: nextModel, effort: clampEffort(effort, nextDetail), contextWindow }, 'provider')
   }
   const pickModel = (nextModel: string) => {
     const nextDetail = active?.model_details?.find((d) => d.id === nextModel)
-    onChange({ provider: active?.name ?? provider, model: nextModel, effort: clampEffort(effort, nextDetail) }, 'model')
+    onChange({ provider: active?.name ?? provider, model: nextModel, effort: clampEffort(effort, nextDetail), contextWindow }, 'model')
   }
 
   return (
@@ -145,12 +261,19 @@ export function ModelPickerFields({ providers, provider, model, effort, onChange
             options={effortOptions}
             allowClear={false}
             placeholder={t('wd.effort')}
-            onChange={(v) => onChange({ provider: active?.name ?? provider, model, effort: v }, 'effort')}
+            onChange={(v) => onChange({ provider: active?.name ?? provider, model, effort: v, contextWindow }, 'effort')}
           />
         </label>
       ) : (
         <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('wd.effortUnsupported')}</span>
       )}
+      <ContextWindowField
+        modelMax={detail?.context_window ?? 0}
+        value={contextWindow}
+        onChange={(v) => onChange({ provider: active?.name ?? provider, model, effort, contextWindow: v }, 'context')}
+        onCommit={onContextWindowCommit}
+        fieldLabelColor={fieldLabelColor}
+      />
       {error && <span style={{ color: colors.toolFailed, fontSize: fontSizes.xs }}>{error}</span>}
       {busy && (
         <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -161,13 +284,14 @@ export function ModelPickerFields({ providers, provider, model, effort, onChange
   )
 }
 
-// ModelPicker is the compact form field that opens the same three-level editor
-// in a popover (one trigger instead of three separate fields).
-export function ModelPicker({ providers, provider, model, effort, onChange, loading = false, error = '' }: {
+// ModelPicker is the compact form field that opens the same editor in a
+// popover (one trigger instead of separate fields).
+export function ModelPicker({ providers, provider, model, effort, contextWindow, onChange, loading = false, error = '' }: {
   providers: ProviderOption[]
   provider: string
   model: string
   effort: string
+  contextWindow: number
   onChange: (next: ModelSelection, reason: ModelChangeReason) => void
   loading?: boolean
   error?: string
@@ -187,6 +311,7 @@ export function ModelPicker({ providers, provider, model, effort, onChange, load
             provider={provider}
             model={model}
             effort={effort}
+            contextWindow={contextWindow}
             onChange={onChange}
             loading={loading}
             error={error}

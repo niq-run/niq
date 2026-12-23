@@ -626,9 +626,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [selProvider, setSelProvider] = useState('')
   const [selModel, setSelModel] = useState('')
   const [selEffort, setSelEffort] = useState('')
+  const [selContextWindow, setSelContextWindow] = useState(0)
   // Occupancy of the lone target's window, shown as a percentage at the chip's
   // right; clicking it opens the same context popover the reply's usage line uses.
   const [ctxStatus, setCtxStatus] = useState<WorkerContextStatus | null>(null)
+  // Wall-clock time of the last model/context-window switch: a round that
+  // finished before it carries the old window, so the refreshed context.status
+  // snapshot wins until a new round completes under the new window.
+  const [ctxWindowChangedAt, setCtxWindowChangedAt] = useState(0)
   const [ctxAnchor, setCtxAnchor] = useState<UsageAnchor | null>(null)
   const modelRef = useRef<HTMLDivElement>(null)
   const modelPopRef = useRef<HTMLDivElement>(null)
@@ -641,6 +646,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setSelProvider(provider)
     setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
     setSelEffort(cur.effort || 'medium')
+    setSelContextWindow(cur.context_window_cap ?? 0)
   }, [])
   useEffect(() => {
     if (!loneTarget) {
@@ -686,7 +692,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // in the loaded history window) still wins.
   const liveRound = loneTarget && roundUsages ? roundUsages[loneTarget] : undefined
   const snapshotAt = ctxStatus?.last_round_at ?? 0
-  const liveUsage = liveRound && liveRound.at >= snapshotAt ? liveRound.usage : null
+  const liveUsage = liveRound && liveRound.at >= snapshotAt && liveRound.at > ctxWindowChangedAt ? liveRound.usage : null
   const rawPercent = liveUsage
     ? liveUsage.contextPercent
     : ctxStatus && ctxStatus.context_window > 0
@@ -722,25 +728,52 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     ? REASONING_EFFORTS.filter((e) => !selDetail?.reasoning_efforts?.length || selDetail.reasoning_efforts.includes(e))
     : []
   // Apply one change immediately: provider+model together (the backend needs the
-  // pair), or effort alone so an effort tweak does not rebuild the provider.
-  const commitModel = async (provider: string, model: string, effort?: string) => {
+  // pair), effort alone, or context window alone. An absent contextWindow leaves
+  // a stored cap unchanged; 0 clears it back to the model maximum.
+  const commitModel = async (provider: string, model: string, effort?: string, contextWindow?: number) => {
     if (!loneTarget) return
     const pairChanged = provider !== '' && model !== ''
     setModelBusy(true)
     setModelErr('')
     try {
-      const res = await switchWorkerProvider(loneTarget, pairChanged ? provider : '', pairChanged ? model : '', effort)
+      const res = await switchWorkerProvider(loneTarget, pairChanged ? provider : '', pairChanged ? model : '', effort, contextWindow)
       if (!res.done) {
         setModelErr(res.error || t('talk.target.refused'))
       } else {
-        setModelInfo((prev) => prev ? {
-          ...prev,
-          current: {
-            ...prev.current,
-            ...(pairChanged ? { provider: res.provider, model: res.model } : null),
-            ...(effort ? { effort } : null),
-          },
-        } : prev)
+        setModelInfo((prev) => {
+          if (!prev) return prev
+          const nextProvider = pairChanged ? res.provider : prev.current.provider
+          const nextModel = pairChanged ? res.model : prev.current.model
+          const opt = (prev.providers || []).find((x) => x.name === nextProvider)
+          const detail = pairChanged
+            ? opt?.model_details?.find((d) => d.id === nextModel)
+            : prev.current.model_detail
+          const modelMax = detail?.context_window
+            ?? (pairChanged ? 0 : (prev.current.model_context_window ?? 0))
+          const cap = contextWindow !== undefined
+            ? (res.context_window ?? contextWindow)
+            : (prev.current.context_window_cap ?? 0)
+          const effective = modelMax > 0 ? (cap > 0 ? Math.min(modelMax, cap) : modelMax) : 0
+          return {
+            ...prev,
+            current: {
+              ...prev.current,
+              ...(pairChanged ? { provider: res.provider, model: res.model, model_detail: detail } : null),
+              ...(effort ? { effort } : null),
+              context_window_cap: cap,
+              context_window: effective,
+              model_context_window: modelMax,
+            },
+          }
+        })
+        if (contextWindow !== undefined) setSelContextWindow(res.context_window ?? contextWindow)
+        // A model or cap change alters the effective window (and therefore the
+        // occupancy percentage), so refresh context.status after the switch and
+        // let that snapshot supersede the previous round's live usage.
+        if (pairChanged || contextWindow !== undefined) setCtxWindowChangedAt(Date.now())
+        fetchWorkerContext(loneTarget)
+          .then((st) => setCtxStatus(st))
+          .catch(() => { /* the readout is optional */ })
       }
     } catch (e) {
       setModelErr(String((e as Error)?.message || e))
@@ -2051,14 +2084,21 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               provider={selProvider}
               model={selModel}
               effort={selEffort}
+              contextWindow={selContextWindow}
               loading={modelBusy}
               error={modelErr}
+              onContextWindowCommit={(v) => { void commitModel('', '', undefined, v) }}
               onChange={(next, reason) => {
                 setSelProvider(next.provider)
                 setSelModel(next.model)
                 setSelEffort(next.effort)
+                setSelContextWindow(next.contextWindow)
                 if (reason === 'effort') void commitModel('', '', next.effort)
-                else void commitModel(next.provider, next.model, next.effort)
+                else if (reason === 'context') { /* commit on slider release */ }
+                else {
+                  const capChanged = next.contextWindow !== (currentSel.context_window_cap ?? 0)
+                  void commitModel(next.provider, next.model, next.effort, capChanged ? next.contextWindow : undefined)
+                }
               }}
             />
             <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>

@@ -111,6 +111,12 @@ type Config struct {
 	// llm.ReasoningEffort). Nil means "use the default" (llm.DefaultReasoningEffort).
 	ReasoningEffort *llm.ReasoningEffort
 
+	// ContextWindow is the worker's selected context-window cap in tokens.
+	// 0 (the default) uses the model's declared maximum; a positive value caps
+	// the effective window at min(model max, cap). Persisted in the worker
+	// declaration as params.context_window.
+	ContextWindow int
+
 	// OnDurableChange, when set, is called after the worker changes state it
 	// must survive a restart (a runtime provider switch), so the embedding
 	// layer can persist it — the mechanism itself has no store. Signalling is
@@ -306,6 +312,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		budgetHard:       cfg.BudgetHard,
 		tailTokens:       cfg.TailTokens,
 		reasoningEffort:  cfg.ReasoningEffort,
+		contextWindowCap: cfg.ContextWindow,
 		whoami:           cfg.Whoami,
 		focus:            cfg.Focus,
 		allowLabelUpdate: cfg.AllowLabelUpdate,
@@ -891,6 +898,14 @@ type BaseReasonWorker struct {
 	// 0 means the model reports no window: budget handling stays disabled rather
 	// than guessing a size — declaring one is provider.json's job, not the worker's.
 	contextWindow int
+	// modelContextWindow is the selected model's own declared maximum (0 =
+	// unknown), kept alongside the effective window so status can explain how
+	// a worker cap was applied.
+	modelContextWindow int
+	// contextWindowCap is the worker-selected cap (params.context_window);
+	// 0 means use modelContextWindow. Effective contextWindow is
+	// min(modelContextWindow, contextWindowCap) when both are known.
+	contextWindowCap int
 	// maxOutput is the selected model's declared cap on generated tokens
 	// (0 = unknown). Applied as Context.MaxTokens, so a model that reports a
 	// large cap is no longer silently held to an adapter default.

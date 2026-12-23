@@ -577,16 +577,19 @@ export async function fetchWorkerContext(id: string, signal?: AbortSignal): Prom
 }
 
 // switchWorkerProvider asks a reason worker to change its active provider and
-// model (and optionally its thinking effort). Provider+model are required
-// together; effort alone is a valid change too. The backend accepts either or
-// both under the single provider.switch event.
-export async function switchWorkerProvider(id: string, provider: string, model: string, effort?: string): Promise<ProviderSwitchResult> {
-  const body: Record<string, string> = {}
+// model, its thinking effort, and/or its context-window cap. Provider+model are
+// required together; effort and context_window alone are valid changes too. The
+// backend accepts any combination under the single provider.switch event.
+// contextWindow: >0 caps the window, 0 clears it back to the model maximum, and
+// undefined leaves it unchanged.
+export async function switchWorkerProvider(id: string, provider: string, model: string, effort?: string, contextWindow?: number): Promise<ProviderSwitchResult> {
+  const body: Record<string, string | number> = {}
   if (provider && model) {
     body.provider = provider
     body.model = model
   }
   if (effort) body.effort = effort
+  if (contextWindow !== undefined) body.context_window = contextWindow
   const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/provider`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

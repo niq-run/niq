@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
@@ -1203,7 +1204,10 @@ func newProviderRig(t *testing.T) (addr string, store *eventbus.MemoryEventStore
 			// selection out of the same snapshot.
 			w.ReplyCompleted(evt.WorkerId, evt.RequestId, map[string]any{
 				"providers": []any{map[string]any{"name": "p", "default": "m", "models": []string{"m"}}},
-				"current":   map[string]any{"provider": "p", "model": "m"},
+				"current": map[string]any{
+					"provider": "p", "model": "m",
+					"context_window": 49152, "context_window_cap": 49152, "model_context_window": 131072,
+				},
 			}, evt.TraceID)
 		})
 	}
@@ -1272,6 +1276,9 @@ func TestProviderEndpointsStayOutOfHistory(t *testing.T) {
 	if len(listed.Providers) != 1 || listed.Current.Provider != "p" {
 		t.Fatalf("provider list = %+v, want one provider p", listed)
 	}
+	if listed.Current.ContextWindow != 49152 || listed.Current.ContextWindowCap != 49152 || listed.Current.ModelContextWindow != 131072 {
+		t.Fatalf("provider context fields = %+v, want effective/cap/model = 49152/49152/131072", listed.Current)
+	}
 
 	// The two requests the fakes answered, by id: neither they nor their
 	// request.completed replies may be in the store.
@@ -1327,6 +1334,112 @@ func TestProviderSetEffortOnly(t *testing.T) {
 		}
 		if _, ok := evt.Payload["provider"]; ok {
 			t.Fatalf("effort-only switch must not carry a provider: %+v", evt.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never saw the switch")
+	}
+}
+
+// TestProviderSetContextWindow verifies the provider endpoint forwards a
+// context-window-only cap (and clears it with 0), echoes it back, and never
+// attaches provider/model to the switch.
+func TestProviderSetContextWindow(t *testing.T) {
+	addr, _, seen := newProviderRig(t)
+
+	for _, tc := range []struct {
+		body string
+		want float64
+	}{
+		{`{"context_window":49152}`, 49152},
+		{`{"context_window":0}`, 0},
+	} {
+		resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+			strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", tc.body, err)
+		}
+		var out map[string]any
+		err = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("decode %s: %v", tc.body, err)
+		}
+		if resp.StatusCode != http.StatusOK || out["done"] != true || out["context_window"] != tc.want {
+			t.Fatalf("POST %s = %d %+v, want 200 done + context_window %v", tc.body, resp.StatusCode, out, tc.want)
+		}
+
+		select {
+		case evt := <-seen:
+			got, ok := evt.Payload["context_window"]
+			if !ok {
+				t.Fatalf("worker saw no context_window: %+v", evt.Payload)
+			}
+			var n float64
+			switch v := got.(type) {
+			case float64:
+				n = v
+			case int:
+				n = float64(v)
+			case int64:
+				n = float64(v)
+			default:
+				t.Fatalf("worker saw context_window type %T (%v)", got, got)
+			}
+			if n != tc.want {
+				t.Fatalf("worker saw context_window = %v, want %v", n, tc.want)
+			}
+			if _, ok := evt.Payload["provider"]; ok {
+				t.Fatalf("context-only switch must not carry a provider: %+v", evt.Payload)
+			}
+			if _, ok := evt.Payload["model"]; ok {
+				t.Fatalf("context-only switch must not carry a model: %+v", evt.Payload)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the worker never saw the switch")
+		}
+	}
+
+	// A non-integer context_window is a malformed body, not a silent truncation.
+	resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+		strings.NewReader(`{"context_window":49152.5}`))
+	if err != nil {
+		t.Fatalf("POST fractional: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("fractional context_window status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// TestProviderSwitchCombinesContextWindow verifies a switch can change the
+// model and its cap in one request.
+func TestProviderSwitchCombinesContextWindow(t *testing.T) {
+	addr, _, seen := newProviderRig(t)
+
+	resp, err := http.Post("http://"+addr+"/api/workers/w1/provider", "application/json",
+		strings.NewReader(`{"provider":"p","model":"m2","effort":"high","context_window":65536}`))
+	if err != nil {
+		t.Fatalf("POST combined: %v", err)
+	}
+	var out map[string]any
+	err = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || out["done"] != true || out["provider"] != "p" || out["model"] != "m2" ||
+		out["effort"] != "high" || out["context_window"] != float64(65536) {
+		t.Fatalf("combined switch = %d %+v", resp.StatusCode, out)
+	}
+	select {
+	case evt := <-seen:
+		for k, want := range map[string]any{"provider": "p", "model": "m2", "effort": "high"} {
+			if got, _ := evt.Payload[k].(string); got != want {
+				t.Fatalf("worker saw %s = %q, want %q (%+v)", k, got, want, evt.Payload)
+			}
+		}
+		if fmt.Sprint(evt.Payload["context_window"]) != "65536" {
+			t.Fatalf("worker saw context_window = %v, want 65536", evt.Payload["context_window"])
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the worker never saw the switch")

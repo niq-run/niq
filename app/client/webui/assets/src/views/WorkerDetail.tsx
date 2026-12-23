@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { isReasonFamilyType, REASONING_EFFORTS, type WorkerInfo, type WorkerDetailTab, type WorkerContextStatus, type ProviderOption, type ProviderSelection, type ModelCapability, type WatchEntry, type EventPayload } from '../types'
+import { ContextWindowField } from '../components/ui/ModelPicker'
 import { formatCompact } from '../components/talk/talk-utils'
 import ContextUsageReport from '../components/talk/ContextUsageReport'
 import TextButton from '../components/ui/TextButton'
@@ -117,6 +118,9 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
       ? 'info'
       : (k ?? 'info')
   const [tab, setTab] = useState<WorkerDetailTab>(usableTab(initialTab))
+  // Bumped after a provider/model switch so the mounted Context tab refetches
+  // its context.status snapshot instead of keeping the old effective window.
+  const [contextRefreshKey, setContextRefreshKey] = useState(0)
   const [draftLabel, setDraftLabel] = useState('')
   const [draftTags, setDraftTags] = useState<string[]>([])
   const [draftDesc, setDraftDesc] = useState('')
@@ -787,7 +791,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 					{/* Context accounting alone: how full the window is and what fills it. */}
 					{reasonFamily && visitedRef.current.has('context') && (
 						<div style={{ display: tab === 'context' ? undefined : 'none' }}>
-							<ContextSection key={worker.id + '-context'} workerId={worker.id} />
+							<ContextSection key={worker.id + '-context'} workerId={worker.id} refreshKey={contextRefreshKey} />
 						</div>
 					)}
 
@@ -796,7 +800,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 								instead of carrying a form. */}
 					{reasonFamily && visitedRef.current.has('model') && (
 						<div style={{ display: tab === 'model' ? undefined : 'none' }}>
-							<ProviderSection key={worker.id + '-provider'} workerId={worker.id} />
+							<ProviderSection key={worker.id + '-provider'} workerId={worker.id} onContextChanged={() => setContextRefreshKey((n) => n + 1)} />
 						</div>
 					)}
 
@@ -933,7 +937,7 @@ function ReadmeSection({ workerId, supported }: { workerId: string; supported: b
 // round's accounting — occupancy, the prompt's composition, cache, transcript
 // size and the compression budgets. Mounted by its tab, so the query fires when
 // the human opens the tab rather than on every worker selection.
-function ContextSection({ workerId }: { workerId: string }) {
+function ContextSection({ workerId, refreshKey = 0 }: { workerId: string; refreshKey?: number }) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [status, setStatus] = useState<WorkerContextStatus | null>(null)
@@ -954,7 +958,7 @@ function ContextSection({ workerId }: { workerId: string }) {
       })
       .finally(() => setLoading(false))
     return () => ac.abort()
-  }, [workerId, nonce])
+  }, [workerId, nonce, refreshKey])
 
   // Usage fields only exist once a round has completed; before that the state
   // still has the window, transcript size and budgets.
@@ -1030,7 +1034,7 @@ function ContextSection({ workerId }: { workerId: string }) {
 // It fills its own tab, so there is no fold control: the card is the tab. The
 // current pair still rides in the header, as a readout of what the form is
 // about to change.
-function ProviderSection({ workerId }: { workerId: string }) {
+function ProviderSection({ workerId, onContextChanged }: { workerId: string; onContextChanged?: () => void }) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [providers, setProviders] = useState<ProviderOption[]>([])
@@ -1038,6 +1042,7 @@ function ProviderSection({ workerId }: { workerId: string }) {
   const [selProvider, setSelProvider] = useState('')
   const [selModel, setSelModel] = useState('')
   const [selEffort, setSelEffort] = useState('')
+  const [selContextWindow, setSelContextWindow] = useState(0)
   const [loading, setLoading] = useState(true)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState('')
@@ -1058,11 +1063,12 @@ function ProviderSection({ workerId }: { workerId: string }) {
       // empty selection that also reads as "current" (and so stays disabled).
       const provider = cur.provider || list[0]?.name || ''
       const opt = list.find((p) => p.name === provider)
-    		  setProviders(list)
-    		  setCurrent(cur)
-    		  setSelProvider(provider)
-    		  setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
-    		  setSelEffort(cur.effort || 'medium')
+      setProviders(list)
+      setCurrent(cur)
+      setSelProvider(provider)
+      setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
+      setSelEffort(cur.effort || 'medium')
+      setSelContextWindow(cur.context_window_cap ?? 0)
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return
       setError((e as Error)?.message || 'failed to load providers')
@@ -1112,18 +1118,25 @@ function ProviderSection({ workerId }: { workerId: string }) {
     setError('')
     try {
       // Send provider/model only when the selection actually changed; an
-      // effort-only change must not rebuild the provider unnecessarily.
+      // effort-only or window-only change must not rebuild the provider
+      // unnecessarily. context_window 0 clears the cap to the model maximum.
       const providerChanged = selProvider !== current.provider || selModel !== current.model
+      const effortChanged = reasoningSupported && selEffort !== (current.effort || 'medium')
+      const contextChanged = selContextWindow !== (current.context_window_cap ?? 0)
       const res = await switchWorkerProvider(
         workerId,
         providerChanged ? selProvider : '',
         providerChanged ? selModel : '',
-        reasoningSupported ? selEffort : undefined,
+        effortChanged ? selEffort : undefined,
+        contextChanged ? selContextWindow : undefined,
       )
       if (!res.done) {
         setError(res.error || 'the worker refused the switch')
         return
       }
+      // The effective window may have changed (model switch or new cap), so
+      // ask the mounted Context tab to refetch its occupancy snapshot.
+      onContextChanged?.()
       await load(undefined, true)
     } catch (e) {
       setError((e as Error)?.message || 'provider switch failed')
@@ -1134,7 +1147,8 @@ function ProviderSection({ workerId }: { workerId: string }) {
 
   const providerUnchanged = selProvider === current.provider && selModel === current.model
   const effortUnchanged = !reasoningSupported || selEffort === (current.effort || 'medium')
-  const unchanged = providerUnchanged && effortUnchanged
+  const contextWindowUnchanged = selContextWindow === (current.context_window_cap ?? 0)
+  const unchanged = providerUnchanged && effortUnchanged && contextWindowUnchanged
 
   // When the model changes and it no longer supports the stored effort, snap the
   // selector to the closest supported value so the control never shows an
@@ -1203,6 +1217,13 @@ function ProviderSection({ workerId }: { workerId: string }) {
                 {t('wd.effortUnsupported')}
               </div>
             )}
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <ContextWindowField
+              modelMax={selDetail?.context_window ?? 0}
+              value={selContextWindow}
+              onChange={setSelContextWindow}
+            />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span
