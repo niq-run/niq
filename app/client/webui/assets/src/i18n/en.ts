@@ -708,6 +708,8 @@ export const en = {
   'response.top.tooltip': 'scroll to the top of this reply',
   'response.duration.tooltip': 'this request took {duration}; time to first token {ttft}',
   'response.duration': '{duration} elapsed',
+  'table.copyPng': 'copy PNG',
+  'table.copyPng.tooltip': 'copy this table as a PNG image to the clipboard',
   'table.copy': 'copy table',
   'table.copying': 'copying…',
   'table.copied': 'copied',

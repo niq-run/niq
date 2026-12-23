@@ -698,7 +698,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               const rect = e.currentTarget.getBoundingClientRect()
               setActionMenu(null)
               setOverflowMenu(null)
-              setFullMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+              setFullMenu(prev => prev ? null : { x: rect.right, y: rect.bottom })
             }}
           />
         </div>
@@ -815,6 +815,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         <PopupMenu
           x={fullMenu.x}
           y={fullMenu.y}
+          align="right"
+          radius={4}
           items={[
             { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
           ]}

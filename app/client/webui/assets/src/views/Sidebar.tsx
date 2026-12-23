@@ -345,6 +345,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // reorders live under the pointer, the dragged row tracks the cursor and the
   // rows that make room animate with FLIP.
   const [dragPinId, setDragPinId] = useState<string | null>(null)
+  // The dragged row's occurrence key (scope|id), separate from the worker id:
+  // a worker bound to several workspaces renders once per group, and only the
+  // grabbed occurrence may follow the pointer or animate as the dragged row.
+  const [dragRowKey, setDragRowKey] = useState<string | null>(null)
   const workerFlipRef = useRef<Map<string, number> | null>(null)
   const workerGrabRef = useRef<{ offsetY: number } | null>(null)
   const workerPointerYRef = useRef(0)
@@ -380,7 +384,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     autoScrollRef.current = { raf: requestAnimationFrame(step), dy, sc }
   }
   useEffect(() => () => stopAutoScroll(), [])
-  const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
+  const workerRowEl = (rowKey: string) => document.querySelector(`[data-worker-list] [data-row-key="${CSS.escape(rowKey)}"]`) as HTMLElement | null
   // Viewport top of a row's LAYOUT position (our FLIP/drag transforms
   // ignored). offsetTop cannot be used for this: the scroll container is not
   // the offsetParent, so it reports the position as if the list were not
@@ -399,8 +403,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // whenever a row changes fold, and animating them is what keeps the crossing
   // continuous instead of a header jump.
   const flipSelector = '[data-worker-list] [data-worker-row], [data-worker-list] [data-resident-header]'
-  const flipKeyOf = (el: Element) =>
-    el.getAttribute('data-worker-row') ?? 'hdr:' + (el.getAttribute('data-resident-header') ?? '')
+  const flipKeyOf = (el: Element) => {
+    const rowKey = el.getAttribute('data-row-key')
+    if (rowKey) return 'row:' + rowKey
+    const headerId = el.getAttribute('data-resident-header')
+    return headerId ? 'hdr:' + headerId : ''
+  }
   // Positions are kept in the scroller's content coordinates (viewport top +
   // scrollTop): the browser can adjust the scroll offset mid-drag (native drag
   // auto-scroll), and a raw viewport comparison would then animate every row by
@@ -416,8 +424,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerFlipRef.current = tops
   }
   const followDraggedWorker = (pointerY: number) => {
-    if (!dragPinId) return
-    const row = workerRowEl(dragPinId)
+    if (!dragPinId || !dragRowKey) return
+    const row = workerRowEl(dragRowKey)
     const grab = workerGrabRef.current
     if (!row || !grab) return
     if (!workerSavedStyleRef.current || workerSavedStyleRef.current.el !== row) {
@@ -465,6 +473,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerGrabRef.current = null
     stopAutoScroll()
     setDragPinId(null)
+    setDragRowKey(null)
   }
   // Reconcile the FLIP after the reorder render (prefTick). Runs every render
   // and no-ops unless a capture is pending.
@@ -474,15 +483,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerFlipRef.current = null
     const sc = document.querySelector('[data-worker-list]')
     const st = sc?.scrollTop ?? 0
+    const draggedKey = dragRowKey ? 'row:' + dragRowKey : null
     document.querySelectorAll(flipSelector).forEach((el) => {
-      const id = flipKeyOf(el)
+      const key = flipKeyOf(el)
       const row = el as HTMLElement
-      if (!id) return
-      if (id === dragPinId) {
+      if (!key) return
+      if (draggedKey && key === draggedKey) {
         followDraggedWorker(workerPointerYRef.current)
         return
       }
-      const before = prev.get(id)
+      const before = prev.get(key)
       if (before === undefined) return
       const dy = before - (row.getBoundingClientRect().top + st)
       if (Math.abs(dy) < 1) return
@@ -499,11 +509,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
     })
   })
-  const dragPropsFor = (id: string) => {
+  const dragPropsFor = (id: string, rowKey: string) => {
     return {
       draggable: true,
       onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
         setDragPinId(id)
+        setDragRowKey(rowKey)
         const r = e.currentTarget.getBoundingClientRect()
         workerGrabRef.current = { offsetY: e.clientY - r.top }
         workerPointerYRef.current = e.clientY
@@ -1550,7 +1561,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Both folds are always shown in resident mode (once there is a list to
   // file), even empty: a fold that only appears mid-drag would be
   // undiscoverable.
-  const residentShown = residentMode && (selectorList.length > 0 || !!dragPinId)
+  const residentShown = residentMode && (selectorList.length > 0 || !!dragPinId || !!dragRowKey)
   const residentCollapsed = collapsedWorkspaceGroups.has(RESIDENT_GROUP_ID) && !searchActive
   const temporaryCollapsed = collapsedWorkspaceGroups.has(TEMPORARY_GROUP_ID) && !searchActive
   // A drag does NOT unfold anything: a collapsed fold is a wall, so a row can
@@ -2118,7 +2129,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         onMouseEnter={() => setHoverId('row:' + rowKey)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id, rowKey)}
-        {...(allowDrag ? dragPropsFor(w.id) : {})}
+        {...(allowDrag ? dragPropsFor(w.id, rowKey) : {})}
         rowId={w.id}
         rowKey={rowKey}
         style={workerRowStyle(rowKey, last, isActive)}
@@ -2551,11 +2562,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // stopping at a header. Other group boundaries (workspaces, tags) stay
   // uncrossable, as a move there would mean something else.
   const rowDragAt = (sc: HTMLElement, y: number) => {
-    if (!dragPinId || !canDragRows) return
+    if (!dragPinId || !dragRowKey || !canDragRows) return
     workerPointerYRef.current = y
     followDraggedWorker(y)
     const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
-    const row = rows.find((r) => r.getAttribute('data-worker-row') === dragPinId)
+    const row = rows.find((r) => r.getAttribute('data-row-key') === dragRowKey)
     if (!row) return
     const mid = (el: HTMLElement) => layoutTopOf(el) + el.offsetHeight / 2
     const groupOf = (el: HTMLElement) => el.closest('[data-group-wrapper]')?.getAttribute('data-group-wrapper') ?? ''
@@ -2605,6 +2616,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (fold !== sourceFold) {
       captureWorkerTops()
       setTemporary(dragPinId, fold === TEMPORARY_GROUP_ID)
+      // The fold id is part of the occurrence key; follow the row into its
+      // new fold so it stays the dragged row after the re-render.
+      setDragRowKey(rowKeyOf(fold, dragPinId))
       if (target) moveWorkerOrder(dragPinId, target, before, visible)
       setPrefTick((x) => x + 1)
       return

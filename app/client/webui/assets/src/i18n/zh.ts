@@ -701,6 +701,8 @@ export const zh: Record<StringKey, string> = {
   'response.top.tooltip': '滚动到这条回复的顶部',
   'response.duration.tooltip': '本轮 LLM 请求耗时 {duration}；首字延迟 {ttft}',
   'response.duration': '用时 {duration}',
+  'table.copyPng': '复制 PNG',
+  'table.copyPng.tooltip': '将表格复制为 PNG 图片到剪贴板',
   'table.copy': '复制表格',
   'table.copying': '复制中…',
   'table.copied': '已复制',

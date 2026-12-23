@@ -15,7 +15,6 @@ import { useFullscreenLive } from './fullscreenLive'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
-import PopupMenu from '../ui/PopupMenu'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
 import type { EventPayload } from '../../types'
 
@@ -431,14 +430,12 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // Fullscreen is card state, not view state: the reader belongs to this one
   // reply, and closing it returns to the same scroll position behind it. The
   // mode is chosen when opening: app-level by default, pane-level from the
-  // fullscreen dropdown or Cmd/Ctrl+Shift+click.
+  // hover-revealed action beside it or Cmd/Ctrl+Shift+click.
   const [full, setFull] = useState<FullscreenMode | null>(null)
-  // Hovering the footer's 全屏查看 text opens this dropdown under it; leaving
-  // the trigger or the menu closes it after a short grace period so the
-  // pointer can cross the gap between them.
-  const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
+  // Hovering the footer's 全屏查看 reveals the inline 分屏内全屏 action to its
+  // right (separated by a hairline), keeping the two choices on one row.
+  const [fullHover, setFullHover] = useState(false)
   const timer = useRef<number | undefined>(undefined)
-  const fullMenuTimer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
   // the reading view (the same fullscreen the footer link opens).
@@ -448,7 +445,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // it (its block tints itself); the surrounding reply card must not also tint.
   const [hoverMermaid, setHoverMermaid] = useState(false)
 
-  useEffect(() => () => { window.clearTimeout(timer.current); window.clearTimeout(fullMenuTimer.current) }, [])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
 
   const copy = async (what: string) => {
     await copyText(what)
@@ -464,19 +461,6 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
     ? (dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)')
     : undefined
 
-  const openFullMenuFrom = (trigger: HTMLElement) => {
-    window.clearTimeout(fullMenuTimer.current)
-    const rect = trigger.getBoundingClientRect()
-    setFullMenu({ x: rect.left + rect.width / 2, y: rect.bottom })
-  }
-  const keepFullMenuOpen = () => {
-    window.clearTimeout(fullMenuTimer.current)
-  }
-  const scheduleCloseFullMenu = () => {
-    window.clearTimeout(fullMenuTimer.current)
-    fullMenuTimer.current = window.setTimeout(() => setFullMenu(null), 160)
-  }
-
   return (
     <div
       data-response-card=""
@@ -489,7 +473,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         setMenu({ x: e.clientX, y: e.clientY, link: anchor?.href || undefined, selection, anchor: anchor ?? undefined })
       }}
       onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => { setHovering(false); setHoverMermaid(false) }}
+      onMouseLeave={() => { setHovering(false); setHoverMermaid(false); setFullHover(false) }}
       onMouseOver={(e) => {
         const over = !!(e.target as Element | null)?.closest?.('.niq-mermaid')
         setHoverMermaid((prev) => (prev === over ? prev : over))
@@ -538,12 +522,12 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               menu still offers both without a hover target. */}
           <span
             data-response-hover-actions=""
-            aria-hidden={!(hovering || fullMenu)}
+            aria-hidden={!(hovering || fullHover)}
             style={{
               display: 'inline-flex', alignItems: 'center',
-              opacity: hovering || fullMenu ? 1 : 0,
-              visibility: hovering || fullMenu ? 'visible' : 'hidden',
-              pointerEvents: hovering || fullMenu ? 'auto' : 'none',
+              opacity: hovering || fullHover ? 1 : 0,
+              visibility: hovering || fullHover ? 'visible' : 'hidden',
+              pointerEvents: hovering || fullHover ? 'auto' : 'none',
               transition: 'opacity 0.16s ease, visibility 0.16s ease',
             }}
           >
@@ -559,22 +543,41 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             )}
             <span
               data-response-fullscreen-trigger=""
-              onMouseEnter={(e) => openFullMenuFrom(e.currentTarget)}
-              onMouseLeave={scheduleCloseFullMenu}
+              onMouseEnter={() => setFullHover(true)}
+              onMouseLeave={() => setFullHover(false)}
               style={{ display: 'inline-flex', alignItems: 'center' }}
             >
               <TextButton
                 size="xs"
                 tone="dim"
                 onClick={(e) => {
-                  window.clearTimeout(fullMenuTimer.current)
-                  setFullMenu(null)
+                  setFullHover(false)
                   setFull(fullscreenClickMode(e))
                 }}
                 title={t('response.fullscreen.tooltip')}
               >
                 {t('response.fullscreen')}
               </TextButton>
+              {fullHover && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    style={{ width: 1, height: 12, flexShrink: 0, margin: '0 2px', background: colors.border }}
+                  />
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setFullHover(false)
+                      setFull('pane')
+                    }}
+                    title={t('fullscreen.pane')}
+                  >
+                    {t('fullscreen.pane')}
+                  </TextButton>
+                </>
+              )}
             </span>
           </span>
         </span>
@@ -614,18 +617,6 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           onFullscreen={(mode) => setFull(mode)}
           onScrollToTop={onScrollToTop}
           onClose={() => setMenu(null)} t={t} colors={colors}
-        />
-      )}
-      {fullMenu && (
-        <PopupMenu
-          x={fullMenu.x}
-          y={fullMenu.y}
-          items={[
-            { label: t('fullscreen.pane'), onSelect: () => setFull('pane') },
-          ]}
-          onMouseEnter={keepFullMenuOpen}
-          onMouseLeave={scheduleCloseFullMenu}
-          onClose={() => setFullMenu(null)}
         />
       )}
       {full && viewShown && (

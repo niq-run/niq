@@ -13,6 +13,7 @@ import PopupMenu from '../ui/PopupMenu'
 import FullscreenSplitButton from './FullscreenSplitButton'
 import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
 import { copyPlainText } from './diagramExport'
+import { copyTableAsPng } from './tableExport'
 
 const MIN_COLUMN_WIDTH = 48
 const EDGE_HIT_WIDTH = 8
@@ -185,7 +186,9 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const blockRef = useRef<HTMLDivElement>(null)
+  const fullRootRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | undefined>(undefined)
+  const pngTimerRef = useRef<number | undefined>(undefined)
   const [widths, setWidths] = useState<number[] | null>(null)
   const [fullMode, setFullMode] = useState<FullscreenMode | null>(null)
   const full = fullMode !== null
@@ -193,6 +196,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
   const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
   const closeFullMenu = useCallback(() => setFullMenu(null), [])
   const [copyState, setCopyState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
+  const [pngState, setPngState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
 
   // A streaming edit can change the table's column count; drop the old pixel
   // widths in that case so the natural table layout resumes.
@@ -204,7 +208,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
     setWidths(prev => (prev && prev.length !== count ? null : prev))
   }, [children])
 
-  useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
+  useEffect(() => () => { window.clearTimeout(copyTimerRef.current); window.clearTimeout(pngTimerRef.current) }, [])
 
   useEffect(() => {
     if (!full) return
@@ -216,9 +220,14 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
     return pushEscape(closeFullMenu)
   }, [fullMenu, closeFullMenu])
 
+  const activeTable = (): HTMLTableElement | null => {
+    const root = full ? fullRootRef.current : blockRef.current
+    return (root?.querySelector('table') as HTMLTableElement | null) ?? null
+  }
+
   const copyTable = useCallback(async () => {
     if (copyState === 'working') return
-    const table = blockRef.current?.querySelector('table') as HTMLTableElement | null
+    const table = activeTable()
     if (!table) return
     window.clearTimeout(copyTimerRef.current)
     setCopyState('working')
@@ -231,7 +240,25 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
       setCopyState('error')
     }
     copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
-  }, [colors, copyState])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colors, copyState, full])
+
+  const copyPng = useCallback(async () => {
+    if (pngState === 'working') return
+    const table = activeTable()
+    if (!table) return
+    window.clearTimeout(pngTimerRef.current)
+    setPngState('working')
+    try {
+      await copyTableAsPng(table, colors)
+      setPngState('done')
+    } catch (err) {
+      console.error('table PNG copy failed', err)
+      setPngState('error')
+    }
+    pngTimerRef.current = window.setTimeout(() => setPngState('idle'), 1800)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colors, pngState, full])
 
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
@@ -260,6 +287,26 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
       {copyLabel}
     </button>
   )
+  const pngLabel = pngState === 'working' ? t('table.copying')
+    : pngState === 'done' ? t('table.copied')
+      : pngState === 'error' ? t('table.copyFailed')
+        : t('table.copyPng')
+  const pngButton = (
+    <button
+      type="button"
+      className="btn-hover"
+      onClick={copyPng}
+      title={t('table.copyPng.tooltip')}
+      disabled={pngState === 'working'}
+      style={{
+        ...btn,
+        opacity: pngState === 'working' ? 0.6 : 1,
+        color: pngState === 'done' ? colors.toolCompleted : pngState === 'error' ? colors.toolFailed : colors.textDim,
+      }}
+    >
+      {pngLabel}
+    </button>
+  )
 
   const openFromBlockClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const mode = fullscreenShortcutMode(e)
@@ -277,6 +324,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}
         >
           {copyButton}
+          {pngButton}
           <FullscreenSplitButton
             colors={colors}
             label={t('table.fullscreen')}
@@ -287,7 +335,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
             onToggleMenu={(e) => {
               e.stopPropagation()
               const rect = e.currentTarget.getBoundingClientRect()
-              setFullMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+              setFullMenu(prev => prev ? null : { x: rect.right, y: rect.bottom })
             }}
           />
         </div>
@@ -296,6 +344,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
 
       {full && placement && createPortal(
         <div
+          ref={fullRootRef}
           role="dialog"
           aria-modal="true"
           className="md-content md-fullscreen md-table-fullscreen fade-in"
@@ -316,6 +365,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
               background: colors.bg, padding: '4px 6px', borderRadius: 4,
             }}>
               {copyButton}
+              {pngButton}
               <span
                 onClick={() => setFullMode(null)}
                 className="btn-hover"
@@ -337,6 +387,8 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
         <PopupMenu
           x={fullMenu.x}
           y={fullMenu.y}
+          align="right"
+          radius={4}
           items={[{ label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') }]}
           onClose={closeFullMenu}
           zIndex={full ? 800 : 300}

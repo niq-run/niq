@@ -36,6 +36,13 @@ interface PopupMenuProps {
   direction?: 'down' | 'up'
   // Optional stacking level override (a menu opened over a popover must sit above it).
   zIndex?: number
+  // Horizontal anchor: center (default) treats x as the trigger's centre,
+  // 'right' aligns the panel's right edge to x (the trigger's right edge), and
+  // 'left' aligns its left edge to x.
+  align?: 'center' | 'right' | 'left'
+  // Panel corner radius; defaults to the shared POPUP_RADIUS. Menus opened by
+  // a compact 4px split button can pass 4 so their corners match the trigger.
+  radius?: number
 }
 
 // A short one-shot menu hanging under the control that opened it — the
@@ -44,7 +51,7 @@ interface PopupMenuProps {
 // overflow, sizes itself to its widest label (never a fixed width with dead
 // space), and clamps into the viewport, flipping above the trigger when there is
 // no room below. Closes on outside click and Escape.
-export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300 }: PopupMenuProps) {
+export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300, align = 'center', radius = POPUP_RADIUS }: PopupMenuProps) {
   const { colors } = useTheme()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
@@ -66,7 +73,8 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
     if (!el) return
     const margin = 8
     const { width, height } = el.getBoundingClientRect()
-    let left = Math.max(margin, Math.min(x - width / 2, window.innerWidth - width - margin))
+    const anchorLeft = align === 'right' ? x - width : align === 'left' ? x : x - width / 2
+    let left = Math.max(margin, Math.min(anchorLeft, window.innerWidth - width - margin))
     // Centre on the trigger, but never let the panel's edge land ON the
     // sidebar's divider: a border coinciding with the divider reads as the panel
     // being clipped by it. Only a near-miss is nudged — a panel that clearly
@@ -83,7 +91,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
         ? Math.max(margin, y - height - 4)
         : below
     setPos({ left, top })
-  }, [x, y, items.length, direction])
+  }, [x, y, items.length, direction, align])
 
   // Keep the keyboard cursor on a real, enabled row as the list changes.
   useEffect(() => {
@@ -155,7 +163,7 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
         maxWidth: 'calc(100vw - 16px)',
         background: colors.overlayBg,
         border: '1px solid ' + colors.border,
-        borderRadius: POPUP_RADIUS,
+        borderRadius: radius,
         // No vertical padding: the first and last rows' hover bands reach the
         // panel's own edges (the rounding clips them, so no square corner).
         padding: 0,
