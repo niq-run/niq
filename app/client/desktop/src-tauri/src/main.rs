@@ -1176,68 +1176,6 @@ fn page_window_title(title: &str) -> &str {
     }
 }
 
-/// Position the native macOS traffic lights in the compact 45px header.
-///
-/// Tauri's `traffic_light_position` is not reliable for this window built via
-/// `WebviewWindowBuilder`, so place the standard window buttons directly. The
-/// close button's frame starts at the sidebar text's 20px inset and all three
-/// controls are centred on the header's 22.5px midline.
-#[cfg(target_os = "macos")]
-mod mac_traffic_lights {
-    use objc2_app_kit::{NSWindow, NSWindowButton};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use std::ffi::c_void;
-
-    const HEADER_HEIGHT: f64 = 45.0;
-    const DOTS_LEFT: f64 = 21.0;
-    const DOTS_CENTER_Y: f64 = 22.5;
-    // The AppKit button frame is 16px while the visible dot is 14px, leaving
-    // one point on each side.
-    const DOT_INSET: f64 = 1.0;
-
-    pub fn position(ptr: *mut c_void) {
-        if ptr.is_null() {
-            return;
-        }
-        let window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
-        let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return };
-        let Some(mini) = window.standardWindowButton(NSWindowButton::MiniaturizeButton) else { return };
-        let Some(zoom) = window.standardWindowButton(NSWindowButton::ZoomButton) else { return };
-        let window_height = window.frame().size.height;
-        let size = close.frame().size;
-        let pitch = (mini.frame().origin.x - close.frame().origin.x).abs();
-        if pitch <= 0.0 || size.width <= 0.0 || size.height <= 0.0 {
-            return;
-        }
-        // Give the titlebar container the same height as the compact header so
-        // the lower half of the buttons stays inside it and remains clickable.
-        let parent = unsafe { close.superview() };
-        if let Some(parent) = parent {
-            let container = unsafe { parent.superview() };
-            if let Some(container) = container {
-                let old = container.frame();
-                let frame = NSRect::new(
-                    NSPoint::new(old.origin.x, window_height - HEADER_HEIGHT),
-                    NSSize::new(old.size.width, HEADER_HEIGHT),
-                );
-                container.setFrame(frame);
-            }
-        }
-        let top = DOTS_CENTER_Y - size.height / 2.0;
-        for (index, button) in [close, mini, zoom].into_iter().enumerate() {
-            let Some(parent) = (unsafe { button.superview() }) else { continue };
-            let left = DOTS_LEFT - DOT_INSET + index as f64 * pitch;
-            // NSWindow base coordinates have their origin at the bottom-left.
-            let target = NSRect::new(
-                NSPoint::new(left, window_height - top - size.height),
-                size,
-            );
-            let local = parent.convertRect_fromView(target, None);
-            button.setFrameOrigin(local.origin);
-        }
-    }
-}
-
 fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     // The window is built here, not in tauri.conf.json, so it can carry the
     // notification-click script (see NOTIFICATION_CLICKS) and reopen at the
@@ -1248,17 +1186,25 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
     // shell's local pages are recognized by their tauri origin separately.
     let origin_state = app.state::<Shell>().granted.clone();
     let own_label = label.to_string();
-    let mut window_builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+    // Build from the non-creating `shell` template window in tauri.conf.json:
+    // it carries the macOS Overlay title bar, hidden title and native
+    // trafficLightPosition, which Tauri applies through Tao's own title-bar
+    // inset (kept in sync by the framework instead of patching AppKit views).
+    let template = app.config().app.windows.iter().find(|w| w.label == "shell").cloned();
+    let window_builder = match template {
+        Some(mut config) => {
+            config.label = label.to_string();
+            tauri::WebviewWindowBuilder::from_config(app, &config)?
+        }
+        None => tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into())),
+    };
+    let mut window_builder = window_builder
         .title("niq")
         // Keep the native window title in sync with the page's document.title
         // (the WebUI sets it to the project name while a project is open and
         // "niq" on the gateway/control page).
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(page_window_title(&title));
-            #[cfg(target_os = "macos")]
-            if let Ok(ptr) = window.ns_window() {
-                mac_traffic_lights::position(ptr);
-            }
         })
         .inner_size(width, height)
         .min_inner_size(900.0, 600.0)
@@ -1314,10 +1260,6 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
     let window = window_builder.build()?;
     // The manager page navigates back here later; remember the exact app origin
     // (tauri://localhost or wry's http variant).
-    #[cfg(target_os = "macos")]
-    if let Ok(ptr) = window.ns_window() {
-        mac_traffic_lights::position(ptr);
-    }
     let base = window.url().ok().map(|url| url.to_string());
     with_window(app, label, |st| st.base = base);
     Ok(window)
@@ -1781,17 +1723,18 @@ fn main() {
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {}
-                tauri::WindowEvent::Focused(true) => {
-                    #[cfg(target_os = "macos")]
-                    if let Ok(ptr) = window.ns_window() {
-                        mac_traffic_lights::position(ptr);
-                    }
-                    sync_dev_menu(window.app_handle());
-                }
+                tauri::WindowEvent::Focused(true) => sync_dev_menu(window.app_handle()),
+                // AppKit resets the standard window buttons to their default
+                // corner during a live move/resize; Tao only re-applies its
+                // configured traffic-light inset on redraw/title/fullscreen
+                // changes. Re-setting the (hidden) title calls Tao's set_title,
+                // which re-applies the inset, keeping Tauri's own positioning
+                // in sync throughout the drag without touching AppKit frames
+                // ourselves.
                 #[cfg(target_os = "macos")]
-                tauri::WindowEvent::Resized(_) => {
-                    if let Ok(ptr) = window.ns_window() {
-                        mac_traffic_lights::position(ptr);
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    if let Ok(title) = window.title() {
+                        let _ = window.set_title(&title);
                     }
                 }
                 tauri::WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
