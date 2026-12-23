@@ -1,10 +1,12 @@
-// Rasterize a rendered Pele diagram SVG to PNG and put it on the clipboard.
+// Export a rendered Pele diagram SVG as a standalone SVG, HTML document, or
+// PNG download, or copy the PNG to the clipboard.
 //
 // Pele draws labels as native SVG <text> (no <foreignObject> for text), so the
 // serialized image is safe to draw onto a canvas in WebKit/Safari as well as
 // Chromium. Pele's SVG colours come from CSS variables on an ancestor; for the
-// standalone image we write the resolved theme variables into the SVG's own
-// style so the exported PNG keeps the current theme.
+// standalone formats we write the resolved theme variables into the SVG's own
+// style, and inline the one app-level cluster border rule, so exports match the
+// current theme on screen.
 
 export interface DiagramPngOptions {
   background: string
@@ -13,6 +15,12 @@ export interface DiagramPngOptions {
   variables?: Record<string, string>
   padding?: number
   scale?: number
+}
+
+interface PreparedSvg {
+  xml: string
+  width: number
+  height: number
 }
 
 function svgDimensions(svg: SVGSVGElement): { width: number; height: number } {
@@ -26,11 +34,36 @@ function svgDimensions(svg: SVGSVGElement): { width: number; height: number } {
   throw new Error('diagram svg has no dimensions')
 }
 
-export async function svgToPngBlob(svgMarkup: string, opts: DiagramPngOptions): Promise<Blob> {
+function prepareSvg(svgMarkup: string, opts: DiagramPngOptions, rasterize = false): PreparedSvg {
   const doc = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml')
   const svg = doc.documentElement as unknown as SVGSVGElement
   if (!svg || svg.nodeName.toLowerCase() !== 'svg') throw new Error('invalid diagram svg')
   const { width, height } = svgDimensions(svg)
+  // Rasterizing an SVG image that contains <foreignObject> taints the canvas in
+  // Chromium and WebKit, so PNG export/copy replaces Pele's KaTeX MathML
+  // foreignObjects with their TeX source as native SVG text. The SVG/HTML
+  // exports keep the original MathML markup.
+  if (rasterize) {
+    for (const fo of Array.from(svg.querySelectorAll('foreignObject'))) {
+      const tex = fo.querySelector('annotation[encoding="application/x-tex"]')?.textContent
+        || fo.textContent?.trim()
+        || ''
+      const x = parseFloat(fo.getAttribute('x') || '0')
+      const y = parseFloat(fo.getAttribute('y') || '0')
+      const w = parseFloat(fo.getAttribute('width') || '0')
+      const h = parseFloat(fo.getAttribute('height') || '0')
+      const size = parseFloat((fo.querySelector('div') as HTMLElement | null)?.style.fontSize || '') || 16
+      const text = doc.createElementNS('http://www.w3.org/2000/svg', 'text')
+      text.setAttribute('x', String(x + w / 2))
+      text.setAttribute('y', String(y + h / 2))
+      text.setAttribute('text-anchor', 'middle')
+      text.setAttribute('dominant-baseline', 'central')
+      text.setAttribute('font-size', String(size))
+      text.setAttribute('fill', 'var(--pele-fg, #1f1f1f)')
+      text.textContent = tex
+      fo.replaceWith(text)
+    }
+  }
 
   // Keep Pele's internal custom-property aliases (--_bg, --_fg, …) and text
   // metrics, but drop the responsive sizing hints and replace them with the
@@ -54,16 +87,44 @@ export async function svgToPngBlob(svgMarkup: string, opts: DiagramPngOptions): 
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
   // The app-level stylesheet overrides Pele's cluster border with the neutral
-  // divider; inline that one rule into the standalone image so exported PNGs
-  // match what is on screen.
+  // divider; inline that one rule into the standalone image so exports match
+  // what is on screen.
   const clusterBorder = opts.variables?.['--niq-pele-cluster-border']
   if (clusterBorder) {
     const css = doc.createElementNS('http://www.w3.org/2000/svg', 'style')
     css.textContent = `.pele-cluster>rect{stroke:${clusterBorder}}`
     svg.insertBefore(css, svg.firstChild)
   }
+  return { xml: new XMLSerializer().serializeToString(svg), width, height }
+}
 
-  const xml = new XMLSerializer().serializeToString(svg)
+/** Standalone SVG markup with the current theme variables resolved inside. */
+export function diagramSvgMarkup(svgMarkup: string, opts: DiagramPngOptions): string {
+  return prepareSvg(svgMarkup, opts).xml
+}
+
+export function diagramHtmlMarkup(svgMarkup: string, opts: DiagramPngOptions): string {
+  const xml = diagramSvgMarkup(svgMarkup, opts)
+  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const background = escape(opts.background || '#ffffff')
+  const fontFamily = escape(opts.fontFamily || 'sans-serif')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagram</title>
+<style>html,body{margin:0;background:${background};}body{box-sizing:border-box;display:flex;justify-content:center;padding:24px;font-family:${fontFamily};}svg{max-width:100%;height:auto;}</style>
+</head>
+<body>
+${xml}
+</body>
+</html>
+`
+}
+
+export async function svgToPngBlob(svgMarkup: string, opts: DiagramPngOptions): Promise<Blob> {
+  const { xml, width, height } = prepareSvg(svgMarkup, opts, true)
   const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
   try {
     const img = new Image()
@@ -109,4 +170,60 @@ export async function copySvgAsPng(svgMarkup: string, opts: DiagramPngOptions): 
   const png = svgToPngBlob(svgMarkup, opts)
   const item = new ClipboardItem({ 'image/png': png as unknown as Blob })
   await clipboard.write([item])
+}
+
+function copyTextFallback(text: string): void {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;'
+  document.body.append(area)
+  area.select()
+  const ok = document.execCommand('copy')
+  area.remove()
+  if (!ok) throw new Error('clipboard write failed')
+}
+
+export async function copyPlainText(text: string): Promise<void> {
+  const clipboard = globalThis.navigator?.clipboard as Clipboard | undefined
+  if (!clipboard?.writeText) {
+    copyTextFallback(text)
+    return
+  }
+  try {
+    await clipboard.writeText(text)
+  } catch {
+    copyTextFallback(text)
+  }
+}
+
+function timestampedDiagramName(ext: string, now = new Date()): string {
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`
+  return `niq-diagram-${stamp}.${ext}`
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.style.display = 'none'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  // Give the browser a moment to start the download before revoking the URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function downloadDiagramSvg(svgMarkup: string, opts: DiagramPngOptions, filename = timestampedDiagramName('svg')): void {
+  downloadBlob(filename, new Blob([diagramSvgMarkup(svgMarkup, opts)], { type: 'image/svg+xml;charset=utf-8' }))
+}
+
+export function downloadDiagramHtml(svgMarkup: string, opts: DiagramPngOptions, filename = timestampedDiagramName('html')): void {
+  downloadBlob(filename, new Blob([diagramHtmlMarkup(svgMarkup, opts)], { type: 'text/html;charset=utf-8' }))
+}
+
+export async function downloadDiagramPng(svgMarkup: string, opts: DiagramPngOptions, filename = timestampedDiagramName('png')): Promise<void> {
+  downloadBlob(filename, await svgToPngBlob(svgMarkup, opts))
 }

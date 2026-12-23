@@ -497,6 +497,16 @@ input[type='checkbox']:disabled {
 .niq-mermaid > svg.pele { display: block; margin: 0 auto; }
 .niq-mermaid .pele-cluster > rect { stroke: var(--niq-pele-cluster-border, var(--pele-border)); }
 
+/* Diagram zones own the pointer: dragging the canvas (Pele pan when zoomed,
+   scroll-pan at fit size) must never start a text selection. The old
+   drag-only user-select toggle let some browsers select a few characters
+   before React applied it; keep the whole canvas non-selectable instead. */
+.niq-mermaid-zone,
+.niq-mermaid-zone * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* Interactive hover cards: bridge the gap between the trigger chip and the
    card so the pointer can travel onto the card without dismissing it. */
 [data-niq-hover-card]::before {

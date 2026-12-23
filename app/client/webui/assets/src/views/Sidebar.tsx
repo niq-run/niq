@@ -7,7 +7,7 @@ import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
 import CheckBox from '../components/CheckBox'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
+import { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
 import ChoicePills from '../components/ui/ChoicePills'
 import PopupMenu from '../components/ui/PopupMenu'
 import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
@@ -2613,29 +2613,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       )}
       <div data-sidebar-root="" style={rootStyle}>
       {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
-          is invisible). At its vertical centre sits the collapse control: a
-          solid rect with a left arrow, centred on the divider line, which hides
-          the sidebar (its colour mirrors the old grip's hover). */}
+          is invisible). Hiding the sidebar lives in the header toggle. */}
       {!isMobile && (
-        <>
-          <div
-            onMouseDown={handleResizeStart}
-            onDoubleClick={handleResizeReset}
-            title={t('sidebar.resize.tooltip')}
-            style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
-          />
-          {onHideSidebar && (
-            // Centred on the divider line: half the control rides over the
-            // conversation, which is what makes it read as the edge's handle
-            // rather than a box parked at the end of the sidebar.
-            <div
-              onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: -(GRIP_THICKNESS / 2), transform: 'translateY(-50%)', zIndex: 7 }}
-            >
-              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={GRIP_THICKNESS} height={GRIP_LENGTH} />
-            </div>
-          )}
-        </>
+        <div
+          onMouseDown={handleResizeStart}
+          onDoubleClick={handleResizeReset}
+          title={t('sidebar.resize.tooltip')}
+          style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
+        />
       )}
       {/* Fixed header (close + logo + project) — never scrolls.
           Bleeds to the sidebar's edges (negating the root padding) so its

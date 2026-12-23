@@ -21,8 +21,9 @@ import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
+import PopupMenu from '../ui/PopupMenu'
 import { isMacPlatform } from '../../shortcuts'
-import { copySvgAsPng } from './diagramExport'
+import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 
@@ -37,6 +38,8 @@ const ZONE_CLASS = 'niq-mermaid-zone'
 const WHEEL_ZOOM_KEY = 'niq-mermaid-wheel-zoom'
 const WHEEL_ZOOM_EVENT = 'niq:mermaid-wheel-zoom'
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+
+type DiagramAction = 'copy-source' | 'copy-png' | 'export-png' | 'export-svg' | 'export-html'
 
 type PeleLazy = typeof import('pele/lazy')
 let pelePromise: Promise<PeleLazy> | null = null
@@ -240,8 +243,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
   const cmdDown = useMetaKey()
   const [hoverDiagram, setHoverDiagram] = useState(false)
-  const [copyState, setCopyState] = useState<'idle' | 'working' | 'copied' | 'error'>('idle')
-  const copyTimerRef = useRef(0)
+  const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
+  const [actionMenu, setActionMenu] = useState<{ x: number; y: number } | null>(null)
+  const actionTimerRef = useRef(0)
 
   const vpRef = useRef<HTMLDivElement>(null)
   const fullVpRef = useRef<HTMLDivElement>(null)
@@ -292,7 +296,14 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     return pushEscape(() => setFull(false))
   }, [full])
 
-  useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
+  useEffect(() => () => window.clearTimeout(actionTimerRef.current), [])
+  const closeActionMenu = useCallback(() => setActionMenu(null), [])
+  // The export/copy menu may live over the full-screen diagram layer; its
+  // Escape must close the menu first, not the layer behind it.
+  useEffect(() => {
+    if (!actionMenu) return
+    return pushEscape(closeActionMenu)
+  }, [actionMenu, closeActionMenu])
 
   // Wheel-zoom mode is a project-scoped preference shared by all diagrams in
   // the current project; a custom event keeps every mounted diagram in sync.
@@ -381,25 +392,34 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     return () => window.removeEventListener('keydown', onKey, true)
   }, [full])
 
-  const copyPng = useCallback(async () => {
+  const runDiagramAction = useCallback(async (action: DiagramAction) => {
     const svgMarkup = fullRef.current ? fullSvgRef.current : inlineSvgRef.current
-    if (!svgMarkup || copyState === 'working') return
-    window.clearTimeout(copyTimerRef.current)
-    setCopyState('working')
+    if (actionState?.state === 'working') return
+    if (action !== 'copy-source' && !svgMarkup) return
+    window.clearTimeout(actionTimerRef.current)
+    setActionState({ action, state: 'working' })
     try {
-      const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
-      await copySvgAsPng(svgMarkup, {
-        background: colors.bg,
-        fontFamily,
-        variables: { ...peleThemeVars(colors), '--pele-font': fontFamily },
-      })
-      setCopyState('copied')
+      if (action === 'copy-source') {
+        await copyPlainText(code)
+      } else {
+        const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
+        const options = {
+          background: colors.bg,
+          fontFamily,
+          variables: { ...peleThemeVars(colors), '--pele-font': fontFamily },
+        }
+        if (action === 'copy-png') await copySvgAsPng(svgMarkup, options)
+        else if (action === 'export-png') await downloadDiagramPng(svgMarkup, options)
+        else if (action === 'export-svg') downloadDiagramSvg(svgMarkup, options)
+        else downloadDiagramHtml(svgMarkup, options)
+      }
+      setActionState({ action, state: 'done' })
     } catch (err) {
-      console.error('copy diagram png failed', err)
-      setCopyState('error')
+      console.error(`diagram action ${action} failed`, err)
+      setActionState({ action, state: 'error' })
     }
-    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
-  }, [colors, copyState])
+    actionTimerRef.current = window.setTimeout(() => setActionState(null), 1800)
+  }, [code, colors, actionState?.state])
 
   const labels = {
     zoomIn: t('mermaid.zoomIn'),
@@ -470,23 +490,47 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       {t('mermaid.wheelZoom')}
     </button>
   )
-  const copyLabel =
-    copyState === 'working' ? t('mermaid.copying')
-      : copyState === 'copied' ? t('mermaid.copied')
-        : copyState === 'error' ? t('mermaid.copyFailed')
-          : t('mermaid.copyPng')
-  const copyBtn = (
+  const actionBusy = actionState?.state === 'working'
+  const actionIsExport = actionState
+    ? actionState.action === 'export-png' || actionState.action === 'export-svg' || actionState.action === 'export-html'
+    : false
+  const actionLabel = !actionState ? t('mermaid.exportCopy')
+    : actionState.state === 'working' ? (actionIsExport ? t('mermaid.exporting') : t('mermaid.copying'))
+      : actionState.state === 'done' ? (actionIsExport ? t('mermaid.exported') : t('mermaid.copied'))
+        : (actionIsExport ? t('mermaid.exportFailed') : t('mermaid.copyFailed'))
+  const actionTrigger = (
     <button
       className="btn-hover"
-      data-mermaid-copy-png=""
-      onClick={copyPng}
-      disabled={copyState === 'working'}
-      title={t('mermaid.copyPng')}
-      style={{ ...btn, cursor: copyState === 'working' ? 'default' : 'pointer', opacity: copyState === 'working' ? 0.6 : 1 }}
+      data-mermaid-export=""
+      aria-haspopup="menu"
+      aria-expanded={!!actionMenu}
+      disabled={actionBusy}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        if (actionBusy) return
+        const rect = e.currentTarget.getBoundingClientRect()
+        setActionMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+      }}
+      title={t('mermaid.exportCopy')}
+      style={{
+        ...btn, display: 'inline-flex', alignItems: 'center', gap: 4,
+        cursor: actionBusy ? 'default' : 'pointer',
+        opacity: actionState?.state === 'working' ? 0.6 : 1,
+      }}
     >
-      {copyLabel}
+      {actionLabel}
+      <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true" style={{ display: 'block' }}>
+        <path d="M1.5 2.75 4 5.25l2.5-2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     </button>
   )
+  const actionItems = [
+    { label: t('mermaid.copySource'), onSelect: () => runDiagramAction('copy-source') },
+    { label: t('mermaid.copyToClipboard'), onSelect: () => runDiagramAction('copy-png') },
+    { label: t('mermaid.exportPng'), onSelect: () => runDiagramAction('export-png') },
+    { label: t('mermaid.exportSvg'), onSelect: () => runDiagramAction('export-svg') },
+    { label: t('mermaid.exportHtml'), onSelect: () => runDiagramAction('export-html') },
+  ]
   const zoomControls = (
     <>
       <button className="btn-hover" onClick={zoomOut} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
@@ -495,7 +539,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
       <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
       {wheelZoomBtn}
-      {copyBtn}
+      {actionTrigger}
     </>
   )
 
@@ -525,6 +569,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           className={ZONE_CLASS}
           onClick={openFullscreenFromClick}
           onPointerDown={startPan}
+          onDragStart={(e) => e.preventDefault()}
           onMouseOver={() => setHoverDiagram(true)}
           onMouseOut={(e) => {
             const related = e.relatedTarget as Node | null
@@ -536,7 +581,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             position: 'relative',
             overflow: 'auto', maxHeight: '70vh', borderRadius: 4,
             cursor: cmdDown ? 'pointer' : dragging ? 'grabbing' : 'grab',
-            userSelect: dragging ? 'none' : undefined,
           }}
         >
           <PeleDiagram
@@ -567,10 +611,10 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               ref={fullVpRef}
               className={ZONE_CLASS}
               onPointerDown={startPan}
+              onDragStart={(e) => e.preventDefault()}
               style={{
                 position: 'absolute', inset: 0, overflow: 'auto', padding: '56px 24px 40px',
                 cursor: dragging ? 'grabbing' : 'grab',
-                userSelect: dragging ? 'none' : undefined,
               }}
             >
               <PeleDiagram
@@ -610,6 +654,15 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           </div>
         </>,
         document.body,
+      )}
+      {actionMenu && (
+        <PopupMenu
+          x={actionMenu.x}
+          y={actionMenu.y}
+          items={actionItems}
+          onClose={closeActionMenu}
+          zIndex={full ? 800 : 300}
+        />
       )}
     </>
   )
