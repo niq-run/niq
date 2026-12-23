@@ -2825,6 +2825,7 @@ export default function App() {
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        visible={visible}
         paneIndex={pi}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}

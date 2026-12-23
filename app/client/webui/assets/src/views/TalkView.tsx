@@ -96,9 +96,13 @@ interface TalkViewProps {
   // "return to the live bottom" signal: even if the user had scrolled up to
   // read, we re-engage the follow and scroll to the newest content.
   scrollToBottomSignal?: number
-  // False while this view is cached but hidden (single mode): local state
-  // stays, but overlays must not show over the visible conversation.
+  // The pane currently receiving keyboard/control focus (in split view);
+  // false for a cached but hidden view in single mode.
   active?: boolean
+  // Whether this view is actually on screen. Both split panes are visible
+  // even though only one is active, so overlays follow visibility rather than
+  // focus and a pane's full-screen reader must survive focusing the other pane.
+  visible?: boolean
   // Which pane this view is (0 | 1), for the global keyboard-focus owner.
   paneIndex?: 0 | 1
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
@@ -126,7 +130,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -435,12 +439,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, onQuickSend, viewShown: active,
+    scrollToEvent, deactivateFollow, onQuickSend, viewShown: visible,
   }), [
     dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
     expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, onQuickSend, active,
+    scrollToEvent, deactivateFollow, onQuickSend, visible,
   ])
 
   // Approval pill, rendered in the header right after the title (no shadow —
@@ -692,11 +696,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               // The close mark sits beside the jump arrows, so it takes a
               // smaller glyph and a tighter frame: an X reads heavier than a
               // chevron at the same size.
-              style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
+              style={split ? { ...arrowBtn, padding: '0 7px' } : arrowBtn}
             >
               {split ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M1.75 1.75l8.5 8.5M10.25 1.75l-8.5 8.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                  <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">

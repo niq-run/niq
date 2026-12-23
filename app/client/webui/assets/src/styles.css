@@ -96,6 +96,17 @@ html, body {
    staying at a fixed 12px while the prose around it grows. 0.86em is that same
    12px at the default 14px body. */
 .md-content table { border-collapse: collapse; margin: 8px 0; font-size: 0.86em; }
+/* Tables scroll sideways inside their own strip when wider than the reply;
+   the header cells carry a right-edge drag handle for sizing columns. */
+.md-content .md-table-wrap { max-width: 100%; overflow-x: auto; margin: 8px 0; }
+.md-content .md-table-wrap > table { margin: 0; }
+.md-content .md-table-wrap th { position: relative; }
+.md-content .md-table-wrap th::after {
+  content: ''; position: absolute; top: 4px; bottom: 4px; right: 0; width: 3px;
+  border-radius: 2px; background: transparent; pointer-events: none;
+  transition: background 0.12s;
+}
+.md-content .md-table-wrap th:hover::after { background: var(--niq-md-border, #525252); }
 .md-content th, .md-content td {
   padding: 6px 10px; text-align: left;
   border: 1px solid var(--niq-md-border, #525252);

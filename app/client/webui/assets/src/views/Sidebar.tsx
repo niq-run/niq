@@ -3068,8 +3068,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               }}
             >
               {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
-                  the other two pin a palette. Keeping the menu open lets the
-                  user compare the two themes without reopening it. */}
+                  the other two pin a palette. Picking a mode closes the menu. */}
               <div style={{ ...footerMenuRow, cursor: 'default' }}>
                 <span style={footerMenuLabel}>{t('theme.label')}</span>
                 <ChoicePills
@@ -3079,12 +3078,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     { value: 'dark', label: t('theme.state.dark') },
                     { value: 'light', label: t('theme.state.light') },
                   ]}
-                  onChange={setThemeMode}
+                  onChange={(v) => {
+                    setThemeMode(v)
+                    setPreviewScheme(null)
+                    setSchemeQuery('')
+                    setSchemeMenuOpen(false)
+                    setFooterMenuOpen(false)
+                  }}
                 />
               </div>
-              {/* Color scheme row: one line, click toggles the grouped schemes
-                  submenu (it stays open while the pointer moves away);
-                  hovering a scheme previews it globally, clicking confirms it. */}
+              {/* Color scheme row: hover previews a scheme globally, clicking
+                  confirms it and closes the footer flyout (and its submenu). */}
               <div style={{ position: 'relative' }}>
                 <div
                   style={{ ...footerMenuRow, cursor: 'pointer' }}
@@ -3149,7 +3153,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                   className={previewing ? 'btn-hover is-active' : 'btn-hover'}
                                   onMouseDown={(e) => e.preventDefault()}
                                   onMouseEnter={() => setPreviewScheme(sc)}
-                                  onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    confirmScheme(sc.id)
+                                    setPreviewScheme(null)
+                                    setSchemeQuery('')
+                                    setSchemeMenuOpen(false)
+                                    setFooterMenuOpen(false)
+                                  }}
                                   style={{ ...schemeSubmenuRow }}
                                 >
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
