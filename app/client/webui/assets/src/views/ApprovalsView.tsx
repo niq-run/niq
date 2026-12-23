@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import ViewHeader from '../components/shell/ViewHeader'
@@ -20,15 +20,41 @@ interface ApprovalsViewProps {
 export default function ApprovalsView({ pending, decided, onAnswer, isMobile, focusId }: ApprovalsViewProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  // A focus jump scrolls the list itself, once, after the target card has
+  // rendered and settled its height. Align the card's top near the top edge
+  // (not its centre): a tall approval card centred would leave its header off
+  // screen and read like the scroll landed on the wrong item.
+  const scrolledFocusRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!focusId) return
-    const el = document.getElementById('elicitation-' + focusId)
-    if (!el || typeof el.scrollIntoView !== 'function') return
-    const raf = requestAnimationFrame(() => {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (!focusId) {
+      scrolledFocusRef.current = null
+      return
+    }
+    if (scrolledFocusRef.current === focusId) return
+    if (!document.getElementById('elicitation-' + focusId) || !scrollerRef.current) return
+    let raf1 = 0
+    let raf2 = 0
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const scroller = scrollerRef.current
+        const el = document.getElementById('elicitation-' + focusId)
+        if (!scroller || !el) return
+        const scrollerRect = scroller.getBoundingClientRect()
+        const elRect = el.getBoundingClientRect()
+        // Small top inset (< the 10px gap between cards) so the previous card
+        // cannot peek above the focused one.
+        const top = elRect.top - scrollerRect.top + scroller.scrollTop - 8
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+        scroller.scrollTo({ top: Math.max(0, Math.min(maxTop, top)), behavior: 'smooth' })
+        scrolledFocusRef.current = focusId
+      })
     })
-    return () => cancelAnimationFrame(raf)
-  }, [focusId])
+    return () => {
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+    }
+  }, [focusId, pending.length, decided.length])
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -42,7 +68,7 @@ export default function ApprovalsView({ pending, decided, onAnswer, isMobile, fo
           ) : undefined}
         />
       )}
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: isMobile ? 16 : 24 }}>
+      <div ref={scrollerRef} style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: isMobile ? 16 : 24 }}>
         {pending.length === 0 && decided.length === 0 && (
           <div style={{ color: colors.textDim, fontSize: fontSizes.md }}>{t('elicitations.empty')}</div>
         )}
@@ -63,7 +89,13 @@ export default function ApprovalsView({ pending, decided, onAnswer, isMobile, fo
               {t('elicitations.history')}
             </div>
             {decided.map((e) => (
-              <ElicitationCard key={e.id} entry={e} onAnswer={onAnswer} />
+              <ElicitationCard
+                key={e.id}
+                entry={e}
+                onAnswer={onAnswer}
+                anchorId={'elicitation-' + e.id}
+                highlight={focusId === e.id}
+              />
             ))}
           </>
         )}

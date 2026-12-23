@@ -594,7 +594,6 @@ export const en = {
   'talk.processGroup.expand': 'expand',
   'talk.processGroup.collapse': 'collapse',
   'talk.approvalBanner': '{n} approvals waiting',
-  'talk.approvalPopover.review': 'Review',
   'talk.approvalPopover.openAll': 'Open all approvals',
   'talk.charsPreserved': '{n} chars preserved',
   'talk.badge.tip.detail': 'Click to view details',

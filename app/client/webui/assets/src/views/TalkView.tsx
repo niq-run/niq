@@ -454,7 +454,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // the header row is flat like the rest of the chrome). It opens a compact
   // approve/reject list in place; the full view is one more click away.
   const approvalPill = pendingApprovals.length > 0 && onOpenApprovals ? (
-    <ApprovalPopover approvals={pendingApprovals} onOpenApproval={onOpenApproval} onOpenApprovals={onOpenApprovals} />
+    <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApproval={onOpenApproval} onOpenApprovals={onOpenApprovals} />
   ) : null
 
   // The gap left above a row the arrows land on. Back-to-top uses 0 instead
