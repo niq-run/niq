@@ -3477,11 +3477,15 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highl
 // block (label or id) on the left and the meta block (id + activity wording)
 // on the right. The hovered block takes priority and keeps its whole natural
 // width; the other takes the remaining room and fades at its clipped edge with
-// a gradient mask. With no hover the name block wins by default.
+// a gradient mask. With no hover the name block wins by default, except when
+// there is an activity status pill (e.g. 工作中): then the meta block wins so
+// the pill stays whole and the left-hand text gives way. Once the pointer is
+// on the row, priority follows the pointer instead.
 function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
   name: string
   // The row under the pointer. Leaving it returns the blocks to the default
-  // (name) priority; moving between them does not.
+  // priority (meta when a status pill is present, name otherwise); moving
+  // between them keeps the pointer's choice.
   rowHovered?: boolean
   // Cmd/Ctrl-held detail mode shows only the leftmost remark/ID (the caller
   // adds the 查看详情 hint on the right): the meta block fades out in place.
@@ -3498,8 +3502,11 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   lineHeight: number | string
   idFontSize: number
 }) {
-  const [preferMeta, setPreferMeta] = useState(false)
-  useEffect(() => { if (!rowHovered) setPreferMeta(false) }, [rowHovered])
+  // null = the pointer has not chosen (or the row is not hovered): fall back
+  // to the status-pill default below. While hovered, the pointer position
+  // sets an explicit preference.
+  const [preferMeta, setPreferMeta] = useState<boolean | null>(null)
+  useEffect(() => { if (!rowHovered) setPreferMeta(null) }, [rowHovered])
   // Priority follows the POINTER, measured against the blocks' natural widths
   // and the row's box -- not against their current (animated) widths. Deciding
   // from the rendered layout fed back into itself: changing a width moved the
@@ -3530,7 +3537,9 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   const metaInnerRef = useRef<HTMLSpanElement>(null)
   const hasMetaContent = !!aux || !!status
   const hasMeta = !hideMeta && hasMetaContent
-  const metaWins = preferMeta && !hideMeta
+  // An activity pill (工作中 / 限流重试中 / 压缩中) outranks the left text by
+  // default; without one the name keeps its normal default priority.
+  const metaWins = !hideMeta && (preferMeta ?? !!status)
 
   const measure = () => {
     const nb = nameBlockRef.current

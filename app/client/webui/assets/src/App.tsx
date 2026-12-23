@@ -2671,7 +2671,8 @@ export default function App() {
         ref={ratioMenuRef}
         onContextMenu={(e) => e.preventDefault()}
         style={{
-          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
+          // Above the split divider (800) and pane-level full screen layers.
+          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 810,
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
           borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)', padding: 4,
@@ -3088,7 +3089,11 @@ export default function App() {
                           setRatioMenu({ x: r.left + r.width / 2, y: e.clientY })
                         }}
                         title={t('talk.split.resize')}
-                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
+                        // Keep the divider and its handle above pane-level full
+                        // screen layers (response 600, diagram 700), which live
+                        // inside the neighbouring pane shells. App-level layers
+                        // portal to <body>, so they still cover the divider.
+                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 800 }}
                       >
                         <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
                         {/* The divider's handle: the same pill as the sidebar's
