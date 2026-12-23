@@ -488,11 +488,11 @@ input[type='checkbox']:disabled {
   --cb-accent: rgb(60, 120, 180);
 }
 
-/* Pele diagrams: the renderer sizes its own responsive SVG (max-width:100%)
-   and zooms by changing its viewBox, so don't force width/height here. Centre
-   diagrams narrower than the conversation column, and keep subgraph borders
-   on the neutral divider like the old Mermaid theme (node borders stay on the
-   accent via --pele-border). */
+/* Pele diagrams: MermaidBlock sizes the SVG to a contain-fit canvas in JS and
+   zooms by changing its viewBox, so don't force width/height here. Centre
+   diagrams narrower than the canvas (tall fits are width-constrained), and
+   keep subgraph borders on the neutral divider like the old Mermaid theme
+   (node borders stay on the accent via --pele-border). */
 .niq-mermaid { width: 100%; }
 .niq-mermaid > svg.pele { display: block; margin: 0 auto; }
 .niq-mermaid .pele-cluster > rect { stroke: var(--niq-pele-cluster-border, var(--pele-border)); }

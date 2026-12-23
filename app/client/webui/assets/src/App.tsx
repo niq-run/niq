@@ -25,6 +25,7 @@ import { isEditableTarget, isMacPlatform, isMacOS } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
+import { PaneIndexContext } from './components/talk/fullscreen'
 import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
@@ -1028,11 +1029,6 @@ export default function App() {
     // updatePaneViewSettings is a stable closure over the state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // The talk input's default panel height, reported by the sidebar from its
-  // fixed bottom band. The composer sizes itself to this line; the sidebar
-  // never stretches to the composer, so a memory of a manually resized box
-  // cannot drag the sidebar's divider with it.
-  const [composerDefaultHeight, setComposerDefaultHeight] = useState<number | undefined>(undefined)
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -2754,7 +2750,6 @@ export default function App() {
       onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
       onFocus={() => focusPane(pi)}
       contentWidth={talkColumnMax(paneViewSettings[pi])}
-      defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
       roundUsages={pi === 1 ? rightRoundUsages : leftRoundUsages}
     />
@@ -2782,6 +2777,7 @@ export default function App() {
         pointerEvents: visible ? 'auto' : 'none',
       }}
     >
+      <PaneIndexContext.Provider value={pi}>
       <FreezeWhenHidden active={visible}>
       <TalkView
         events={stream.events}
@@ -2833,6 +2829,7 @@ export default function App() {
         scopeSeq={stream.scopeSeq}
       />
       </FreezeWhenHidden>
+      </PaneIndexContext.Provider>
     </div>
   )
   }
@@ -2921,7 +2918,6 @@ export default function App() {
         splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
-        onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
         onWidthChange={setSidebarWidthPx}
         onResizingChange={setSidebarResizing}
@@ -3061,7 +3057,7 @@ export default function App() {
         // Multi mode keeps the one combined view, re-keyed on the stream scope
         // as before.
         ) : view === 'talk' ? (
-          <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'}  style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'} data-pane-shell={splitShown ? undefined : 0} style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {splitShown ? (
               // Two independent conversations, one composer each. The divider
               // between them drags the width share.
@@ -3147,7 +3143,9 @@ export default function App() {
                       // its composer drive; capture so it wins over the pane's own
                       // handlers (a link, a selection, a menu).
                       onMouseDownCapture={() => focusPane(pi)}
+                      data-pane-shell={pi}
                       style={{
+                        position: 'relative',
                         flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
                         minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
                       }}

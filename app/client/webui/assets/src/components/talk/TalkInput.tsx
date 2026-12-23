@@ -19,6 +19,7 @@ import { prefetchPrograms, programEntry, useProgramsVersion } from '../../servic
 import { registerReference, type ReferenceInfo } from '../../services/references'
 import { isDesktopShell, readDesktopPaste } from '../../services/desktop'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
+import { TALK_COMPOSER_EDITOR_H } from '../../layoutMetrics'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
@@ -218,10 +219,6 @@ interface TalkInputProps {
   // The worker single-selection fixes on, when there is one. The chip shows it
   // even before the message has an explicit target.
   fixedWorker?: string
-  // The panel height that puts the composer's top border on the sidebar's
-  // divider, reported by the sidebar. Used as the default box height (and the
-  // height a double-click resets to); undefined when there is no such divider.
-  defaultPanelHeight?: number
   // Latest completed round's usage per worker, taken from the pane's timeline
   // (reason.end events). The composer's own context readout prefers this over
   // the one-shot context.status snapshot so every round — including tool-call
@@ -241,7 +238,7 @@ interface TalkInputProps {
   promptChoices?: string[]
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -1861,21 +1858,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   //
   // The draft matches the sidebar items (16px desktop, 19px on a phone).
   const editorFont = isMobile ? fontSizes.xl + 1 : fontSizes.lg
-  // Default box height. The sidebar reports the panel height whose top border
-  // lands on its divider; subtract the panel's non-editor chrome (action row
-  // 30 + bottom padding 12 + top border 1). Without a sidebar divider (mobile,
-  // or a non-swapped nav) fall back to the old 3-row box plus the resize band.
-  const COMPOSER_CHROME_H = 43
-  const editorDefaultH = defaultPanelHeight === undefined
-    ? 79 + (isMobile ? 30 : 26)
-    // Clamped to the window: an expanded sidebar can report a band taller than
-    // the screen, and the reset must still leave the conversation usable.
-    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), Math.round(defaultPanelHeight - COMPOSER_CHROME_H)))
-  // The sidebar line is also the drag floor: the box may grow above the
-  // default but never be pulled below it.
-  const minEditorH = defaultPanelHeight === undefined
-    ? MIN_BOX_H
-    : Math.max(MIN_BOX_H, editorDefaultH)
+  // Fixed desktop default: the editor plus its chrome (action row 30 +
+  // bottom padding 12 + top border 1 = 43) is 146px, the same height as the
+  // collapsed swapped-sidebar band + footer above the window bottom, so the
+  // composer's top border stays on the sidebar's divider without measuring the
+  // DOM at runtime. Mobile has no sidebar divider and keeps its own defaults.
+  // Clamped to the window so a very short window still leaves room to read.
+  const editorDefaultH = isMobile
+    ? 79 + 30
+    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), TALK_COMPOSER_EDITOR_H))
+  // The default is also the drag floor: the box may grow above it but never
+  // be pulled below it on desktop.
+  const minEditorH = isMobile ? MIN_BOX_H : Math.max(MIN_BOX_H, editorDefaultH)
   // Content-driven growth stops at eight lines; the scroller takes over after
   // that. Never below the default, and the window's own cap still wins.
   const editorMaxH = Math.max(

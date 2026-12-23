@@ -304,7 +304,7 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -835,6 +835,40 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     darkAccent: [60, 120, 180],
     darkSurface: DARK_BASE_SURFACE,
     css: crtCss(60, 120, 180),
+  },
+  {
+    // VS Code 2026 Dark / Light — the current default workbench themes from
+    // microsoft/vscode (theme-defaults/themes/2026-dark.json and
+    // 2026-light.json). Dark: #121314 editor canvas, #191A1B sidebar/panel
+    // chrome, #202122 menus and widgets, #242526 line highlight/code blocks,
+    // #297AA0 primary button and #48A0C7 link/focus blues. Light: #FFFFFF
+    // editor, #FAFAFD chrome, #F0F0F3 hover/tabs, #0069CC primary blue and
+    // #202020 foreground.
+    key: 'vscode2026',
+    darkLabelKey: 'theme.scheme.vscode2026Dark',
+    lightLabelKey: 'theme.scheme.vscode2026Light',
+    darkAccent: [41, 122, 160], // #297AA0
+    lightAccent: [0, 105, 204], // #0069CC
+    darkSurface: {
+      bg: '#121314', bgLight: '#242526', bgLighter: '#2c2d2e', bgChip: '#202122',
+      inputBg: '#191a1b', panelBg: '#191a1b', trackBg: '#191a1b', selectedBg: '#121314', overlayBg: '#202122',
+      border: '#333536', borderLight: '#2a2b2c', eventRowBorder: '#242526', detailBg: '#191a1b', detailBorder: '#2a2b2c',
+    },
+    lightSurface: {
+      bg: '#ffffff', bgLight: '#f7f7fa', bgLighter: '#f0f0f3', bgChip: '#eaeaea',
+      inputBg: '#fafafd', panelBg: '#fafafd', trackBg: '#f0f0f3', selectedBg: '#ffffff', overlayBg: '#fafafd',
+      border: '#d8d8d8', borderLight: '#e4e5e6', eventRowBorder: '#f0f1f2', detailBg: '#fafafd', detailBorder: '#e4e5e6',
+    },
+    darkExtra: {
+      text: '#bfbfbf', textMuted: '#a9abad', replyText: '#bbbebf', textDim: '#8c8c8c', textDimmed: '#6e7071',
+      onAccent: '#ffffff', toolRequested: '#e5ba7d', toolCompleted: '#73c991', toolFailed: '#f48771', warn: '#e5ba7d',
+      detailLabel: '#8c8c8c', detailValue: '#bfbfbf',
+    },
+    lightExtra: {
+      text: '#202020', textMuted: '#383838', replyText: '#202020', textDim: '#606060', textDimmed: '#8a8a8a',
+      onAccent: '#ffffff', toolRequested: '#895503', toolCompleted: '#388a34', toolFailed: '#ad0707', warn: '#895503',
+      detailLabel: '#606060', detailValue: '#202020',
+    },
   },
 ]
 

@@ -10,11 +10,13 @@
 // Zooming / panning use Pele's built-in `Zoom` controller attached by mount():
 // pinch / Cmd(Ctrl)+wheel zoom, drag pans a zoomed diagram, double-click zooms
 // or resets, and +/-/0/arrow keys work when it has focus. The toolbar keeps the
-// existing WebUI controls (percent, 复位, 适应, wheel-zoom preference, Copy as
-// PNG, full screen) and drives that Zoom instance instead of maintaining a
-// second zoom implementation. Tall diagrams keep a 70vh scroll cap; when the
-// diagram is at fit size a drag scrolls the overflow, and once zoomed Pele owns
-// the drag-to-pan gesture.
+// existing WebUI controls (percent, 复位, wheel-zoom preference, export/copy,
+// full screen) and drives that Zoom instance instead of maintaining a second
+// zoom implementation. Every diagram starts contain-fitted to its canvas — as
+// wide or as tall as the viewport allows, whichever fills first, with no
+// scrollbars — and 复位 returns to that default fit after manual adjustments.
+// Full screen has two levels (app-level or split-pane-level), selectable from
+// the dropdown beside the toolbar button or via Cmd/Ctrl(+Shift)+click.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MathResolver, Mounted, Zoom } from 'pele'
@@ -22,10 +24,11 @@ import { fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import PopupMenu from '../ui/PopupMenu'
-import { isMacPlatform } from '../../shortcuts'
 import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
+import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
+import FullscreenSplitButton from './FullscreenSplitButton'
 
 interface MermaidBlockProps {
   code: string
@@ -33,7 +36,10 @@ interface MermaidBlockProps {
   colors: Palette
 }
 
-const MAX_ZOOM = 4
+// Pele measures maxScale against the natural SVG scale, while a contained fit
+// can already be several times natural size for a small diagram on a wide or
+// full-screen canvas. Keep enough headroom above that fit for zooming in.
+const MAX_ZOOM = 16
 const ZONE_CLASS = 'niq-mermaid-zone'
 const WHEEL_ZOOM_KEY = 'niq-mermaid-wheel-zoom'
 const WHEEL_ZOOM_EVENT = 'niq:mermaid-wheel-zoom'
@@ -119,6 +125,7 @@ interface PeleDiagramProps {
   code: string
   labels: { zoomIn: string; zoomOut: string; reset: string }
   wheelZoom: boolean
+  fullHeight?: boolean
   onZoom?: (zoom: Zoom | null) => void
   onSvg?: (svg: string) => void
   onScale?: (ratio: number) => void
@@ -127,10 +134,16 @@ interface PeleDiagramProps {
 }
 
 // One mounted Pele diagram (inline or full screen). Pele inserts the SVG and
-// its own ResizeObserver-managed responsive layout into `host`; React never
-// owns that subtree, so theme changes repaint via the CSS variables on the
-// ancestor without touching the rendered SVG.
-function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady, onError }: PeleDiagramProps) {
+// its own responsive layout into `host`; React never owns that subtree, so
+// theme changes repaint via the CSS variables on the ancestor without touching
+// the rendered SVG.
+//
+// A diagram starts contain-fitted inside its canvas: whichever of the canvas
+// width or height fills first decides the scale, the other dimension follows
+// the diagram's aspect ratio, and nothing overflows (no scrollbars). The
+// fitted style is captured as Pele's reset base, so Pele's own reset paths and
+// our fit calculation agree.
+function PeleDiagram({ code, labels, wheelZoom, fullHeight, onZoom, onSvg, onScale, onReady, onError }: PeleDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wheelZoomRef = useRef(wheelZoom)
   wheelZoomRef.current = wheelZoom
@@ -144,7 +157,10 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
     let mounted: Mounted | null = null
     let zoom: Zoom | null = null
     let raf = 0
+    let fitRaf = 0
+    let pendingForceFit = false
     let observer: ResizeObserver | null = null
+    let fitBase: { width: number; height: number } | null = null
     const reportScale = () => {
       if (!zoom) return
       const fit = zoom.fit || 1
@@ -158,7 +174,60 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
       })
     }
     const onZoomEvent = () => scheduleScale()
-    const ZOOM_EVENTS = ['pointerup', 'pointercancel', 'dblclick', 'keydown', 'keyup', 'click', 'touchend', 'gestureend'] as const
+    // How large the diagram should render to fill the canvas without ever
+    // overflowing it: width fills for landscape diagrams, height fills (at the
+    // 70vh inline cap or the full-screen viewport) for portrait/tall ones.
+    const fitTarget = () => {
+      const svg = host.firstElementChild
+      if (!svg || svg.localName !== 'svg') return null
+      const naturalWidth = Number(svg.getAttribute('width')) || 0
+      const naturalHeight = Number(svg.getAttribute('height')) || 0
+      if (!(naturalWidth > 0 && naturalHeight > 0)) return null
+      const availWidth = host.clientWidth
+      const availHeight = fullHeight ? host.clientHeight : window.innerHeight * 0.7
+      if (!(availWidth > 0 && availHeight > 0)) return null
+      const scale = Math.min(availWidth / naturalWidth, availHeight / naturalHeight)
+      if (!(scale > 0) || !Number.isFinite(scale)) return null
+      return {
+        width: Math.max(1, naturalWidth * scale),
+        height: Math.max(1, naturalHeight * scale),
+      }
+    }
+    const applyFit = (force: boolean) => {
+      if (!zoom) return
+      const svg = host.firstElementChild
+      if (!svg || svg.localName !== 'svg') return
+      const target = fitTarget()
+      if (!target) return
+      if (!force && fitBase && Math.abs(fitBase.width - target.width) < 0.5 && Math.abs(fitBase.height - target.height) < 0.5) return
+      // Leave any active zoom first so Pele restores its stored base style
+      // before we replace it with our fitted width/height.
+      zoom.reset()
+      const el = svg as SVGElement
+      el.style.width = `${target.width}px`
+      el.style.height = `${target.height}px`
+      el.style.maxWidth = 'none'
+      el.style.margin = '0 auto'
+      // refresh() captures the fitted style as the reset base and recalculates
+      // fit from it, so reset / 100% means this contain-fit state.
+      zoom.refresh()
+      fitBase = target
+      scheduleScale()
+    }
+    const scheduleFit = (force: boolean) => {
+      pendingForceFit ||= force
+      if (fitRaf) return
+      fitRaf = requestAnimationFrame(() => {
+        fitRaf = 0
+        const forced = pendingForceFit
+        pendingForceFit = false
+        applyFit(forced)
+      })
+    }
+    const onWindowResize = () => {
+      scheduleScale()
+      scheduleFit(false)
+    }
     // Plain-wheel zoom (the per-project "滚轮缩放" preference) sits in the
     // capture phase so it runs before Pele's modifier-wheel handler and can
     // stop that handler for the unmodified wheel. Cmd/Ctrl+wheel stays Pele's
@@ -174,6 +243,7 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
       scheduleScale()
     }
 
+    const ZOOM_EVENTS = ['pointerup', 'pointercancel', 'dblclick', 'keydown', 'keyup', 'click', 'touchend', 'gestureend'] as const
     host.innerHTML = ''
     ;(async () => {
       try {
@@ -184,7 +254,14 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
         const instance = await pele.mountAsync(host, code, {
           math,
           zoom: { always: true, maxScale: MAX_ZOOM, controls: false, labels },
-          onRender: (result) => { if (!disposed) callbacksRef.current.onSvg?.(result.svg) },
+          onRender: (result) => {
+            if (disposed) return
+            callbacksRef.current.onSvg?.(result.svg)
+            // A re-render (font load / adaptive width) gives Pele a fresh SVG
+            // with its default style; refit on the next frame, after Pele's own
+            // resize handling has finished.
+            if (zoom) scheduleFit(true)
+          },
           onError: (error) => { if (!disposed) callbacksRef.current.onError?.(error) },
         })
         if (disposed) {
@@ -199,13 +276,17 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
         }
         zoom = instance.zoom ?? null
         callbacksRef.current.onZoom?.(zoom)
+        if (zoom) {
+          applyFit(false)
+          if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(onWindowResize)
+            observer.observe(host)
+          }
+          window.addEventListener('resize', onWindowResize)
+        }
         for (const name of ZOOM_EVENTS) host.addEventListener(name, onZoomEvent)
         host.addEventListener('wheel', onZoomEvent)
         host.addEventListener('wheel', onWheelCapture, { capture: true, passive: false })
-        if (typeof ResizeObserver !== 'undefined') {
-          observer = new ResizeObserver(scheduleScale)
-          observer.observe(host)
-        }
         callbacksRef.current.onReady?.()
         scheduleScale()
       } catch (error) {
@@ -216,7 +297,9 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
     return () => {
       disposed = true
       if (raf) cancelAnimationFrame(raf)
+      if (fitRaf) cancelAnimationFrame(fitRaf)
       observer?.disconnect()
+      window.removeEventListener('resize', onWindowResize)
       for (const name of ZOOM_EVENTS) host.removeEventListener(name, onZoomEvent)
       host.removeEventListener('wheel', onZoomEvent)
       host.removeEventListener('wheel', onWheelCapture, true)
@@ -228,9 +311,19 @@ function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady,
     // remounts with translated Pele reset labels; colours are intentionally not
     // dependencies (Pele themes through inherited CSS variables).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, labels.zoomIn, labels.zoomOut, labels.reset])
+  }, [code, labels.zoomIn, labels.zoomOut, labels.reset, fullHeight])
 
-  return <div ref={hostRef} className="niq-mermaid niq-pele" style={{ width: '100%' }} />
+  return (
+    <div
+      ref={hostRef}
+      className="niq-mermaid niq-pele"
+      style={{
+        width: '100%',
+        ...(fullHeight ? { height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' } : null),
+        overflow: 'hidden',
+      }}
+    />
+  )
 }
 
 export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) {
@@ -238,7 +331,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const projectScope = useProjectScope()
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
-  const [full, setFull] = useState(false)
+  const [fullMode, setFullMode] = useState<FullscreenMode | null>(null)
+  const full = fullMode !== null
+  const fsPlacement = useFullscreenPlacement(fullMode ?? 'app')
   const [zoomRatio, setZoomRatio] = useState(1)
   const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
   const cmdDown = useMetaKey()
@@ -246,12 +341,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
   const [actionMenu, setActionMenu] = useState<{ x: number; y: number } | null>(null)
   const [overflowMenu, setOverflowMenu] = useState<{ x: number; y: number } | null>(null)
+  const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
   const [compactToolbar, setCompactToolbar] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const actionTimerRef = useRef(0)
 
-  const vpRef = useRef<HTMLDivElement>(null)
-  const fullVpRef = useRef<HTMLDivElement>(null)
   const inlineZoomRef = useRef<Zoom | null>(null)
   const fullZoomRef = useRef<Zoom | null>(null)
   const inlineSvgRef = useRef('')
@@ -271,7 +365,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const handleError = useCallback((err: unknown) => {
     const message = String((err as { message?: unknown } | null)?.message ?? err ?? '')
     setError(message || 'diagram error')
-    setFull(false)
+    setFullMode(null)
   }, [])
   const onInlineZoom = useCallback((zoom: Zoom | null) => { inlineZoomRef.current = zoom }, [])
   const onFullZoom = useCallback((zoom: Zoom | null) => { fullZoomRef.current = zoom }, [])
@@ -296,12 +390,13 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     if (!full) return
     // Escape through the shared stack: this diagram layer is on top, so it eats
     // the first Escape without also closing the full-screen reply beneath it.
-    return pushEscape(() => setFull(false))
+    return pushEscape(() => setFullMode(null))
   }, [full])
 
   useEffect(() => () => window.clearTimeout(actionTimerRef.current), [])
   const closeActionMenu = useCallback(() => setActionMenu(null), [])
   const closeOverflowMenu = useCallback(() => setOverflowMenu(null), [])
+  const closeFullMenu = useCallback(() => setFullMenu(null), [])
   // The export/copy menu may live over the full-screen diagram layer; its
   // Escape must close the menu first, not the layer behind it.
   useEffect(() => {
@@ -312,8 +407,12 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     if (!overflowMenu) return
     return pushEscape(closeOverflowMenu)
   }, [overflowMenu, closeOverflowMenu])
-  // Narrow diagram cards move Reset/Fit/Wheel zoom into one overflow menu so
-  // the primary zoom + export + full-screen controls stay on a single row.
+  useEffect(() => {
+    if (!fullMenu) return
+    return pushEscape(closeFullMenu)
+  }, [fullMenu, closeFullMenu])
+  // Narrow diagram cards move Reset/Wheel zoom into one overflow menu so the
+  // primary zoom + export + full-screen controls stay on a single row.
   useLayoutEffect(() => {
     const el = toolbarRef.current
     if (!el) return
@@ -343,41 +442,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     window.dispatchEvent(new Event(WHEEL_ZOOM_EVENT))
   }
 
-  // Drag-to-pan is Pele's while zoomed. At fit size a tall diagram can still
-  // overflow the 70vh viewport, so a drag scrolls the region like before.
-  const dragRef = useRef<{ vp: HTMLElement; x: number; y: number; left: number; top: number } | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const activeZoom = () => (full ? fullZoomRef.current : inlineZoomRef.current)
-  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || e.pointerType === 'touch') return
-    if (isMacPlatform() ? e.metaKey : e.ctrlKey) return
-    const zoom = activeZoom()
-    if (zoom && zoom.scale > zoom.fit * 1.001) return
-    const vp = e.currentTarget
-    if (vp.scrollHeight <= vp.clientHeight + 1 && vp.scrollWidth <= vp.clientWidth + 1) return
-    e.preventDefault()
-    dragRef.current = { vp, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop }
-    setDragging(true)
-  }
-  useEffect(() => {
-    if (!dragging) return
-    const move = (e: PointerEvent) => {
-      const d = dragRef.current
-      if (!d) return
-      d.vp.scrollLeft = d.left - (e.clientX - d.x)
-      d.vp.scrollTop = d.top - (e.clientY - d.y)
-    }
-    const stop = () => { dragRef.current = null; setDragging(false) }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-    window.addEventListener('pointercancel', stop)
-    return () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-      window.removeEventListener('pointercancel', stop)
-    }
-  }, [dragging])
-
   const applyZoomAction = useCallback((action: (zoom: Zoom) => void) => {
     const zoom = fullRef.current ? fullZoomRef.current : inlineZoomRef.current
     if (!zoom) return
@@ -387,29 +451,23 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   }, [])
   const zoomOut = () => applyZoomAction(zoom => zoom.zoomBy(1 / 1.25))
   const zoomIn = () => applyZoomAction(zoom => zoom.zoomBy(1.25))
-  // Pele's built-in reset returns the responsive SVG to its fitted 100% state
-  // (the same default a freshly mounted diagram has). The old `复位` and
-  // `适应` buttons both drive that one built-in fit controller now.
+  // Pele's built-in reset restores the contain-fit base captured when the
+  // diagram mounted (or last resized), so 复位 returns to the default state.
   const resetZoom = () => applyZoomAction(zoom => zoom.reset())
-  const fitToScreen = () => applyZoomAction(zoom => zoom.reset())
-  const fitRef = useRef(fitToScreen)
-  fitRef.current = fitToScreen
   const resetRef = useRef(resetZoom)
   resetRef.current = resetZoom
 
-  // Full-screen diagram shortcuts: F fits the diagram to the viewport, R
-  // restores the 100% zoom. Capture phase so keys do not leak to the reader
-  // (or composer) underneath the full-screen layer.
+  // Full-screen diagram shortcut: R restores the fit-to-canvas default.
+  // Capture phase so the key does not leak to the reader (or composer)
+  // underneath the full-screen layer.
   useEffect(() => {
     if (!full) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
-      const key = e.key.toLowerCase()
-      if (key !== 'f' && key !== 'r') return
+      if (e.key.toLowerCase() !== 'r') return
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (key === 'f') fitRef.current()
-      else resetRef.current()
+      resetRef.current()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -485,15 +543,15 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const iconBtn: CSSProperties = {
     ...btn, width: 24, padding: 0,
   }
-  // Cmd+click (macOS; Ctrl+click elsewhere) on the diagram opens the same
-  // full-screen layer as the toolbar button. Ignore clicks on links inside the
-  // SVG so external links keep working.
+  // Cmd/Ctrl+click (macOS/elsewhere) on the diagram opens app-level full
+  // screen; adding Shift opens it in the split pane. Ignore clicks on links
+  // inside the SVG so external links keep working.
   const openFullscreenFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const mod = isMacPlatform() ? e.metaKey : e.ctrlKey
-    if (!mod || (e.target as Element | null)?.closest?.('a')) return
+    const mode = fullscreenShortcutMode(e)
+    if (!mode || (e.target as Element | null)?.closest?.('a')) return
     e.preventDefault()
     e.stopPropagation()
-    setFull(true)
+    setFullMode(mode)
   }
   const cmdHover = cmdDown && hoverDiagram
   const hoverTint = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)'
@@ -561,7 +619,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   ]
   const overflowItems = [
     { label: t('mermaid.reset'), onSelect: resetZoom },
-    { label: t('mermaid.fit'), onSelect: fitToScreen },
     {
       label: t('mermaid.wheelZoom'),
       title: t('mermaid.wheelZoomHint'),
@@ -602,7 +659,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       ) : (
         <>
           <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
-          <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
           {wheelZoomBtn}
         </>
       )}
@@ -629,13 +685,26 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       >
         <div ref={toolbarRef} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
           {zoomControls}
-          <button className="btn-hover" onClick={() => setFull(true)} style={{ ...btn, marginLeft: 'auto' }}>{t('mermaid.fullscreen')}</button>
+          <FullscreenSplitButton
+            colors={colors}
+            label={t('mermaid.fullscreen')}
+            title={t('mermaid.fullscreen')}
+            menuTitle={t('fullscreen.menu')}
+            menuOpen={!!fullMenu}
+            style={{ marginLeft: 'auto' }}
+            onPrimary={(e) => setFullMode(fullscreenClickMode(e))}
+            onToggleMenu={(e) => {
+              e.stopPropagation()
+              const rect = e.currentTarget.getBoundingClientRect()
+              setActionMenu(null)
+              setOverflowMenu(null)
+              setFullMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+            }}
+          />
         </div>
         <div
-          ref={vpRef}
           className={ZONE_CLASS}
           onClick={openFullscreenFromClick}
-          onPointerDown={startPan}
           onDragStart={(e) => e.preventDefault()}
           onMouseOver={() => setHoverDiagram(true)}
           onMouseOut={(e) => {
@@ -643,11 +712,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             if (!related || !e.currentTarget.contains(related)) setHoverDiagram(false)
           }}
           style={{
-            // As tall as the diagram needs, up to 70vh: a short diagram must
-            // not sit in a tall empty frame (past the cap the region scrolls).
+            // The fitted diagram never exceeds the region (70vh cap), so there
+            // are no scrollbars to manage; zoom/pan stay inside Pele.
             position: 'relative',
-            overflow: 'auto', maxHeight: '70vh', borderRadius: 4,
-            cursor: cmdDown ? 'pointer' : dragging ? 'grabbing' : 'grab',
+            overflow: 'hidden', borderRadius: 4,
+            cursor: cmdDown ? 'pointer' : 'grab',
           }}
         >
           <PeleDiagram
@@ -666,39 +735,43 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         </div>
       </div>
 
-      {full && createPortal(
-        <>
+      {full && fsPlacement && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fade-in"
+          data-fullscreen-mode={fullMode}
+          data-pane={fsPlacement.pane}
+          style={{
+            position: fsPlacement.contained ? 'absolute' : 'fixed',
+            inset: 0, zIndex: 700, background: colors.bg, overflow: 'hidden',
+            ...themeVars,
+          }}
+        >
           <div
-            role="dialog"
-            aria-modal="true"
-            className="fade-in"
-            style={{ position: 'fixed', inset: 0, zIndex: 700, background: colors.bg, ...themeVars }}
+            className={ZONE_CLASS}
+            onDragStart={(e) => e.preventDefault()}
+            style={{
+              position: 'absolute', inset: 0, overflow: 'hidden', boxSizing: 'border-box',
+              padding: '56px 24px 40px',
+              cursor: 'grab',
+            }}
           >
-            <div
-              ref={fullVpRef}
-              className={ZONE_CLASS}
-              onPointerDown={startPan}
-              onDragStart={(e) => e.preventDefault()}
-              style={{
-                position: 'absolute', inset: 0, overflow: 'auto', padding: '56px 24px 40px',
-                cursor: dragging ? 'grabbing' : 'grab',
-              }}
-            >
-              <PeleDiagram
-                key="full"
-                code={code}
-                labels={labels}
-                wheelZoom={wheelZoom}
-                onZoom={onFullZoom}
-                onSvg={onFullSvg}
-                onScale={onScale}
-                onError={handleError}
-              />
-            </div>
+            <PeleDiagram
+              key="full"
+              code={code}
+              labels={labels}
+              wheelZoom={wheelZoom}
+              fullHeight
+              onZoom={onFullZoom}
+              onSvg={onFullSvg}
+              onScale={onScale}
+              onError={handleError}
+            />
           </div>
           <div
             style={{
-              position: 'fixed', top: 14, right: 18, zIndex: 701,
+              position: 'absolute', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
               background: colors.bg, padding: '4px 6px', borderRadius: 4,
               ...themeVars,
@@ -706,7 +779,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           >
             {zoomControls}
             <span
-              onClick={() => setFull(false)}
+              onClick={() => setFullMode(null)}
               className="btn-hover"
               title={t('mermaid.exitFullscreen')}
               style={{
@@ -717,8 +790,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               {'\u2715'}
             </span>
           </div>
-        </>,
-        document.body,
+        </div>,
+        fsPlacement.target,
       )}
       {actionMenu && (
         <PopupMenu
@@ -735,6 +808,17 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           y={overflowMenu.y}
           items={overflowItems}
           onClose={closeOverflowMenu}
+          zIndex={full ? 800 : 300}
+        />
+      )}
+      {fullMenu && (
+        <PopupMenu
+          x={fullMenu.x}
+          y={fullMenu.y}
+          items={[
+            { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
+          ]}
+          onClose={closeFullMenu}
           zIndex={full ? 800 : 300}
         />
       )}

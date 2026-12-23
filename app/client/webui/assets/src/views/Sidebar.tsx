@@ -140,11 +140,6 @@ interface SidebarProps {
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
   onRefreshWorkers?: () => void
-  // Reports the composer height whose top border would land on the swapped
-  // project-nav divider. The sidebar's own geometry is fixed (the band no
-  // longer stretches to the composer); TalkInput uses this as its default
-  // size so the two panes break on one line.
-  onDefaultHeightChange?: (height: number | undefined) => void
   // Reports which worker row the sidebar keyboard cursor is on (for Ctrl+W v).
   onKeyboardFocusWorker?: (id: string | null) => void
 }
@@ -240,7 +235,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -1931,78 +1926,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
 
-  // Line the project nav's block up with the composer when the block sits BELOW
-  // the worker selector (see the bottom band in the render below). The block's
-  // own content decides its height: when its two sections are collapsed the
-  // block is shorter than the composer's band, so it is stretched to exactly
-  // reach the composer's top border — the divider that closes the worker
-  // selector then coincides with the input box's top edge, one line across the
-  // window. Expanded, the content is taller than the target and the minimum has
-  // no effect.
-  //
-  // Geometry, bottom-up: the footer's border sits 16px (its margin) above the
-  // options area's bottom and `footerH` tall; the window keeps 16px below the
-  // sidebar (the root's padding). The divider's 1px line is the top edge of a
-  // 1px child centred in its 17px hit area, so it starts 8px (its margin) plus
-  // 8px below the band's top — its top edge then coincides with the composer's
-  // top border, which is also 1px. The window height cancels out, so the
-  // composer's measured height is all we need from outside.
-  const footerRef = useRef<HTMLDivElement>(null)
-  const bandRef = useRef<HTMLDivElement>(null)
-  // The sidebar is the fixed reference: measure its bottom band and footer and
-  // report the composer height that would put the composer's top border on the
-  // band's divider (the inverse of the old band-min-height formula). A
-  // ResizeObserver keeps this right when sections collapse or the language
-  // changes; the composer may then follow without ever moving this line.
-  const defaultHeightRef = useRef(onDefaultHeightChange)
-  defaultHeightRef.current = onDefaultHeightChange
-  useLayoutEffect(() => {
-    const band = bandRef.current
-    const footer = footerRef.current
-    if (!swapped || isMobile || !band || !footer) {
-      defaultHeightRef.current?.(undefined)
-      return
-    }
-    const divider = band.querySelector<HTMLElement>('[data-swap-divider]')
-    const views = band.querySelector<HTMLElement>('[data-section="projectViews"]')
-    const resources = band.querySelector<HTMLElement>('[data-section="projectResources"]')
-    if (!divider || !views || !resources) {
-      defaultHeightRef.current?.(undefined)
-      return
-    }
-    const outer = (el: HTMLElement, marginTop: boolean) => {
-      const cs = getComputedStyle(el)
-      return el.offsetHeight + (marginTop ? parseFloat(cs.marginTop) || 0 : 0)
-    }
-    const report = () => {
-      // The input is pinned to the COLLAPSED project nav: expanding the two
-      // sections moves the sidebar's divider up, but the composer keeps the
-      // height it has when both sections are closed (that line is its minimum
-      // and its default). Ignore each header's open-state bottom margin; the
-      // divider keeps both margins.
-      const stats = getComputedStyle(divider)
-      const collapsedBand =
-        divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
-        outer(views, true) +
-        outer(resources, true)
-      // A zero (or missing) box is a mid-layout frame, not a real geometry: an
-      // element being remounted, or a sidebar animation. Reporting it would
-      // drop the composer to its MIN height and pin it there, which is the
-      // "sometimes shorter than the collapsed line" bug. Keep the last good
-      // value instead.
-      if (collapsedBand <= 0 || footer.offsetHeight <= 0) return
-      defaultHeightRef.current?.(
-        Math.round(collapsedBand + footer.offsetHeight + 16),
-      )
-    }
-    report()
-    const ro = new ResizeObserver(report)
-    ro.observe(divider)
-    ro.observe(views)
-    ro.observe(resources)
-    ro.observe(footer)
-    return () => ro.disconnect()
-  }, [swapped, lang, isMobile])
+  // The swapped project nav is bottom-anchored above the footer. Its collapsed
+  // geometry is intentionally fixed: swap divider 17 + 8/8 margins, section
+  // headers 20 (views, marginTop 0) and 20 + 16 marginTop (resources), footer
+  // 41 + 16 top margin and root padding 16 place its divider line 146px above
+  // the window bottom. TalkInput's desktop default/min panel height is the
+  // matching constant in layoutMetrics.ts (146px = 103px editor + 43px chrome),
+  // so the collapsed sidebar line and the composer's top border align without
+  // measuring the sidebar at runtime. Keep these metrics in sync if either
+  // the band/footer spacing or the composer chrome changes.
 
   // The project nav (views + resources) as one block: it is rendered either
   // above or below the worker selector, and it carries the collapse-all control
@@ -3038,11 +2970,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       {/* Swapped order: the project nav sits below the worker selector, and the
           divider between them closes the worker block (flush, like it opens the
           nav otherwise). The band is pinned to the bottom of the options area
-          at its natural height; its measured height is the reference the
-          composer's default size is derived from, so this line never follows a
-          manually resized input. */}
+          at its natural height; its collapsed metrics match TALK_COMPOSER_PANEL_H
+          in layoutMetrics.ts, so its divider aligns with the composer's minimum
+          without reacting to the composer's dragged height. */}
       {swapped && (
-        <div ref={bandRef} style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
           {swapDivider}
           {projectNav}
         </div>
@@ -3075,7 +3007,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           back to the project we came from) and one "⋯" menu holding the theme /
           language / notification controls. Its top border is the line that
           splits the sidebar's two regions (see footerStyle). */}
-      <div ref={footerRef} style={footerStyle}>
+      <div style={footerStyle}>
         {mode === 'project' && project ? (
           // The link is only as wide as its text: the hover band of the
           // sidebar's other controls, with no colour change and no fill across

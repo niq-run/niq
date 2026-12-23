@@ -15,6 +15,9 @@ import { useFullscreenLive } from './fullscreenLive'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
+import PopupMenu from '../ui/PopupMenu'
+import FullscreenSplitButton from './FullscreenSplitButton'
+import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
 import type { EventPayload } from '../../types'
 
 
@@ -203,18 +206,20 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
 }
 
 // FullscreenResponse is the reading view: the response alone, on an opaque
-// full-viewport canvas, in one centered column. Everything else — sidebar,
-// conversation, its own card chrome — is gone, so a long answer is read
+// canvas, in one centered column. App-level covers the viewport; pane-level
+// covers just the split/conversation pane that owns the reply. In both, the
+// sidebar, conversation, and card chrome are gone, so a long answer is read
 // without the reply bubble squeezing its line length.
 //
 // Dismissal is Escape or the corner button; the backdrop deliberately does not
 // close it, because a click that ends a text selection would otherwise throw
 // the reader out mid-sentence.
-function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
+function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend }: {
   text: string
   dark: boolean
   colors: any
   t: (k: any) => string
+  mode: FullscreenMode
   onClose: () => void
   // The quick message box in the corner; omitted when the reader has no way
   // to send (it is opened outside a conversation).
@@ -225,6 +230,14 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
   // where it was.
   const fontScale = useFullscreenFontScale()
   const width = useFullscreenWidth()
+  const placement = useFullscreenPlacement(mode)
+  const pane = usePaneIndex()
+  // The layer host is published to descendants (a diagram opened inside the
+  // reader) so its own full screen mounts on top of this layer instead of
+  // disappearing behind it.
+  const layerRef = useRef<HTMLDivElement>(null)
+  const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => { setLayerEl(layerRef.current) }, [])
 
   // Push the Escape handler ONCE on mount (through a ref), so a later re-render
   // (onClose is an inline arrow) cannot re-order it above a diagram's own full
@@ -299,67 +312,74 @@ function FullscreenResponse({ text, dark, colors, t, onClose, onQuickSend }: {
     </span>
   ) : null
 
+  if (!placement) return null
   return createPortal(
-    <>
+    <FullscreenLayerContext.Provider value={layerEl}>
       <div
+        ref={layerRef}
         role="dialog"
         aria-modal="true"
         className="fade-in"
         data-font-zoom="fullscreen"
+        data-fullscreen-mode={mode}
+        data-pane={placement.pane}
         style={{
-          position: 'fixed', inset: 0, zIndex: 600,
+          position: placement.contained ? 'absolute' : 'fixed', inset: 0, zIndex: 600,
           // The page canvas, not a dim scrim: this is a place to read, so the
           // surface matches the app's own background in both themes.
           background: colors.bg,
-          overflowY: 'auto',
-          WebkitOverflowScrolling: 'touch',
-          overscrollBehavior: 'contain',
+          overflow: 'hidden',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
-          {/* Line length is what the bubble never gets right in fullscreen:
-              cap the measure and let the text breathe at reading size. */}
-          <div
-            className="md-content md-fullscreen"
-            style={{
-              width: '100%', maxWidth: width + '%',
-              fontSize: Math.round(fontSizes.md * fontScale),
-              lineHeight: 1.75,
-              // The same body tone as the card: entering full screen must not
-              // change how the text reads, only how much room it has.
-              color: colors.replyText,
-            }}
-          >
-            <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+        <div style={{
+          position: 'absolute', inset: 0, overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
+            {/* Line length is what the bubble never gets right in fullscreen:
+                cap the measure and let the text breathe at reading size. */}
+            <div
+              className="md-content md-fullscreen"
+              style={{
+                width: '100%', maxWidth: width + '%',
+                fontSize: Math.round(fontSizes.md * fontScale),
+                lineHeight: 1.75,
+                // The same body tone as the card: entering full screen must not
+                // change how the text reads, only how much room it has.
+                color: colors.replyText,
+              }}
+            >
+              <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+            </div>
           </div>
         </div>
+        {/* The reader's controls, top right: text size beside the close mark
+            (the reading surface owns its own size, so the control belongs to
+            the page chrome, not the corner). */}
+        <div style={{
+          position: 'absolute', top: 14, right: 18, zIndex: 601,
+          display: 'flex', alignItems: 'center', gap: 10,
+        }}>
+          <FullscreenSizeControl colors={colors} t={t} />
+          <span
+            onClick={onClose}
+            className="btn-hover"
+            title={t('response.fullscreen.exit')}
+            style={{
+              cursor: 'pointer', userSelect: 'none',
+              border: '1px solid ' + colors.border, borderRadius: 4,
+              padding: '1px 8px', lineHeight: '20px',
+              fontSize: fontSizes.sm, color: colors.textDim,
+              background: colors.bg,
+            }}
+          >
+            {'\u2715'}
+          </span>
+        </div>
+        {onQuickSend && <QuickSend onSend={onQuickSend} status={liveStatus} position={placement.contained ? 'absolute' : 'fixed'} />}
       </div>
-      {/* The reader's controls, top right: text size beside the close mark
-          (the reading surface owns its own size, so the control belongs to
-          the page chrome, not the corner). */}
-      <div style={{
-        position: 'fixed', top: 14, right: 18, zIndex: 601,
-        display: 'flex', alignItems: 'center', gap: 10,
-      }}>
-        <FullscreenSizeControl colors={colors} t={t} />
-        <span
-          onClick={onClose}
-          className="btn-hover"
-          title={t('response.fullscreen.exit')}
-          style={{
-            cursor: 'pointer', userSelect: 'none',
-            border: '1px solid ' + colors.border, borderRadius: 4,
-            padding: '1px 8px', lineHeight: '20px',
-            fontSize: fontSizes.sm, color: colors.textDim,
-            background: colors.bg,
-          }}
-        >
-          {'\u2715'}
-        </span>
-      </div>
-      {onQuickSend && <QuickSend onSend={onQuickSend} status={liveStatus} />}
-    </>,
-    document.body,
+    </FullscreenLayerContext.Provider>,
+    placement.target,
   )
 }
 
@@ -410,8 +430,11 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
     }
   }, [menu?.anchor, colors.accentBg])
   // Fullscreen is card state, not view state: the reader belongs to this one
-  // reply, and closing it returns to the same scroll position behind it.
-  const [full, setFull] = useState(false)
+  // reply, and closing it returns to the same scroll position behind it. The
+  // mode is chosen when opening: app-level by default, pane-level from the
+  // fullscreen dropdown or Cmd/Ctrl+Shift+click.
+  const [full, setFull] = useState<FullscreenMode | null>(null)
+  const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
@@ -456,10 +479,11 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         setHoverMermaid((prev) => (prev === over ? prev : over))
       }}
       onClick={(e) => {
-        // Cmd+click opens the reading view (the same fullscreen the footer
-        // link opens). The back-to-top gesture lives on the whole row, not
+        // Cmd/Ctrl+click opens the reading view; adding Shift scopes it to
+        // this split pane. The back-to-top gesture lives on the whole row, not
         // here: it also covers the quoted trigger and the badge (see rows).
-        if (e.metaKey && e.button === 0) { e.preventDefault(); setFull(true) }
+        const mode = e.button === 0 ? fullscreenShortcutMode(e) : null
+        if (mode) { e.preventDefault(); setFull(mode) }
       }}
       style={{
         // Same message surface as the input bubbles and the composer.
@@ -498,23 +522,28 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               menu still offers both without a hover target. */}
           <span
             data-response-hover-actions=""
-            aria-hidden={!hovering}
+            aria-hidden={!(hovering || fullMenu)}
             style={{
               display: 'inline-flex', alignItems: 'center',
-              opacity: hovering ? 1 : 0,
-              visibility: hovering ? 'visible' : 'hidden',
-              pointerEvents: hovering ? 'auto' : 'none',
+              opacity: hovering || fullMenu ? 1 : 0,
+              visibility: hovering || fullMenu ? 'visible' : 'hidden',
+              pointerEvents: hovering || fullMenu ? 'auto' : 'none',
               transition: 'opacity 0.16s ease, visibility 0.16s ease',
             }}
           >
-            <TextButton
-              size="xs"
-              tone="dim"
-              onClick={() => setFull(true)}
+            <FullscreenSplitButton
+              colors={colors}
+              label={t('response.fullscreen')}
               title={t('response.fullscreen.tooltip')}
-            >
-              {t('response.fullscreen')}
-            </TextButton>
+              menuTitle={t('fullscreen.menu')}
+              menuOpen={!!fullMenu}
+              onPrimary={(e) => { setFull(fullscreenClickMode(e)) }}
+              onToggleMenu={(e) => {
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                setFullMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+              }}
+            />
             {onScrollToTop && (
               <TextButton
                 size="xs"
@@ -560,15 +589,25 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               ? t('response.copySelection')
               : t('response.copy')}
           onCopy={() => copy(menu.link ?? menu.selection ?? text)}
-          onFullscreen={() => setFull(true)}
+          onFullscreen={(mode) => setFull(mode)}
           onScrollToTop={onScrollToTop}
           onClose={() => setMenu(null)} t={t} colors={colors}
         />
       )}
+      {fullMenu && (
+        <PopupMenu
+          x={fullMenu.x}
+          y={fullMenu.y}
+          items={[
+            { label: t('fullscreen.pane'), onSelect: () => setFull('pane') },
+          ]}
+          onClose={() => setFullMenu(null)}
+        />
+      )}
       {full && viewShown && (
         <FullscreenResponse
-          text={text} dark={dark} colors={colors} t={t}
-          onClose={() => setFull(false)}
+          text={text} dark={dark} colors={colors} t={t} mode={full}
+          onClose={() => setFull(null)}
           onQuickSend={onQuickSend}
         />
       )}
@@ -576,9 +615,9 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   )
 }
 
-// CopyMenu is the right-click menu on a response card: read full screen, or
-// copy. Rendered through a portal so it escapes the message's stacking context;
-// closes on outside click / Escape, mirroring WorkerBadgeMenu.
+// CopyMenu is the right-click menu on a response card: read full screen (app
+// or split-pane), or copy. Rendered through a portal so it escapes the message's
+// stacking context; closes on outside click / Escape, mirroring WorkerBadgeMenu.
 function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop, onClose, t, colors }: {
   x: number
   y: number
@@ -586,7 +625,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   // What the copy row says: the whole reply, the selection, or the link.
   copyLabel: string
   onCopy: () => void
-  onFullscreen: () => void
+  onFullscreen: (mode: FullscreenMode) => void
   onScrollToTop?: () => void
   onClose: () => void
   t: (k: any) => string
@@ -617,7 +656,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
     <div
       ref={ref}
       style={{
-        position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 86),
+        position: 'fixed', left: Math.min(x, w - 160), top: Math.min(y, h - 130),
         zIndex: 300, background: colors.overlayBg, border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
         padding: 0, overflow: 'hidden',
@@ -634,10 +673,17 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
       )}
       <div
         className="btn-hover"
-        onClick={() => { onFullscreen(); onClose() }}
+        onClick={() => { onFullscreen('app'); onClose() }}
         style={rowStyle}
       >
-        {t('response.fullscreen')}
+        {t('fullscreen.app')}
+      </div>
+      <div
+        className="btn-hover"
+        onClick={() => { onFullscreen('pane'); onClose() }}
+        style={rowStyle}
+      >
+        {t('fullscreen.pane')}
       </div>
       <div
         className="btn-hover"
