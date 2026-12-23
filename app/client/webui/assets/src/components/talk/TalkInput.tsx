@@ -23,6 +23,7 @@ import { TALK_COMPOSER_EDITOR_H } from '../../layoutMetrics'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
+import { showChipHover, hideChipHover, imageHoverContent, fileHoverContent } from './placeholderChipStyle'
 
 // Attachment limits: images ride inline as base64, files go through
 // /api/upload and only their path enters the input.
@@ -519,6 +520,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   const removeAttachment = (id: string) => {
     const gone = attachments.find(a => a.id === id)
+    hideChipHover(undefined, true)
     onAttachmentsChange(prev => prev.filter(a => a.id !== id))
     // Drop the draft's token with the chip, or the message would reference a
     // picture it no longer carries.
@@ -2291,7 +2293,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {attachments.map(a => (
             <span
               key={a.id}
-              title={a.kind === 'file' ? a.path : `${a.name} (${Math.ceil(a.size / 1024)}KB)`}
+              onMouseEnter={(e) => {
+                const content = a.kind === 'image'
+                  ? imageHoverContent({
+                      noun: t('talk.image.kind'),
+                      n: a.n,
+                      src: a.data ? `data:${a.mime};base64,${a.data}` : undefined,
+                      name: a.name,
+                      size: a.size,
+                    }, t)
+                  : fileHoverContent({ name: a.name, path: a.path, size: a.size }, t)
+                showChipHover(e.currentTarget, content, colors)
+              }}
+              onMouseLeave={(e) => hideChipHover(e.currentTarget)}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px',
                 border: '1px solid ' + colors.border, borderRadius: 4, background: colors.bgLight,

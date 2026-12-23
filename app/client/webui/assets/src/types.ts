@@ -260,6 +260,7 @@ export interface ProviderSwitchResult {
   done: boolean
   provider: string
   model: string
+  effort?: string
   context_window?: number
   error?: string
 }

@@ -513,7 +513,6 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             tone="dim"
             onClick={() => copy(text)}
             title={t('response.copy.tooltip')}
-            style={copied ? { color: colors.toolCompleted } : undefined}
           >
             {copied ? t('response.copied') : t('response.copy')}
           </TextButton>

@@ -23,12 +23,11 @@ import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
-import PopupMenu from '../ui/PopupMenu'
 import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
-import FullscreenSplitButton from './FullscreenSplitButton'
+import MenuButton from './MenuButton'
 
 interface MermaidBlockProps {
   code: string
@@ -339,9 +338,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const cmdDown = useMetaKey()
   const [hoverDiagram, setHoverDiagram] = useState(false)
   const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
-  const [actionMenu, setActionMenu] = useState<{ x: number; y: number } | null>(null)
-  const [overflowMenu, setOverflowMenu] = useState<{ x: number; y: number } | null>(null)
-  const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
   const [compactToolbar, setCompactToolbar] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const actionTimerRef = useRef(0)
@@ -394,23 +390,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   }, [full])
 
   useEffect(() => () => window.clearTimeout(actionTimerRef.current), [])
-  const closeActionMenu = useCallback(() => setActionMenu(null), [])
-  const closeOverflowMenu = useCallback(() => setOverflowMenu(null), [])
-  const closeFullMenu = useCallback(() => setFullMenu(null), [])
-  // The export/copy menu may live over the full-screen diagram layer; its
-  // Escape must close the menu first, not the layer behind it.
-  useEffect(() => {
-    if (!actionMenu) return
-    return pushEscape(closeActionMenu)
-  }, [actionMenu, closeActionMenu])
-  useEffect(() => {
-    if (!overflowMenu) return
-    return pushEscape(closeOverflowMenu)
-  }, [overflowMenu, closeOverflowMenu])
-  useEffect(() => {
-    if (!fullMenu) return
-    return pushEscape(closeFullMenu)
-  }, [fullMenu, closeFullMenu])
   // Narrow diagram cards move Reset/Wheel zoom into one overflow menu so the
   // primary zoom + export + full-screen controls stay on a single row.
   useLayoutEffect(() => {
@@ -583,33 +562,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     : actionState.state === 'working' ? (actionIsExport ? t('mermaid.exporting') : t('mermaid.copying'))
       : actionState.state === 'done' ? (actionIsExport ? t('mermaid.exported') : t('mermaid.copied'))
         : (actionIsExport ? t('mermaid.exportFailed') : t('mermaid.copyFailed'))
-  const actionTrigger = (
-    <button
-      className="btn-hover"
-      data-mermaid-export=""
-      aria-haspopup="menu"
-      aria-expanded={!!actionMenu}
-      disabled={actionBusy}
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
-        if (actionBusy) return
-        const rect = e.currentTarget.getBoundingClientRect()
-        setOverflowMenu(null)
-        setActionMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
-      }}
-      title={t('mermaid.exportCopy')}
-      style={{
-        ...btn, display: 'inline-flex', alignItems: 'center', gap: 4,
-        cursor: actionBusy ? 'default' : 'pointer',
-        opacity: actionState?.state === 'working' ? 0.6 : 1,
-      }}
-    >
-      {actionLabel}
-      <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true" style={{ display: 'block' }}>
-        <path d="M1.5 2.75 4 5.25l2.5-2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </button>
-  )
   const actionItems = [
     { label: t('mermaid.copySource'), onSelect: () => runDiagramAction('copy-source') },
     { label: t('mermaid.copyToClipboard'), onSelect: () => runDiagramAction('copy-png') },
@@ -627,27 +579,34 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       onSelect: toggleWheelZoom,
     },
   ]
+  const actionTrigger = (
+    <MenuButton
+      colors={colors}
+      variant="single"
+      label={actionLabel}
+      title={t('mermaid.exportCopy')}
+      items={actionItems}
+      disabled={actionBusy}
+      triggerDataAttr="data-mermaid-export"
+      menuZIndex={full ? 800 : 300}
+    />
+  )
   const overflowTrigger = (
-    <button
-      className="btn-hover"
-      data-mermaid-overflow=""
-      aria-haspopup="menu"
-      aria-expanded={!!overflowMenu}
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect()
-        setActionMenu(null)
-        setOverflowMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
-      }}
+    <MenuButton
+      colors={colors}
+      variant="icon"
       title={t('mermaid.more')}
-      style={iconBtn}
-    >
-      <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-        {[0, 1, 2].map(i => (
-          <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
-        ))}
-      </span>
-    </button>
+      items={overflowItems}
+      triggerDataAttr="data-mermaid-overflow"
+      menuZIndex={full ? 800 : 300}
+      icon={(
+        <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          {[0, 1, 2].map(i => (
+            <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+          ))}
+        </span>
+      )}
+    />
   )
   const zoomControls = (
     <>
@@ -685,21 +644,17 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       >
         <div ref={toolbarRef} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
           {zoomControls}
-          <FullscreenSplitButton
+          <MenuButton
             colors={colors}
+            variant="split"
             label={t('mermaid.fullscreen')}
             title={t('mermaid.fullscreen')}
             menuTitle={t('fullscreen.menu')}
-            menuOpen={!!fullMenu}
+            items={[{ label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') }]}
             style={{ marginLeft: 'auto' }}
+            menuDataAttr="data-fullscreen-menu"
+            menuZIndex={full ? 800 : 300}
             onPrimary={(e) => setFullMode(fullscreenClickMode(e))}
-            onToggleMenu={(e) => {
-              e.stopPropagation()
-              const rect = e.currentTarget.getBoundingClientRect()
-              setActionMenu(null)
-              setOverflowMenu(null)
-              setFullMenu(prev => prev ? null : { x: rect.right, y: rect.bottom })
-            }}
           />
         </div>
         <div
@@ -792,37 +747,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           </div>
         </div>,
         fsPlacement.target,
-      )}
-      {actionMenu && (
-        <PopupMenu
-          x={actionMenu.x}
-          y={actionMenu.y}
-          items={actionItems}
-          onClose={closeActionMenu}
-          zIndex={full ? 800 : 300}
-        />
-      )}
-      {overflowMenu && (
-        <PopupMenu
-          x={overflowMenu.x}
-          y={overflowMenu.y}
-          items={overflowItems}
-          onClose={closeOverflowMenu}
-          zIndex={full ? 800 : 300}
-        />
-      )}
-      {fullMenu && (
-        <PopupMenu
-          x={fullMenu.x}
-          y={fullMenu.y}
-          align="right"
-          radius={4}
-          items={[
-            { label: t('fullscreen.pane'), onSelect: () => setFullMode('pane') },
-          ]}
-          onClose={closeFullMenu}
-          zIndex={full ? 800 : 300}
-        />
       )}
     </>
   )
