@@ -13,7 +13,7 @@ import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
-import { SidebarRevealContext } from './components/shell/SidebarReveal'
+import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
@@ -21,12 +21,12 @@ import Onboarding from './components/shell/Onboarding'
 import CommandPalette from './components/shell/CommandPalette'
 import ExCommandPalette, { type ExItem } from './components/shell/ExCommandPalette'
 import ShortcutHelp from './components/shell/ShortcutHelp'
-import { isEditableTarget, isMacPlatform } from './shortcuts'
+import { isEditableTarget, isMacPlatform, isMacOS } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
 import ResizablePanel from './components/ui/ResizablePanel'
-import { useTheme, fontSizes, withAlphaColor, POPUP_RADIUS } from './theme'
+import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
@@ -41,7 +41,7 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isDesktopShell, readDesktopPaste } from './services/desktop'
+import { isDesktopShell, isMacDesktopApp, readDesktopPaste } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
@@ -102,7 +102,7 @@ const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.pro
 // How long the desktop sidebar takes to slide shut. Matches the width
 // transition on its root (see Sidebar's rootStyle); the panel stays mounted for
 // this long and is then dropped.
-const SIDEBAR_COLLAPSE_MS = 240
+const SIDEBAR_COLLAPSE_MS = SIDEBAR_SLIDE_MS
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -792,6 +792,8 @@ export default function App() {
   // left button restores it). Persisted like the other UI prefs.
   const loadSidebarHidden = (): boolean => getProjectStorage('niq-sidebar-hidden') === '1'
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(loadSidebarHidden)
+  const [sidebarWidthPx, setSidebarWidthPx] = useState(258)
+  const [sidebarResizing, setSidebarResizing] = useState(false)
   // Collapsing and revealing are slides, not mounts: the panel is pulled out of
   // the flex row by its own width (negative margin) and dropped once it is
   // off-screen. Revealing mounts it displaced, then releases it on the next
@@ -2858,7 +2860,7 @@ export default function App() {
   return (
     <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
-    <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
+    <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, folded: !isMobile && (sidebarHidden || sidebarClosing || sidebarEntering), show: () => setSidebarHidden(false) }}>
     {appBackground && (
       <div
         data-niq-app-background=""
@@ -2921,6 +2923,8 @@ export default function App() {
         onNavigate={() => setSidebarOpen(false)}
         onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
+        onWidthChange={setSidebarWidthPx}
+        onResizingChange={setSidebarResizing}
         collapsed={sidebarClosing || sidebarEntering}
         onKeyboardFocusWorker={handleSidebarFocusWorker}
       />
@@ -3422,6 +3426,32 @@ export default function App() {
               {t('workers.clipboard.create')}
             </span>
           </div>
+        </div>
+      )}
+      {isMacOS() && !isMobile && (
+        <div
+          data-sidebar-toggle-layer=""
+          style={{
+            position: 'absolute', top: 0,
+            // Match the sidebar's own visible state: while it is entering
+            // (the two-frame mount delay) the toggle stays put and starts
+            // its move on the same frame as the sidebar's margin transition.
+            // In the macOS desktop shell the native traffic lights sit at the
+            // window's top-left, so the folded toggle starts after them.
+            left: (sidebarHidden || sidebarClosing || sidebarEntering)
+              ? (isMacDesktopApp() ? 90 : 10)
+              : Math.max(0, sidebarWidthPx - 47),
+            height: viewHeaderHeight(),
+            display: 'flex', alignItems: 'center', zIndex: 40,
+            transition: sidebarResizing
+              ? 'none'
+              : `left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`,
+          }}
+        >
+          <SidebarRevealButton
+            onClick={() => setSidebarHidden(!sidebarHidden)}
+            label={sidebarHidden ? t('sidebar.show') : t('sidebar.hide')}
+          />
         </div>
       )}
     </div>

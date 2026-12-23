@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
+import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
@@ -14,7 +14,8 @@ import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { isEditableTarget } from '../shortcuts'
+import { isEditableTarget, isMacOS } from '../shortcuts'
+import { isMacDesktopApp } from '../services/desktop'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
@@ -105,6 +106,12 @@ interface SidebarProps {
   // flips it to the project name, and a drag that reaches the right divider
   // flips it too.
   onHideSidebar?: () => void
+  // Reports the current desktop sidebar width so App can position the shared
+  // collapse/expand toggle in the header row.
+  onWidthChange?: (width: number) => void
+  // Reports an in-progress width drag so the shared toggle can follow it
+  // without the collapse transition lag.
+  onResizingChange?: (resizing: boolean) => void
   // True while the panel is slid out of the layout (margin pulled left by its
   // own width). The caller keeps it mounted for the slide and drops it once it
   // is off-screen.
@@ -233,7 +240,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -1172,6 +1179,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // persists across reloads; double-clicking the handle resets it. Mobile
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
+  useLayoutEffect(() => { onWidthChange?.(sidebarWidth) }, [sidebarWidth, onWidthChange])
   // Section order (worker selector above the project nav, or below it — the
   // divider between them swaps them) and the hover state of its grip.
   const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
@@ -1184,6 +1192,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const sidebarWidthRef = useRef(sidebarWidth)
   const handleResizeStart = (e: ReactMouseEvent) => {
     e.preventDefault()
+    onResizingChange?.(true)
     const startX = e.clientX
     const startW = sidebarWidthRef.current
     const onMove = (ev: MouseEvent) => {
@@ -1197,6 +1206,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       document.body.style.cursor = ''
+      onResizingChange?.(false)
     }
     document.body.style.cursor = 'col-resize'
     window.addEventListener('mousemove', onMove)
@@ -1328,6 +1338,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     playFullCycle()
   }
+
+  const macChrome = isMacOS() && !isMobile
+  const headerHeight = macChrome ? sidebarHeaderHeight() : VIEW_HEADER_HEIGHT
+  // In the browser WebUI the compact top-left keeps the small wordmark; in the
+  // macOS desktop shell the native window controls overlay that spot instead.
+  const showCompactLogo = macChrome && !isMacDesktopApp()
 
   const pickWorker = (id: string, navigate: boolean) => {
     onClearWorkerUnread?.(id)
@@ -1607,7 +1623,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // exactly. Width itself is never animated — a width drag stays 1:1 with the
     // pointer.
     marginLeft: collapsed ? -sidebarWidth : 0,
-    transition: 'margin-left 220ms cubic-bezier(0.4, 0, 0.2, 1), ' + glowTransition,
+    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
     pointerEvents: collapsed ? 'none' : undefined,
     padding: '0 16px 16px',
     display: 'flex',
@@ -2626,14 +2642,33 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           overflow clips the logo exactly at the right divider instead of
           letting it paint over the main content area. */}
       <div
+        {...(isMacDesktopApp() ? { 'data-tauri-drag-region': '' } : {})}
         style={{
-          flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`,
-          borderBottom: '1px solid ' + colors.border,
-          height: VIEW_HEADER_HEIGHT,
+          flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`,
+          padding: macChrome ? `0 ${Math.max(0, contentPadX - 10)}px 0 ${contentPadX}px` : `0 ${contentPadX}px`,
+          borderBottom: macChrome ? 'none' : '1px solid ' + colors.border,
+          height: headerHeight,
           display: 'flex', alignItems: 'center',
           ...contextMenuElementStyle,
         }}
       >
+      {macChrome ? (
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {showCompactLogo && (
+            <span
+              style={{
+                display: 'inline-flex', alignItems: 'center', flexShrink: 0,
+                marginLeft: 0, color: colors.accent,
+                fontSize: 20, lineHeight: 1,
+                fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold',
+                userSelect: 'none', WebkitUserSelect: 'none',
+              }}
+            >
+              <LogoWordmark />
+            </span>
+          )}
+        </div>
+      ) : (<>
       {/* Logo band — the wordmark alone is a control: clicking it (or dragging
           it to the divider) plays its flip. The band's empty space is inert, so
           a stray click in the header no longer hides the sidebar. */}
@@ -2698,6 +2733,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <rect x="2000" y="2000" width="1000" height="1000" />
         <rect x="500" y="2000" width="1000" height="1000" />
       </svg>
+      </>)}
       </div>
 
       {/* Options between the fixed header and footer. NOT scrollable: the
@@ -2730,7 +2766,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           flexDirection: 'column',
         }}>
           {!swapped && swapDivider}
-          {sectionHeader('workerSelector', selectorTitle, swapped ? 16 : 0, (
+          {sectionHeader('workerSelector', selectorTitle, swapped ? (macChrome ? 6 : 16) : 0, (
             <span
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 400 }}

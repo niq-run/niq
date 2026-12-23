@@ -1,3 +1,5 @@
+import { isMacOS } from '../shortcuts'
+
 // The desktop shell's clipboard bridge.
 //
 // The WebUI is one build shared by the browser and the Tauri shell, and the
@@ -30,6 +32,11 @@ function tauri(): TauriInternals | null {
 /** Whether the page is running inside the desktop shell (Tauri). */
 export function isDesktopShell(): boolean {
   return tauri() !== null
+}
+
+/** Whether the page runs inside the macOS desktop shell (Tauri). */
+export function isMacDesktopApp(): boolean {
+  return isDesktopShell() && isMacOS()
 }
 
 interface ClipboardFilePayload {

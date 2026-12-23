@@ -18,6 +18,20 @@
     const dark = mode === 'dark' || (mode === 'auto' && osDark);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.themeMode = mode;
+    // macOS gets the compact chrome under the native traffic lights, matching
+    // the WebUI's macOS header height; other platforms keep the 56px bar.
+    const ua = navigator.userAgent || '';
+    const isMac = !/iPhone|iPad|iPod/.test(ua) && (/Mac/.test(navigator.platform || '') || /Macintosh/.test(ua));
+    if (isMac) {
+      document.documentElement.dataset.platform = 'mac';
+      // Make the shell's own top bars draggable now that the native titlebar
+      // is an overlay on macOS (same drag-region attribute the WebUI uses).
+      addEventListener('DOMContentLoaded', () => {
+        for (const el of document.querySelectorAll('.boot-screen, .view-header')) {
+          el.setAttribute('data-tauri-drag-region', 'deep');
+        }
+      });
+    }
   })();
 </script>
 <style>
@@ -152,6 +166,11 @@
   .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
   .settings-label { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
   .view-title { font-size: 20px; font-weight: 600; color: var(--text); }
+  /* macOS desktop: the native traffic lights overlay the top-left of the
+     window, so use the same compact 45px header and leave them their gutter. */
+  html[data-platform="mac"] .view-header { height: 45px; padding-left: 94px; }
+  html[data-platform="mac"] .view-title { font-size: 16px; }
+  html[data-platform="mac"] .settings-pop { left: 94px; }
   .view-count { font-size: 14px; color: var(--text-muted); }
   .view-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
   /* SegmentedControl.tsx (sm): one frame, internal dividers, the chosen chip

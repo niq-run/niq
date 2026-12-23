@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
+import { isMacOS } from '../../shortcuts'
 import type { ApprovalEntry } from '../../types'
 
 interface ApprovalPopoverProps {
@@ -19,6 +20,7 @@ interface ApprovalPopoverProps {
 export default function ApprovalPopover({ approvals, onOpenApproval, onOpenApprovals }: ApprovalPopoverProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const macChrome = isMacOS()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null)
   const trigRef = useRef<HTMLSpanElement>(null)
@@ -86,7 +88,7 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
           position: 'absolute', left: '50%', transform: 'translateX(-50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-          padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
+          padding: macChrome ? '1px 9px' : '2px 10px', borderRadius: 4, lineHeight: macChrome ? '18px' : '22px',
           // The ordinary accent, like the sidebar's pending badge: no tinted
           // surface of its own, just the theme's highlight on the header.
           background: 'transparent', border: '1px solid ' + colors.accent,

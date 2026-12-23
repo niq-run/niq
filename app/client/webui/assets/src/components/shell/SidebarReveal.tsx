@@ -8,10 +8,14 @@ import { useI18n } from '../../i18n'
 // the shared button from it, so no page has to remember to pass it down.
 export interface SidebarRevealState {
   hidden: boolean
+  // True while the panel is visually folded/folding (including the short
+  // mount delay before it starts sliding back in), so chrome that moves with
+  // the sidebar starts and finishes on the same frame as the slide.
+  folded: boolean
   show: () => void
 }
 
-export const SidebarRevealContext = createContext<SidebarRevealState>({ hidden: false, show: () => {} })
+export const SidebarRevealContext = createContext<SidebarRevealState>({ hidden: false, folded: false, show: () => {} })
 
 export function useSidebarReveal(): SidebarRevealState {
   return useContext(SidebarRevealContext)
@@ -19,16 +23,17 @@ export function useSidebarReveal(): SidebarRevealState {
 
 // Drawn icon: a panel with a left rail, not a glyph (the font's arrow glyphs
 // sit off-centre next to the title).
-export default function SidebarRevealButton({ onClick, style }: { onClick: () => void; style?: CSSProperties }) {
+export default function SidebarRevealButton({ onClick, style, label }: { onClick: () => void; style?: CSSProperties; label?: string }) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const title = label ?? t('sidebar.show')
   return (
     <span
       role="button"
-      aria-label={t('sidebar.show')}
+      aria-label={title}
       className="btn-hover"
       onClick={onClick}
-      title={t('sidebar.show')}
+      title={title}
       style={{
         cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         padding: '4px 10px', borderRadius: 4, ...style,

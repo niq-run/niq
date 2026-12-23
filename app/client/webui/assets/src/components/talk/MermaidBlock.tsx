@@ -1,153 +1,242 @@
-// MermaidBlock renders a ```mermaid fenced block as an actual diagram.
+// MermaidBlock renders a ```mermaid fenced block as an SVG diagram using Pele
+// (Obsidian's lightweight Mermaid renderer).
 //
-// The mermaid library is loaded on demand (dynamic import), so it stays out of
-// the main bundle and only costs anything when a reply actually contains a
-// diagram. Rendering is async; invalid source falls back to the raw text.
+// Pele and its diagram types are loaded on demand through `pele/lazy`, so the
+// main WebUI bundle carries none of the renderer and a reply only downloads the
+// one diagram type it needs. Pele's output is plain SVG styled with CSS
+// variables, so the diagram follows the active WebUI theme live (no re-render
+// when the theme changes) and serializes cleanly for PNG copy.
 //
-// Zooming / panning live INSIDE the region (inline and full screen alike):
-//   - the zoom buttons and Reset change the scale;
-//   - Cmd/Ctrl + wheel zooms (Chrome/Blink), and a trackpad pinch zooms on
-//     Safari/WKWebView via gesturestart/gesturechange (cumulative `scale`);
-//   - a plain wheel scrolls the region once the diagram is bigger than it.
-// The zoom is a width multiple of the viewport, so the SVG scales crisply and
-// the scrollable area grows with it.
-//
-// Interaction is bound ONCE at the document (capture) level and resolved to the
-// mermaid zone via closest(<zone class>): the older per-element listeners
-// stopped working after any re-render/other interaction, because the event
-// target could be a child or the element node could have been replaced. A
-// document listener survives both. State is committed at most once per frame
-// (rAF) so a burst of gesture/wheel events never collapses into "one step".
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+// Zooming / panning use Pele's built-in `Zoom` controller attached by mount():
+// pinch / Cmd(Ctrl)+wheel zoom, drag pans a zoomed diagram, double-click zooms
+// or resets, and +/-/0/arrow keys work when it has focus. The toolbar keeps the
+// existing WebUI controls (percent, 复位, 适应, wheel-zoom preference, Copy as
+// PNG, full screen) and drives that Zoom instance instead of maintaining a
+// second zoom implementation. Tall diagrams keep a 70vh scroll cap; when the
+// diagram is at fit size a drag scrolls the overflow, and once zoomed Pele owns
+// the drag-to-pan gesture.
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { fontSizes } from '../../theme'
+import type { MathResolver, Mounted, Zoom } from 'pele'
+import { fontSizes, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import { isMacPlatform } from '../../shortcuts'
-import { copySvgAsPng } from './mermaidExport'
+import { copySvgAsPng } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 
 interface MermaidBlockProps {
   code: string
   dark: boolean
-  colors: any
+  colors: Palette
 }
 
 const MAX_ZOOM = 4
-const clampMax = (z: number) => Math.min(MAX_ZOOM, z)
 const ZONE_CLASS = 'niq-mermaid-zone'
 const WHEEL_ZOOM_KEY = 'niq-mermaid-wheel-zoom'
 const WHEEL_ZOOM_EVENT = 'niq:mermaid-wheel-zoom'
+const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
-// Monotonic id so several diagrams on one page never collide in mermaid's own
-// element ids.
-let mermaidSeq = 0
-
-async function renderMermaid(code: string, dark: boolean, colors: any): Promise<string> {
-  const mermaid = (await import('mermaid')).default
-  mermaid.initialize({
-    startOnLoad: false,
-    // Mermaid 12 changed the unconfigured defaults (ELK layout, `neo` look).
-    // Pin the pre-12 pair so existing diagrams keep the layout and the clean
-    // line look the app was built against; upgrading the library should not
-    // silently redraw every flowchart.
-    layout: 'dagre',
-    look: 'classic',
-    // Keep labels as native SVG <text> rather than <foreignObject> HTML: the
-    // diagram can then be serialized and rasterized into a PNG on the clipboard
-    // reliably in WebKit/Safari/WKWebView as well as Chromium.
-    htmlLabels: false,
-    // dark → mermaid's dark theme; light → neutral (grayscale), NOT the colourful
-    // "default" theme whose purple nodes clash with the app's light palette.
-    theme: dark ? 'dark' : 'neutral',
-    // The diagram sits on the conversation's surface, so its brightest fill is
-    // that surface: the neutral theme's pure-white clusters, edge-label boxes
-    // and canvas would otherwise glare out of the page (and the dark theme's
-    // own near-black clusters would not match it either).
-    themeVariables: {
-      darkMode: dark,
-      background: colors.bg,
-      mainBkg: colors.bgLight,
-      primaryColor: colors.bgLight,
-      primaryTextColor: colors.text,
-      primaryBorderColor: colors.accent,
-      secondaryColor: colors.bgLighter,
-      tertiaryColor: colors.inputBg,
-      lineColor: colors.textDimmed,
-      textColor: colors.text,
-      nodeBorder: colors.accent,
-      nodeTextColor: colors.text,
-      clusterBkg: colors.inputBg,
-      clusterBorder: colors.border,
-      titleColor: colors.text,
-      edgeLabelBackground: colors.bg,
-      edgeLabelTextColor: colors.textMuted,
-      arrowheadColor: colors.textDimmed,
-      actorBkg: colors.bgLight,
-      actorBorder: colors.accent,
-      actorTextColor: colors.text,
-      actorLineColor: colors.border,
-      signalColor: colors.textMuted,
-      signalTextColor: colors.textMuted,
-      labelBoxBkgColor: colors.bgLight,
-      labelBoxBorderColor: colors.border,
-      labelTextColor: colors.text,
-      loopTextColor: colors.textMuted,
-      noteBkgColor: colors.bgLighter,
-      noteBorderColor: colors.border,
-      noteTextColor: colors.text,
-      activationBkgColor: colors.accentBg,
-      activationBorderColor: colors.accent,
-      classText: colors.text,
-      labelColor: colors.text,
-      attributeBackgroundColorOdd: colors.bg,
-      attributeBackgroundColorEven: colors.bgLight,
-    },
-    fontFamily: 'inherit',
-  })
-  const { svg } = await mermaid.render(`niq-mermaid-${++mermaidSeq}`, code)
-  return svg
+type PeleLazy = typeof import('pele/lazy')
+let pelePromise: Promise<PeleLazy> | null = null
+function loadPele(): Promise<PeleLazy> {
+  return (pelePromise ??= import('pele/lazy'))
 }
 
-// The zoom (as a width-multiple of the viewport) that makes the whole diagram
-// fit inside the region without exceeding it. Measured from the rendered SVG,
-// so it holds for the given viewport and its padding. Independent of the current
-// zoom (currentZoom cancels out).
-function fitZoomFor(vp: HTMLElement, currentZoom: number): number | null {
-  const svgEl = vp.querySelector('.niq-mermaid svg') as SVGSVGElement | null
-  if (!svgEl) return null
-  const r = svgEl.getBoundingClientRect()
-  if (!r.width || !r.height) return null
-  const cs = getComputedStyle(vp)
-  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
-  const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
-  // Use the border-box rect (minus padding) rather than clientWidth/Height: the
-  // latter exclude the scrollbar, so the available size changes when the
-  // scrollbar appears/disappears at the fit boundary and the min oscillates.
-  const box = vp.getBoundingClientRect()
-  const availW = Math.max(1, box.width - padX)
-  const availH = Math.max(1, box.height - padY)
-  const factor = Math.min(availW / r.width, availH / r.height)
-  return currentZoom * factor
+let katexPromise: Promise<typeof import('katex')> | null = null
+function loadKatex(): Promise<typeof import('katex')> {
+  return (katexPromise ??= import('katex'))
 }
 
-interface PendingZoom {
-  vp: HTMLElement
-  mx: number
-  my: number
-  contentX: number
-  contentY: number
-  zoom: number
+// Pele leaves `$$...$$` to the host app (as Mermaid 12 does via KaTeX). Only
+// pay for KaTeX when a diagram actually contains math; MathML output renders
+// inside Pele's foreignObject without layout differences across engines.
+async function mathResolverFor(code: string): Promise<MathResolver | undefined> {
+  if (!code.includes('$$')) return undefined
+  const katex = (await loadKatex()).default
+  return (tex, size) => {
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;left:-9999px;visibility:hidden;display:inline-block;white-space:nowrap;font-size:' + size + 'px'
+    document.body.append(probe)
+    try {
+      probe.innerHTML = katex.renderToString(tex, { displayMode: true, output: 'mathml' })
+      const expression = probe.querySelector('math')
+      if (!expression) return null
+      const { width, height } = expression.getBoundingClientRect()
+      return { html: expression.outerHTML, width, height }
+    } catch {
+      return null
+    } finally {
+      probe.remove()
+    }
+  }
+}
+
+/** Theme values passed to Pele as CSS variables (and embedded when exporting
+ *  PNG). Pele's own defaults are light; every colour the diagrams use comes
+ *  from these variables, so switching theme repaints the SVG in place. */
+export function peleThemeVars(colors: Palette): Record<string, string> {
+  return {
+    '--pele-bg': colors.bg,
+    '--pele-fg': colors.text,
+    '--pele-fg-on-light': '#1a1a1a',
+    '--pele-fg-on-dark': '#ffffff',
+    '--pele-muted': colors.textDimmed,
+    '--pele-line': colors.textDimmed,
+    '--pele-surface': colors.bgLight,
+    '--pele-surface-alt': colors.inputBg,
+    // Old Mermaid themed node borders in the accent and subgraph borders in
+    // the neutral divider; Pele has one border variable, so nodes use accent
+    // and the cluster override reads this custom property.
+    '--pele-border': colors.accent,
+    '--pele-accent': colors.accent,
+    '--pele-critical': colors.toolFailed,
+    '--pele-error': colors.toolFailed,
+    '--pele-radius': '4px',
+    '--pele-title-weight': '600',
+    '--pele-heading-weight': '600',
+    '--pele-bold-weight': '600',
+    '--pele-font-mono': MONO_FONT,
+    '--niq-pele-cluster-border': colors.border,
+    // Pele's series palette covers pie/git/timeline/radar/xy charts. Use the
+    // app's muted usage hues so charts follow both light and dark themes.
+    '--pele-series-1': colors.accent,
+    '--pele-series-2': colors.usage.program,
+    '--pele-series-3': colors.usage.tools,
+    '--pele-series-4': colors.usage.messages,
+    '--pele-series-5': colors.usage.toolCalls,
+    '--pele-series-6': colors.usage.thinking,
+    '--pele-series-7': colors.usage.system,
+    '--pele-series-8': colors.usage.output,
+  }
+}
+
+interface PeleDiagramProps {
+  code: string
+  labels: { zoomIn: string; zoomOut: string; reset: string }
+  wheelZoom: boolean
+  onZoom?: (zoom: Zoom | null) => void
+  onSvg?: (svg: string) => void
+  onScale?: (ratio: number) => void
+  onReady?: () => void
+  onError?: (error: unknown) => void
+}
+
+// One mounted Pele diagram (inline or full screen). Pele inserts the SVG and
+// its own ResizeObserver-managed responsive layout into `host`; React never
+// owns that subtree, so theme changes repaint via the CSS variables on the
+// ancestor without touching the rendered SVG.
+function PeleDiagram({ code, labels, wheelZoom, onZoom, onSvg, onScale, onReady, onError }: PeleDiagramProps) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const wheelZoomRef = useRef(wheelZoom)
+  wheelZoomRef.current = wheelZoom
+  const callbacksRef = useRef({ onZoom, onSvg, onScale, onReady, onError })
+  callbacksRef.current = { onZoom, onSvg, onScale, onReady, onError }
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    let disposed = false
+    let mounted: Mounted | null = null
+    let zoom: Zoom | null = null
+    let raf = 0
+    let observer: ResizeObserver | null = null
+    const reportScale = () => {
+      if (!zoom) return
+      const fit = zoom.fit || 1
+      callbacksRef.current.onScale?.(zoom.scale / fit)
+    }
+    const scheduleScale = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        reportScale()
+      })
+    }
+    const onZoomEvent = () => scheduleScale()
+    const ZOOM_EVENTS = ['pointerup', 'pointercancel', 'dblclick', 'keydown', 'keyup', 'click', 'touchend', 'gestureend'] as const
+    // Plain-wheel zoom (the per-project "滚轮缩放" preference) sits in the
+    // capture phase so it runs before Pele's modifier-wheel handler and can
+    // stop that handler for the unmodified wheel. Cmd/Ctrl+wheel stays Pele's
+    // own zoom-at-pointer; plain wheel without the preference scrolls the page.
+    const onWheelCapture = (e: WheelEvent) => {
+      if (!wheelZoomRef.current || !zoom) return
+      if (e.metaKey || e.ctrlKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      const raw = Math.exp(-e.deltaY * 0.0025)
+      const factor = Math.min(1.5, Math.max(0.7, raw))
+      zoom.zoomBy(factor)
+      scheduleScale()
+    }
+
+    host.innerHTML = ''
+    ;(async () => {
+      try {
+        const pele = await loadPele()
+        if (disposed) return
+        const math = await mathResolverFor(code)
+        if (disposed) return
+        const instance = await pele.mountAsync(host, code, {
+          math,
+          zoom: { always: true, maxScale: MAX_ZOOM, controls: false, labels },
+          onRender: (result) => { if (!disposed) callbacksRef.current.onSvg?.(result.svg) },
+          onError: (error) => { if (!disposed) callbacksRef.current.onError?.(error) },
+        })
+        if (disposed) {
+          instance.destroy()
+          host.innerHTML = ''
+          return
+        }
+        mounted = instance
+        if (instance.error) {
+          callbacksRef.current.onError?.(instance.error)
+          return
+        }
+        zoom = instance.zoom ?? null
+        callbacksRef.current.onZoom?.(zoom)
+        for (const name of ZOOM_EVENTS) host.addEventListener(name, onZoomEvent)
+        host.addEventListener('wheel', onZoomEvent)
+        host.addEventListener('wheel', onWheelCapture, { capture: true, passive: false })
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(scheduleScale)
+          observer.observe(host)
+        }
+        callbacksRef.current.onReady?.()
+        scheduleScale()
+      } catch (error) {
+        if (!disposed) callbacksRef.current.onError?.(error)
+      }
+    })()
+
+    return () => {
+      disposed = true
+      if (raf) cancelAnimationFrame(raf)
+      observer?.disconnect()
+      for (const name of ZOOM_EVENTS) host.removeEventListener(name, onZoomEvent)
+      host.removeEventListener('wheel', onZoomEvent)
+      host.removeEventListener('wheel', onWheelCapture, true)
+      callbacksRef.current.onZoom?.(null)
+      mounted?.destroy()
+      host.innerHTML = ''
+    }
+    // The label strings are part of the dependency list so switching language
+    // remounts with translated Pele reset labels; colours are intentionally not
+    // dependencies (Pele themes through inherited CSS variables).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, labels.zoomIn, labels.zoomOut, labels.reset])
+
+  return <div ref={hostRef} className="niq-mermaid niq-pele" style={{ width: '100%' }} />
 }
 
 export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) {
   const { t } = useI18n()
   const projectScope = useProjectScope()
-  const [svg, setSvg] = useState('')
+  const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
-  const [zoom, setZoom] = useState(1)
   const [full, setFull] = useState(false)
+  const [zoomRatio, setZoomRatio] = useState(1)
   const [wheelZoom, setWheelZoom] = useState(() => getProjectStorage(WHEEL_ZOOM_KEY, projectScope) === '1')
   const cmdDown = useMetaKey()
   const [hoverDiagram, setHoverDiagram] = useState(false)
@@ -156,68 +245,45 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   const vpRef = useRef<HTMLDivElement>(null)
   const fullVpRef = useRef<HTMLDivElement>(null)
-  // Drag-to-pan: the region scrolls, so panning is just a scroll offset. Bound
-  // while the pointer is down (window-level) so the gesture survives leaving the
-  // box, and only for a mouse — touch keeps its native scroll.
-  const dragRef = useRef<{ vp: HTMLElement; x: number; y: number; left: number; top: number } | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || e.pointerType === 'touch') return
-    // Cmd/Ctrl+click is the open-fullscreen gesture, not a pan start.
-    if (isMacPlatform() ? e.metaKey : e.ctrlKey) return
-    const vp = e.currentTarget
-    dragRef.current = { vp, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop }
-    setDragging(true)
-  }
+  const inlineZoomRef = useRef<Zoom | null>(null)
+  const fullZoomRef = useRef<Zoom | null>(null)
+  const inlineSvgRef = useRef('')
+  const fullSvgRef = useRef('')
+  const fullRef = useRef(full)
+  fullRef.current = full
+
+  // A new source starts from the loading state and drops any previous error.
   useEffect(() => {
-    if (!dragging) return
-    const move = (e: PointerEvent) => {
-      const d = dragRef.current
-      if (!d) return
-      d.vp.scrollLeft = d.left - (e.clientX - d.x)
-      d.vp.scrollTop = d.top - (e.clientY - d.y)
-    }
-    const stop = () => { dragRef.current = null; setDragging(false) }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-    window.addEventListener('pointercancel', stop)
-    return () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-      window.removeEventListener('pointercancel', stop)
-    }
-  }, [dragging])
-  // zoomRef is authoritative; `zoom` state only triggers renders. Never re-sync
-  // the ref from state during render (a stale render would clobber it).
-  const zoomRef = useRef(1)
-  const commitZoom = useCallback((z: number) => {
-    zoomRef.current = z
-    setZoom(z)
+    setError('')
+    setReady(false)
+    setZoomRatio(1)
+    inlineSvgRef.current = ''
+    fullSvgRef.current = ''
+  }, [code])
+
+  const handleError = useCallback((err: unknown) => {
+    const message = String((err as { message?: unknown } | null)?.message ?? err ?? '')
+    setError(message || 'diagram error')
+    setFull(false)
   }, [])
-  // At most one state commit per frame; interim events only advance zoomRef.
-  const rafRef = useRef(0)
-  const scheduleZoom = useCallback(() => {
-    if (rafRef.current) return
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = 0
-      commitZoom(zoomRef.current)
-    })
-  }, [commitZoom])
-  const pending = useRef<PendingZoom | null>(null)
-  // Zoom currently applied to the DOM (lags zoomRef by up to one frame). Scroll
-  // anchors must divide by THIS, not the ahead-of-DOM zoomRef, or rapid events
-  // within one frame anchor against a scale the layout does not have yet.
-  const layoutZoomRef = useRef(1)
+  const onInlineZoom = useCallback((zoom: Zoom | null) => { inlineZoomRef.current = zoom }, [])
+  const onFullZoom = useCallback((zoom: Zoom | null) => { fullZoomRef.current = zoom }, [])
+  const onInlineSvg = useCallback((svg: string) => { inlineSvgRef.current = svg }, [])
+  const onFullSvg = useCallback((svg: string) => { fullSvgRef.current = svg }, [])
+  const onInlineReady = useCallback(() => setReady(true), [])
+  const onScale = useCallback((ratio: number) => {
+    setZoomRatio(prev => (Math.abs(prev - ratio) < 0.004 ? prev : ratio))
+  }, [])
 
   useEffect(() => {
-    let alive = true
-    setSvg('')
-    setError('')
-    renderMermaid(code, dark, colors)
-      .then(out => { if (alive) setSvg(out) })
-      .catch(err => { if (alive) setError(String(err?.message ?? err)) })
-    return () => { alive = false }
-  }, [code, dark, colors])
+    if (!full) {
+      const zoom = inlineZoomRef.current
+      if (zoom) {
+        const fit = zoom.fit || 1
+        setZoomRatio(zoom.scale / fit)
+      }
+    }
+  }, [full])
 
   useEffect(() => {
     if (!full) return
@@ -242,148 +308,60 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     setProjectStorage(WHEEL_ZOOM_KEY, next ? '1' : '0', projectScope)
     window.dispatchEvent(new Event(WHEEL_ZOOM_EVENT))
   }
-  const wheelZoomRef = useRef(wheelZoom)
-  wheelZoomRef.current = wheelZoom
 
-  const copyPng = useCallback(async () => {
-    if (!svg || copyState === 'working') return
-    window.clearTimeout(copyTimerRef.current)
-    setCopyState('working')
-    try {
-      const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
-      await copySvgAsPng(svg, { background: colors.bg, fontFamily })
-      setCopyState('copied')
-    } catch (err) {
-      console.error('copy mermaid png failed', err)
-      setCopyState('error')
-    }
-    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
-  }, [svg, colors.bg, copyState])
-
-  const activeVp = () => (full ? fullVpRef.current : vpRef.current)
-
-  const applyZoomTo = useCallback((vp: HTMLElement | null, next: number, clientX?: number, clientY?: number, minZoom?: number | null) => {
-    let z = clampMax(next)
-    if (vp) {
-      // Measure against the zoom actually applied to the DOM (layoutZoomRef),
-      // NOT zoomRef which can be a frame ahead — otherwise the computed fit
-      // lower bound is slightly too large and fights the zoom near the minimum.
-      const min = minZoom !== undefined ? minZoom : fitZoomFor(vp, layoutZoomRef.current)
-      if (min != null && z < min) z = clampMax(min)
-    }
-    if (!vp) { zoomRef.current = z; scheduleZoom(); return }
-    const rect = vp.getBoundingClientRect()
-    const mx = (clientX ?? rect.left + vp.clientWidth / 2) - rect.left
-    const my = (clientY ?? rect.top + vp.clientHeight / 2) - rect.top
-    const contentX = (vp.scrollLeft + mx) / layoutZoomRef.current
-    const contentY = (vp.scrollTop + my) / layoutZoomRef.current
-    zoomRef.current = z
-    pending.current = { vp, mx, my, contentX, contentY, zoom: z }
-    scheduleZoom()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scheduleZoom])
-
-  // Stable indirection so document listeners (bound once) call the latest logic.
-  const applyRef = useRef(applyZoomTo)
-  applyRef.current = applyZoomTo
-
-  // Restore the anchor once the new scale has been painted.
-  useLayoutEffect(() => {
-    layoutZoomRef.current = zoom
-    const p = pending.current
-    if (!p) return
-    pending.current = null
-    p.vp.scrollLeft = p.contentX * p.zoom - p.mx
-    p.vp.scrollTop = p.contentY * p.zoom - p.my
-  }, [zoom])
-
-  // Document-level, capture-phase interaction: survives re-renders and works
-  // regardless of which child the event targets. Only acts when the pointer is
-  // over a mermaid zone.
+  // Drag-to-pan is Pele's while zoomed. At fit size a tall diagram can still
+  // overflow the 70vh viewport, so a drag scrolls the region like before.
+  const dragRef = useRef<{ vp: HTMLElement; x: number; y: number; left: number; top: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const activeZoom = () => (full ? fullZoomRef.current : inlineZoomRef.current)
+  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return
+    if (isMacPlatform() ? e.metaKey : e.ctrlKey) return
+    const zoom = activeZoom()
+    if (zoom && zoom.scale > zoom.fit * 1.001) return
+    const vp = e.currentTarget
+    if (vp.scrollHeight <= vp.clientHeight + 1 && vp.scrollWidth <= vp.clientWidth + 1) return
+    e.preventDefault()
+    dragRef.current = { vp, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop }
+    setDragging(true)
+  }
   useEffect(() => {
-    const zoneOf = (e: any): HTMLElement | null => {
-      const t = e.target as Element | null
-      const byTarget = t ? (t.closest(`.${ZONE_CLASS}`) as HTMLElement | null) : null
-      if (byTarget) return byTarget
-      const el = document.elementFromPoint?.(e.clientX, e.clientY) || null
-      const byPoint = el ? (el.closest(`.${ZONE_CLASS}`) as HTMLElement | null) : null
-      return byPoint || null
+    if (!dragging) return
+    const move = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      d.vp.scrollLeft = d.left - (e.clientX - d.x)
+      d.vp.scrollTop = d.top - (e.clientY - d.y)
     }
-
-    const zoomByWheel = (vp: HTMLElement, e: WheelEvent) => {
-      // Smooth, proportional zoom: a small coefficient so a trackpad's many
-      // small deltas feel gentle, with a wide clamp that keeps a coarse mouse
-      // notch from jumping. Frames are committed once (rAF in scheduleZoom).
-      const raw = Math.exp(-e.deltaY * 0.0025)
-      const factor = Math.min(1.5, Math.max(0.7, raw))
-      applyRef.current(vp, zoomRef.current * factor, e.clientX, e.clientY)
-    }
-    const onWheel = (e: WheelEvent) => {
-      const vp = zoneOf(e)
-      if (!vp) return
-      // Shift+wheel always scrolls the diagram horizontally (plain Shift, no
-      // Cmd/Ctrl needed), in both wheel modes.
-      if (e.shiftKey) {
-        e.preventDefault()
-        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
-        vp.scrollLeft += delta
-        return
-      }
-      const mod = e.metaKey || e.ctrlKey
-      if (wheelZoomRef.current) {
-        e.preventDefault()
-        if (mod) {
-          // In wheel-zoom mode, Cmd/Ctrl+wheel pans the diagram instead of
-          // zooming it: vertical wheel moves up/down, trackpad deltas move
-          // both axes.
-          vp.scrollTop += e.deltaY
-          vp.scrollLeft += e.deltaX
-        } else {
-          zoomByWheel(vp, e)
-        }
-        return
-      }
-      if (!mod) return
-      e.preventDefault()
-      zoomByWheel(vp, e)
-    }
-    document.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    const stop = () => { dragRef.current = null; setDragging(false) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
     return () => {
-      document.removeEventListener('wheel', onWheel, true)
-      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0 }
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
     }
-  }, [commitZoom])
+  }, [dragging])
 
-  const resetZoom = useCallback(() => {
-    pending.current = null
-    commitZoom(1)
-    const vp = activeVp()
-    if (vp) { vp.scrollLeft = 0; vp.scrollTop = 0 }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commitZoom, full])
-
-  const fitToScreen = useCallback(() => {
-    const vp = activeVp()
-    if (!vp) return
-    const fit = fitZoomFor(vp, zoomRef.current)
-    if (fit == null) return
-    pending.current = null
-    commitZoom(clampMax(fit))
-    vp.scrollLeft = 0
-    vp.scrollTop = 0
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commitZoom, full])
-
+  const applyZoomAction = useCallback((action: (zoom: Zoom) => void) => {
+    const zoom = fullRef.current ? fullZoomRef.current : inlineZoomRef.current
+    if (!zoom) return
+    action(zoom)
+    const fit = zoom.fit || 1
+    setZoomRatio(zoom.scale / fit)
+  }, [])
+  const zoomOut = () => applyZoomAction(zoom => zoom.zoomBy(1 / 1.25))
+  const zoomIn = () => applyZoomAction(zoom => zoom.zoomBy(1.25))
+  // Pele's built-in reset returns the responsive SVG to its fitted 100% state
+  // (the same default a freshly mounted diagram has). The old `复位` and
+  // `适应` buttons both drive that one built-in fit controller now.
+  const resetZoom = () => applyZoomAction(zoom => zoom.reset())
+  const fitToScreen = () => applyZoomAction(zoom => zoom.reset())
   const fitRef = useRef(fitToScreen)
   fitRef.current = fitToScreen
   const resetRef = useRef(resetZoom)
   resetRef.current = resetZoom
-  useLayoutEffect(() => {
-    if (svg) fitRef.current()
-  }, [svg])
-  useLayoutEffect(() => {
-    if (full && svg) fitRef.current()
-  }, [full, svg])
 
   // Full-screen diagram shortcuts: F fits the diagram to the viewport, R
   // restores the 100% zoom. Capture phase so keys do not leak to the reader
@@ -403,19 +381,37 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     return () => window.removeEventListener('keydown', onKey, true)
   }, [full])
 
+  const copyPng = useCallback(async () => {
+    const svgMarkup = fullRef.current ? fullSvgRef.current : inlineSvgRef.current
+    if (!svgMarkup || copyState === 'working') return
+    window.clearTimeout(copyTimerRef.current)
+    setCopyState('working')
+    try {
+      const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
+      await copySvgAsPng(svgMarkup, {
+        background: colors.bg,
+        fontFamily,
+        variables: { ...peleThemeVars(colors), '--pele-font': fontFamily },
+      })
+      setCopyState('copied')
+    } catch (err) {
+      console.error('copy diagram png failed', err)
+      setCopyState('error')
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800)
+  }, [colors, copyState])
+
+  const labels = {
+    zoomIn: t('mermaid.zoomIn'),
+    zoomOut: t('mermaid.zoomOut'),
+    reset: t('mermaid.reset'),
+  }
+
   if (error) {
     return (
       <div style={{ margin: '10px 0', border: '1px solid ' + colors.border, borderRadius: 4, padding: '8px 10px', background: colors.bgLight }}>
         <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4 }}>{t('mermaid.error')}</div>
         <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: fontSizes.sm, color: colors.textMuted }}>{code}</pre>
-      </div>
-    )
-  }
-
-  if (!svg) {
-    return (
-      <div style={{ margin: '10px 0', border: '1px solid ' + colors.border, borderRadius: 4, padding: '10px', background: colors.bgLight, fontSize: fontSizes.xs, color: colors.textDimmed }}>
-        {'\u2026'}
       </div>
     )
   }
@@ -454,20 +450,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   }
   const cmdHover = cmdDown && hoverDiagram
   const hoverTint = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)'
-  const diagram = (
-    <div
-      className="niq-mermaid"
-      onClick={openFullscreenFromClick}
-      onMouseOver={() => setHoverDiagram(true)}
-      onMouseOut={(e) => {
-        const related = e.relatedTarget as Node | null
-        if (!related || !e.currentTarget.contains(related)) setHoverDiagram(false)
-      }}
-      style={{ width: `${zoom * 100}%`, margin: zoom <= 1 ? '0 auto' : 0 }}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  )
-
+  // Theme variables live on the wrapper so both the inline SVG and the
+  // full-screen portal inherit them; changing theme repaints without a remount.
+  const themeVars = peleThemeVars(colors) as unknown as CSSProperties
   const wheelZoomBtn = (
     <button
       className="btn-hover"
@@ -485,7 +470,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       {t('mermaid.wheelZoom')}
     </button>
   )
-
   const copyLabel =
     copyState === 'working' ? t('mermaid.copying')
       : copyState === 'copied' ? t('mermaid.copied')
@@ -503,12 +487,11 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       {copyLabel}
     </button>
   )
-
   const zoomControls = (
     <>
-      <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current / 1.25)} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
-      <span style={pctText}>{Math.round(zoom * 100)}%</span>
-      <button className="btn-hover" onClick={() => applyRef.current(activeVp(), zoomRef.current * 1.25)} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
+      <button className="btn-hover" onClick={zoomOut} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
+      <span style={pctText}>{Math.round(zoomRatio * 100)}%</span>
+      <button className="btn-hover" onClick={zoomIn} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
       <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
       <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
       {wheelZoomBtn}
@@ -530,6 +513,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           // clear that the click opens the diagram rather than the message.
           background: colors.bg,
           backgroundImage: cmdHover ? `linear-gradient(${hoverTint}, ${hoverTint})` : undefined,
+          ...themeVars,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
@@ -539,18 +523,35 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         <div
           ref={vpRef}
           className={ZONE_CLASS}
+          onClick={openFullscreenFromClick}
           onPointerDown={startPan}
+          onMouseOver={() => setHoverDiagram(true)}
+          onMouseOut={(e) => {
+            const related = e.relatedTarget as Node | null
+            if (!related || !e.currentTarget.contains(related)) setHoverDiagram(false)
+          }}
           style={{
             // As tall as the diagram needs, up to 70vh: a short diagram must
             // not sit in a tall empty frame (past the cap the region scrolls).
-            // No border of its own: the block already draws one, and two
-            // nested frames read as noise.
+            position: 'relative',
             overflow: 'auto', maxHeight: '70vh', borderRadius: 4,
             cursor: cmdDown ? 'pointer' : dragging ? 'grabbing' : 'grab',
             userSelect: dragging ? 'none' : undefined,
           }}
         >
-          {full ? null : diagram}
+          <PeleDiagram
+            code={code}
+            labels={labels}
+            wheelZoom={wheelZoom}
+            onZoom={onInlineZoom}
+            onSvg={onInlineSvg}
+            onScale={onScale}
+            onReady={onInlineReady}
+            onError={handleError}
+          />
+          {!ready && (
+            <div style={{ padding: '2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>{'\u2026'}</div>
+          )}
         </div>
       </div>
 
@@ -560,7 +561,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             role="dialog"
             aria-modal="true"
             className="fade-in"
-            style={{ position: 'fixed', inset: 0, zIndex: 700, background: colors.bg }}
+            style={{ position: 'fixed', inset: 0, zIndex: 700, background: colors.bg, ...themeVars }}
           >
             <div
               ref={fullVpRef}
@@ -572,7 +573,16 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
                 userSelect: dragging ? 'none' : undefined,
               }}
             >
-              {diagram}
+              <PeleDiagram
+                key="full"
+                code={code}
+                labels={labels}
+                wheelZoom={wheelZoom}
+                onZoom={onFullZoom}
+                onSvg={onFullSvg}
+                onScale={onScale}
+                onError={handleError}
+              />
             </div>
           </div>
           <div
@@ -580,6 +590,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               position: 'fixed', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
               background: colors.bg, padding: '4px 6px', borderRadius: 4,
+              ...themeVars,
             }}
           >
             {zoomControls}

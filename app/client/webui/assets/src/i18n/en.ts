@@ -715,7 +715,7 @@ export const en = {
   'mermaid.copied': 'Copied',
   'mermaid.copyFailed': 'Copy failed',
   'mermaid.wheelZoom': 'Wheel zoom',
-  'mermaid.wheelZoomHint': 'When on: wheel zooms the diagram, Cmd/Ctrl+wheel pans, Shift+wheel scrolls left/right',
+  'mermaid.wheelZoomHint': 'When on: the wheel zooms the diagram without holding a modifier',
 
   // ── Payload gate ──
   'payload.copy.tooltip': 'copy the raw payload to the clipboard',
