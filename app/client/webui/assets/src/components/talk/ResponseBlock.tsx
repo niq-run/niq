@@ -16,7 +16,6 @@ import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
 import PopupMenu from '../ui/PopupMenu'
-import FullscreenSplitButton from './FullscreenSplitButton'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
 import type { EventPayload } from '../../types'
 
@@ -434,8 +433,12 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // mode is chosen when opening: app-level by default, pane-level from the
   // fullscreen dropdown or Cmd/Ctrl+Shift+click.
   const [full, setFull] = useState<FullscreenMode | null>(null)
+  // Hovering the footer's 全屏查看 text opens this dropdown under it; leaving
+  // the trigger or the menu closes it after a short grace period so the
+  // pointer can cross the gap between them.
   const [fullMenu, setFullMenu] = useState<{ x: number; y: number } | null>(null)
   const timer = useRef<number | undefined>(undefined)
+  const fullMenuTimer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
   // the reading view (the same fullscreen the footer link opens).
@@ -445,7 +448,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // it (its block tints itself); the surrounding reply card must not also tint.
   const [hoverMermaid, setHoverMermaid] = useState(false)
 
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => () => { window.clearTimeout(timer.current); window.clearTimeout(fullMenuTimer.current) }, [])
 
   const copy = async (what: string) => {
     await copyText(what)
@@ -460,6 +463,19 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   const tint = cmdDown && hovering && !hoverMermaid
     ? (dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)')
     : undefined
+
+  const openFullMenuFrom = (trigger: HTMLElement) => {
+    window.clearTimeout(fullMenuTimer.current)
+    const rect = trigger.getBoundingClientRect()
+    setFullMenu({ x: rect.left + rect.width / 2, y: rect.bottom })
+  }
+  const keepFullMenuOpen = () => {
+    window.clearTimeout(fullMenuTimer.current)
+  }
+  const scheduleCloseFullMenu = () => {
+    window.clearTimeout(fullMenuTimer.current)
+    fullMenuTimer.current = window.setTimeout(() => setFullMenu(null), 160)
+  }
 
   return (
     <div
@@ -502,7 +518,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       <div className="md-content">
         <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
       </div>
-      {/* Footer: copy + fullscreen + back-to-top on the left, when the reply
+      {/* Footer: copy + back-to-top + fullscreen on the left, when the reply
           landed on the right. Marked so the card's shift-click gesture leaves
           these controls alone. */}
       <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
@@ -531,19 +547,6 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               transition: 'opacity 0.16s ease, visibility 0.16s ease',
             }}
           >
-            <FullscreenSplitButton
-              colors={colors}
-              label={t('response.fullscreen')}
-              title={t('response.fullscreen.tooltip')}
-              menuTitle={t('fullscreen.menu')}
-              menuOpen={!!fullMenu}
-              onPrimary={(e) => { setFull(fullscreenClickMode(e)) }}
-              onToggleMenu={(e) => {
-                e.stopPropagation()
-                const rect = e.currentTarget.getBoundingClientRect()
-                setFullMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
-              }}
-            />
             {onScrollToTop && (
               <TextButton
                 size="xs"
@@ -554,6 +557,25 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
                 {t('response.top')}
               </TextButton>
             )}
+            <span
+              data-response-fullscreen-trigger=""
+              onMouseEnter={(e) => openFullMenuFrom(e.currentTarget)}
+              onMouseLeave={scheduleCloseFullMenu}
+              style={{ display: 'inline-flex', alignItems: 'center' }}
+            >
+              <TextButton
+                size="xs"
+                tone="dim"
+                onClick={(e) => {
+                  window.clearTimeout(fullMenuTimer.current)
+                  setFullMenu(null)
+                  setFull(fullscreenClickMode(e))
+                }}
+                title={t('response.fullscreen.tooltip')}
+              >
+                {t('response.fullscreen')}
+              </TextButton>
+            </span>
           </span>
         </span>
         {timestamp !== undefined || durationMs ? (
@@ -601,6 +623,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           items={[
             { label: t('fullscreen.pane'), onSelect: () => setFull('pane') },
           ]}
+          onMouseEnter={keepFullMenuOpen}
+          onMouseLeave={scheduleCloseFullMenu}
           onClose={() => setFullMenu(null)}
         />
       )}
