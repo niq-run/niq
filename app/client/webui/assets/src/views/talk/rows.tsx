@@ -394,6 +394,34 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   )
 }
 
+function ReasonBoundaryRow({ evt, ctx, label }: { evt: EventPayload; ctx: RowCtx; label: string }) {
+  const { colors } = ctx
+  return (
+    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
+      <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.eventType.reason, flexShrink: 0, opacity: 0.5 }} />
+            <span>{label}</span>
+          </span>
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ReasonStartRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
+  const { t } = ctx
+  return <ReasonBoundaryRow evt={evt} ctx={ctx} label={t('talk.reasoning.started')} />
+}
+
+function ReasonEndRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
+  const { t } = ctx
+  return <ReasonBoundaryRow evt={evt} ctx={ctx} label={t('talk.reasoning.completed')} />
+}
+
 function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
   const reason = (evt.payload?.reason as string) || ''
@@ -519,7 +547,7 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
   )
 }
 
-function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; ctx: RowCtx }) {
+function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divider, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; segmented?: boolean; divider?: boolean; ctx: RowCtx }) {
   const { colors, t } = ctx
   const approved = decision?.type === 'elicitation.response'
     ? decision.payload?.action === 'accept'
@@ -544,10 +572,29 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, ctx }: { evt: E
   const reason = typeof evt.payload?.message === 'string' && evt.payload.message !== ''
     ? evt.payload.message
     : t(requestCtx?.action === 'mount.add' ? 'approval.reason.mount.add' : 'approval.reason.generic')
+  // Inside a grouped parent+children frame the children share the outer frame:
+  // no own margin/border, just a dashed divider like the other segmented rows.
+  // A standalone approval keeps its own accent border and spacing.
+  const outerStyle: CSSProperties = segmented
+    ? { marginBottom: 0, width: '100%' }
+    : { marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }
+  const cardStyle: CSSProperties = segmented
+    ? {
+        width: '100%', boxSizing: 'border-box', textAlign: 'left',
+        padding: ctx.tPad, fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
+        background: colors.bg,
+        borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
+      }
+    : {
+        ...cardBox(ctx, alignRight),
+        textAlign: 'left', boxSizing: 'border-box',
+        border: '1px solid ' + colors.accent,
+        padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
+      }
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={{ ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + colors.accent, padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim }}>
+      <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={cardStyle}>
         <div onClick={() => ctx.toggleExpanded(evt.id)} style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.text, fontWeight: 600 }}>{t('talk.approval.title')}</span>
@@ -833,10 +880,13 @@ const MemoAbortRow = memo(AbortRow)
 
 const MemoTimeoutRow = memo(TimeoutRow)
 const MemoCancelRow = memo(CancelRow)
+const MemoReasonStartRow = memo(ReasonStartRow)
+const MemoReasonEndRow = memo(ReasonEndRow)
 const MemoInterruptedRow = memo(InterruptedRow)
 const MemoThinkingRow = memo(ThinkingRow)
 const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
-  p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge && p.decision === n.decision && p.ctx === n.ctx,
+  p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
+  p.decision === n.decision && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
 )
 const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
@@ -849,7 +899,8 @@ const MemoToolRow = memo(ToolRowImpl,
 // purpose, so they don't re-render on every event.
 export {
   MemoInputRow as InputRow, MemoAbortRow as AbortRow,
-  MemoTimeoutRow as TimeoutRow, MemoCancelRow as CancelRow, MemoInterruptedRow as InterruptedRow,
+  MemoTimeoutRow as TimeoutRow, MemoCancelRow as CancelRow, MemoReasonStartRow as ReasonStartRow,
+  MemoReasonEndRow as ReasonEndRow, MemoInterruptedRow as InterruptedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
 }

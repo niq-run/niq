@@ -259,10 +259,6 @@ export function isToolResult(type: string): boolean {
   return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected'
 }
 
-export function isReasonBoundary(type: string): boolean {
-  return type === 'reason.start' || type === 'reason.end'
-}
-
 // isToolInvocation reports whether an event is a tool-call card: a domain-typed
 // event (the capability's own name, e.g. "read", "bash", "elapse", or a meta
 // extension like "context.compress") that the reason worker published with a
@@ -277,11 +273,15 @@ export function isToolInvocation(type: string): boolean {
     case 'worker.abort':
     case 'timer.timeout':
     case 'request.cancel':
+    case 'reason.start':
+    case 'reason.end':
     case 'reason.interrupted':
     case 'reason.thinking':
     case 'reason.response':
     case 'approval.request':
+    case 'approval.decision':
     case 'elicitation.request':
+    case 'elicitation.response':
       return false
     default:
       return true

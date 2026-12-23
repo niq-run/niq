@@ -302,8 +302,15 @@ type Event struct {
 	// tree, so consumers (audit, the WebUI) can collect a run's sub-calls under
 	// the run itself. Empty means a top-level event.
 	ParentRequestID string `json:"parent_request_id,omitempty"`
-	SpecVersion     string `json:"specversion,omitempty"`
-	DataSchema      string `json:"dataschema,omitempty"`
+	// OriginWorkerID names the worker whose conversation/work indirectly
+	// produced this event even though another worker is the envelope sender —
+	// e.g. a workspace approval requested for a reason worker, or a delegated
+	// program.run sub-call. It is a flat, single-value attribution for scoping
+	// and display; it is not a delegation ACL and is not recursively expanded.
+	// Empty means the event belongs to its sender/receiver directly.
+	OriginWorkerID string `json:"origin_worker_id,omitempty"`
+	SpecVersion    string `json:"specversion,omitempty"`
+	DataSchema     string `json:"dataschema,omitempty"`
 	// Timestamp is when the event was created, in Unix milliseconds. It used to
 	// be whole seconds, which is why [NormalizeTimestamp] exists: rows written
 	// before the switch still hold seconds, and a consumer that needs a duration

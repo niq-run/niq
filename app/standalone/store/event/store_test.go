@@ -192,6 +192,63 @@ func TestDelegatorIDRoundtripAndFilter(t *testing.T) {
 	}
 }
 
+// TestOriginWorkerIDRoundtripAndFilter verifies the flat indirect attribution
+// survives persistence and that the default worker scope includes it while
+// explicit sent/received roles do not.
+func TestOriginWorkerIDRoundtripAndFilter(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	approval := event.New(event.TypeElicitationRequest, "ws", map[string]any{"mode": "decision"})
+	approval.RequestId = approval.ID
+	approval.OriginWorkerID = "reason"
+	approval.ParentRequestID = "call-ls"
+	other := event.New("bash", "other", map[string]any{})
+	if err := s.Append(ctx, approval, other); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	got, found, err := s.Get(ctx, approval.ID)
+	if err != nil || !found {
+		t.Fatalf("Get: %v found=%v", err, found)
+	}
+	if got.OriginWorkerID != "reason" || got.ParentRequestID != "call-ls" {
+		t.Fatalf("origin/parent = %q/%q, want reason/call-ls", got.OriginWorkerID, got.ParentRequestID)
+	}
+
+	byReason, err := s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"reason"}})
+	if err != nil || len(byReason) != 1 || byReason[0].ID != approval.ID {
+		t.Fatalf("default reason scope = %v, err=%v; want only approval", byReason, err)
+	}
+	sent, err := s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleSent}})
+	if err != nil || len(sent) != 0 {
+		t.Fatalf("sent-only reason scope = %v, err=%v; want none", sent, err)
+	}
+	received, err := s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleReceived}})
+	if err != nil || len(received) != 0 {
+		t.Fatalf("received-only reason scope = %v, err=%v; want none", received, err)
+	}
+	origin, err := s.List(ctx, "*", event.QueryOpts{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleOrigin}})
+	if err != nil || len(origin) != 1 || origin[0].ID != approval.ID {
+		t.Fatalf("origin-only reason scope = %v, err=%v; want only approval", origin, err)
+	}
+
+	var detail string
+	if err := s.db.QueryRow(`EXPLAIN QUERY PLAN
+		SELECT id FROM events e
+		WHERE e.origin_worker_id = ? AND e.origin_worker_id != ''
+		ORDER BY e.timestamp DESC, e.id DESC LIMIT ?`, "reason", 2).Scan(new(int), new(int), new(int), &detail); err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	if !strings.Contains(detail, "idx_events_origin_nonempty_time_id") {
+		t.Fatalf("origin query did not use partial index: %s", detail)
+	}
+}
+
 // TestListLiftsLegacySecondTimestamps pins the one-way bridge over the unit
 // change: rows written while the bus stamped whole seconds come back as
 // milliseconds, so a caller measuring a span (a tool call's duration) never has

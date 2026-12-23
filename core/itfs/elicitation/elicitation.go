@@ -138,6 +138,10 @@ type Entry struct {
 	ID        string `json:"id"` // elicitation/request id
 	Requester string `json:"worker_id"`
 	TraceID   string `json:"trace_id,omitempty"`
+	// OriginWorkerID is the flat conversation attribution carried by the
+	// request event; the response echoes it so the decision joins that
+	// conversation even though the responder (usually the user worker) sends it.
+	OriginWorkerID string `json:"origin_worker_id,omitempty"`
 
 	Mode            string         `json:"mode"`
 	Purpose         string         `json:"purpose,omitempty"`
@@ -183,11 +187,12 @@ func EntryFromEvent(evt event.Event) (*Entry, error) {
 		return nil, fmt.Errorf("elicitation.request: requester is required")
 	}
 	e := &Entry{
-		ID:        id,
-		Requester: evt.WorkerId,
-		TraceID:   evt.TraceID,
-		Mode:      mode,
-		Timestamp: evt.Timestamp,
+		ID:             id,
+		Requester:      evt.WorkerId,
+		TraceID:        evt.TraceID,
+		OriginWorkerID: evt.OriginWorkerID,
+		Mode:           mode,
+		Timestamp:      evt.Timestamp,
 	}
 	if e.Timestamp == 0 {
 		e.Timestamp = time.Now().UnixMilli()

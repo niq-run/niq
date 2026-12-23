@@ -19,10 +19,10 @@ import (
 
 // Filter controls which events a subscriber receives.
 type Filter struct {
-	WorkerIDs []string // filter by source, target, or recipient worker
+	WorkerIDs []string // filter by source, target, recipient, delegator, or origin worker
 	// WorkerRoles narrows which side of the worker's traffic WorkerIDs
 	// matches: event.RoleSent (source) / event.RoleReceived (target or
-	// recipient). Empty means both.
+	// recipient) / event.RoleOrigin (origin). Empty means all.
 	WorkerRoles []string
 	TraceID     string          // filter by trace ID
 	RequestID   string          // filter by request ID (request → response pairing)
@@ -89,16 +89,21 @@ func hiddenType(t string, exclude, prefixes, keep []string) bool {
 }
 
 // workerMatchesAny reports whether the event involves any of the given worker
-// IDs on at least one of the requested roles (sent = source, received =
-// target or recipient; empty roles means both).
+// IDs on at least one of the requested roles (sent = source/delegator,
+// received = target/recipient, origin = indirect producer; empty roles means
+// all).
 func workerMatchesAny(evt event.Event, ids, roles []string) bool {
 	sent := len(roles) == 0 || slices.Contains(roles, event.RoleSent)
 	received := len(roles) == 0 || slices.Contains(roles, event.RoleReceived)
+	origin := len(roles) == 0 || slices.Contains(roles, event.RoleOrigin)
 	for _, id := range ids {
 		if sent && (evt.WorkerId == id || evt.DelegatorID == id) {
 			return true
 		}
 		if received && (evt.TargetWorkerID == id || slices.Contains(evt.Recipients, id)) {
+			return true
+		}
+		if origin && evt.OriginWorkerID == id {
 			return true
 		}
 	}

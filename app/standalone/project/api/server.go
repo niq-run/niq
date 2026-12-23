@@ -2281,12 +2281,12 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 const noWorkerTypeMatch = "\x00niq-no-worker-of-requested-type"
 
 // parseWorkerRoles reads the ?role= multi values into worker-traffic roles
-// (event.RoleSent / event.RoleReceived). Unknown values are dropped; an empty
-// result means both roles match.
+// (event.RoleSent / event.RoleReceived / event.RoleOrigin). Unknown values are
+// dropped; an empty result means all roles match.
 func parseWorkerRoles(q url.Values) []string {
 	var roles []string
 	for _, r := range q["role"] {
-		if (r == event.RoleSent || r == event.RoleReceived) && !slices.Contains(roles, r) {
+		if (r == event.RoleSent || r == event.RoleReceived || r == event.RoleOrigin) && !slices.Contains(roles, r) {
 			roles = append(roles, r)
 		}
 	}

@@ -79,6 +79,11 @@ func (w *WorkspaceWorker) requestApproval(ctx context.Context, tc baseworker.Too
 	evt := event.New(event.TypeElicitationRequest, w.ID(), map[string]any{})
 	evt.RequestId = evt.ID // the decision echoes this back
 	evt.TraceID = tc.TraceID
+	// Link the approval to the call that triggered it and to the conversation
+	// that owns it, so the talk view can nest/scope it without treating the
+	// workspace as the speaker.
+	evt.ParentRequestID = tc.CallID
+	evt.OriginWorkerID = tc.CallerID
 	req := elicitation.Request{
 		Mode:    elicitation.ModeDecision,
 		Purpose: elicitation.PurposeWorkspaceApproval,

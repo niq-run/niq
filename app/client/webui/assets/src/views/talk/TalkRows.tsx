@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { fontSizes } from '../../theme'
 import {
-  isReasonBoundary, isToolEvent, isToolInvocation, isToolResult, toolCallId,
+  isToolEvent, isToolInvocation, isToolResult, toolCallId,
   getUsageParts, computeTurnUsage, formatElapsed,
   isAgentNarrativeType,
   type TurnUsage, type UsageParts,
@@ -22,7 +22,7 @@ import { normalizeAgentEvents } from './agentEvents'
 import { resolveQuotes, type QuotedTrigger } from './quotes'
 import {
   InputRow, AbortRow, TimeoutRow,
-  CancelRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
+  CancelRow, ReasonStartRow, ReasonEndRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
   RowBadge,
 } from './rows'
 
@@ -288,19 +288,20 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       const u = getUsageParts(evt, ctx.t)
       if (u.left || u.right) roundUsage.set(key, u)
       else roundUsage.delete(key)
-      continue
     }
-    if (isReasonBoundary(evt.type)) continue
-    // Response-only mode hides the intermediate process — thinking, reasoning
-    // interruptions, tool invocations (the domain-typed request starters) and
-    // the request.* lifecycle (cancels). The reason.response / worker.input
-    // terminal content is the only thing left visible.
-    if (responseOnly && (evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
+    // Response-only mode hides the intermediate process — reasoning start/end,
+    // thinking, reasoning interruptions, tool invocations (the domain-typed
+    // request starters) and the request.* lifecycle (cancels). The
+    // reason.response / worker.input terminal content is the only thing left
+    // visible.
+    if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.end' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
     // A terminal result answers an invocation and is merged into that
     // invocation's card; it never renders as its own row. Skipping it before
     // the avatar bookkeeping also avoids its callee worker id advancing the
-    // streak invisibly.
+    // streak invisibly. Approval decisions likewise feed the inline state in
+    // decisionByRequestId, not a standalone card.
     if (isToolResult(evt.type) && evt.request_id) continue
+    if (evt.type === 'elicitation.response' || evt.type === 'approval.decision') continue
     const alignRight = isRightAligned(evt, ctx, talkWorkers)
     rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
@@ -420,6 +421,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         return <CancelRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.interrupted':
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />
+      case 'reason.start':
+        return <ReasonStartRow key={evt.id} evt={evt} ctx={ctx} />
+      case 'reason.end':
+        return <ReasonEndRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.thinking':
         return <ThinkingRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} />
       case 'reason.response': {
@@ -438,7 +443,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'elicitation.request': {
         if (evt.type === 'approval.request' || evt.payload?.mode === 'decision') {
           const decision = decisionByRequestId[toolCallId(evt)]
-          return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} ctx={ctx} />
+          return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} segmented={segmented} divider={divider} ctx={ctx} />
         }
         const callId = toolCallId(evt)
         const resultEvt = resultsForRows[callId]
@@ -475,8 +480,14 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const wrap: CSSProperties = ctx.centered
       ? { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto' }
       : { width: '100%', maxWidth: ctx.columnMax }
+    // A group containing an approval is the approval's frame: highlight the
+    // whole parent+approval box, not just the nested approval card.
+    const hasApproval = kids.some((ci) => {
+      const evt = rowFacts[ci].evt
+      return evt.type === 'approval.request' || (evt.type === 'elicitation.request' && evt.payload?.mode === 'decision')
+    })
     return (
-      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + ctx.colors.border, overflow: 'hidden' }}>
+      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + (hasApproval ? ctx.colors.accent : ctx.colors.border), overflow: 'hidden' }}>
         {renderRowBody(i, suppressBadge, true, true)}
         {kids.map((ci, k) => (
           <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>
@@ -498,9 +509,8 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const blocks = buildBlocks(rowFacts, i => nestedChild.has(i))
 
   // A folded run at the very TAIL is still growing (the turn has not produced its
-  // terminal response yet): its chip elapsed counts up live. reason.start/end are
-  // dropped from rowFacts and a terminal reply is a visible row, so a trailing
-  // run means "in progress".
+  // terminal response yet): its chip elapsed counts up live. A terminal reply is
+  // a visible row, so a trailing run means "in progress".
   //
   // Exception: runs owned by the human/UI are one-shot change actions (mounting
   // a workspace, attaching a program, switching a provider, …), not a turn

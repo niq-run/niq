@@ -119,6 +119,8 @@ func (w *WorkspaceWorker) requestMountApproval(evt event.Event, path, approver s
 	appr := event.New(event.TypeElicitationRequest, w.ID(), map[string]any{})
 	appr.RequestId = appr.ID
 	appr.TraceID = evt.TraceID
+	appr.ParentRequestID = evt.RequestId
+	appr.OriginWorkerID = evt.WorkerId
 	req := elicitation.Request{
 		Mode:    elicitation.ModeDecision,
 		Purpose: elicitation.PurposeWorkspaceApproval,

@@ -20,7 +20,7 @@ func TestElicitationApprovalFlow(t *testing.T) {
 	w := New(WorkerConfig{ID: "mcp", Bus: ch, Approver: "approver-w"})
 
 	ctx := withElicitMeta(context.Background(), elicitMeta{
-		Server: "github", Tool: "deploy", Origin: "reason", Trace: "trace-1",
+		Server: "github", Tool: "deploy", Origin: "reason", CallID: "mcp-call-1", Trace: "trace-1",
 	})
 	req := &mcp.ElicitRequest{Params: &mcp.ElicitParams{
 		Mode:    "form",
@@ -53,6 +53,9 @@ func TestElicitationApprovalFlow(t *testing.T) {
 		}
 		return false
 	})
+	if approvalReq.Event.OriginWorkerID != "reason" || approvalReq.Event.ParentRequestID != "mcp-call-1" {
+		t.Fatalf("mcp approval attribution = origin %q parent %q, want reason/mcp-call-1", approvalReq.Event.OriginWorkerID, approvalReq.Event.ParentRequestID)
+	}
 	if len(approvalReq.Targets) != 1 || approvalReq.Targets[0] != "approver-w" {
 		t.Fatalf("approval target = %v, want configured approver", approvalReq.Targets)
 	}

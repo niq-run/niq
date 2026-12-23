@@ -290,7 +290,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         const ctx = evt.type === 'elicitation.request' && evt.payload?.context && typeof evt.payload.context === 'object'
           ? evt.payload.context
           : undefined
-        const caller = ctx?.origin ?? evt.payload?.origin ?? ctx?.worker_id ?? evt.payload?.worker_id
+        const caller = evt.origin_worker_id ?? ctx?.origin ?? evt.payload?.origin ?? ctx?.worker_id ?? evt.payload?.worker_id
         return typeof caller === 'string' && inReasonScope(caller)
       }
       if (talkWorkers.size === 0 && !workerTypesLoaded) return true
@@ -301,6 +301,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         // delegator it was issued for, so it joins that worker's conversation
         // even though the envelope's sender is the executor.
         inReasonScope(evt.delegator_id) ||
+        // Indirect work (approvals, delegated calls) is attributed to the
+        // conversation that caused it without treating its sender as speaker.
+        inReasonScope(evt.origin_worker_id) ||
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])

@@ -708,6 +708,7 @@ func (w *Worker) handleToolCall(ctx context.Context, evt event.Event) {
 		Server: server,
 		Tool:   tool,
 		Origin: tc.CallerID,
+		CallID: tc.CallID,
 		Trace:  tc.TraceID,
 	})
 	result, err := cl.CallTool(callCtx, tool, args)

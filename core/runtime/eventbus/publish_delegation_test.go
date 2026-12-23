@@ -210,6 +210,7 @@ func TestReplyDelegationFallsBackToStore(t *testing.T) {
 	reqEvt.RequestId = "r1"
 	reqEvt.DelegatorID = "reason"
 	reqEvt.ParentRequestID = "run1"
+	reqEvt.OriginWorkerID = "reason"
 	reqEvt.TargetWorkerID = "workspace"
 	if err := store.Append(context.Background(), reqEvt); err != nil {
 		t.Fatalf("persist request: %v", err)
@@ -225,8 +226,8 @@ func TestReplyDelegationFallsBackToStore(t *testing.T) {
 	if len(cp.got) != 1 {
 		t.Fatalf("program got %d replies, want 1", len(cp.got))
 	}
-	if got := cp.got[0]; got.DelegatorID != "reason" || got.ParentRequestID != "run1" {
-		t.Fatalf("reply attribution = %q/%q, want reason/run1 (from store fallback)", got.DelegatorID, got.ParentRequestID)
+	if got := cp.got[0]; got.DelegatorID != "reason" || got.ParentRequestID != "run1" || got.OriginWorkerID != "reason" {
+		t.Fatalf("reply attribution = %q/%q/%q, want reason/run1/reason (from store fallback)", got.DelegatorID, got.ParentRequestID, got.OriginWorkerID)
 	}
 }
 

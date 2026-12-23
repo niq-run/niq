@@ -17,6 +17,9 @@ export interface EventPayload {
   // (the program.run request id), forming the parent edge of an invocation
   // tree. Absent = a top-level event.
   parent_request_id?: string
+  // origin_worker_id is the flat conversation attribution of indirect work
+  // (workspace approvals, delegated sub-calls). Absent = direct event.
+  origin_worker_id?: string
   recipients?: string[]
   // Live-only UI queries (read-only asks such as provider.list). Delivered on
   // the stream but never persisted; their replies carry the same request_id.
@@ -181,10 +184,16 @@ export const RESPONSE_ONLY_TYPES = [
   'timer.timeout',
   'reason.response',
   // Included for its meta.usage (a round's accounting), not as a row: the view
-  // skips reason boundaries, so it renders nothing while the turn totals still
-  // cover every round — including tool-only ones, which publish no response.
+  // skips reason boundaries in response-only mode, so it renders nothing while
+  // the turn totals still cover every round — including tool-only ones, which
+  // publish no response.
   'reason.end',
   'approval.request',
+  'elicitation.request',
+  // Decisions are not rows of their own; they feed the inline approval state
+  // beside the request that is still shown in response-only mode.
+  'elicitation.response',
+  'approval.decision',
 ] as const
 
 // CreateWorkerResult is what POST /api/workers/create returns.

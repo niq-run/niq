@@ -557,6 +557,8 @@ export const en = {
   'talk.abort': 'please stop',
   'talk.abort.hint': 'asks this worker to stop whatever it is running (it may be mid tool call)',
   'talk.tool.cancelled': 'request cancelled',
+  'talk.reasoning.started': 'reasoning started',
+  'talk.reasoning.completed': 'reasoning completed',
   'talk.reasoning.interrupted': 'reasoning interrupted',
   'talk.call': 'Request',
   'talk.subCalls': '{{n}} sub-calls in this run',

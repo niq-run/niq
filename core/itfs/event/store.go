@@ -40,8 +40,9 @@ type AppendStore interface {
 // filter). A worker both sends events and receives them (as target or
 // broadcast recipient); the role says which side the worker filter matches.
 const (
-	RoleSent     = "sent"     // the worker is the event's source (worker_id)
+	RoleSent     = "sent"     // the worker is the event's source (worker_id/delegator_id)
 	RoleReceived = "received" // the worker is the target or a recipient
+	RoleOrigin   = "origin"   // the worker indirectly produced the event (origin_worker_id)
 )
 
 // QueryOpts controls the results returned by [EventStore.List].
@@ -52,7 +53,7 @@ type QueryOpts struct {
 	BeforeID  string   // only events before this event ID (for pagination)
 	WorkerIDs []string // filter by worker ID set (overrides List's workerID arg)
 	// WorkerRoles restricts which side of the worker's traffic WorkerIDs
-	// matches (RoleSent / RoleReceived). Empty means both.
+	// matches (RoleSent / RoleReceived / RoleOrigin). Empty means all.
 	WorkerRoles []string
 	TraceID     string // filter by trace ID
 	RequestID   string // filter by request ID (request → response pairing)
