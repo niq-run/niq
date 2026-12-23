@@ -710,6 +710,7 @@ export const en = {
   'mermaid.fit': 'fit',
   'mermaid.zoomIn': 'zoom in',
   'mermaid.zoomOut': 'zoom out',
+  'mermaid.more': 'More actions',
   'mermaid.exportCopy': 'Export / Copy',
   'mermaid.copySource': 'Copy Mermaid source',
   'mermaid.copyToClipboard': 'Copy to clipboard',

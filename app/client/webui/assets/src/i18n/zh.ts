@@ -703,6 +703,7 @@ export const zh: Record<StringKey, string> = {
   'mermaid.fit': '适应',
   'mermaid.zoomIn': '放大',
   'mermaid.zoomOut': '缩小',
+  'mermaid.more': '更多操作',
   'mermaid.exportCopy': '导出 / 复制',
   'mermaid.copySource': '复制 Mermaid 源码',
   'mermaid.copyToClipboard': '复制到剪切板',

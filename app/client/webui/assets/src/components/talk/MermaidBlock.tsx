@@ -15,7 +15,7 @@
 // second zoom implementation. Tall diagrams keep a 70vh scroll cap; when the
 // diagram is at fit size a drag scrolls the overflow, and once zoomed Pele owns
 // the drag-to-pan gesture.
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, type Palette } from '../../theme'
@@ -245,6 +245,9 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const [hoverDiagram, setHoverDiagram] = useState(false)
   const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
   const [actionMenu, setActionMenu] = useState<{ x: number; y: number } | null>(null)
+  const [overflowMenu, setOverflowMenu] = useState<{ x: number; y: number } | null>(null)
+  const [compactToolbar, setCompactToolbar] = useState(false)
+  const toolbarRef = useRef<HTMLDivElement>(null)
   const actionTimerRef = useRef(0)
 
   const vpRef = useRef<HTMLDivElement>(null)
@@ -298,12 +301,32 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   useEffect(() => () => window.clearTimeout(actionTimerRef.current), [])
   const closeActionMenu = useCallback(() => setActionMenu(null), [])
+  const closeOverflowMenu = useCallback(() => setOverflowMenu(null), [])
   // The export/copy menu may live over the full-screen diagram layer; its
   // Escape must close the menu first, not the layer behind it.
   useEffect(() => {
     if (!actionMenu) return
     return pushEscape(closeActionMenu)
   }, [actionMenu, closeActionMenu])
+  useEffect(() => {
+    if (!overflowMenu) return
+    return pushEscape(closeOverflowMenu)
+  }, [overflowMenu, closeOverflowMenu])
+  // Narrow diagram cards move Reset/Fit/Wheel zoom into one overflow menu so
+  // the primary zoom + export + full-screen controls stay on a single row.
+  useLayoutEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    const measure = () => setCompactToolbar(el.clientWidth < 560)
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   // Wheel-zoom mode is a project-scoped preference shared by all diagrams in
   // the current project; a custom event keeps every mounted diagram in sync.
@@ -436,10 +459,15 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     )
   }
 
+  // One fixed height for every toolbar control (zoom icons, text buttons,
+  // export dropdown and the full-screen close button) so they line up as a
+  // single row of matching pills.
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
     background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 4,
-    padding: '1px 8px', lineHeight: '18px',
+    boxSizing: 'border-box', height: 24, padding: '0 8px', lineHeight: 1,
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    whiteSpace: 'nowrap', flexShrink: 0,
   }
   const pctText: CSSProperties = {
     fontSize: fontSizes.xs, color: colors.textDimmed, minWidth: 40, textAlign: 'center',
@@ -455,8 +483,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     </span>
   )
   const iconBtn: CSSProperties = {
-    ...btn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    width: 24, height: 20, padding: 0,
+    ...btn, width: 24, padding: 0,
   }
   // Cmd+click (macOS; Ctrl+click elsewhere) on the diagram opens the same
   // full-screen layer as the toolbar button. Ignore clicks on links inside the
@@ -509,6 +536,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       onClick={(e) => {
         if (actionBusy) return
         const rect = e.currentTarget.getBoundingClientRect()
+        setOverflowMenu(null)
         setActionMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
       }}
       title={t('mermaid.exportCopy')}
@@ -531,14 +559,53 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     { label: t('mermaid.exportSvg'), onSelect: () => runDiagramAction('export-svg') },
     { label: t('mermaid.exportHtml'), onSelect: () => runDiagramAction('export-html') },
   ]
+  const overflowItems = [
+    { label: t('mermaid.reset'), onSelect: resetZoom },
+    { label: t('mermaid.fit'), onSelect: fitToScreen },
+    {
+      label: t('mermaid.wheelZoom'),
+      title: t('mermaid.wheelZoomHint'),
+      value: wheelZoom ? '✓' : undefined,
+      accent: wheelZoom,
+      onSelect: toggleWheelZoom,
+    },
+  ]
+  const overflowTrigger = (
+    <button
+      className="btn-hover"
+      data-mermaid-overflow=""
+      aria-haspopup="menu"
+      aria-expanded={!!overflowMenu}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        setActionMenu(null)
+        setOverflowMenu(prev => prev ? null : { x: rect.left + rect.width / 2, y: rect.bottom })
+      }}
+      title={t('mermaid.more')}
+      style={iconBtn}
+    >
+      <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+        {[0, 1, 2].map(i => (
+          <span key={i} style={{ width: 2.5, height: 2.5, borderRadius: '50%', background: 'currentColor' }} />
+        ))}
+      </span>
+    </button>
+  )
   const zoomControls = (
     <>
       <button className="btn-hover" onClick={zoomOut} title={t('mermaid.zoomOut')} style={iconBtn}>{glyph(false)}</button>
       <span style={pctText}>{Math.round(zoomRatio * 100)}%</span>
       <button className="btn-hover" onClick={zoomIn} title={t('mermaid.zoomIn')} style={iconBtn}>{glyph(true)}</button>
-      <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
-      <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
-      {wheelZoomBtn}
+      {compactToolbar ? (
+        overflowTrigger
+      ) : (
+        <>
+          <button className="btn-hover" onClick={resetZoom} style={btn}>{t('mermaid.reset')}</button>
+          <button className="btn-hover" onClick={fitToScreen} style={btn}>{t('mermaid.fit')}</button>
+          {wheelZoomBtn}
+        </>
+      )}
       {actionTrigger}
     </>
   )
@@ -560,7 +627,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           ...themeVars,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+        <div ref={toolbarRef} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
           {zoomControls}
           <button className="btn-hover" onClick={() => setFull(true)} style={{ ...btn, marginLeft: 'auto' }}>{t('mermaid.fullscreen')}</button>
         </div>
@@ -643,9 +710,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               className="btn-hover"
               title={t('mermaid.exitFullscreen')}
               style={{
-                cursor: 'pointer', userSelect: 'none',
-                border: '1px solid ' + colors.border, borderRadius: 4,
-                padding: '1px 8px', lineHeight: '20px',
+                ...btn, cursor: 'pointer', userSelect: 'none',
                 fontSize: fontSizes.sm, color: colors.textDim, background: colors.bg,
               }}
             >
@@ -661,6 +726,15 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           y={actionMenu.y}
           items={actionItems}
           onClose={closeActionMenu}
+          zIndex={full ? 800 : 300}
+        />
+      )}
+      {overflowMenu && (
+        <PopupMenu
+          x={overflowMenu.x}
+          y={overflowMenu.y}
+          items={overflowItems}
+          onClose={closeOverflowMenu}
           zIndex={full ? 800 : 300}
         />
       )}
