@@ -49,11 +49,15 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm }: {
 // The talk view's settings, moved here from the sidebar: a plain text trigger
 // with a small popover. Reused on desktop (the view header) and in the mobile
 // top bar, where there is no in-view header.
-export default function ViewSettingsControl({ settings, onToggle, onFontScale, onWidth }: {
+export default function ViewSettingsControl({ settings, onToggle, onFontScale, onWidth, flushRight = false }: {
   settings: ViewSettings
   onToggle: (k: ViewSettingKey) => void
   onFontScale: (n: number) => void
   onWidth: (n: number) => void
+  // Let the text's right edge sit on the centered column's right edge: the
+  // band's 8px right padding is pulled out into the header gutter, like the
+  // sidebar's hover bands.
+  flushRight?: boolean
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -126,7 +130,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
     // inline-flex, not a block: an inline-flex child in a block would sit on the
     // header's (large) inherited line box and land a couple of pixels low; as a
     // shrink-wrapped flex box it simply centres on the trigger's own line.
-    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', marginRight: flushRight ? -8 : undefined }}>
       <TextButton band onClick={toggle} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
         {t('talk.viewSettings')}
       </TextButton>

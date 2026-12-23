@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from '../../theme'
 import { isMacOS } from '../../shortcuts'
 import { isMacDesktopApp } from '../../services/desktop'
@@ -70,7 +70,39 @@ export default function ViewHeader({ title, count, after, right, center, leading
   const leadLeft = nativeMacControls ? 90 : 10
   // The button's 36px hover box (90..126) and the title's 6px left hover bleed
   // meet at 126 without overlapping when the title text starts at 132.
-  const headerPadLeft = nativeMacControls ? 132 : macCollapsed ? 48 : (lead ? 48 : 24)
+  const requiredPadLeft = nativeMacControls ? 132 : macCollapsed ? 48 : (lead ? 48 : 24)
+  const headerRef = useRef<HTMLDivElement>(null)
+  const [headerWidth, setHeaderWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = headerRef.current
+    if (!el) return
+    const measure = () => setHeaderWidth(prev => (prev === el.clientWidth ? prev : el.clientWidth))
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  // A centered fixed-width row has its own left margin. Only grow the header's
+  // left padding when the folded toggle would actually overlap that row; when
+  // there is enough room the title keeps its column alignment instead of being
+  // pushed right and leaving an extra blank gap next to the toggle.
+  let headerPadLeft = requiredPadLeft
+  if (macChrome && macCollapsed && headerWidth > 0 && contentWidth) {
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(contentWidth.trim())
+    if (px) {
+      const column = parseFloat(px[1])
+      const naturalLeft = Math.max(24, (headerWidth - column) / 2)
+      if (naturalLeft >= requiredPadLeft) {
+        headerPadLeft = 24
+      } else if (headerWidth - requiredPadLeft - 24 >= column) {
+        headerPadLeft = Math.max(24, 2 * requiredPadLeft - headerWidth + 24 + column)
+      }
+    }
+  }
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
   // The leading button comes and goes with the sidebar, so the title's left
   // inset and the button itself move on the sidebar's own slide instead of
@@ -78,6 +110,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
   const SLIDE = `${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`
   return (
     <div
+      ref={headerRef}
       data-view-header=""
       {...(isMacDesktopApp() ? { 'data-tauri-drag-region': '' } : {})}
       style={{

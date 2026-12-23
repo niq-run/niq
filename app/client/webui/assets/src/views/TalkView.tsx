@@ -706,7 +706,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               )}
             </span>
           )}
-          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} flushRight />
         </div>
       }
     />
