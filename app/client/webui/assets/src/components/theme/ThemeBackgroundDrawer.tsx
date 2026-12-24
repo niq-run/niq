@@ -33,6 +33,7 @@ export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void
   // Sliders work in transparency percent; both opacities are stored 0.05..1.
   const imageTransparency = Math.round((1 - background.imageOpacity) * 100)
   const sidebarTransparency = Math.round((1 - background.sidebarOpacity) * 100)
+  const contentTransparency = Math.round((1 - background.contentOpacity) * 100)
 
   return createPortal(
     <div
@@ -176,6 +177,23 @@ export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void
               style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
             />
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.transparency.hint')}</div>
+          </div>
+
+          <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.contentTransparency')}</span>
+              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{contentTransparency}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={1}
+              value={contentTransparency}
+              onChange={(e) => setBackground({ contentOpacity: 1 - Number(e.target.value) / 100 })}
+              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
+            />
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.contentTransparency.hint')}</div>
           </div>
 
           {background.scope === 'app' && (

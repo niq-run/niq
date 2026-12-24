@@ -237,9 +237,12 @@ interface TalkInputProps {
   // When the prompt opens the target picker, narrow it to these workers (the
   // ones in the current view). Empty means the view is "all": keep everyone.
   promptChoices?: string[]
+  // Refresh the worker list after the picker's sleep/wake action (a suspend or
+  // resume over the bus), so the rows re-derive from the new lifecycle state.
+  onRefreshWorkers?: () => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -1400,18 +1403,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // The @ picker offers every worker (a resource); the recipient chip's
   // picker stays on the talk partners, the only workers a message can be
-  // addressed to. Archived or suspended ones are never pickable.
+  // addressed to. Archived workers are already out of the mentionable set.
+  // No sleep/state filter here: the list reflects the worker roster as it is
+  // (a suspended worker still lists; its offline state is what tells).
   const pickableWorkers = useMemo(() => {
     if (pickerFor === 'target') {
       // The prompt asks "who do you send this to?" inside the view you are
       // looking at, so it offers that view's workers; with no view selection
       // ("all") every partner stays available.
-      const base = targetPrompt && promptChoices && promptChoices.length > 0
+      return targetPrompt && promptChoices && promptChoices.length > 0
         ? partners.filter(w => promptChoices.includes(w.id))
         : partners
-      return base.filter(w => w.state !== 'suspended')
     }
-    return mentionableWorkers.filter(w => w.state !== 'suspended')
+    return mentionableWorkers
   }, [pickerFor, partners, mentionableWorkers, targetPrompt, promptChoices])
   // The picker's option list: one flat list, no tag groups. While searching the
   // best hit comes first — exact name, then prefix, then substring — so
@@ -2744,6 +2748,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onMention={(id) => { setTargetModalOpen(false); insertMention(id) }}
           onClose={() => setTargetModalOpen(false)}
           isMobile={isMobile}
+          onRefreshWorkers={onRefreshWorkers}
         />
       )}
     </div>

@@ -72,7 +72,7 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 }) {
   if (!showBadge) return null
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: extraPad ? 16 : undefined, marginBottom: 12, justifyContent: alignRight ? 'flex-end' : 'flex-start' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: extraPad ? 16 : undefined, marginBottom: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start' }}>
       <WorkerBadge id={workerId} show={true} humanId={ctx.humanId} isReason={ctx.isReason} isPartner={ctx.isPartner} onMention={ctx.onMention} onOpenDetail={ctx.onOpenDetail} onAddFilter={ctx.onAddFilter} onFocusWorker={ctx.onFocusWorker} displayName={ctx.displayName} alignRight={alignRight} />
     </div>
   )
@@ -208,7 +208,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
     .filter((a) => a.kind !== 'image')
     .map((a) => a.name || a.path)
   return (
-    <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{
@@ -220,7 +220,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           // One surface for every message, and one neutral border for both
           // sides: the accent outline on the human's own bubbles made them read
           // as highlighted, not just as messages.
-          background: colors.inputBg,
+          background: ctx.contentInputBg,
           border: '1px solid ' + colors.border,
           padding: alignRight ? '10px 14px' : '6px 10px',
           // A message body is reading text, so it follows the view's text size;
@@ -338,7 +338,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   // the same bubble, with a lifecycle line saying what it did below it.
   const target = ctx.addressee(evt)
   return (
-    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div
         style={{
@@ -347,7 +347,7 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
           boxSizing: 'border-box',
           // Same surface and cue as every other message bubble (see InputRow):
           // one background, a theme-blue border on the addressed side.
-          background: colors.inputBg,
+          background: ctx.contentInputBg,
           border: '1px solid ' + (alignRight ? colors.accent : colors.border),
           padding: ctx.tPad,
           fontSize: ctx.tFontSize,
@@ -378,8 +378,8 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
   const dir = ctx.directionOf(evt)
   return (
-    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
-      <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
+    <div key={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, false, true) }}>
+      <div style={{ border: '1px solid ' + colors.border, background: ctx.contentBg, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 4, columnGap: 8 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
             <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.textDim, flexShrink: 0, opacity: 0.5 }} />
@@ -397,8 +397,8 @@ function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
 function ReasonBoundaryRow({ evt, ctx, label }: { evt: EventPayload; ctx: RowCtx; label: string }) {
   const { colors } = ctx
   return (
-    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
-      <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
+    <div key={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, false, true) }}>
+      <div style={{ border: '1px solid ' + colors.border, background: ctx.contentBg, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.eventType.reason, flexShrink: 0, opacity: 0.5 }} />
@@ -422,8 +422,8 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const reason = (evt.payload?.reason as string) || ''
   const preserved = (evt.payload?.preserved_chars as number) || 0
   return (
-    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, false, true) }}>
-      <div style={{ border: '1px solid ' + colors.border, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
+    <div key={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, false, true) }}>
+      <div style={{ border: '1px solid ' + colors.border, background: ctx.contentBg, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.textDim, flexShrink: 0, opacity: 0.5 }} />
@@ -528,9 +528,9 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
   // the caller it fired for.
   const target = evt.target_worker_id || (typeof evt.payload?.caller_id === 'string' ? evt.payload.caller_id : '')
   return (
-    <div key={evt.id} style={{ marginBottom: 12, ...rowBox(ctx, alignRight) }}>
+    <div key={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
-      <div style={{ ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', background: colors.inputBg, border: '1px solid ' + (alignRight ? colors.accent : colors.border), padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
+      <div style={{ ...cardBox(ctx, alignRight), textAlign: 'left', boxSizing: 'border-box', background: ctx.contentInputBg, border: '1px solid ' + (alignRight ? colors.accent : colors.border), padding: '8px 12px', fontSize: fontSizes.sm, color: colors.textDim }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ color: colors.text }}>{t('talk.timeout')}</span>
           {target && <span style={{ color: colors.textDimmed }}>to: {ctx.displayName(target)}</span>}
@@ -572,17 +572,18 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divi
   // A standalone approval keeps its own accent border and spacing.
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
-    : { marginTop: 16, marginBottom: 12, ...rowBox(ctx, alignRight) }
+    : { marginTop: 16, marginBottom: 6, ...rowBox(ctx, alignRight) }
   const cardStyle: CSSProperties = segmented
     ? {
         width: '100%', boxSizing: 'border-box', textAlign: 'left',
         padding: ctx.tPad, fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
-        background: colors.bg,
+        background: ctx.contentBg,
         borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
         ...cardBox(ctx, alignRight),
         textAlign: 'left', boxSizing: 'border-box',
+        background: ctx.contentBg,
         border: '1px solid ' + colors.accent,
         padding: '6px 12px', fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
       }
@@ -604,7 +605,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divi
         )}
         <div style={{ marginTop: 6, fontSize: fontSizes.sm, color: colors.textDim }}>{reason}</div>
         {isExpanded && Object.keys(evt.payload ?? {}).length > 0 && (
-          <div style={{ background: colors.bg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
+          <div style={{ background: ctx.contentBg, border: '1px solid ' + colors.borderLight, padding: '6px 8px', marginTop: 8 }}>
             <CollapsibleCode code={JSON.stringify(evt.payload, null, 2)} language="json" />
           </div>
         )}
@@ -748,7 +749,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   // the shared edge being the divider.
   const outerStyle: CSSProperties = segmented
     ? { marginBottom: 0, width: '100%' }
-    : { marginBottom: 12, ...rowBox(ctx, alignRight) }
+    : { marginBottom: 6, ...rowBox(ctx, alignRight) }
   // Tool cards carry the page's opaque canvas color as their own background,
   // so they stay readable over a background image/pattern and never let it
   // bleed through their content.
@@ -756,7 +757,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     ? {
         textAlign: 'left', boxSizing: 'border-box', width: '100%',
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: colors.bg,
+        background: ctx.contentBg,
         borderBottom: divider ? '1px dashed ' + colors.borderLight : 'none',
       }
     : {
@@ -764,7 +765,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
         textAlign: 'left', boxSizing: 'border-box',
         border: '1px solid ' + (isExpanded ? colors.accent : colors.border),
         padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim,
-        background: colors.bg,
+        background: ctx.contentBg,
       }
   return (
     <div key={evt.id} style={outerStyle}>

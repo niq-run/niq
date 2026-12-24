@@ -11,6 +11,10 @@ import type { MentionSpelling } from '../../components/talk/talk-utils'
 export interface RowCtx {
   dark: boolean
   colors: Palette
+  // Content-block surfaces (colors.bg / colors.inputBg with the active
+  // scheme's content transparency applied).
+  contentBg: string
+  contentInputBg: string
   t: (key: StringKey, vars?: Record<string, string | number>) => string
   isMobile: boolean
   // Folds consecutive process rows into one collapsed group (see TalkRows).

@@ -436,12 +436,15 @@ export async function fetchWorkers(): Promise<WorkerInfo[]> {
   return res.json()
 }
 
+// suspendWorker / resumeWorker park a host-managed worker (the WebUI's 休眠)
+// and wake it again: the server forwards them to the host worker's suspend /
+// resume events over the bus (snapshot + stop + disconnect, and the reverse).
 export async function suspendWorker(id: string): Promise<void> {
-  await fetch(p(`/api/workers/${encodeURIComponent(id)}/suspend`), { method: 'POST' })
+  await workerLifecycleOp(id, 'suspend')
 }
 
 export async function resumeWorker(id: string): Promise<void> {
-  await fetch(p(`/api/workers/${encodeURIComponent(id)}/resume`), { method: 'POST' })
+  await workerLifecycleOp(id, 'resume')
 }
 
 // startWorker / stopWorker / restartWorker control an external (unmanaged)
@@ -452,7 +455,10 @@ export async function resumeWorker(id: string): Promise<void> {
 // caller always resolves and can report "requested, still in progress".
 const LIFECYCLE_TIMEOUT_MS = 30000
 
-async function workerLifecycleOp(id: string, op: 'start' | 'stop' | 'restart'): Promise<void> {
+// workerLifecycleOp posts one lifecycle verb. A refusal (a protected worker, a
+// remote one, a failed snapshot) answers non-2xx with the host's message, so
+// surface it instead of pretending the verb took.
+async function workerLifecycleOp(id: string, op: 'start' | 'stop' | 'restart' | 'suspend' | 'resume'): Promise<void> {
   let res: Response
   try {
     res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/${op}`), {

@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { MathResolver, Mounted, Zoom } from 'pele'
-import { fontSizes, type Palette } from '../../theme'
+import { fontSizes, useTheme, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
@@ -227,13 +227,52 @@ function PeleDiagram({ code, labels, wheelZoom, fullHeight, onZoom, onSvg, onSca
       scheduleScale()
       scheduleFit(false)
     }
+    let panPointerId = 0
+    // Pele exposes no wheel-pan API, but its drag-pan handler is the same
+    // pointer stream it listens to on the host. Feed it a short synthetic
+    // drag for a wheel/trackpad scroll while zoomed so two-finger trackpad
+    // movement pans the canvas without fighting Pele's internal viewBox state.
+    const panZoomedBy = (deltaX: number, deltaY: number) => {
+      if (!zoom || zoom.scale <= zoom.fit * 1.001) return
+      const rect = host.getBoundingClientRect()
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      const id = --panPointerId
+      const hadOwnCapture = Object.prototype.hasOwnProperty.call(host, 'setPointerCapture')
+      const previousCapture = host.setPointerCapture
+      // Synthetic pointer ids are not active browser pointers; skip capture for
+      // this drag pass and restore the native method afterwards.
+      host.setPointerCapture = () => {}
+      try {
+        const base = {
+          bubbles: true, cancelable: true, composed: true,
+          pointerId: id, pointerType: 'mouse', button: 0, buttons: 1,
+          clientX: cx, clientY: cy,
+        }
+        host.dispatchEvent(new PointerEvent('pointerdown', base))
+        host.dispatchEvent(new PointerEvent('pointermove', { ...base, clientX: cx - deltaX, clientY: cy - deltaY }))
+        host.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0, clientX: cx - deltaX, clientY: cy - deltaY }))
+      } finally {
+        if (hadOwnCapture) host.setPointerCapture = previousCapture
+        else delete (host as Partial<HTMLElement>).setPointerCapture
+      }
+    }
     // Plain-wheel zoom (the per-project "滚轮缩放" preference) sits in the
     // capture phase so it runs before Pele's modifier-wheel handler and can
     // stop that handler for the unmodified wheel. Cmd/Ctrl+wheel stays Pele's
-    // own zoom-at-pointer; plain wheel without the preference scrolls the page.
+    // own zoom-at-pointer. Without the zoom preference, a two-finger wheel over
+    // a zoomed diagram pans it; at fit size it scrolls the conversation.
     const onWheelCapture = (e: WheelEvent) => {
-      if (!wheelZoomRef.current || !zoom) return
+      if (!zoom) return
       if (e.metaKey || e.ctrlKey) return
+      if (!wheelZoomRef.current) {
+        if (zoom.scale > zoom.fit * 1.001 && (e.deltaX !== 0 || e.deltaY !== 0)) {
+          e.preventDefault()
+          e.stopPropagation()
+          panZoomedBy(e.deltaX, e.deltaY)
+        }
+        return
+      }
       e.preventDefault()
       e.stopPropagation()
       const raw = Math.exp(-e.deltaY * 0.0025)
@@ -326,6 +365,7 @@ function PeleDiagram({ code, labels, wheelZoom, fullHeight, onZoom, onSvg, onSca
 }
 
 export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) {
+  const { contentBg } = useTheme()
   const { t } = useI18n()
   const projectScope = useProjectScope()
   const [ready, setReady] = useState(false)
@@ -489,7 +529,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
 
   if (error) {
     return (
-      <div style={{ margin: '10px 0', border: '1px solid ' + colors.border, borderRadius: 4, padding: '8px 10px', background: colors.bgLight }}>
+      <div style={{ margin: '10px 0', border: '1px solid ' + colors.border, borderRadius: 0, padding: '8px 10px', background: colors.bgLight }}>
         <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4 }}>{t('mermaid.error')}</div>
         <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: fontSizes.sm, color: colors.textMuted }}>{code}</pre>
       </div>
@@ -501,7 +541,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   // single row of matching pills.
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
-    background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 4,
+    background: 'transparent', border: '1px solid ' + colors.border, borderRadius: 0,
     boxSizing: 'border-box', height: 24, padding: '0 8px', lineHeight: 1,
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     whiteSpace: 'nowrap', flexShrink: 0,
@@ -631,13 +671,13 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         data-block=""
         style={{
           margin: '10px 0', padding: 8,
-          border: '1px solid ' + colors.border, borderRadius: 4,
+          border: '1px solid ' + colors.border, borderRadius: 0,
           // The page's own surface, not a darker plate: a darker frame made
           // the diagram's fills (which are the page colour) read as brighter
           // than they are. The border still marks the block. Cmd+hover tints
           // THIS block while the reply card suppresses its own tint, so it is
           // clear that the click opens the diagram rather than the message.
-          background: colors.bg,
+          background: contentBg,
           backgroundImage: cmdHover ? `linear-gradient(${hoverTint}, ${hoverTint})` : undefined,
           ...themeVars,
         }}
@@ -670,7 +710,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             // The fitted diagram never exceeds the region (70vh cap), so there
             // are no scrollbars to manage; zoom/pan stay inside Pele.
             position: 'relative',
-            overflow: 'hidden', borderRadius: 4,
+            overflow: 'hidden', borderRadius: 0,
             cursor: cmdDown ? 'pointer' : 'grab',
           }}
         >
@@ -697,6 +737,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
           className="fade-in"
           data-fullscreen-mode={fullMode}
           data-pane={fsPlacement.pane}
+          data-niq-sharp=""
           style={{
             position: fsPlacement.contained ? 'absolute' : 'fixed',
             inset: 0, zIndex: 700, background: colors.bg, overflow: 'hidden',
@@ -728,7 +769,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             style={{
               position: 'absolute', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
-              background: colors.bg, padding: '4px 6px', borderRadius: 4,
+              background: colors.bg, padding: '4px 6px', borderRadius: 0,
               ...themeVars,
             }}
           >

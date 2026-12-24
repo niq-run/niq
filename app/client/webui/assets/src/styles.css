@@ -37,7 +37,7 @@ html, body {
 
 .md-content code:not(pre code) {
   /* Same reasoning as tables: relative to the body, so it scales with it. */
-  padding: 1px 5px; border-radius: 4px; font-size: 0.86em;
+  padding: 1px 5px; border-radius: 0; font-size: 0.86em;
   background: var(--niq-md-inline-code-bg, #404040);
   color: var(--niq-md-inline-code-fg, #e6c7a0);
 }
@@ -48,7 +48,7 @@ html, body {
    tagged blocks keep their syntax colors (token spans), language-less ones
    render as plain <pre><code>. */
 .md-content pre {
-  padding: 10px; border-radius: 4px; overflow-x: auto; margin: 8px 0;
+  padding: 10px; border-radius: 0; overflow-x: auto; margin: 8px 0;
 }
 /* The page's own canvas, not a shade between it and the reply bubble: a code
    block reads as a cut-out back to the conversation surface. Driven by the
@@ -238,6 +238,9 @@ html, body {
    clickable rows and collapsible blocks, which are containers, not buttons. */
 input, textarea, select { border-radius: 4px !important; }
 button { border-radius: 4px !important; }
+/* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
+   use square corners, overriding the global button rounding. */
+.talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
 /* A control that is a circle by design (the floating jump-to-bottom arrows):
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }

@@ -13,7 +13,7 @@ interface ThinkingBlockProps {
 }
 
 export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingBlockProps) {
-  const { dark, colors } = useTheme()
+  const { dark, colors, contentBg } = useTheme()
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState(!defaultExpanded)
   const text = getContentText(evt)
@@ -31,7 +31,7 @@ export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingB
       data-block=""
       className={collapsed ? 'block-card' : undefined}
       style={{
-        marginBottom: 12,
+        marginBottom: 6,
         borderTop: tBorder,
         borderRight: tBorder,
         borderBottom: tBorder,
@@ -40,9 +40,9 @@ export default function ThinkingBlock({ evt, defaultExpanded = true }: ThinkingB
         fontSize: tFontSize,
         lineHeight: 1.5,
         color: colors.textDim,
-        // Opaque page canvas so thinking cards stay readable over a background
-        // image/pattern, matching tool cards.
-        background: colors.bg,
+        // Page canvas so thinking cards stay readable over a background
+        // image/pattern, matching tool cards; follows content transparency.
+        background: contentBg,
       }}
     >
       <div

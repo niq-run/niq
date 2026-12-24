@@ -133,7 +133,7 @@ export default function QuickSend({ onSend, status, position = 'fixed' }: {
             // A word button rather than a bare icon dot: a frame big enough to
             // hit, sized like the other small controls (32px tall), with the
             // label saying what it does.
-            cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+            cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
             display: 'inline-flex', alignItems: 'center',
             background: colors.bg, border: '1px solid ' + colors.border,
             color: open ? colors.accent : colors.textMuted,

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
@@ -19,9 +19,9 @@ import { isMacDesktopApp } from '../services/desktop'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
-import { updateWorkerMeta } from '../services/api'
+import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
-import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
+import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
 import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
@@ -239,6 +239,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
+    setBackground, textureEnabled, setTextureEnabled,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
   const projectScope = useProjectScope()
@@ -273,10 +274,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       window.removeEventListener('blur', onBlur)
     }
   }, [])
-  // Per-worker preferences (slept) persisted to localStorage via
-  // ../pinnedWorkers. The tick forces a re-render when the sets change.
+  // Driver for the localStorage-backed picker preferences (order), whose
+  // writes live outside React. The tick forces a re-render after one changes.
+  // Sleeping is not a preference: it suspends the worker over the bus, so the
+  // row list reads the worker's own lifecycle state (isWorkerAsleep).
   const [prefTick, setPrefTick] = useState(0)
-  const sleptIds = getSleptWorkers()
   // The flat list's filing comes from the workers' own tags (RESIDENT_TAG /
   // TEMPORARY_TAG). Without either tag the defaults keep the first reason
   // worker at hand (normally it is the only worker when a project is first
@@ -328,9 +330,20 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     moveWorkerOrder(id, visible[0], true, visible)
     setPrefTick(x => x + 1)
   }
-  const toggleSlept = (id: string) => {
-    setSleptWorker(id, !sleptIds.includes(id))
-    setPrefTick(x => x + 1)
+  // 休眠 / 唤醒 is a real lifecycle action: ask the host worker (over the bus)
+  // to suspend the worker (snapshot, stop, disconnect) or resume it from its
+  // persisted snapshot, then refresh so the list shows the worker's own state.
+  const toggleSleep = async (id: string) => {
+    const w = workers.find(x => x.id === id)
+    if (!w || !canToggleWorkerSleep(w)) return
+    try {
+      if (isWorkerAsleep(w)) await resumeWorker(id)
+      else await suspendWorker(id)
+    } catch (e) {
+      console.error(`[sidebar] worker ${id}: sleep toggle failed`, e)
+    } finally {
+      onRefreshWorkers?.()
+    }
   }
   // Right-click menu position for the worker under the cursor, or null.
   const [rowMenu, setRowMenu] = useState<{ id: string; rowKey: string; x: number; y: number; viaDots?: boolean } | null>(null)
@@ -548,6 +561,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const w = workers.find(x => x.id === rowMenu.id)
     return !!w && isReasonFamilyType(w.type)
   })()
+  // The sleep/wake entry follows the worker's real lifecycle state: the host
+  // can suspend/resume only the workers it owns (canToggleWorkerSleep), and the
+  // label reads 唤醒 while the worker is parked (isWorkerAsleep).
+  const rowMenuWorker = rowMenu ? workers.find(x => x.id === rowMenu.id) : undefined
+  const rowMenuAsleep = !!rowMenuWorker && isWorkerAsleep(rowMenuWorker)
+  const rowMenuCanSleep = !!rowMenuWorker && canToggleWorkerSleep(rowMenuWorker)
   // Inline rename: the row label turns into an input. The edit is display
   // metadata only (the id stays the identity), so it is saved to the worker's
   // declaration and the list is refreshed — nothing touches the running worker.
@@ -742,9 +761,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // pair, so a row drag can never be mistaken for a group drag. The list
   // reorders LIVE while dragging (below), so there is no separate drop target.
   const [dragGroupId, setDragGroupId] = useState<string | null>(null)
-  // A group drag folds every group for the duration (a compact list is what
-  // makes the live reorder legible), then puts the reader's own fold state back.
-  const dragFoldRef = useRef<Set<string> | null>(null)
+  // A group drag carries the whole group (header + rows) without folding it:
+  // the wrapper itself translates under the pointer and swaps slots live.
   const endGroupDrag = () => {
     if (dragGroupId) {
       const wrap = document.querySelector(`[data-group-id="${CSS.escape(dragGroupId)}"]`)?.parentElement as HTMLElement | null
@@ -756,11 +774,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     dragGrabRef.current = null
     setDragGroupId(null)
-    const prev = dragFoldRef.current
-    if (prev) {
-      dragFoldRef.current = null
-      setCollapsedWorkspaceGroups(prev)
-    }
   }
   // While one of our own reorders is in flight, pin the drag operation to
   // "move" for the whole window. WebKit (the Tauri webview) falls back to the
@@ -1418,16 +1431,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         (w.description || '').toLowerCase().includes(filterQuery) ||
         (w.tags || []).some(tag => tag.toLowerCase().includes(filterQuery)))
   const filterOn = workerFilterActive(workerFilter)
-  // Pinned workers sort to the top; slept workers are hidden from the inline
-  // quick list (the modal still surfaces them so they can be woken). The
-  // currently selected (watched / filtered) workers then pin ABOVE everything
-  // else — the whole point of the toggle is to say "show me this conversation",
-  // so its members must be visible at a glance without scrolling. A stable sort
-  // keeps the pinned order within each group.
+  // Pinned workers sort to the top; the currently selected (watched / filtered)
+  // workers then pin ABOVE everything else — the whole point of the toggle is to
+  // say "show me this conversation", so its members must be visible at a glance
+  // without scrolling. A stable sort keeps the pinned order within each group.
+  // Nothing here filters by sleep state: a hibernated worker is simply offline,
+  // so whether it lists is the online filter's (the reader's) call.
   const sortBy = workerFilter.sortBy === 'active' ? 'active' : 'manual'
   const canDragRows = sortBy === 'manual'
   const selectorList = (() => {
-    const visible = shownSelectorWorkers.filter(w => !sleptIds.includes(w.id))
+    const visible = shownSelectorWorkers
     if (sortBy === 'active') {
       // Most recently used first, directly from the server's stamp. Workers
       // without a stamp sink to the bottom; ties fall back to the saved manual
@@ -1543,6 +1556,52 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
       .map((x) => x.g)
   })()
+  // Group reorder listens on the window, not only the worker list: starting a
+  // drag folds every group for a compact list, which can shrink the list above
+  // the pointer so a lower group's drag would otherwise leave the list and
+  // stop receiving dragover events. The window listener keeps following the
+  // pointer anywhere and commits swaps against the group header midpoints.
+  useEffect(() => {
+    if (!dragGroupId || !selectorGroups) return
+    const onOver = (e: DragEvent) => {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      dragPointerYRef.current = e.clientY
+      followDragged(e.clientY)
+      const visible = selectorGroups.map((x) => x.id)
+      const idx = visible.indexOf(dragGroupId)
+      if (idx < 0) return
+      const y = e.clientY
+      let next: string[] | null = null
+      if (idx < visible.length - 1) {
+        const mid = groupHeaderMid(visible[idx + 1])
+        if (mid !== null && y > mid) {
+          next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
+        }
+      }
+      if (!next && idx > 0) {
+        const mid = groupHeaderMid(visible[idx - 1])
+        if (mid !== null && y < mid) {
+          next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
+        }
+      }
+      if (!next) return
+      captureGroupTops()
+      setGroupOrder(next)
+      saveGroupOrder(next)
+    }
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault()
+      endGroupDrag()
+    }
+    window.addEventListener('dragover', onOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', onOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [dragGroupId, selectorGroups, groupOrder])
+
   // The section is the reason-worker picker in the conversation view, and the
   // other views keep the same title around their "back to Talk" link. Only the
   // events view swaps in the project's full unit list, so only it is "workers".
@@ -2004,7 +2063,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // A row stays "live" while its own menu is open: the pointer has left the row
   // for the panel, but the row (and the dots that opened it) must keep looking
   // active until the menu closes.
-  const rowLive = (rowKey: string) => hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey
+  const dragActive = !!(dragGroupId || dragPinId || dragRowKey)
+  const rowLive = (rowKey: string) => !dragActive && (hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey)
 
   const workerRowStyle = (rowKey: string, last = false, active = false): CSSProperties => {
     const kbFocused = keyboardFocused && keyboardRowKey === rowKey
@@ -2360,7 +2420,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
-    const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
+    const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
     // Alt held over the hovered header: its plus and dots step aside for the
     // 查看详情 hint, and a click opens the workspace's detail dialog instead of
@@ -2382,11 +2442,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           const r = e.currentTarget.parentElement?.getBoundingClientRect()
           dragGrabRef.current = { offsetY: r ? e.clientY - r.top : 0 }
           dragPointerYRef.current = e.clientY
-          // Fold everything for the drag: with the groups compact the insertion
-          // order is readable at a glance, and the pointer is never chasing a
-          // 4000px group. Restored on drag end.
-          dragFoldRef.current = collapsedWorkspaceGroups
-          if (selectorGroups) setCollapsedWorkspaceGroups(new Set(selectorGroups.map((x) => x.id)))
+          // Keep every group as-is: the whole wrapper (header + its rows)
+          // travels with the pointer, and the reader's fold state is untouched.
           e.dataTransfer.effectAllowed = 'move'
           // Name the operation before the first dragover answers (see the pin
           // listener above): otherwise WebKit paints the copy badge first.
@@ -2501,7 +2558,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // One fold header of the flat list: same row metrics as every other selector
   // row, with the workspace headers' chevron and hover band.
   const residentGroupHeader = (groupId: string, label: string, open: boolean) => {
-    const hovered = hoverId === groupId
+    const hovered = !dragActive && hoverId === groupId
     return (
       <div
         data-resident-header={groupId}
@@ -2918,37 +2975,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // other side of the pointer by the dragged height, so the same
             // midpoint cannot ask for the swap back: no oscillation.
             onDragOver={(e) => {
-              if (dragGroupId) {
-                if (!selectorGroups) return
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-                dragPointerYRef.current = e.clientY
-                // The dragged group tracks the pointer between reorders too,
-                // not only when a threshold is crossed.
-                followDragged(e.clientY)
-                const visible = selectorGroups.map((x) => x.id)
-                const idx = visible.indexOf(dragGroupId)
-                if (idx < 0) return
-                const y = e.clientY
-                let next: string[] | null = null
-                if (idx < visible.length - 1) {
-                  const mid = groupHeaderMid(visible[idx + 1])
-                  if (mid !== null && y > mid) {
-                    next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
-                  }
-                }
-                if (!next && idx > 0) {
-                  const mid = groupHeaderMid(visible[idx - 1])
-                  if (mid !== null && y < mid) {
-                    next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
-                  }
-                }
-                if (!next) return
-                captureGroupTops()
-                setGroupOrder(next)
-                saveGroupOrder(next)
-                return
-              }
               if (!dragPinId) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
@@ -2963,10 +2989,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               else stopAutoScroll()
             }}
             onDrop={(e) => {
-              if (dragGroupId) {
-                e.preventDefault()
-                endGroupDrag()
-              } else if (dragPinId) {
+              if (dragPinId) {
                 e.preventDefault()
                 endWorkerDrag()
               }
@@ -3009,19 +3032,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               </div>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
-              search, all the online/matching ones are hibernated (they are
-              still reachable via the expanded picker), or workspace grouping
-              found no linked units. Say which instead of leaving a blank
-              stretch under the header. */}
+              search, or workspace grouping found no linked units. Say which
+              instead of leaving a blank stretch under the header. */}
           {selectorRowCount === 0 && (
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, padding: '2px ' + contentPadX + 'px' }}>
               {filterOn
                 ? t('sidebar.workerSelector.noMatch')
                 : selectorGroups !== null
                   ? t('sidebar.workerSelector.groupBy.empty')
-                  : shownSelectorWorkers.length > 0
-                    ? t('sidebar.workerSelector.allSlept')
-                    : t('sidebar.workerSelector.noOnline')}
+                  : t('sidebar.workerSelector.noOnline')}
             </div>
           )}
           </div>
@@ -3301,12 +3320,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
                           {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
                         </div>
+                        {/* Background image row: clicking it opens the
+                            per-scheme background drawer; the switch turns
+                            this scheme's image on/off without leaving the
+                            menu. Hover-previewing another scheme edits that
+                            hovered scheme, and opening the drawer confirms
+                            it first so the drawer and switch agree. */}
                         <div
                           className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
+                          style={{ ...schemeSubmenuRow, paddingRight: 10 }}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setPreviewScheme(null)
+                            if (previewScheme) confirmScheme(previewScheme.id)
                             setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
@@ -3314,7 +3339,79 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          {background.enabled !== false && background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          <span
+                            role="switch"
+                            aria-checked={!!background.image && background.enabled !== false}
+                            aria-disabled={!background.image || undefined}
+                            aria-label={t('theme.background.title')}
+                            title={background.image ? undefined : t('theme.background.unavailable')}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!background.image) {
+                                if (previewScheme) confirmScheme(previewScheme.id)
+                                setSchemeQuery('')
+                                setSchemeMenuOpen(false)
+                                setFooterMenuOpen(false)
+                                setThemeDrawer({ kind: 'background' })
+                                return
+                              }
+                              setBackground({ enabled: background.enabled === false })
+                            }}
+                            style={{
+                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                              cursor: background.image ? 'pointer' : 'default',
+                              background: background.image && background.enabled !== false ? colors.accent : colors.border,
+                              transition: 'background 0.15s ease',
+                              opacity: background.image ? 1 : 0.45,
+                            }}
+                          >
+                            <span style={{
+                              position: 'absolute', top: 3, left: background.image && background.enabled !== false ? 17 : 3,
+                              width: 14, height: 14, borderRadius: '50%',
+                              background: background.image && background.enabled !== false ? colors.onAccent : colors.bg,
+                              transition: 'left 0.15s ease',
+                            }} />
+                          </span>
+                        </div>
+                        {/* Surface texture toggle lives alongside the per-scheme
+                            background image row. It always renders so toggling
+                            or previewing a scheme never changes the submenu
+                            height; schemes without a texture dim the switch
+                            and ignore clicks. */}
+                        <div
+                          className="btn-hover"
+                          role="switch"
+                          aria-checked={!!activeScheme.textureCss && textureEnabled}
+                          aria-disabled={!activeScheme.textureCss || undefined}
+                          aria-label={t('theme.texture.label')}
+                          title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (!activeScheme.textureCss) return
+                            setTextureEnabled(!textureEnabled)
+                          }}
+                          style={{
+                            ...schemeSubmenuRow,
+                            opacity: activeScheme.textureCss ? 1 : 0.45,
+                          }}
+                        >
+                          <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                              cursor: activeScheme.textureCss ? 'pointer' : 'default',
+                              background: activeScheme.textureCss && textureEnabled ? colors.accent : colors.border,
+                              transition: 'background 0.15s ease',
+                            }}
+                          >
+                            <span style={{
+                              position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
+                              width: 14, height: 14, borderRadius: '50%',
+                              background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
+                              transition: 'left 0.15s ease',
+                            }} />
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -3463,7 +3560,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           x={rowMenu.x}
           y={rowMenu.y}
           anchor={rowMenu.viaDots ? 'center' : 'point'}
-          slept={sleptIds.includes(rowMenu.id)}
+          asleep={rowMenuAsleep}
           mentionable={rowMenuMentionable}
           onMention={() => onMention?.(rowMenu.id)}
           onDetail={onOpenDetail ? () => onOpenDetail(rowMenu.id) : undefined}
@@ -3478,7 +3575,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             onToggleTemporary: () => setTemporary(rowMenu.id, isResident(rowMenu.id)),
           } : {})}
           {...(canDragRows ? { onMoveTop: () => moveWorkerToTop(rowMenu.id) } : {})}
-          onToggleSleep={() => toggleSlept(rowMenu.id)}
+          {...(rowMenuCanSleep ? { onToggleSleep: () => { void toggleSleep(rowMenu.id) } } : {})}
           onClose={() => setRowMenu(null)}
         />
       )}

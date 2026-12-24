@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode, useRef } from 'react'
 import { readWebUIStorage, writeWebUIStorage, writeWebUIStorageBlob, webUIStorageURL } from './services/webuiStorage'
-import { currentProjectScope, getProjectStorage, setProjectStorage, useProjectScope } from './services/projectStorage'
+import { currentProjectScope, useProjectScope } from './services/projectStorage'
 import { isMacOS } from './shortcuts'
 
 // ── Font size scale (min 12px for readability) ──
@@ -277,6 +277,9 @@ export interface ColorScheme {
   // selector keyed by its id to the global stylesheet. Edited per scheme and
   // stored in theme.json (custom schemes carry it, overrides in scheme_css).
   css?: string
+  // Optional switchable surface texture (e.g. Hextech's blueprint grid). It is
+  // injected alongside `css` only while the global texture option is on.
+  textureCss?: string
 }
 
 // Palette fields the scheme editor exposes. The first few are surfaced as the
@@ -304,7 +307,7 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -320,6 +323,8 @@ type SchemeVariant = {
   lightExtra?: Partial<Pick<Palette, SchemeExtraKey>>
   // Extra CSS injected while this scheme is active (see ColorScheme.css).
   css?: string
+  // Switchable texture layer (see ColorScheme.textureCss).
+  textureCss?: string
 }
 
 const DARK_BASE_SURFACE: SurfaceTint = {
@@ -410,6 +415,32 @@ body::after {
     transparent 95%
   );
 }
+`
+}
+
+// Hextech texture: a faint gold blueprint grid with node ticks and arcane
+// teal corner washes. It lives on .app-shell::before at negative z-index so
+// it paints over the shell background but underneath every app surface and
+// control (never over headers/text/cards like CRT's scanline overlay).
+function hextechTextureCss(): string {
+  return `
+/* Hextech blueprint texture: gold grid, node ticks and teal arcane haze. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% -12%, rgba(10, 200, 185, 0.10), transparent 62%),
+    radial-gradient(ellipse 75% 55% at 50% 112%, rgba(200, 170, 110, 0.09), transparent 64%),
+    linear-gradient(rgba(200, 170, 110, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(200, 170, 110, 0.045) 1px, transparent 1px),
+    radial-gradient(circle at 0 0, rgba(200, 170, 110, 0.18) 0 1.5px, transparent 2px),
+    repeating-linear-gradient(135deg, rgba(10, 200, 185, 0.018) 0 1px, transparent 1px 26px);
+  background-size: auto, auto, 48px 48px, 48px 48px, 48px 48px, auto;
+}
+::selection { background: rgba(200, 170, 110, 0.34); color: #f0e6d2; }
 `
 }
 
@@ -869,6 +900,38 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
       onAccent: '#ffffff', toolRequested: '#895503', toolCompleted: '#388a34', toolFailed: '#ad0707', warn: '#895503',
       detailLabel: '#606060', detailValue: '#202020',
     },
+  },  {
+    // Hextech — League of Legends' blue-and-gold Hextech palette: #0A1428 /
+    // #091428 deep hex-blue canvas, #0E1D35 chrome, #C8AA6E aged gold accent
+    // with #785A28 / #463714 metal shadows, #0AC8B9 arcane teal for completed
+    // work, #E2BA3D bright gold for requests/warnings, and #F0E6D2 parchment
+    // text. Dark only (Hextech is a night-forged light-on-blue scheme).
+    key: 'hextech',
+    darkOnly: true,
+    darkLabelKey: 'theme.scheme.hextech',
+    darkAccent: [200, 170, 110], // #c8aa6e Hextech gold
+    darkSurface: {
+      bg: '#0a1428', bgLight: '#142742', bgLighter: '#1b3354', bgChip: '#13243e',
+      inputBg: '#0e1d35', panelBg: '#0e1d35', trackBg: '#07101f', selectedBg: '#0a1428', overlayBg: '#10203a',
+      border: '#2b4a6d', borderLight: '#1d3859', eventRowBorder: '#152b47', detailBg: '#11213b', detailBorder: '#24425f',
+    },
+    darkExtra: {
+      text: '#f0e6d2', textMuted: '#cbbf9f', replyText: '#d9d0bd', textDim: '#8a9ab3', textDimmed: '#5e708a',
+      onAccent: '#081120',
+      toolRequested: '#e2ba3d', toolCompleted: '#0ac8b9', toolFailed: '#e66b6b', warn: '#e2ba3d',
+      detailLabel: '#8a9ab3', detailValue: '#f0e6d2',
+      eventType: {
+        completed: '#0ac8b9', failed: '#e66b6b', reason: '#9aa7ff', request: '#c8aa6e', other: '#8da2bd',
+      },
+      typeTag: {
+        builtin: '#6fb5ff', reason: '#b6a4ff', external: '#c8aa6e', mcp: '#0ac8b9', niq: '#e6a86e', other: '#5fa8c9',
+      },
+      usage: {
+        system: '#5b8fc7', program: '#978ddb', tools: '#c8aa6e', messages: '#2fb8a8',
+        toolCalls: '#3f7fbf', thinking: '#b18cff', output: '#9fb1c9',
+      },
+    },
+    textureCss: hextechTextureCss(),
   },
 ]
 
@@ -899,6 +962,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
     dark,
     colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
     ...(variant.css ? { css: variant.css } : null),
+    ...(variant.textureCss ? { textureCss: variant.textureCss } : null),
   }
 }
 
@@ -923,6 +987,9 @@ interface StoredSchemes {
   // Per-scheme CSS edits layered over the scheme's own css (a built-in's CRT
   // layer, a custom scheme's text). An empty string deliberately removes it.
   cssOverrides: Record<string, string>
+  // Whether a scheme's optional surface texture (Hextech's blueprint grid) is
+  // drawn. Global preference, kept with the theme config.
+  textureEnabled: boolean
   // The user's display order for schemes (ids, flat but only meaningful inside
   // each dark/light group). Ids missing from it keep their shipped order.
   order: string[]
@@ -946,6 +1013,10 @@ export interface ThemeBackground {
   // background image opacity so the sidebar can let an app-wide image show
   // through on its own.
   sidebarOpacity: number
+  // Opacity of the conversation content blocks (0.05..1): response cards,
+  // thinking/tool cards and message bubbles let the background image show
+  // through as this goes down. Text stays fully opaque.
+  contentOpacity: number
 }
 
 export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
@@ -954,6 +1025,7 @@ export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
   scope: 'app',
   imageOpacity: 0.85,
   sidebarOpacity: 1,
+  contentOpacity: 1,
 }
 
 const clampOpacity = (n: unknown, fallback = 0.85): number => {
@@ -1089,6 +1161,7 @@ const defaultStoredSchemes = (): StoredSchemes => ({
   hidden: [],
   overrides: {},
   cssOverrides: {},
+  textureEnabled: true,
   order: [],
 })
 
@@ -1122,6 +1195,7 @@ function parseBackground(raw: any): ThemeBackground {
     // Legacy content_opacity is read as image opacity for old saved configs.
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
     sidebarOpacity: clampOpacity(src.sidebar_opacity ?? src.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity),
+    contentOpacity: clampOpacity(src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity),
   }
 }
 
@@ -1158,7 +1232,7 @@ function applySchemeEdit(colors: Palette, edit: SchemeEdit, dark: boolean): Pale
   return withAccentDerived(merged as Palette, dark)
 }
 
-function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; background: ThemeBackground } {
+function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchemes; backgrounds: Record<string, ThemeBackground> } {
   const custom: ColorScheme[] = []
   const rawCustom = parsed?.custom ?? parsed?.schemes?.custom
   if (Array.isArray(rawCustom)) {
@@ -1207,24 +1281,31 @@ function parseThemeConfig(parsed: any): { mode?: ThemeMode; schemes: StoredSchem
     ? selLight : DEFAULT_LIGHT_SCHEME_ID
   const rawMode = parsed?.mode
   const mode = rawMode === 'auto' || rawMode === 'dark' || rawMode === 'light' ? rawMode as ThemeMode : undefined
-  // Global background config. Legacy builds stored per-scheme backgrounds in
-  // scheme_backgrounds; adopt the selected scheme's entry (or the first saved
-  // one) so an existing user configuration survives the unification.
-  let background = DEFAULT_THEME_BACKGROUND
-  if (parsed?.background && typeof parsed.background === 'object') {
-    background = parseBackground(parsed.background)
-  } else {
-    const legacy = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
-    if (legacy && typeof legacy === 'object') {
-      const pick = legacy[selectedDark] ?? legacy[selectedLight] ?? Object.values(legacy).find((v) => v && typeof v === 'object')
-      if (pick && typeof pick === 'object') background = parseBackground(pick)
+  // Per-scheme background config: each color scheme carries its own image,
+  // scope, opacity and on/off switch. Older builds stored one global
+  // `background`; adopt that for the two selected schemes so the current look
+  // survives the upgrade.
+  const backgrounds: Record<string, ThemeBackground> = {}
+  const rawBackgrounds = parsed?.scheme_backgrounds ?? parsed?.schemeBackgrounds
+  if (rawBackgrounds && typeof rawBackgrounds === 'object' && !Array.isArray(rawBackgrounds)) {
+    for (const [id, value] of Object.entries(rawBackgrounds)) {
+      if (!knownIds.has(id) || !value || typeof value !== 'object') continue
+      backgrounds[id] = parseBackground(value)
+    }
+  }
+  if (Object.keys(backgrounds).length === 0 && parsed?.background && typeof parsed.background === 'object') {
+    const legacy = parseBackground(parsed.background)
+    if (legacy.image) {
+      backgrounds[selectedDark] = legacy
+      backgrounds[selectedLight] = legacy
     }
   }
   const rawOrder = parsed?.scheme_order ?? parsed?.schemeOrder
   const order = Array.isArray(rawOrder)
     ? rawOrder.filter((id: unknown): id is string => typeof id === 'string' && knownIds.has(id))
     : []
-  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, order }, background }
+  const textureEnabled = parsed?.texture_enabled !== false && parsed?.textureEnabled !== false
+  return { mode, schemes: { selectedDark, selectedLight, custom, hidden, overrides, cssOverrides, textureEnabled, order }, backgrounds }
 }
 
 // ── Conversation font scale ──
@@ -1327,6 +1408,9 @@ interface ThemeCtx {
   // Save the scheme's extra CSS (see ColorScheme.css). An empty string removes
   // it; saving the scheme's own css again clears the override.
   saveSchemeCss: (id: string, css: string) => void
+  // Whether a scheme's optional surface texture (e.g. Hextech) is shown.
+  textureEnabled: boolean
+  setTextureEnabled: (on: boolean) => void
   // Move a scheme next to another one inside its dark/light group (the order
   // the picker and the manager list it in). before places it above targetId.
   moveSchemeTo: (id: string, targetId: string, before: boolean) => void
@@ -1341,11 +1425,15 @@ interface ThemeCtx {
   confirmScheme: (id: string) => void
   // Save a custom scheme and immediately select/apply it. Returns the scheme.
   saveCustomScheme: (input: { name?: string; dark: boolean; colors: Palette; css?: string }) => ColorScheme
-  // Global background image configuration shared by every color scheme
-  // (persisted in theme.json at the top level).
+  // Background image configuration of the active color scheme (each scheme
+  // carries its own image, scope, opacity and enabled switch).
   background: ThemeBackground
   setBackground: (patch: Partial<ThemeBackground>) => void
   uploadBackground: (file: File) => Promise<string>
+  // Content-block surfaces after the per-scheme content opacity is applied
+  // (same as colors.bg / colors.inputBg when no image is showing).
+  contentBg: string
+  contentInputBg: string
 }
 
 // Optional nested override: App wraps the content area (or the whole shell for
@@ -1367,6 +1455,8 @@ const ThemeContext = createContext<ThemeCtx>({
   saveSchemeEdit: () => {},
   resetSchemeEdit: () => {},
   saveSchemeCss: () => {},
+  textureEnabled: true,
+  setTextureEnabled: () => {},
   moveSchemeTo: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
@@ -1377,25 +1467,21 @@ const ThemeContext = createContext<ThemeCtx>({
   background: DEFAULT_THEME_BACKGROUND,
   setBackground: () => {},
   uploadBackground: async () => '',
+  contentBg: darkPalette.bg,
+  contentInputBg: darkPalette.inputBg,
 })
 
 function systemIsDark(): boolean {
   return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches
 }
 
-// A stored value is only trusted for the two pinned modes; anything else
-// (including an old key we no longer understand) means "follow the OS".
-function getInitialMode(project?: string): ThemeMode {
-  const stored = getProjectStorage('niq-theme', project)
-  return stored === 'dark' || stored === 'light' ? stored : 'auto'
-}
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const projectScope = useProjectScope()
-  const [mode, setModeState] = useState<ThemeMode>(() => getInitialMode(projectScope))
+  const [mode, setModeState] = useState<ThemeMode>('auto')
   const [schemeState, setSchemeState] = useState<StoredSchemes>(defaultStoredSchemes)
-  // One background configuration per project, shared by that project's schemes.
-  const [background, setBackgroundState] = useState<ThemeBackground>(DEFAULT_THEME_BACKGROUND)
+  // One background configuration per color scheme, so each theme carries its
+  // own image and on/off switch.
+  const [backgrounds, setBackgrounds] = useState<Record<string, ThemeBackground>>({})
   const [previewScheme, setPreviewSchemeState] = useState<ColorScheme | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
   const [loadedThemeScope, setLoadedThemeScope] = useState<string | null>(null)
@@ -1424,9 +1510,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setLoadedThemeScope(null)
     firstSaveRef.current = true
     savedThemeRef.current = null
-    setModeState(getInitialMode(projectScope))
+    setModeState('auto')
     setSchemeState(defaultStoredSchemes())
-    setBackgroundState(DEFAULT_THEME_BACKGROUND)
+    setBackgrounds({})
     const load = async () => {
       try {
         const text = await readWebUIStorage(storagePath)
@@ -1438,7 +1524,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         const parsed = parseThemeConfig(raw && typeof raw === 'object' ? raw : {})
         if (parsed.mode) setModeState(parsed.mode)
         setSchemeState(parsed.schemes)
-        setBackgroundState(parsed.background)
+        setBackgrounds(parsed.backgrounds)
         setLoadedThemeScope(projectScope)
         setConfigLoaded(true)
       } catch {
@@ -1458,13 +1544,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  // Every mode is persisted, 'auto' included: an explicit "follow the OS" is
-  // still a choice, and keeping it in storage means a later OS switch is
+  // The mode lives only in the theme config (theme/<project>/config.json),
+  // like every other theme setting; 'auto' included so a later OS switch is
   // followed without the app having to guess whether the user opted in.
   const setMode = useCallback((next: ThemeMode) => {
-    setProjectStorage('niq-theme', next, projectScope)
     setModeState(next)
-  }, [projectScope])
+  }, [])
 
   // Persist the whole theme configuration (mode, selected schemes, custom
   // palettes, background settings) through generic WebUI storage. Debounced so
@@ -1487,14 +1572,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       hidden_schemes: schemeState.hidden,
       scheme_overrides: schemeState.overrides,
       scheme_css: schemeState.cssOverrides,
+      texture_enabled: schemeState.textureEnabled,
       scheme_order: schemeState.order,
-      background: {
-        enabled: background.enabled !== false,
-        image: background.image,
-        scope: background.scope,
-        image_opacity: background.imageOpacity,
-        sidebar_opacity: background.sidebarOpacity,
-      },
+      scheme_backgrounds: Object.fromEntries(
+        Object.entries(backgrounds)
+          .filter(([, bg]) => bg.image || bg.enabled === false || bg.scope !== 'app'
+            || bg.imageOpacity !== DEFAULT_THEME_BACKGROUND.imageOpacity
+            || bg.sidebarOpacity !== DEFAULT_THEME_BACKGROUND.sidebarOpacity
+            || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity)
+          .map(([id, bg]) => [id, {
+            enabled: bg.enabled !== false,
+            image: bg.image,
+            scope: bg.scope,
+            image_opacity: bg.imageOpacity,
+            sidebar_opacity: bg.sidebarOpacity,
+            content_opacity: bg.contentOpacity,
+          }]),
+      ),
     })
     if (firstSaveRef.current) {
       firstSaveRef.current = false
@@ -1508,7 +1602,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         .catch(() => { /* storage unavailable: keep in-memory config */ })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [configLoaded, loadedThemeScope, projectScope, mode, schemeState, background])
+  }, [configLoaded, loadedThemeScope, projectScope, mode, schemeState, backgrounds])
 
   const schemes = useMemo(() => {
     const all = orderSchemes([...BUILTIN_SCHEMES, ...schemeState.custom], schemeState.order)
@@ -1540,6 +1634,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // globally instead of only swapping colors inside the dark CSS layer.
   const dark = previewScheme ? previewScheme.dark : modeDark
   const colors = activeScheme.colors
+  // Hover previews wear the hovered scheme's own background; an unsaved
+  // palette-drawer preview (no stored id) keeps the selected scheme's
+  // background so editing colors does not flash the image away.
+  const background = backgrounds[activeScheme.id]
+    ?? (previewScheme?.id === '__theme-drawer-preview__' ? backgrounds[selectedScheme.id] : undefined)
+    ?? DEFAULT_THEME_BACKGROUND
+  const contentImageOn = background.enabled !== false && !!background.image
+  const contentBg = contentImageOn ? withAlphaColor(colors.bg, background.contentOpacity) : colors.bg
+  const contentInputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.contentOpacity) : colors.inputBg
 
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
@@ -1586,6 +1689,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       else next[id] = css
       return { ...prev, cssOverrides: next }
     })
+  }, [])
+
+  const setTextureEnabled = useCallback((on: boolean) => {
+    setSchemeState((prev) => (prev.textureEnabled === on ? prev : { ...prev, textureEnabled: on }))
   }, [])
 
   const moveSchemeTo = useCallback((id: string, targetId: string, before: boolean) => {
@@ -1642,35 +1749,48 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [setMode])
 
   const setBackground = useCallback((patch: Partial<ThemeBackground>) => {
-    setBackgroundState((prev) => {
+    const id = activeScheme.id
+    setBackgrounds((prevMap) => {
+      const prev = prevMap[id] ?? DEFAULT_THEME_BACKGROUND
       const next = { ...prev, ...patch }
       if (next.scope !== 'talk') next.scope = 'app'
       next.enabled = next.enabled !== false
       next.imageOpacity = clampOpacity(next.imageOpacity, prev.imageOpacity)
       next.sidebarOpacity = clampOpacity(next.sidebarOpacity, prev.sidebarOpacity)
-      return next
+      next.contentOpacity = clampOpacity(next.contentOpacity, prev.contentOpacity)
+      return { ...prevMap, [id]: next }
     })
-  }, [])
+  }, [activeScheme.id])
 
   const uploadBackground = useCallback(async (file: File): Promise<string> => {
+    const id = activeScheme.id
     const url = await uploadThemeBackground(file)
-    setBackgroundState((prev) => ({ ...prev, image: url }))
+    setBackgrounds((prevMap) => ({
+      ...prevMap,
+      [id]: { ...(prevMap[id] ?? DEFAULT_THEME_BACKGROUND), image: url },
+    }))
     return url
-  }, [])
+  }, [activeScheme.id])
+
+  const activeCss = [
+    activeScheme.css,
+    schemeState.textureEnabled ? activeScheme.textureCss : '',
+  ].filter(Boolean).join('\n')
 
   return (
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
       schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
       editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo,
+      textureEnabled: schemeState.textureEnabled, setTextureEnabled,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, setBackground, uploadBackground,
+      background, setBackground, uploadBackground, contentBg, contentInputBg,
     }}>
-      {/* A scheme's own extra CSS, only while it is in force (a hover preview
-          swaps it too). One style element, keyed by content so React replaces
-          rather than appends. */}
-      {activeScheme.css ? <style data-scheme-css="" dangerouslySetInnerHTML={{ __html: activeScheme.css }} /> : null}
+      {/* A scheme's own extra CSS and switchable texture, only while it is in
+          force (a hover preview swaps it too). One style element, keyed by
+          content so React replaces rather than appends. */}
+      {activeCss ? <style data-scheme-css="" dangerouslySetInnerHTML={{ __html: activeCss }} /> : null}
       {children}
     </ThemeContext.Provider>
   )

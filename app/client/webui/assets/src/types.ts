@@ -150,6 +150,28 @@ export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
 }
 
+// isWorkerAsleep reports whether the host has parked the worker — the state
+// behind the WebUI's 休眠 (hibernate) action. An in-process worker is suspended
+// (snapshotted, stopped and disconnected by the host); a managed-process worker
+// is stopped by the process supervisor; a remote (unmanaged-process) worker
+// runs outside this host and never sleeps here.
+export function isWorkerAsleep(w: WorkerInfo): boolean {
+  if (w.managed) return w.state === 'suspended'
+  if (w.unmanaged && !w.remote) return w.unmanaged_state === 'stopped'
+  return false
+}
+
+// canToggleWorkerSleep reports whether the host can park or wake this worker
+// through its lifecycle (suspend / resume): in-process and managed-process
+// workers, unless they are protected infrastructure or code-owned builtins.
+// A declared-but-never-started in-process worker has no live instance to
+// snapshot, and an unmanaged-process (remote) worker runs outside the host.
+export function canToggleWorkerSleep(w: WorkerInfo): boolean {
+  if (w.builtin || w.protected) return false
+  if (w.managed) return w.state === 'running' || w.state === 'suspended'
+  return !!w.unmanaged && !w.remote && (w.unmanaged_state === 'running' || w.unmanaged_state === 'stopped')
+}
+
 // isWorkerWorking is the sidebar's "工作中" verdict: any activity fact that
 // says there is work in flight or queued. Offline or silent workers are idle.
 // Shared with the talk jump-to-bottom button's live-activity animation so both

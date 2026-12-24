@@ -106,7 +106,7 @@ export default function MenuButton({
         <span style={{
           display: 'inline-flex', alignItems: 'stretch', flexShrink: 0,
           boxSizing: 'border-box', height: 24,
-          border: '1px solid ' + colors.border, borderRadius: 4,
+          border: '1px solid ' + colors.border, borderRadius: 0,
           overflow: 'hidden',
         }}>
           <button
@@ -161,7 +161,7 @@ export default function MenuButton({
           style={{
             ...segment,
             height: 24, boxSizing: 'border-box',
-            border: '1px solid ' + colors.border, borderRadius: 4,
+            border: '1px solid ' + colors.border, borderRadius: 0,
             padding: variant === 'icon' ? 0 : '0 8px',
             width: variant === 'icon' ? 24 : undefined,
             gap: 4,
@@ -179,7 +179,7 @@ export default function MenuButton({
           x={anchor.x}
           y={anchor.y}
           align="right"
-          radius={4}
+          radius={0}
           items={items}
           onMouseEnter={keepOpen}
           onMouseLeave={scheduleClose}

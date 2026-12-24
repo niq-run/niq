@@ -2,14 +2,15 @@ import { useState, useMemo, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
-import { isTalkPartnerType, isReasonFamilyType, type WorkerInfo, type WorkerDetailTab } from '../../types'
+import { isTalkPartnerType, isReasonFamilyType, isWorkerAsleep, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab } from '../../types'
 import TagFilterDropdown from '../ui/TagFilterDropdown'
 import { COMPACT_CONTROL_H } from '../ui/Form'
 import WorkerRowMenu from './WorkerRowMenu'
 import ContextMenuSurface from '../ui/ContextMenuSurface'
 import CheckBox from '../CheckBox'
 import Modal from '../ui/Modal'
-import { getPinnedWorkers, setPinnedWorker, getSleptWorkers, setSleptWorker } from '../../pinnedWorkers'
+import { getPinnedWorkers, setPinnedWorker } from '../../pinnedWorkers'
+import { suspendWorker, resumeWorker } from '../../services/api'
 import { groupingTags, type WorkerFilter, type WorkerSelectMode } from '../../workerSelectorPrefs'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 import MenuSearchInput from '../ui/MenuSearchInput'
@@ -45,6 +46,9 @@ interface WorkerPickerModalProps {
   // picker (the talk input's recipient picker).
   selectMode?: WorkerSelectMode
   onSelectModeChange?: (mode: WorkerSelectMode) => void
+  // Refresh the caller's worker list after a sleep/wake lifecycle call, so the
+  // rows re-derive from the new state instead of waiting for the next poll.
+  onRefreshWorkers?: () => void
 }
 
 // A row in the modal's grouped list.
@@ -55,7 +59,7 @@ interface Row { kind: 'group' | 'worker'; key: string; group: string; w?: Worker
 // the sidebar's inline checklist gets crowded — and the talk input's recipient
 // chip reuses it for the same job, so the two pickers behave alike, except that
 // the recipient picker mirrors its chips in a strip (see selectionStrip).
-export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, onClear, isMobile, onMention, onOpenDetail, filter, onFilterChange, selectMode = 'multi', onSelectModeChange }: WorkerPickerModalProps) {
+export default function WorkerPickerModal({ title, workers, selected, onToggle, onClose, onClear, isMobile, onMention, onOpenDetail, filter, onFilterChange, selectMode = 'multi', onSelectModeChange, onRefreshWorkers }: WorkerPickerModalProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   // Filter state. The sidebar supplies a persistent controlled filter (its
@@ -99,19 +103,29 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     const id = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0)
     return () => window.clearTimeout(id)
   }, [])
-  // Bump-to-redraw for the persisted pin/sleep sets (read fresh from storage).
+  // Bump-to-redraw for the persisted pin set (read fresh from storage).
   const [prefTick, setPrefTick] = useState(0)
   const pinnedIds = getPinnedWorkers()
-  const sleptIds = getSleptWorkers()
   // Right-click menu position for the worker under the cursor, or null.
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const togglePinned = (id: string) => {
     setPinnedWorker(id, !pinnedIds.includes(id))
     setPrefTick(x => x + 1)
   }
-  const toggleSlept = (id: string) => {
-    setSleptWorker(id, !sleptIds.includes(id))
-    setPrefTick(x => x + 1)
+  // 休眠 / 唤醒 suspends or resumes the worker through the host (the bus's
+  // suspend / resume events), then refreshes the list: whether a row is
+  // asleep comes from the worker's lifecycle state, not a local preference.
+  const toggleSleep = async (id: string) => {
+    const w = workers.find(x => x.id === id)
+    if (!w || !canToggleWorkerSleep(w)) return
+    try {
+      if (isWorkerAsleep(w)) await resumeWorker(id)
+      else await suspendWorker(id)
+    } catch (e) {
+      console.error(`[worker picker] worker ${id}: sleep toggle failed`, e)
+    } finally {
+      onRefreshWorkers?.()
+    }
   }
   const openContext = (pos: { x: number; y: number }, id: string) => {
     setMenu({ id, x: pos.x, y: pos.y })
@@ -132,6 +146,9 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     const w = workers.find(x => x.id === menu.id)
     return !!w && isReasonFamilyType(w.type)
   })()
+  const menuWorker = menu ? workers.find(x => x.id === menu.id) : undefined
+  const menuAsleep = !!menuWorker && isWorkerAsleep(menuWorker)
+  const menuCanSleep = !!menuWorker && canToggleWorkerSleep(menuWorker)
 
   // All distinct tags present across the selectable set (stable options for
   // the multi-select tag filter, independent of the current search query).
@@ -151,9 +168,11 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
     ? workers
     : workers.filter(w => (w.tags || []).some(tag => selectedTags.includes(tag)))
   // Online-status filter ('' = all). A worker is offline only when online===false.
+  // Asleep workers bypass it: they are offline because the host suspended them,
+  // and the modal is where they surface in the final "已休眠" group to be woken.
   const onlineMatched = onlineFilter === ''
     ? tagMatched
-    : tagMatched.filter(w => onlineFilter === 'online' ? w.online !== false : w.online === false)
+    : tagMatched.filter(w => isWorkerAsleep(w) || (onlineFilter === 'online' ? w.online !== false : w.online === false))
   const q = query.trim().toLowerCase()
   const filtered = q
     ? onlineMatched.filter(w =>
@@ -164,20 +183,20 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
         (w.tags || []).some(tag => tag.toLowerCase().includes(q)))
     : onlineMatched
 
-  // Build the grouped list: pinned, then per-tag groups of the active
-  // (non-slept) workers, then the slept workers in a final group (so hiding a
-  // worker is reversible by right-clicking it there to wake it). Selected
-  // workers stay where they belong — the tag strip above the list shows the
-  // picked set, so there is no separate "selected" group of rows.
+  // Build the grouped list: pinned, then per-tag groups of the awake workers,
+  // then the asleep (suspended) workers in a final group — the parked ones stay
+  // reachable so the row menu can wake them. Selected workers stay where they
+  // belong — the tag strip above the list shows the picked set, so there is no
+  // separate "selected" group of rows.
   const rows = useMemo((): Row[] => {
     const out: Row[] = []
     const isPinned = (w: WorkerInfo) => pinnedIds.includes(w.id)
-    const isSlept = (w: WorkerInfo) => sleptIds.includes(w.id)
-    // Flat mode: one run, no tag headers. Slept workers still sink to the bottom
-    // so hibernated ones stay out of the way; otherwise sorted by display name.
+    const isAsleep = (w: WorkerInfo) => isWorkerAsleep(w)
+    // Flat mode: one run, no tag headers. Asleep workers still sink to the
+    // bottom so parked ones stay out of the way; otherwise sorted by name.
     if (!groupByTag) {
       const flat = filtered.slice().sort((a, b) => {
-        const sa = isSlept(a) ? 1 : 0, sb = isSlept(b) ? 1 : 0
+        const sa = isAsleep(a) ? 1 : 0, sb = isAsleep(b) ? 1 : 0
         if (sa !== sb) return sa - sb
         return (a.label || a.id).localeCompare(b.label || b.id)
       })
@@ -219,17 +238,17 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
         }
       }
     }
-    addTagged(filtered.filter(w => !isPinned(w) && !isSlept(w)))
-    const slept = filtered.filter(isSlept).slice()
-      .sort((a, b) => sleptIds.indexOf(a.id) - sleptIds.indexOf(b.id))
-    if (slept.length) {
+    addTagged(filtered.filter(w => !isPinned(w) && !isAsleep(w)))
+    const asleep = filtered.filter(isAsleep).slice()
+      .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
+    if (asleep.length) {
       emit(t('pinned.sleep.header'))
-      for (const w of slept) {
+      for (const w of asleep) {
         out.push({ kind: 'worker', key: w.id, group: t('pinned.sleep.header'), w })
       }
     }
     return out
-  }, [filtered, t, pinnedIds, sleptIds, prefTick, groupByTag])
+  }, [filtered, t, pinnedIds, prefTick, groupByTag])
 
   const checkedCount = workers.filter(w => selected.has(w.id)).length
 
@@ -310,7 +329,12 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   e.preventDefault()
                   return
                 }
-                if (e.key === 'Enter' && activeId) { e.preventDefault(); onToggle(activeId) }
+                if (e.key === 'Enter' && activeId) {
+                  e.preventDefault()
+                  // An asleep row is not a selectable target; its row menu wakes it.
+                  const w = workers.find(x => x.id === activeId)
+                  if (w && !isWorkerAsleep(w)) onToggle(activeId)
+                }
               }}
               placeholder={t('workerPicker.search')}
               style={{ padding: '9px 16px', fontSize: fontSizes.base }}
@@ -449,18 +473,19 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
             }
             const w = row.w!
             const isActive = selected.has(w.id)
-            const isSlept = sleptIds.includes(w.id)
+            const isAsleep = isWorkerAsleep(w)
             const isCursor = activeId === w.id
             return (
               <ContextMenuSurface
                 key={row.key}
                 data-picker-worker={w.id}
-                onClick={() => onToggle(w.id)}
+                // An asleep row is parked, not selectable: wake it from its row menu.
+                onClick={() => { if (!isAsleep) onToggle(w.id) }}
                 onMouseEnter={() => setHoverKey(row.key)}
                 onMouseLeave={() => setHoverKey(null)}
                 onOpenMenu={(pos) => openContext(pos, w.id)}
                 style={{
-                  cursor: 'pointer',
+                  cursor: isAsleep ? 'default' : 'pointer',
                   display: 'flex',
                   // Centre the one line: the description now rides inline after
                   // the name, so each row is a single tall entry, not two lines.
@@ -471,7 +496,7 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                   // shade further out (bgLighter) to stay visible under it; a
                   // selected row keeps its chip colour.
                   background: isActive ? colors.bg : (hoverKey === row.key || isCursor) ? colors.bgLighter : undefined,
-                  opacity: isSlept ? 0.5 : 1,
+                  opacity: isAsleep ? 0.5 : 1,
                 }}
               >
                 {/* One selection style for both modes: the checkbox + chip
@@ -496,8 +521,8 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
                     </span>
                   )}
                 </span>
-                <span style={{ flexShrink: 0, color: w.online === false ? colors.textDimmed : colors.toolCompleted, fontSize: fontSizes.sm }}>
-                  {w.online === false ? t('worker.offline') : t('worker.online')}
+                <span style={{ flexShrink: 0, color: isAsleep || w.online === false ? colors.textDimmed : colors.toolCompleted, fontSize: fontSizes.sm }}>
+                  {isAsleep ? t('pinned.sleep.header') : w.online === false ? t('worker.offline') : t('worker.online')}
                 </span>
               </ContextMenuSurface>
             )
@@ -508,14 +533,14 @@ export default function WorkerPickerModal({ title, workers, selected, onToggle, 
           x={menu.x}
           y={menu.y}
           pinned={pinnedIds.includes(menu.id)}
-          slept={sleptIds.includes(menu.id)}
+          asleep={menuAsleep}
           mentionable={menuMentionable}
           onMention={() => onMention?.(menu.id)}
           onDetail={onOpenDetail ? () => onOpenDetail(menu.id) : undefined}
           onReadme={onOpenDetail ? () => onOpenDetail(menu.id, 'readme') : undefined}
           onContext={onOpenDetail && menuHasContext ? () => onOpenDetail(menu.id, 'context') : undefined}
           onTogglePin={() => togglePinned(menu.id)}
-          onToggleSleep={() => toggleSlept(menu.id)}
+          {...(menuCanSleep ? { onToggleSleep: () => { void toggleSleep(menu.id) } } : {})}
           onClose={() => setMenu(null)}
         />
       )}

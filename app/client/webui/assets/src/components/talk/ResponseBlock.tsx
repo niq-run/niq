@@ -297,7 +297,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
         // Same rectangular action-button language as the nearby quick-send
         // button, so the corner reads as one control group rather than a round
         // badge floating next to a pill.
-        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         background: colors.bg,
         border: '1px solid ' + colors.accent,
@@ -321,6 +321,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
         data-font-zoom="fullscreen"
         data-fullscreen-mode={mode}
         data-pane={placement.pane}
+        data-niq-sharp=""
         style={{
           position: placement.contained ? 'absolute' : 'fixed', inset: 0, zIndex: 600,
           // The page canvas, not a dim scrim: this is a place to read, so the
@@ -365,7 +366,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
             title={t('response.fullscreen.exit')}
             style={{
               cursor: 'pointer', userSelect: 'none',
-              border: '1px solid ' + colors.border, borderRadius: 4,
+              border: '1px solid ' + colors.border, borderRadius: 0,
               padding: '1px 8px', lineHeight: '20px',
               fontSize: fontSizes.sm, color: colors.textDim,
               background: colors.bg,
@@ -404,6 +405,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // See ResponseBlockProps.onQuickSend.
   onQuickSend?: (text: string) => Promise<boolean>
 }) {
+  const { contentInputBg } = useTheme()
   const [copied, setCopied] = useState(false)
   // What the right-click menu will copy: the link under the pointer, the
   // current selection, or (neither) the whole reply. Captured when the menu
@@ -486,8 +488,9 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         if (mode) { e.preventDefault(); setFull(mode) }
       }}
       style={{
-        // Same message surface as the input bubbles and the composer.
-        background: colors.inputBg,
+        // Same message surface as the input bubbles and the composer,
+        // following the active scheme's content transparency.
+        background: contentInputBg,
         backgroundImage: tint ? `linear-gradient(${tint}, ${tint})` : undefined,
         cursor: cmdDown ? 'pointer' : 'auto',
         border: '1px solid ' + colors.border,
@@ -712,7 +715,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
 }
 
 export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend }: ResponseBlockProps) {
-  const { dark, colors } = useTheme()
+  const { dark, colors, contentInputBg } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
   const round = getRoundMeta(evt)
@@ -721,7 +724,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 
   if (!quotedText && !quotePending) {
     return (
-      <div style={{ marginBottom: 12 }}>
+      <div style={{ marginBottom: 6 }}>
         {/* No quote (a timer- or peer-triggered turn): the totals still belong
             to this reply, so they ride just above the card instead. */}
         {turnUsage && (
@@ -735,7 +738,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   }
 
 	  return (
-		<div style={{ marginBottom: 12 }}>
+		<div style={{ marginBottom: 6 }}>
 		  {/* Quote box — shows only the user content (strips the system-reminder),
 			  collapsed to one line. Clicking jumps to the original message when it
 			  is available in the current list. */}
@@ -744,7 +747,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 			title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
 			style={{
 			  // The quoted input is a message too: one surface throughout.
-			  background: colors.inputBg,
+			  background: contentInputBg,
 			  border: '1px solid ' + colors.border,
 			  padding: '8px 14px',
 			  fontSize: fontSizes.sm,

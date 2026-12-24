@@ -225,9 +225,19 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
     }
   }
 
+  // Suspend / resume the host-managed worker through the host (the bus's
+  // suspend / resume events), reporting a refusal in the shared status line
+  // instead of dropping the error.
   const handleAction = async () => {
-    if (suspended) await resumeWorker(worker.id)
-    else await suspendWorker(worker.id)
+    const op = suspended ? 'resume' : 'suspend'
+    try {
+      if (suspended) await resumeWorker(worker.id)
+      else await suspendWorker(worker.id)
+      onRefresh?.()
+    } catch (e) {
+      setUmKind('error')
+      setUmNote((e as Error)?.message || op + ' failed')
+    }
   }
 
   // remoteConfig renders the env-var block a remote worker consumes to reach

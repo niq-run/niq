@@ -1,17 +1,19 @@
 import type { ViewSettings } from '../../types'
 
 // The conversation column's width is a fixed reading measure, not a share of
-// the talk pane: folding the sidebar must not re-flow the text. Narrow and
-// Standard are pixel widths; Full (the last step) keeps its old meaning and
-// fills whatever room the pane has.
+// the talk pane: folding the sidebar must not re-flow the text. Narrow,
+// Standard and Wide are pixel widths; Full (the last step) keeps its old
+// meaning and fills whatever room the pane has.
 export const TALK_WIDTH_NARROW = 720
 export const TALK_WIDTH_STANDARD = 880
+export const TALK_WIDTH_WIDE = 1040
 export const TALK_WIDTH_FULL = 100
 
-// The three steps offered by the view settings, widest last.
+// The steps offered by the view settings, widest last.
 export const TALK_WIDTHS = [
   { value: TALK_WIDTH_NARROW, label: 'view.width.narrow' as const },
   { value: TALK_WIDTH_STANDARD, label: 'view.width.standard' as const },
+  { value: TALK_WIDTH_WIDE, label: 'view.width.wide' as const },
   { value: TALK_WIDTH_FULL, label: 'view.width.full' as const },
 ]
 

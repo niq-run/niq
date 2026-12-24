@@ -160,7 +160,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
     // Full-width wrapper, NOT capped at columnMax: the rows inside carry their
     // own maxWidth (a percentage), so capping the parent would shrink them to a
     // percentage of a percentage. Only the chip itself is capped.
-    <div style={{ marginBottom: 12, width: '100%', minWidth: 0 }}>
+    <div style={{ marginBottom: 6, width: '100%', minWidth: 0 }}>
       {/* The badge belongs to the same column as the chip. In centred mode the
           wrapper above is full-width, so the badge needs its own centred cap —
           otherwise it sits at the screen edge while the chip sits in the
@@ -487,7 +487,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       return evt.type === 'approval.request' || (evt.type === 'elicitation.request' && evt.payload?.mode === 'decision')
     })
     return (
-      <div style={{ ...wrap, marginBottom: 12, boxSizing: 'border-box', border: '1px solid ' + (hasApproval ? ctx.colors.accent : ctx.colors.border), overflow: 'hidden' }}>
+      <div style={{ ...wrap, marginBottom: 6, boxSizing: 'border-box', border: '1px solid ' + (hasApproval ? ctx.colors.accent : ctx.colors.border), overflow: 'hidden' }}>
         {renderRowBody(i, suppressBadge, true, true)}
         {kids.map((ci, k) => (
           <Fragment key={rowFacts[ci].evt.id}>{renderRowBody(ci, true, true, k < kids.length - 1)}</Fragment>

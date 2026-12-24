@@ -254,7 +254,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
 
   const btn: CSSProperties = {
     cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs, color: colors.textDim,
-    background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.border, borderRadius: 4,
+    background: 'var(--btn-bg, transparent)', border: '1px solid ' + colors.border, borderRadius: 0,
     boxSizing: 'border-box', height: 24, padding: '0 8px', lineHeight: 1,
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     whiteSpace: 'nowrap', flexShrink: 0,
@@ -314,6 +314,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
           className="md-content md-fullscreen md-table-fullscreen fade-in"
           data-fullscreen-mode={fullMode}
           data-pane={placement.pane}
+          data-niq-sharp=""
           style={{
             position: placement.contained ? 'absolute' : 'fixed', inset: 0, zIndex: 700,
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -326,7 +327,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
           }}>
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8,
-              background: colors.bg, padding: '4px 6px', borderRadius: 4,
+              background: colors.bg, padding: '4px 6px', borderRadius: 0,
             }}>
               <MenuButton
                 colors={colors}

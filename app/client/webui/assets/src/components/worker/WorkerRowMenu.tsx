@@ -12,7 +12,9 @@ interface WorkerRowMenuProps {
   // panel's top-left corner lands on the cursor. 'center' is the dots case: the
   // panel hangs centred under them, like the sidebar's other dropdowns.
   anchor?: 'point' | 'center'
-  slept: boolean
+  // Asleep = parked by the host's suspend/resume lifecycle (see
+  // isWorkerAsleep): the entry reads 唤醒 and resumes it instead of sleeping.
+  asleep: boolean
   // Shown when the worker under the cursor is a mentionable talk partner and
   // the selection mode leaves room for another addressee; onMention prefixes
   // the input with an @mention for that worker.
@@ -45,7 +47,9 @@ interface WorkerRowMenuProps {
   pinned?: boolean
   onTogglePin?: () => void
   onMoveTop?: () => void
-  onToggleSleep: () => void
+  // Omitted when the host cannot suspend this worker (protected, builtin,
+  // remote, or not started) — the entry then does not appear.
+  onToggleSleep?: () => void
   onClose: () => void
 }
 
@@ -58,11 +62,12 @@ interface MenuEntry {
 
 // A small context menu anchored at the right-click position, offering 提及
 // (mention) for a talk partner, 查看详情 / 查看自述, plus 置顶 (pin) and 休眠
-// (sleep) for a worker row. The view entries read exactly like the talk badge
-// menu's, so right-clicking the same worker means the same thing in both places.
-// Closes on outside click / Escape; while open, ↑/↓ or j/k move the active row
-// and Enter runs it (the sidebar's `m` shortcut opens it keyboard-first).
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
+// (sleep — a real suspend over the bus) for a worker row. The view entries read
+// exactly like the talk badge menu's, so right-clicking the same worker means
+// the same thing in both places. Closes on outside click / Escape; while open,
+// ↑/↓ or j/k move the active row and Enter runs it (the sidebar's `m` shortcut
+// opens it keyboard-first).
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
@@ -81,7 +86,7 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, slept, m
   if (onToggleTemporary) entries.push({ key: 'temporary', label: temporary ? t('sidebar.moveToResident') : t('sidebar.moveToTemporary'), run: onToggleTemporary })
   if (onTogglePin) entries.push({ key: 'pin', label: pinned ? t('pinned.unpin') : t('pinned.pin'), run: onTogglePin })
   if (onMoveTop) entries.push({ key: 'moveTop', label: t('sidebar.moveTop'), run: onMoveTop })
-  entries.push({ key: 'sleep', label: slept ? t('pinned.wake') : t('pinned.sleep'), run: onToggleSleep, dim: true })
+  if (onToggleSleep) entries.push({ key: 'sleep', label: asleep ? t('pinned.wake') : t('pinned.sleep'), run: onToggleSleep, dim: true })
   const handleMenuKey = useMenuNavigation({
     count: entries.length,
     current: active,

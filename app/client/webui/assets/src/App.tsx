@@ -2753,6 +2753,7 @@ export default function App() {
       contentWidth={talkColumnMax(paneViewSettings[pi])}
       onOpenDetail={openWorkerDetail}
       roundUsages={pi === 1 ? rightRoundUsages : leftRoundUsages}
+      onRefreshWorkers={refreshWorkers}
     />
   )
 
