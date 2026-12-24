@@ -79,3 +79,13 @@ export async function readDesktopPaste(): Promise<{ text: string; files: File[] 
     return null
   }
 }
+
+/**
+ * Play the system alert sound through the desktop shell. Honors the macOS
+ * system volume/mute; no-op in a browser.
+ */
+export function playDesktopNotificationSound(): void {
+  const bridge = tauri()
+  if (!bridge?.invoke) return
+  void bridge.invoke('play_notification_sound').catch(() => {})
+}

@@ -15,6 +15,7 @@ import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
 import LoadingDots from '../components/ui/LoadingDots'
+import PopupMenu from '../components/ui/PopupMenu'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
@@ -622,6 +623,32 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     return () => window.removeEventListener('keydown', onKey)
   }, [active, focusOwner, paneIndex, markManual, scrollRef, scrollToBottom, jumpToInput])
 
+  const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
+  // Hides only the conversation stream (messages), never the header or the
+  // composer, so the wallpaper shows behind where the messages were. Works in
+  // both single and split panes; click or Escape restores the stream.
+  const [contentHidden, setContentHidden] = useState(false)
+  useEffect(() => {
+    if (!contentHidden) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContentHidden(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [contentHidden])
+  const hideContent = () => {
+    setBlankMenu(null)
+    setContentHidden(true)
+  }
+  const isBlankConversationTarget = (target: EventTarget | null): boolean => {
+    const el = target instanceof Element ? target : null
+    // Only truly empty space counts: messages, cards, controls, text and
+    // selections keep their own click/double-click/context-menu behaviour.
+    if (el?.closest?.('[data-block], [data-response-card], .md-content, button, a, input, textarea, select, [role="button"], .btn-hover, span, p, strong, em, code, pre, table, img, svg, li, h1, h2, h3, h4, blockquote')) return false
+    if (window.getSelection()?.toString().trim()) return false
+    return true
+  }
+
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
   // page, so this in-view header is skipped to avoid a double header.
@@ -771,7 +798,24 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             setExpandedContent(new Set())
             setOpenToolId(null)
           }}
-          style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
+          onDoubleClick={(e) => {
+            if (!isBlankConversationTarget(e.target)) return
+            e.preventDefault()
+            hideContent()
+          }}
+          onContextMenu={(e) => {
+            if (!isBlankConversationTarget(e.target)) return
+            e.preventDefault()
+            e.stopPropagation()
+            setBlankMenu({ x: e.clientX, y: e.clientY })
+          }}
+          aria-hidden={contentHidden || undefined}
+          style={{
+            flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden',
+            padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none',
+            visibility: contentHidden ? 'hidden' : 'visible',
+            pointerEvents: contentHidden ? 'none' : undefined,
+          }}
         >
           {/* A little top inset so the first message and the very top of the
               conversation aren't jammed against the header rule. A spacer
@@ -825,9 +869,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               turnUsageExtra={turnUsageExtra}
               quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
+              streamingTail={!responseOnly && streamingTraces.length > 0}
+              tail={!responseOnly && streamingTraces.length > 0
+                ? <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
+                : null}
               ctx={ctx}
             />
-            <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
             </FullscreenWidthProvider>
             </FullscreenFontScaleProvider>
           </FontScaleProvider>
@@ -838,7 +885,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             it, so the moment the first row lands the overlay simply goes away.
             This is what keeps the "no messages yet" line from flashing on a
             conversation switch. */}
-        {showEmpty && (
+        {showEmpty && !contentHidden && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
             {loading
               ? <LoadingDots label={t('app.loading')} style={{ transform: 'scale(1.25)' }} />
@@ -850,7 +897,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         {/* Following at the bottom means neither cue applies: the button is
             hidden, and even if this list is reused for another pane the
             breathing glow and unread dot stay gated on being scrolled away. */}
-        {!atBottom && (
+        {!atBottom && !contentHidden && (
           <ScrollToBottomButton
             onClick={scrollToBottom}
             title={unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')}
@@ -859,7 +906,29 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             unread={unread}
           />
         )}
+        {contentHidden && (
+          <div
+            data-conversation-peek=""
+            role="button"
+            aria-label={t('talk.peek.restore')}
+            title={t('talk.peek.restore')}
+            onClick={() => setContentHidden(false)}
+            onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); setContentHidden(false) }}
+            style={{ position: 'absolute', inset: 0, zIndex: 10, cursor: 'default' }}
+          />
+        )}
       </div>
+      {blankMenu && (
+        <PopupMenu
+          x={blankMenu.x}
+          y={blankMenu.y}
+          align="left"
+          radius={0}
+          zIndex={810}
+          items={[{ label: t('talk.blankMenu.hide'), onSelect: hideContent }]}
+          onClose={() => setBlankMenu(null)}
+        />
+      )}
     </>
   )
 }

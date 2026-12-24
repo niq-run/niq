@@ -3,9 +3,10 @@
 //   - split: primary action + hairline + arrow that opens the menu
 //   - single: labelled button with a trailing chevron
 //   - icon: square icon button
-// All menus open on hover (with a short grace period so the pointer can cross
-// into the panel), also toggle on click for touch/keyboard users, sit 4px
-// cornered and right-aligned to the trigger, and only one menu is open at once.
+// Split/single menus open on hover only when the pointer is over their
+// dropdown arrow (or the whole icon trigger); hovering the primary label does
+// not open the menu. Clicks still toggle for touch/keyboard users; menus are
+// right-aligned to the trigger with square corners, and only one is open.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { fontSizes, type Palette } from '../../theme'
 import PopupMenu, { type PopupMenuItem } from '../ui/PopupMenu'
@@ -98,7 +99,6 @@ export default function MenuButton({
   return (
     <span
       ref={triggerRef}
-      onMouseEnter={openMenu}
       onMouseLeave={scheduleClose}
       style={{ display: 'inline-flex', alignItems: 'stretch', flexShrink: 0, ...style }}
     >
@@ -126,6 +126,7 @@ export default function MenuButton({
             {...dataAttr(menuDataAttr)}
             aria-haspopup="menu"
             aria-expanded={open}
+            onMouseEnter={openMenu}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -150,6 +151,7 @@ export default function MenuButton({
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={disabled}
+          onMouseEnter={variant === 'icon' ? openMenu : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
@@ -170,7 +172,18 @@ export default function MenuButton({
             opacity: disabled ? 0.6 : 1,
           }}
         >
-          {variant === 'icon' ? icon : <>{label}{icon ?? CHEVRON}</>}
+          {variant === 'icon' ? icon : (
+            <>
+              {label}
+              <span
+                aria-hidden="true"
+                onMouseEnter={openMenu}
+                style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
+              >
+                {icon ?? CHEVRON}
+              </span>
+            </>
+          )}
         </button>
       )}
 

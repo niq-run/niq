@@ -10,9 +10,11 @@ import { fontSizes, useTheme, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import MenuButton from './MenuButton'
+import FullscreenCorner from './FullscreenCorner'
 import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
 import { copyPlainText } from './diagramExport'
 import { copyTableAsPng } from './tableExport'
+import { isMacDesktopApp } from '../../services/desktop'
 
 const MIN_COLUMN_WIDTH = 48
 const EDGE_HIT_WIDTH = 8
@@ -321,10 +323,13 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
             background: colors.bg, fontSize: fontSizes.md,
           }}
         >
-          <div style={{
-            display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0,
-            padding: '14px 18px 0', zIndex: 701,
-          }}>
+          <div
+            {...(isMacDesktopApp() ? { 'data-tauri-drag-region': 'deep' } : {})}
+            style={{
+              display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0,
+              padding: '14px 18px 0', zIndex: 701,
+            }}
+          >
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8,
               background: colors.bg, padding: '4px 6px', borderRadius: 0,
@@ -353,6 +358,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '12px 24px 40px' }}>
             <TableSurface widths={widths} onWidthsChange={setWidths}>{children}</TableSurface>
           </div>
+          <FullscreenCorner onClose={() => setFullMode(null)} position={placement.contained ? 'absolute' : 'fixed'} />
         </div>,
         placement.target,
       )}

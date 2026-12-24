@@ -213,6 +213,9 @@ struct Shell {
     granted: Arc<Mutex<Vec<(String, String)>>>,
     /// Labels handed out so far, so a new window never reuses a name.
     next_window: Mutex<usize>,
+    /// Last window that reported keyboard focus. Menus and tray actions use it
+    /// when AppKit reports no focused window while the menu is open.
+    focused: Mutex<Option<String>>,
     /// The shell's own UI language (the native menu bar).
     language: Mutex<Lang>,
 }
@@ -261,6 +264,10 @@ fn allow_gateway_origin(app: &AppHandle, label: &str, url: &str) {
         .window(label)
         .remote(origin.clone())
         .permission("notification:default")
+        // Custom commands granted by the app manifest (ARIA): native system
+        // alert sound and clipboard paste for the gateway-hosted WebUI.
+        .permission("allow-play-notification-sound")
+        .permission("allow-read-clipboard-paste")
         // The WebUI header is the window's drag region; in the macOS desktop
         // shell it also sits under the native traffic lights.
         .permission("core:window:allow-start-dragging")
@@ -508,6 +515,24 @@ fn boot(app: AppHandle, label: String) {
 }
 
 // MARK: - Commands used by the splash page
+
+/// Play the system alert sound for one notification. macOS uses the alert
+/// sound chosen in System Settings through AudioServices, which honors system
+/// volume/mute. The desktop notification itself is silent so nothing overlaps.
+#[tauri::command]
+fn play_notification_sound(app: AppHandle) {
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        {
+            #[link(name = "AudioToolbox", kind = "framework")]
+            extern "C" {
+                fn AudioServicesPlayAlertSound(id: u32);
+            }
+            // kSystemSoundID_UserPreferredAlert.
+            unsafe { AudioServicesPlayAlertSound(0x0000_1000) };
+        }
+    });
+}
 
 #[tauri::command]
 fn ui_ready(app: AppHandle, window: WebviewWindow) {
@@ -872,14 +897,34 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
 }
 
+/// Label of the window native menu/tray actions should target. AppKit can
+/// report no focused webview while a menu is open, so fall back to the last
+/// window that reported focus rather than always picking "main".
+fn focused_window_label(app: &impl tauri::Manager<tauri::Wry>) -> Option<String> {
+    // Prefer the window that most recently reported focus. AppKit can report
+    // stale / multiple is_focused() values while a native menu is open, which
+    // made the dev-mode checkmark and toggle target a different window than
+    // the one the reader was looking at.
+    let tracked = app.state::<Shell>().focused.lock().unwrap().clone();
+    if let Some(label) = tracked {
+        if app.get_webview_window(&label).is_some() {
+            return Some(label);
+        }
+    }
+    app.webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .map(|w| w.label().to_string())
+}
+
 /// Whether the window the menu currently acts on is showing the Vite dev
 /// server. The checkmark follows the focused window; each window keeps its own
 /// choice.
 fn dev_mode_for(app: &impl tauri::Manager<tauri::Wry>) -> bool {
-    let window = app
-        .webview_windows()
-        .into_values()
-        .find(|w| w.is_focused().unwrap_or(false))
+    let label = focused_window_label(app);
+    let window = label
+        .as_deref()
+        .and_then(|l| app.get_webview_window(l))
         .or_else(|| app.get_webview_window("main"));
     let Some(window) = window else {
         return false;
@@ -1018,9 +1063,8 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 /// The window a menu or tray action applies to: the focused one, else the main
 /// window.
 fn target_window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.webview_windows()
-        .into_values()
-        .find(|w| w.is_focused().unwrap_or(false))
+    focused_window_label(app)
+        .and_then(|label| app.get_webview_window(&label))
         .or_else(|| app.get_webview_window("main"))
 }
 
@@ -1293,6 +1337,12 @@ fn build_shell_window_with_saved(
 /// boots against the gateway the shell is pointed at; the manager lets it move
 /// to another one.
 fn open_new_window(app: &AppHandle) {
+    // A new window inherits the focused window's dev-mode choice: with the
+    // Vite server on, every window opened for development should load it too.
+    let inherit_dev = focused_window_label(app)
+        .or_else(|| Some("main".to_string()))
+        .map(|label| with_window(app, &label, |st| st.dev_mode))
+        .unwrap_or(false);
     let n = {
         let state = app.state::<Shell>();
         let mut next = state.next_window.lock().unwrap();
@@ -1302,7 +1352,10 @@ fn open_new_window(app: &AppHandle) {
     let label = format!("main-{n}");
     match build_shell_window(app, &label) {
         Ok(window) => {
+            with_window(app, &label, |st| st.dev_mode = inherit_dev);
+            *app.state::<Shell>().focused.lock().unwrap() = Some(label.clone());
             let _ = window.set_focus();
+            sync_dev_menu(app);
             boot(app.clone(), label);
         }
         Err(error) => gateway::log(&format!("new window: {error}")),
@@ -1919,7 +1972,8 @@ fn main() {
             remove_gateway,
             use_gateway,
             close_gateway_manager,
-            read_clipboard_paste
+            read_clipboard_paste,
+            play_notification_sound
         ])
         .setup(|app| {
             *app.state::<Shell>().language.lock().unwrap() = Lang::system();
@@ -1977,9 +2031,11 @@ fn main() {
                 .map(|entry| entry.label.clone())
                 .or_else(|| restored.first().cloned());
             if let Some(label) = focus_label {
+                *app.state::<Shell>().focused.lock().unwrap() = Some(label.clone());
                 if let Some(window) = app.get_webview_window(&label) {
                     let _ = window.set_focus();
                 }
+                sync_dev_menu(app.handle());
             }
             install_tray(app)?;
             for label in restored {
@@ -2004,7 +2060,11 @@ fn main() {
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {}
-                tauri::WindowEvent::Focused(true) => sync_dev_menu(window.app_handle()),
+                tauri::WindowEvent::Focused(true) => {
+                    let app = window.app_handle();
+                    *app.state::<Shell>().focused.lock().unwrap() = Some(window.label().to_string());
+                    sync_dev_menu(app);
+                }
                 // AppKit resets the standard window buttons to their default
                 // corner during a live move/resize; Tao only re-applies its
                 // configured traffic-light inset on redraw/title/fullscreen

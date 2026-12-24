@@ -27,7 +27,9 @@ import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, d
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
+import { isMacDesktopApp } from '../../services/desktop'
 import MenuButton from './MenuButton'
+import FullscreenCorner from './FullscreenCorner'
 
 interface MermaidBlockProps {
   code: string
@@ -378,6 +380,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
   const cmdDown = useMetaKey()
   const [hoverDiagram, setHoverDiagram] = useState(false)
   const [actionState, setActionState] = useState<{ action: DiagramAction; state: 'working' | 'done' | 'error' } | null>(null)
+  const [errorCopyState, setErrorCopyState] = useState<'idle' | 'done' | 'error'>('idle')
+  const errorCopyTimerRef = useRef(0)
   const [compactToolbar, setCompactToolbar] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const actionTimerRef = useRef(0)
@@ -429,7 +433,10 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     return pushEscape(() => setFullMode(null))
   }, [full])
 
-  useEffect(() => () => window.clearTimeout(actionTimerRef.current), [])
+  useEffect(() => () => {
+    window.clearTimeout(actionTimerRef.current)
+    window.clearTimeout(errorCopyTimerRef.current)
+  }, [])
   // Narrow diagram cards move Reset/Wheel zoom into one overflow menu so the
   // primary zoom + export + full-screen controls stay on a single row.
   useLayoutEffect(() => {
@@ -483,6 +490,8 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     if (!full) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const target = e.target as HTMLElement | null
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
       if (e.key.toLowerCase() !== 'r') return
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -527,11 +536,55 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     reset: t('mermaid.reset'),
   }
 
+  const copyErrorReport = async () => {
+    window.clearTimeout(errorCopyTimerRef.current)
+    const report = [
+      'Mermaid render error:',
+      error || '(no error message)',
+      '',
+      'Mermaid source:',
+      '```mermaid',
+      code,
+      '```',
+    ].join('\n')
+    try {
+      await copyPlainText(report)
+      setErrorCopyState('done')
+    } catch {
+      setErrorCopyState('error')
+    }
+    errorCopyTimerRef.current = window.setTimeout(() => setErrorCopyState('idle'), 1800)
+  }
+
   if (error) {
+    const errorBtn: CSSProperties = {
+      cursor: 'pointer', userSelect: 'none', fontSize: fontSizes.xs,
+      color: colors.textDim, background: 'transparent',
+      border: '1px solid ' + colors.border, borderRadius: 0,
+      height: 24, padding: '0 8px', lineHeight: 1,
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      whiteSpace: 'nowrap', flexShrink: 0,
+    }
     return (
       <div style={{ margin: '10px 0', border: '1px solid ' + colors.border, borderRadius: 0, padding: '8px 10px', background: colors.bgLight }}>
-        <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4 }}>{t('mermaid.error')}</div>
-        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: fontSizes.sm, color: colors.textMuted }}>{code}</pre>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, flex: 1, minWidth: 0 }}>{t('mermaid.error')}</span>
+          <button
+            type="button"
+            className="btn-hover"
+            onClick={() => { void copyErrorReport() }}
+            title={t('mermaid.copyErrorReport')}
+            style={errorBtn}
+          >
+            {errorCopyState === 'done' ? t('mermaid.copied')
+              : errorCopyState === 'error' ? t('mermaid.copyFailed')
+                : t('mermaid.copyErrorReport')}
+          </button>
+        </div>
+        <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('mermaid.errorDetail')}</div>
+        <pre style={{ margin: '0 0 8px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'monospace', fontSize: fontSizes.sm, color: colors.toolFailed, background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 0, padding: '6px 8px' }}>{error || t('mermaid.error')}</pre>
+        <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 3 }}>{t('mermaid.source')}</div>
+        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'monospace', fontSize: fontSizes.sm, color: colors.textMuted, background: colors.bg, border: '1px solid ' + colors.borderLight, borderRadius: 0, padding: '6px 8px' }}>{code}</pre>
       </div>
     )
   }
@@ -744,12 +797,23 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             ...themeVars,
           }}
         >
+          {isMacDesktopApp() && (
+            <div
+              data-tauri-drag-region="deep"
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 48, zIndex: 700 }}
+            />
+          )}
           <div
             className={ZONE_CLASS}
             onDragStart={(e) => e.preventDefault()}
             style={{
               position: 'absolute', inset: 0, overflow: 'hidden', boxSizing: 'border-box',
-              padding: '56px 24px 40px',
+              // No reserved top band: the fitted diagram now uses the full
+              // height, and the invisible window drag strip at the top sits
+              // over visible diagram content (same as the full-screen reply,
+              // where scrolled text can be seen underneath it). The opaque
+              // toolbar at top-right still covers only its own controls.
+              padding: '0 24px 40px',
               cursor: 'grab',
             }}
           >
@@ -766,6 +830,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             />
           </div>
           <div
+            data-tauri-drag-region="false"
             style={{
               position: 'absolute', top: 14, right: 18, zIndex: 701,
               display: 'flex', alignItems: 'center', gap: 8,
@@ -786,6 +851,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
               {'\u2715'}
             </span>
           </div>
+          <FullscreenCorner onClose={() => setFullMode(null)} position={fsPlacement.contained ? 'absolute' : 'fixed'} />
         </div>,
         fsPlacement.target,
       )}

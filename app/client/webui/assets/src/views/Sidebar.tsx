@@ -124,6 +124,8 @@ interface SidebarProps {
   notifyPermission?: NotifyPermission
   notifyOn?: boolean
   onToggleNotify?: () => void
+  notifySound?: boolean
+  onSetNotifySound?: (on: boolean) => void
   // Right-click "mention" action for a talk-partner worker: prefixes the
   // talk input with an @mention for that worker (let handleMention do it).
   onMention?: (id: string) => void
@@ -235,7 +237,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -3450,6 +3452,22 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   </span>
                 </div>
               )}
+              {notifyPermission !== 'unsupported' && notifyOn && (
+                <div
+                  style={{ ...footerMenuRow, cursor: 'default' }}
+                  title={t('sidebar.notify.sound.hint')}
+                >
+                  <span style={footerMenuLabel}>{t('sidebar.notify.sound.label')}</span>
+                  <ChoicePills
+                    value={notifySound ? 'on' : 'off'}
+                    options={[
+                      { value: 'off', label: t('sidebar.notify.switch.off') },
+                      { value: 'on', label: t('sidebar.notify.switch.on') },
+                    ]}
+                    onChange={(v) => onSetNotifySound?.(v === 'on')}
+                  />
+                </div>
+              )}
               <div style={{ ...footerMenuRow, cursor: 'default' }}>
                 <span style={footerMenuLabel}>{t('lang.label')}</span>
                 <ChoicePills
@@ -3770,15 +3788,15 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   }, [name, aux, status, preferMeta])
 
   // Explicit widths: the preferred block keeps its natural width (capped at
-  // the row), the other takes the remainder. Both animate, so moving the
-  // pointer between the two blocks glides instead of jumping.
+  // the row), the other takes the remainder. Widths switch in one layout
+  // commit (no left-to-right slide when an activity pill appears); only the
+  // pill itself gets a quiet opacity fade.
   const GAP = 6
   const avail = Math.max(0, dims.row - (hasMeta ? GAP : 0))
   const prefW = dims.row > 0 ? Math.min(metaWins ? dims.meta : dims.name, avail) : undefined
   const otherW = prefW !== undefined ? Math.max(0, avail - prefW) : undefined
   const nameW = metaWins ? otherW : prefW
   const metaW = metaWins ? prefW : otherW
-  const widthTransition = 'width 0.18s ease'
 
   // The preferred block may take the full row minus the 6px gap to the other
   // block; the other block shrinks to whatever is left.
@@ -3814,7 +3832,6 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
           ...maxBlock,
           ...(nameW !== undefined ? { width: nameW } : null),
           flex: nameW !== undefined ? '0 0 auto' : (metaWins ? '1 1 0%' : '0 0 auto'),
-          transition: widthTransition,
           ...(cut.name ? fadeRight : null),
         }}
       >
@@ -3832,7 +3849,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
             justifyContent: 'flex-end',
             opacity: hideMeta ? 0 : 1,
             transform: hideMeta ? 'translateX(6px)' : 'none',
-            transition: 'opacity 0.16s ease, transform 0.18s ease, ' + widthTransition,
+            transition: 'opacity 0.16s ease, transform 0.18s ease',
             pointerEvents: hideMeta ? 'none' : 'auto',
             ...(cut.meta ? fadeLeft : null),
           }}

@@ -365,6 +365,14 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
+  animation: niq-worker-activity-in 160ms ease-out both;
+}
+@keyframes niq-worker-activity-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .worker-activity-label { animation: none; }
 }
 
 /* ── Event table row hover / selected ──
@@ -386,6 +394,19 @@ button.btn-round { border-radius: 50% !important; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */
+/* Live thinking text: each newly appended chunk eases in instead of popping,
+   and old chunks settle into plain static spans (see StreamingThinkingText). */
+.stream-text-chunk {
+  animation: niq-stream-chunk-in 280ms ease-out both;
+}
+@keyframes niq-stream-chunk-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-text-chunk { animation: none; }
+}
+
 @keyframes niq-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

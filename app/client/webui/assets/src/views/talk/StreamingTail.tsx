@@ -57,12 +57,12 @@ export default function StreamingTail({ traces, responseOnly, ctx }: {
                 through both growth and a pinned trim (no frame interleave). */}
             {showThinking && (
               <GrowingHeight>
-                <ThinkingBlock evt={synthetic('reason.thinking', thinking)} defaultExpanded={thinkingExpanded} />
+                <ThinkingBlock evt={synthetic('reason.thinking', thinking)} defaultExpanded={thinkingExpanded} streaming />
               </GrowingHeight>
             )}
             {showText && (
               <GrowingHeight>
-                <ResponseBlock evt={synthetic('reason.response', text)} showTimestamp={false} />
+                <ResponseBlock evt={synthetic('reason.response', text)} showTimestamp={false} streaming />
               </GrowingHeight>
             )}
           </div>
