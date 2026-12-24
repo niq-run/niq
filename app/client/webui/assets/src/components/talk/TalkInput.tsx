@@ -1218,6 +1218,28 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return false
   }
 
+  // Leave insert mode the same way Escape does (also used after Enter sends):
+  // blur both the composer host and any contenteditable the engine kept
+  // focused, then re-check on the next frame for WKWebView restoring focus.
+  const editorStillFocused = () => {
+    const active = document.activeElement as HTMLElement | null
+    return !!active && (active.isContentEditable || !!active.closest?.('.cm-editor'))
+  }
+  const blurComposer = () => {
+    // composerRef.blur() parks focus on the composer's non-editable host;
+    // only re-blur if the engine actually left an editor node focused.
+    composerRef.current?.blur()
+    if (editorStillFocused()) {
+      const active = document.activeElement as HTMLElement | null
+      if (active && typeof active.blur === 'function') active.blur()
+      composerRef.current?.blur()
+    }
+  }
+  const blurComposerAndSettle = () => {
+    blurComposer()
+    requestAnimationFrame(() => { if (editorStillFocused()) blurComposer() })
+  }
+
   // Called by the composer before CodeMirror's own key handling. Returning
   // true means the composer consumes the key (and prevents the editor's
   // default), so Enter can send while Shift+Enter still reaches markdown's
@@ -1262,24 +1284,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       // dispatch. Also handle the legacy `Esc` key/keyCode spelling and an
       // active IME composition (desktop WKWebView can leave isComposing set),
       // so Escape always hands the keyboard back to normal mode.
-      const editorStillFocused = () => {
-        const active = document.activeElement as HTMLElement | null
-        return !!active && (active.isContentEditable || !!active.closest?.('.cm-editor'))
-      }
-      const blurComposer = () => {
-        // composerRef.blur() parks focus on the composer's non-editable host;
-        // only re-blur if the engine actually left an editor node focused.
-        composerRef.current?.blur()
-        if (editorStillFocused()) {
-          const active = document.activeElement as HTMLElement | null
-          if (active && typeof active.blur === 'function') active.blur()
-          composerRef.current?.blur()
-        }
-      }
-      blurComposer()
-      requestAnimationFrame(() => {
-        if (editorStillFocused()) blurComposer()
-      })
+      blurComposerAndSettle()
       return true
     }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
@@ -1291,7 +1296,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         else flashNoTarget()
         return true
       }
-      if (canSend) onSend()
+      if (canSend) {
+        onSend()
+        // Sending is a complete insert-mode action: drop focus like Escape so
+        // the reader lands back in normal mode and can type : / page commands.
+        blurComposerAndSettle()
+      }
       return true
     }
     return false

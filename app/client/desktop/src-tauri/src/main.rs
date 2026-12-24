@@ -953,37 +953,49 @@ fn sync_dev_menu(app: &AppHandle) {
     }
 }
 
-/// Flip one window between the gateway-served WebUI and the local Vite dev
-/// server without restarting anything. The gateway is already running; only
-/// the page origin changes, preserving the current project path.
+/// Flip every open window between the gateway-served WebUI and the local Vite
+/// dev server without restarting anything. Development mode is a single
+/// app-wide switch: toggling it from any focused window updates all windows
+/// together (including ones still booting), so the menu checkmark is unambiguous.
 fn toggle_dev_mode(app: &AppHandle, label: &str) {
     let (enabled, gateway_url) = with_window(app, label, |st| {
         st.dev_mode = !st.dev_mode;
         (st.dev_mode, st.gateway_url.clone())
     });
-    let Some(gateway_url) = gateway_url else {
-        // Still booting: boot() reads `dev_mode` when the gateway answers.
+    let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    for each in &labels {
+        with_window(app, each, |st| st.dev_mode = enabled);
+    }
+    if gateway_url.is_none() {
+        // Still booting: boot() reads the updated dev_mode when the gateway
+        // answers, and every other window has already had its flag updated.
         sync_dev_menu(app);
         return;
-    };
-    let current = app.get_webview_window(label).and_then(|w| w.url().ok());
-    if enabled {
-        match gateway::dev_webui_url(&gateway_url) {
-            Ok(dev_url) => {
-                let url = switched_webui_url(current.as_ref(), &gateway_url, &dev_url);
-                show_webui(app, label, url);
+    }
+    for each in labels {
+        let Some(gw) = with_window(app, &each, |st| st.gateway_url.clone()) else {
+            continue;
+        };
+        let current = app.get_webview_window(&each).and_then(|w| w.url().ok());
+        if enabled {
+            match gateway::dev_webui_url(&gw) {
+                Ok(dev_url) => {
+                    let url = switched_webui_url(current.as_ref(), &gw, &dev_url);
+                    show_webui(app, &each, url);
+                }
+                Err(error) => {
+                    // Keep the mode selected so 重试 (and the menu toggle) can
+                    // pick it up once the Vite server is running; show the
+                    // error on each window's splash instead of leaving an old
+                    // page behind.
+                    with_window(app, &each, |st| st.error = Some(error.clone()));
+                    flush(app, &each);
+                }
             }
-            Err(error) => {
-                // Keep the mode selected so 重试 (and the menu toggle) can
-                // pick it up once the Vite server is running; show the error
-                // on the splash rather than silently leaving the old page.
-                with_window(app, label, |st| st.error = Some(error));
-                flush(app, label);
-            }
+        } else {
+            let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gw);
+            show_webui(app, &each, url);
         }
-    } else {
-        let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gateway_url);
-        show_webui(app, label, url);
     }
     sync_dev_menu(app);
 }
@@ -2031,6 +2043,12 @@ fn main() {
                 .map(|entry| entry.label.clone())
                 .or_else(|| restored.first().cloned());
             if let Some(label) = focus_label {
+                // Dev mode is app-wide: normalize restored windows to the
+                // focused window's saved choice before any of them boots.
+                let dev = with_window(app.handle(), &label, |st| st.dev_mode);
+                for restored_label in &restored {
+                    with_window(app.handle(), restored_label, |st| st.dev_mode = dev);
+                }
                 *app.state::<Shell>().focused.lock().unwrap() = Some(label.clone());
                 if let Some(window) = app.get_webview_window(&label) {
                     let _ = window.set_focus();
