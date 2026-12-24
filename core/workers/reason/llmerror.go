@@ -129,15 +129,17 @@ var errCompactionDeferred = fmt.Errorf("context overflow: compaction in progress
 
 // scheduleRateLimitBackoff records one more 429. Nothing is written to the
 // transcript (the retried request keeps the same prompt prefix). If the retry
-// budget remains, a timer is scheduled to deliver worker.retry with
-// retry_source=rate_limit_timer and its id is recorded in
-// rateLimitRetryTimerID; errRateLimitBackoff is returned so the round pauses.
-// If the budget is exhausted, no timer is scheduled and the original error is
-// returned so the round fails (as a retryable terminal failure).
+// budget remains, a timer is armed to deliver worker.retry with
+// retry_source=rate_limit_timer and recorded in rateLimit.retry (id + owning
+// provider); errRateLimitBackoff is returned so the round pauses and its exit
+// records lastAttempt=rate_limited. If the budget is exhausted, no timer is
+// scheduled and the original error is returned so the round fails (as a
+// retryable terminal failure).
 func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr error) error {
 	w.mu.Lock()
-	w.rateLimitAttempts++
-	attempt := w.rateLimitAttempts
+	w.rateLimit.attempts++
+	attempt := w.rateLimit.attempts
+	provider := w.timerWorkerID // captured at arm time, like activeTimeout
 	exhausted := attempt > maxRateLimitRetries
 	w.mu.Unlock()
 
@@ -153,7 +155,7 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 	// (callID) is both the handle to cancel it and the id the retry event
 	// carries back, so a stale timer can be told apart from the current one.
 	callID := fmt.Sprintf("niq_rl_%d_%d", time.Now().UnixNano(), attempt)
-	if !w.invokeRateLimitRetryTimer(rateLimitBackoffDuration.Milliseconds(),
+	if !w.invokeRateLimitRetryTimer(provider, rateLimitBackoffDuration.Milliseconds(),
 		fmt.Sprintf("API rate limit (HTTP 429) hit; retrying after %s, attempt %d/%d",
 			rateLimitBackoffDuration, attempt, maxRateLimitRetries), callID, traceID) {
 		// No timer could be scheduled: surface the error instead of pausing
@@ -162,58 +164,48 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 		w.resetRateLimitBackoff()
 		return callErr
 	}
-	remaining := maxRateLimitRetries - attempt
-	if remaining < 0 {
-		remaining = 0
-	}
 	w.mu.Lock()
-	w.rateLimitWaiting = true
-	w.rateLimitRemaining = remaining
-	w.rateLimitRetryTimerID = callID
-	w.lastAttempt = lastAttempt{outcome: attemptRateLimited, retryable: true}
+	w.rateLimit.retry = timerTicket{id: callID, provider: provider}
 	w.mu.Unlock()
 	return errRateLimitBackoff
 }
 
-// resetRateLimitBackoff clears the rate-limit retry state after a successful
-// call or when the budget is exhausted (or abort): the attempt counter starts
-// over and no retry timer is pending.
+// resetRateLimitBackoff clears the rate-limit state after a successful call or
+// when the budget is exhausted (or abort): the attempt counter starts over and
+// no retry timer is pending.
 func (w *BaseReasonWorker) resetRateLimitBackoff() {
 	w.mu.Lock()
-	w.rateLimitAttempts = 0
-	w.rateLimitWaiting = false
-	w.rateLimitRemaining = 0
-	w.rateLimitRetryTimerID = ""
+	w.rateLimit = rateLimitState{}
 	w.mu.Unlock()
 }
 
 // clearRateLimitWaitLocked leaves the "waiting for the backoff timer" state
 // without touching the consumed attempts budget: the worker is retrying now,
-// so it is no longer waiting, but the budget stays spent (the next 429 is
-// attempt N+1). Caller holds w.mu.
+// so no timer is pending, but the budget stays spent (the next 429 is attempt
+// N+1). Caller holds w.mu.
 func (w *BaseReasonWorker) clearRateLimitWaitLocked() {
-	w.rateLimitWaiting = false
-	w.rateLimitRemaining = 0
+	w.rateLimit.retry = timerTicket{}
 }
 
 // cancelRateLimitRetryTimerLocked cancels the timer that would deliver the
-// next 429 retry (if any) and forgets its id. Best-effort: a timer that
-// already fired is rejected later by the id check in handleRetry. Caller
+// next 429 retry (if any) and forgets it. It cancels at the provider captured
+// when the timer was armed (not the current config). Best-effort: a timer
+// that already fired is rejected later by the id check in handleRetry. Caller
 // holds w.mu.
 func (w *BaseReasonWorker) cancelRateLimitRetryTimerLocked() {
-	timerID := w.rateLimitRetryTimerID
-	if timerID == "" {
+	ticket := w.rateLimit.retry
+	if !ticket.armed() {
 		return
 	}
-	w.rateLimitRetryTimerID = ""
-	if w.timerWorkerID == "" || w.Channel == nil {
+	w.rateLimit.retry = timerTicket{}
+	if ticket.provider == "" || w.Channel == nil {
 		return
 	}
 	evt := event.New(event.TypeRequestCancel, w.ID(), map[string]any{
-		timerIDField: timerID,
+		timerIDField: ticket.id,
 	})
-	evt.RequestId = timerID + "-cancel"
-	_ = w.Channel.Send(context.Background(), evt, w.timerWorkerID)
+	evt.RequestId = ticket.id + "-cancel"
+	_ = w.Channel.Send(context.Background(), evt, ticket.provider)
 }
 
 // canRetryLocked is the derived admission for worker.retry: the last attempt

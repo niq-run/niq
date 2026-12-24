@@ -19,6 +19,23 @@ import (
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
+// reason runs one reasoning round. It is spawned by tryReason (the only
+// caller) on its own goroutine.
+//
+// The three context arguments have distinct jobs:
+//
+//   - ctx is the WAKE/FINALIZE context: passed in from tryReason's caller (the
+//     watch loop's run context, an endRoundLocked re-entry, or the compaction
+//     wake). It is handed to endRoundLocked / tryReason at the round's exit so
+//     the next gate evaluation lives under the same run context, and to
+//     handlers that broadcast / schedule outside the round's cancellation.
+//   - reasonCtx is the ROUND context: derived in tryReason at open and stored
+//     as cancelReason before this goroutine starts. It parents the LLM call
+//     and the stream (abort/interrupt cancel it), so a cancellation at any
+//     point — including before prepareReasoning — stops the request.
+//   - cancel is reasonCtx's CancelFunc (installed in tryReason and cleared from
+//     cancelReason by the exit paths); deferred here to release the context
+//     once the round has fully unwound (calling it twice is harmless).
 func (w *BaseReasonWorker) reason(ctx context.Context, reasonCtx context.Context, cancel context.CancelFunc) {
 	defer cancel()
 	// The round owns its cancelable context from the moment it opens
@@ -191,8 +208,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	if over {
 		w.budgetReminded = false
 		if shrinkable {
-			w.lastAttempt = lastAttempt{outcome: attemptCompacting}
-			w.endRoundLocked(context.Background(), false)
+			w.endRoundLocked(context.Background(), false, attemptCompacting, false)
 			log.Printf("[reason %s] pre-flight context ~%d tokens (+output) exceeds the %d-token model window - requesting compress before sending",
 				w.ID(), prompt, w.contextWindow)
 			w.invokeContextCompress(context.Background(), ReasonPreflight)
@@ -577,16 +593,21 @@ func (w *BaseReasonWorker) finalMessage(stream *llm.EventStream) (llm.Message, e
 // handleStreamStartError handles a failure to open the LLM stream. If the
 // request was interrupted (abort or new input preempted the reasoning), it
 // broadcasts the interrupted lifecycle quietly; otherwise it surfaces the error.
+// ctx is the wake/finalize context (handed to endRoundLocked); reasonCtx is the
+// round's cancelable context — its Err() tells an interruption from a failure.
+// Expects w.mu to be held.
 func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx context.Context, traceID string, err error) {
 	w.mu.Lock()
 	w.cancelReason = nil
 
 	if errors.Is(err, errRateLimitBackoff) {
-		// scheduleRateLimitBackoff already recorded lastAttempt=rateLimited and
-		// armed the retry timer; end the round quietly. The timer's worker.retry
-		// (or a user retry / new input) triggers the next attempt — no tryReason.
-		w.broadcastReasonEnd(traceID, StopReasonRateLimited, nil)
-		w.endRoundLocked(ctx, false)
+		// scheduleRateLimitBackoff already armed the retry timer; end the round
+		// quietly (endRoundLocked records lastAttempt=rate_limited). The timer's
+		// worker.retry (or a user retry / new input) triggers the next attempt —
+		// no tryReason. retryable=true rides on the end event so a client can
+		// offer the same "retry now" action while the backoff waits.
+		w.broadcastReasonEndMeta(traceID, StopReasonRateLimited, nil, map[string]any{"retryable": true})
+		w.endRoundLocked(ctx, false, attemptRateLimited, true)
 		return
 	}
 
@@ -595,9 +616,8 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 		// quietly as "compacting": the compaction's completion wakes the worker
 		// on the shrunk transcript. Scheduling a round here would only send the
 		// same over-length request again.
-		w.lastAttempt = lastAttempt{outcome: attemptCompacting}
 		w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
-		w.endRoundLocked(ctx, false)
+		w.endRoundLocked(ctx, false, attemptCompacting, false)
 		return
 	}
 
@@ -619,7 +639,6 @@ func (w *BaseReasonWorker) finishInterruptedLocked(ctx context.Context, traceID,
 		cause = "unknown"
 	}
 	w.interruptReason = "" // consumed; don't let it leak into a later round
-	w.lastAttempt = lastAttempt{outcome: attemptInterrupted}
 	log.Printf("[reason %s] reasoning interrupted (cause=%s, preserved=%d chars)", w.ID(), cause, len(preserved))
 	evt := event.New(TypeReasonInterrupted, w.ID(), map[string]any{
 		"reason":          cause,
@@ -629,7 +648,7 @@ func (w *BaseReasonWorker) finishInterruptedLocked(ctx context.Context, traceID,
 	evt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), evt)
 	w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
-	w.endRoundLocked(ctx, true)
+	w.endRoundLocked(ctx, true, attemptInterrupted, false)
 }
 
 // finishCanceledBeforeStart closes a round whose context was canceled before
@@ -655,7 +674,6 @@ func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string
 // broadcasts the text response. Expects w.mu to be held; unlocks it and calls
 // tryReason before returning.
 func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, finalMsg llm.Message, timing roundTiming) {
-	w.lastAttempt = lastAttempt{outcome: attemptSucceeded}
 	log.Printf("[reason %s] LLM response: stop_reason=%s, content_blocks=%d",
 		w.ID(), finalMsg.StopReason, len(finalMsg.Content))
 
@@ -774,7 +792,7 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	w.broadcastReasonEnd(traceID, StopReason(finalMsg.StopReason), &finalMsg) // reason.end — lifecycle signal + the round's usage
 
 	// The gate is re-evaluated to catch overlapping events.
-	w.endRoundLocked(ctx, true)
+	w.endRoundLocked(ctx, true, attemptSucceeded, false)
 }
 
 // hasTextBlock reports whether a message carries any text content block.
@@ -1010,8 +1028,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// timeout arms the same round timer as a direct timeout tool call, so
 			// a minimal tool surface does not silently lose per-round timeouts.
 			if event.EventType(eventType) == timeoutTool {
-				w.activeTimeout = tc.ToolCallID
-				w.activeTimeoutProvider = target
+				w.activeTimeout = timerTicket{id: tc.ToolCallID, provider: target}
 			}
 			w.invokeCapability(context.Background(), event.EventType(eventType), target, args, tc.ToolCallID, traceID)
 			dispatched++ // a request-routed call is dispatched too (never enters callsByTarget)
@@ -1055,7 +1072,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// timeout itself, arm one from the system side: a peer that never answers
 	// would otherwise stall this worker silently — no event is coming, and
 	// nothing else would ever schedule the next round.
-	if dispatched > 0 && w.activeTimeout == "" {
+	if dispatched > 0 && !w.activeTimeout.armed() {
 		w.armRoundWatchdog(traceID)
 	}
 
@@ -1065,7 +1082,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 	// non-empty with Resolved() true and the gate opens. When something WAS
 	// dispatched, Resolved() is false and the peer's result queues itself and
 	// opens the next round — no in-flight call is parked.
-	w.endRoundLocked(ctx, true)
+	w.endRoundLocked(ctx, true, attemptSucceeded, false)
 }
 
 func (w *BaseReasonWorker) broadcastResponse(msg llm.Message, traceID string, toolCalls int, timing roundTiming) {
@@ -1298,7 +1315,6 @@ func (w *BaseReasonWorker) broadcastTextDelta(text, traceID string) {
 // calls tryReason before returning.
 func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID string, err error, retryable bool) {
 	log.Printf("[reason %s] LLM error (retryable=%v): %v", w.ID(), retryable, err)
-	w.lastAttempt = lastAttempt{outcome: attemptFailed, retryable: retryable}
 	errEvt := event.New(TypeReasonResponse, w.ID(), map[string]any{
 		"content":     []any{fmt.Sprintf("Error: %v", err)},
 		"stop_reason": "error",
@@ -1307,5 +1323,5 @@ func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID str
 	errEvt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), errEvt)
 	w.broadcastReasonEndMeta(traceID, StopReasonError, nil, map[string]any{"retryable": retryable})
-	w.endRoundLocked(ctx, true)
+	w.endRoundLocked(ctx, true, attemptFailed, retryable)
 }

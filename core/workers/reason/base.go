@@ -322,7 +322,7 @@ func NewBaseReasonWorker(cfg Config) *BaseReasonWorker {
 		peers:            make(map[string]string),
 		timerWorkerID:    cfg.TimerWorkerID,
 		programWorkerID:  cfg.ProgramWorkerID,
-		preloadTargets:   cfg.PreloadTargets,
+		preloadState:     preloadState{preloadTargets: cfg.PreloadTargets},
 	}
 	// Activity is the base's machinery (baseworker): the mechanism only decides
 	// which events count as "use" (see touchActive).
@@ -524,8 +524,8 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	w.cancelRateLimitRetryTimerLocked()
 	w.clearRateLimitWaitLocked()
 	// The most recent attempt is now in progress; its outcome is written back
-	// at the round's exit (see llmerror.go).
-	w.lastAttempt = lastAttempt{outcome: attemptInProgress}
+	// at the round's exit by endRoundLocked.
+	w.setLastAttemptLocked(attemptInProgress, false)
 	// The round owns its cancelable context from the moment it opens, so an
 	// abort or interrupt arriving before reason() reaches the stream can
 	// still cancel it (no window where cancelReason is nil while reasoning).
@@ -535,17 +535,27 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 }
 
 // endRoundLocked closes the in-flight round. It is the single place that clears
-// isReasoning, so "a round is running" has one lifecycle: opened by tryReason,
-// closed by whichever terminal path the round took. wake decides whether the
-// gate is re-evaluated immediately; a round that yielded to a mechanism (429
-// backoff, compaction) leaves the waking to that mechanism. Caller holds w.mu.
-func (w *BaseReasonWorker) endRoundLocked(ctx context.Context, wake bool) {
+// isReasoning and records the round's outcome in the lastAttempt fact, so a
+// round has one lifecycle: opened by tryReason, closed by whichever terminal
+// path the round took. wake decides whether the gate is re-evaluated
+// immediately; a round that yielded to a mechanism (429 backoff, compaction)
+// leaves the waking to that mechanism. Caller holds w.mu.
+func (w *BaseReasonWorker) endRoundLocked(ctx context.Context, wake bool, outcome attemptOutcome, retryable bool) {
+	w.setLastAttemptLocked(outcome, retryable)
 	w.isReasoning = false
 	w.refreshActivityLocked()
 	w.mu.Unlock()
 	if wake {
 		w.tryReason(ctx)
 	}
+}
+
+// setLastAttemptLocked is the one writer of the lastAttempt fact. Its three
+// call sites cover every transition: opening a round (in_progress via
+// tryReason), closing a round (outcome via endRoundLocked), and an abort with
+// no round in flight (interrupted via handleAbort). Caller holds w.mu.
+func (w *BaseReasonWorker) setLastAttemptLocked(outcome attemptOutcome, retryable bool) {
+	w.lastAttempt = lastAttempt{outcome: outcome, retryable: retryable}
 }
 
 // roundInsertAt returns the transcript position the in-flight round's output
@@ -614,6 +624,20 @@ type reasonState struct {
 	// restored transcript — without it, context.status would report nothing
 	// until the worker's next round.
 	ContextUsage *contextUsage `json:"context_usage,omitempty"`
+	// LastAttempt / LastAttemptRetryable preserve the most recent round's
+	// outcome fact across a restart: a retryable failure must still be
+	// retryable (worker.retry admitted) after the process restarts. A snapshot
+	// taken mid-round stores in_progress; restore turns that into interrupted
+	// (the round did not survive).
+	LastAttempt          attemptOutcome `json:"last_attempt,omitempty"`
+	LastAttemptRetryable bool           `json:"last_attempt_retryable,omitempty"`
+	// RateLimitRetryTimerID / RateLimitAttempts keep a 429 backoff coherent
+	// across a restart: the timer worker persists its timers, so the id it will
+	// fire with must survive here too, and the spent budget stays bounded. The
+	// waiting/remaining projections are re-derived on restore.
+	RateLimitRetryTimerID       string `json:"rate_limit_retry_timer_id,omitempty"`
+	RateLimitRetryTimerProvider string `json:"rate_limit_retry_timer_provider,omitempty"`
+	RateLimitAttempts           int    `json:"rate_limit_attempts,omitempty"`
 }
 
 // Snapshot captures the worker's durable execution state: the transcript, the
@@ -641,6 +665,11 @@ func (w *BaseReasonWorker) Snapshot() ([]byte, error) {
 	state.Requests = requests
 	state.ToolCallSeq = w.toolCallSeq
 	state.ContextUsage = w.contextUsage
+	state.LastAttempt = w.lastAttempt.outcome
+	state.LastAttemptRetryable = w.lastAttempt.retryable
+	state.RateLimitRetryTimerID = w.rateLimit.retry.id
+	state.RateLimitRetryTimerProvider = w.rateLimit.retry.provider
+	state.RateLimitAttempts = w.rateLimit.attempts
 	// Thinking intensity is always persisted (see reasonState.ReasoningEffort).
 	if w.reasoningEffort != nil {
 		s := string(*w.reasoningEffort)
@@ -719,6 +748,23 @@ func (w *BaseReasonWorker) restoreState(state []byte) error {
 	}
 	w.toolCallSeq = s.ToolCallSeq
 	w.contextUsage = s.ContextUsage
+	// Restore the failure fact and the 429 retry state. An in_progress attempt
+	// cannot survive a restart (the round is gone): normalize it to interrupted,
+	// which keeps the fact truthful and the retry admission closed.
+	w.setLastAttemptLocked(s.LastAttempt, s.LastAttemptRetryable)
+	if w.lastAttempt.outcome == attemptInProgress {
+		// The round did not survive the restart: record it as interrupted so
+		// the fact stays truthful and the retry admission stays closed.
+		w.setLastAttemptLocked(attemptInterrupted, false)
+	}
+	w.rateLimit = rateLimitState{attempts: s.RateLimitAttempts}
+	if s.RateLimitRetryTimerID != "" {
+		provider := s.RateLimitRetryTimerProvider
+		if provider == "" {
+			provider = w.timerWorkerID
+		}
+		w.rateLimit.retry = timerTicket{id: s.RateLimitRetryTimerID, provider: provider}
+	}
 	// The tracker is bookkeeping, not memory: a corrupt blob must not keep the
 	// daemon from starting (Restore's error fails project recovery), and losing
 	// it only means late results go unmatched. The transcript is the opposite:
@@ -804,14 +850,9 @@ type BaseReasonWorker struct {
 	programWorkerID string
 
 	// Preload: one-time, prefix-stable seeding of capability schemas into the
-	// transcript before the first round (see preload.go). preloaded gates the
-	// first reasoning round until the seed is in the transcript; preloadPending /
-	// preloadEntries track discover replies in flight. All guarded by mu.
-	preloadTargets []string
-	preloadPending map[string]string           // requestID -> targetID while in flight; nil when done
-	preloadEntries map[string][]map[string]any // targetID -> responds_to collected
-	preloadStarted bool                        // preload has been kicked off (Start)
-	preloaded      bool                        // preload finished (seed is in the transcript)
+	// transcript before the first round (see preload.go). Grouped in
+	// preloadState (state.go).
+	preloadState
 
 	// Collaboration scope. collaborators is nil when unrestricted; excludedPeers
 	// accumulates reason peers that announced outside it, so a later directed
@@ -849,72 +890,36 @@ type BaseReasonWorker struct {
 
 	reasoningEffort *llm.ReasoningEffort
 
-	started     bool
-	isReasoning bool
-	// compaction is the single in-flight context compaction, or nil. One at a
-	// time: a second trigger joins it instead of starting another summary. The
-	// flight forks the transcript (pinning its prefix) and folds the summarized
-	// prefix back in when the summary lands; the live transcript keeps accepting
-	// writes for the whole flight.
-	compaction *compaction
-	// compactionFailures counts consecutive failed compactions; a streak blocks
-	// new flights until the backoff expires (a failing summarizer must not drive
-	// a retry loop). Reset by any successful fold.
-	compactionFailures int
-	compactionCooldown time.Time
-	// suppressWake keeps an automatic wakeup (a compaction completing) from
-	// starting a round after an abort: abort parks the worker until new input.
-	suppressWake bool
+	started bool
+
+	// Scheduling facts, grouped by lifetime/ownership (see state.go):
+	//   roundState      — execution slot, cancel handle, round anchors, causes, lastAttempt
+	//   pendingWork     — unhandled/urgent queue counters
+	//   compactionState — single-flight compaction + failure backoff
+	// They are embedded so call sites read w.isReasoning / w.unhandledCount.
+	roundState
+	pendingWork
+	compactionState
+
+	// activeTimeout is the current round's tool-call timeout (armed by the
+	// model or the watchdog): the timer id and the worker that owns it,
+	// captured at arm time. Zero = none.
+	activeTimeout timerTicket
+
+	// rateLimit is the 429 backoff state: attempts consumed + the armed retry
+	// timer (id + owner). waiting()/remaining() are derived projections.
+	rateLimit rateLimitState
 
 	// runCtx is the worker's run context (set by Start), the parent of the
 	// compaction timeout. nil for a worker used without Start (tests, embedded).
 	runCtx context.Context
-	// unhandledCount is the number of transcript changes the model has not
-	// handled yet; a round consumes the snapshot present when its request is
-	// built (prepareReasoning), so arrivals during a round stay queued and are
-	// re-evaluated at the round-terminal gate. urgentCount is the subset that
-	// asked to preempt the current wait (append/interrupt input, reminders,
-	// timeouts) and opens a round even with tools Pending. Guarded by mu.
-	unhandledCount int
-	urgentCount    int
-	// roundCursor/roundGen anchor the in-flight round's output: the transcript
-	// position its request was built from. The output is inserted there so it
-	// lands before events that arrived while the round was in flight, keeping
-	// the transcript's causal order honest. roundAnchor is false until a round
-	// records one. Guarded by mu.
-	roundCursor             int
-	roundGen                uint64
-	roundAnchor             bool
-	activeTimeout           string                      // current round's timeout call_id, "" if none
-	activeTimeoutProvider   string                      // worker that set the active timeout (set time), "" if none
-	interruptReason         requesttracker.PreemptCause // why the current reasoning round was interrupted
-	immediateReasoningCause requesttracker.PreemptCause // why the next reasoning round was triggered
-	currentTraceID          string
-
-	// Rate-limit backoff state (429 handling); guarded by w.mu
-	rateLimitAttempts int // consecutive 429s consumed in the current backoff chain
-	// rateLimitWaiting marks the pause after a 429: a retry timer is
-	// scheduled and the worker waits for it. rateLimitRemaining is how many
-	// retries are left after that scheduled one.
-	rateLimitWaiting   bool
-	rateLimitRemaining int
-	// rateLimitRetryTimerID is the timer scheduled to deliver the next 429
-	// retry (worker.retry with retry_source=rate_limit_timer). Single-valued:
-	// only the latest id is valid; a timer firing with any other id is stale
-	// and is dropped. Guarded by w.mu.
-	rateLimitRetryTimerID string
-	// lastAttempt records how the most recent completed round ended (a
-	// scheduling fact, not a mode). The gate never reads it; only the
-	// worker.retry admission (canRetryLocked) does. Guarded by w.mu.
-	lastAttempt lastAttempt
 
 	// Activity facts bookkeeping; guarded by w.mu. lastActivity is the last
 	// snapshot broadcast as worker.activity.changed.
 	activityKnown bool
 	lastActivity  ActivityFacts
 
-	cancelReason context.CancelFunc
-	cancelRun    context.CancelFunc
+	cancelRun context.CancelFunc
 
 	// Context budget state; guarded by w.mu
 	// contextWindow is the effective window of the currently selected model, always

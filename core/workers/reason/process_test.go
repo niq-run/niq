@@ -256,7 +256,7 @@ func TestWatchdogFireParksTheUnansweredCall(t *testing.T) {
 		{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "message",
 			ToolArguments: `{"target":"peer","text":"hi"}`},
 	}, "trace1")
-	watchdog := w.activeTimeout
+	watchdog := w.activeTimeout.id
 	if watchdog == "" {
 		t.Fatal("watchdog was not armed for the pending call")
 	}

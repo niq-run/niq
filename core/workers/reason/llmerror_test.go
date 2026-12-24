@@ -28,25 +28,24 @@ func TestScheduleRateLimitBackoff(t *testing.T) {
 			t.Fatalf("attempt %d: want errRateLimitBackoff, got %v", i, err)
 		}
 		w.mu.Lock()
-		attempts := w.rateLimitAttempts
-		timerID := w.rateLimitRetryTimerID
-		waiting := w.rateLimitWaiting
-		remaining := w.rateLimitRemaining
-		la := w.lastAttempt
+		attempts := w.rateLimit.attempts
+		timerID := w.rateLimit.retry.id
+		timerProvider := w.rateLimit.retry.provider
+		waiting := w.rateLimit.waiting()
+		remaining := w.rateLimit.remaining()
 		n := len(w.transcript.Render())
 		w.mu.Unlock()
 		if attempts != i {
 			t.Fatalf("attempt %d: rateLimitAttempts=%d, want %d", i, attempts, i)
 		}
-		if timerID == "" {
-			t.Fatalf("attempt %d: no rateLimitRetryTimerID recorded", i)
+		if timerID == "" || timerProvider != "timer" {
+			t.Fatalf("attempt %d: retry ticket = id:%q provider:%q, want armed at timer", i, timerID, timerProvider)
 		}
 		if !waiting || remaining != maxRateLimitRetries-i {
 			t.Fatalf("attempt %d: waiting=%v remaining=%d, want true/%d", i, waiting, remaining, maxRateLimitRetries-i)
 		}
-		if la.outcome != attemptRateLimited || !la.retryable {
-			t.Fatalf("attempt %d: lastAttempt=%+v, want rateLimited retryable", i, la)
-		}
+		// The attempt fact is written by endRoundLocked at the round exit (see
+		// TestRateLimitRoundTrip); scheduling alone leaves it untouched.
 		if n != 0 {
 			t.Fatalf("attempt %d: 429 must not write the transcript, got %d messages", i, n)
 		}
@@ -59,8 +58,8 @@ func TestScheduleRateLimitBackoff(t *testing.T) {
 		t.Fatalf("exhausted: want original error, got %v", err)
 	}
 	w.mu.Lock()
-	if w.rateLimitAttempts != 0 || w.rateLimitWaiting || w.rateLimitRetryTimerID != "" {
-		t.Fatalf("exhausted: attempts=%d waiting=%v timerID=%q, want reset", w.rateLimitAttempts, w.rateLimitWaiting, w.rateLimitRetryTimerID)
+	if w.rateLimit.attempts != 0 || w.rateLimit.waiting() || w.rateLimit.retry.id != "" {
+		t.Fatalf("exhausted: attempts=%d waiting=%v timerID=%q, want reset", w.rateLimit.attempts, w.rateLimit.waiting(), w.rateLimit.retry.id)
 	}
 	w.mu.Unlock()
 	if n := len(w.transcript.Render()); n != 0 {
@@ -166,8 +165,8 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	attempts := w.rateLimitAttempts
-	timerID := w.rateLimitRetryTimerID
+	attempts := w.rateLimit.attempts
+	timerID := w.rateLimit.retry.id
 	la := w.lastAttempt
 	w.mu.Unlock()
 	if attempts != 1 {
@@ -178,6 +177,11 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	}
 	if la.outcome != attemptRateLimited || !la.retryable {
 		t.Fatalf("lastAttempt=%+v, want rateLimited retryable", la)
+	}
+	// The rate_limited end carries meta.retryable so the UI offers the same
+	// "retry now" action while the backoff waits.
+	if !ch.hasStopReasonWithRetryable(string(StopReasonRateLimited), true) {
+		t.Fatal("reason.end(rate_limited) must carry meta.retryable=true")
 	}
 
 	// 429 no longer writes the transcript: the retry keeps the prompt prefix.
@@ -192,7 +196,7 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	})
 	time.Sleep(50 * time.Millisecond)
 	w.mu.Lock()
-	if w.rateLimitRetryTimerID != timerID || !w.rateLimitWaiting {
+	if w.rateLimit.retry.id != timerID || !w.rateLimit.waiting() {
 		w.mu.Unlock()
 		t.Fatal("a stale timer id must not consume the armed wait")
 	}
@@ -220,7 +224,7 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	attempts = w.rateLimitAttempts
+	attempts = w.rateLimit.attempts
 	la = w.lastAttempt
 	w.mu.Unlock()
 	if attempts != 0 {
@@ -241,6 +245,26 @@ func endHasRetryable(m *testChannel, want bool) bool {
 			continue
 		}
 		if sr, _ := e.Payload["stop_reason"].(string); sr != string(StopReasonError) {
+			continue
+		}
+		meta, _ := e.Payload["meta"].(map[string]any)
+		if v, ok := meta["retryable"].(bool); ok && v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hasStopReasonWithRetryable reports whether a reason.end with stopReason
+// carries the given meta.retryable value.
+func (m *testChannel) hasStopReasonWithRetryable(stopReason string, want bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.out {
+		if e.Type != TypeReasonEnd {
+			continue
+		}
+		if sr, _ := e.Payload["stop_reason"].(string); sr != stopReason {
 			continue
 		}
 		meta, _ := e.Payload["meta"].(map[string]any)
@@ -280,6 +304,71 @@ func transcriptHasText(msgs []llm.Message, sub string) bool {
 // announceElapse configures the timer worker id used by the rate-limit backoff.
 func announceElapse(w *BaseReasonWorker, id string) {
 	w.timerWorkerID = id
+}
+
+// TestLastAttemptSurvivesSnapshot verifies the failure fact (and the 429 retry
+// timer state) survives a snapshot/restore: a retryable failure stays
+// retryable after a restart, the armed rate-limit timer still matches, and a
+// mid-round in_progress attempt restores as interrupted.
+func TestLastAttemptSurvivesSnapshot(t *testing.T) {
+	w := newTestWorker(&staticProvider{}, nil)
+	w.mu.Lock()
+	w.lastAttempt = lastAttempt{outcome: attemptFailed, retryable: true}
+	w.rateLimit = rateLimitState{attempts: 2, retry: timerTicket{id: "niq_rl_1_2", provider: "timer"}}
+	w.mu.Unlock()
+
+	blob, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	fresh := newTestWorker(&staticProvider{}, nil)
+	if err := fresh.Restore(blob); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	fresh.mu.Lock()
+	la := fresh.lastAttempt
+	attempts := fresh.rateLimit.attempts
+	timerID := fresh.rateLimit.retry.id
+	timerProvider := fresh.rateLimit.retry.provider
+	waiting := fresh.rateLimit.waiting()
+	remaining := fresh.rateLimit.remaining()
+	canRetry := fresh.canRetryLocked()
+	fresh.mu.Unlock()
+
+	if la.outcome != attemptFailed || !la.retryable {
+		t.Fatalf("restored lastAttempt = %+v, want failed retryable", la)
+	}
+	if !canRetry {
+		t.Fatal("a restored retryable failure must admit worker.retry")
+	}
+	if attempts != 2 || timerID != "niq_rl_1_2" || timerProvider != "timer" || !waiting || remaining != maxRateLimitRetries-2 {
+		t.Fatalf("restored rate-limit state = attempts:%d timer:%q provider:%q waiting:%v remaining:%d", attempts, timerID, timerProvider, waiting, remaining)
+	}
+
+	// A snapshot taken mid-round records in_progress; a restarted worker has
+	// no such round, so restore normalizes it to interrupted (not retryable).
+	w2 := newTestWorker(&staticProvider{}, nil)
+	w2.mu.Lock()
+	w2.lastAttempt = lastAttempt{outcome: attemptInProgress}
+	w2.mu.Unlock()
+	blob, err = w2.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot 2: %v", err)
+	}
+	fresh2 := newTestWorker(&staticProvider{}, nil)
+	if err := fresh2.Restore(blob); err != nil {
+		t.Fatalf("restore 2: %v", err)
+	}
+	fresh2.mu.Lock()
+	la2 := fresh2.lastAttempt
+	canRetry2 := fresh2.canRetryLocked()
+	fresh2.mu.Unlock()
+	if la2.outcome != attemptInterrupted || la2.retryable {
+		t.Fatalf("in_progress restored as %+v, want interrupted (not retryable)", la2)
+	}
+	if canRetry2 {
+		t.Fatal("a restarted mid-round attempt must not admit a retry")
+	}
 }
 
 // streamAbortOnceProvider aborts the first stream with a generic error (no
@@ -497,12 +586,15 @@ func TestUserRetrySkipsRateLimitWait(t *testing.T) {
 		t.Fatalf("schedule backoff: %v", err)
 	}
 	w.mu.Lock()
-	timerID := w.rateLimitRetryTimerID
+	// The round exit records the 429 outcome (endRoundLocked); simulate it so
+	// the retry admission has its fact.
+	w.setLastAttemptLocked(attemptRateLimited, true)
+	timerID := w.rateLimit.retry.id
 	w.handleRetry(event.New(event.TypeWorkerRetry, "webui", map[string]any{}))
-	attempts := w.rateLimitAttempts
-	waiting := w.rateLimitWaiting
-	remaining := w.rateLimitRemaining
-	newTimer := w.rateLimitRetryTimerID
+	attempts := w.rateLimit.attempts
+	waiting := w.rateLimit.waiting()
+	remaining := w.rateLimit.remaining()
+	newTimer := w.rateLimit.retry.id
 	unhandled := w.unhandledCount
 	w.mu.Unlock()
 

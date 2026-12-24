@@ -245,9 +245,9 @@ func (w *BaseReasonWorker) invokeContextCompress(ctx context.Context, reason com
 // requestID), instead of a reminder worker.input. The retry is a scheduling
 // signal, not conversational content, so it must never enter the transcript.
 // Fire-and-forget (nothing is tracked); absent a provider, nothing is
-// scheduled — logged, not fatal.
-func (w *BaseReasonWorker) invokeRateLimitRetryTimer(durationMS int64, purpose, requestID, traceID string) bool {
-	provider := w.timerWorkerID
+// scheduled — logged, not fatal. The caller passes the provider captured at
+// arm time so the stored ticket's owner matches the peer that was asked.
+func (w *BaseReasonWorker) invokeRateLimitRetryTimer(provider string, durationMS int64, purpose, requestID, traceID string) bool {
 	if provider == "" {
 		log.Printf("[reason %s] no timer worker configured for %q; retry timer not scheduled", w.ID(), elapseTool)
 		return false
@@ -284,8 +284,7 @@ func (w *BaseReasonWorker) armRoundWatchdog(traceID string) {
 		return
 	}
 	callID := fmt.Sprintf(watchdogCallIDPrefix+"%d", time.Now().UnixNano())
-	w.activeTimeout = callID
-	w.activeTimeoutProvider = provider
+	w.activeTimeout = timerTicket{id: callID, provider: provider}
 	// Transient: the watchdog is defensive bookkeeping every round, so it is
 	// delivered live (the timer still arms it) but kept out of durable history.
 	w.sendCapability(context.Background(), timeoutTool, provider, map[string]any{

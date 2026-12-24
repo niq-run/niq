@@ -149,14 +149,14 @@ func TestRoundWatchdogUsesConfiguredTimer(t *testing.T) {
 		ToolArguments: `{"target":"peer","text":"hi"}`,
 	}}, "trace1")
 
-	if w.activeTimeout == "" {
+	if !w.activeTimeout.armed() {
 		t.Fatal("no watchdog armed")
 	}
-	if w.activeTimeoutProvider != "timer" {
-		t.Fatalf("activeTimeoutProvider = %q, want timer", w.activeTimeoutProvider)
+	if w.activeTimeout.provider != "timer" {
+		t.Fatalf("activeTimeoutProvider = %q, want timer", w.activeTimeout.provider)
 	}
 	evts := ch.eventsOf(event.EventType(timeoutTool))
-	if len(evts) != 1 || evts[0].RequestId != w.activeTimeout {
+	if len(evts) != 1 || evts[0].RequestId != w.activeTimeout.id {
 		t.Fatalf("watchdog events = %+v, want one with the armed id", evts)
 	}
 	// The watchdog is mechanism bookkeeping: delivered live, never persisted.
@@ -181,11 +181,11 @@ func TestRequestRoutedTimeoutArmsRoundTimer(t *testing.T) {
 		ToolArguments: `{"target":"timer","event":"timeout","arguments":{"duration_ms":1000}}`,
 	}}, "trace1")
 
-	if w.activeTimeout != "c1" {
-		t.Fatalf("activeTimeout = %q, want c1", w.activeTimeout)
+	if w.activeTimeout.id != "c1" {
+		t.Fatalf("activeTimeout = %q, want c1", w.activeTimeout.id)
 	}
-	if w.activeTimeoutProvider != "timer" {
-		t.Fatalf("activeTimeoutProvider = %q, want timer", w.activeTimeoutProvider)
+	if w.activeTimeout.provider != "timer" {
+		t.Fatalf("activeTimeoutProvider = %q, want timer", w.activeTimeout.provider)
 	}
 	evts := ch.eventsOf(event.EventType("timeout"))
 	if len(evts) != 1 || evts[0].RequestId != "c1" {
@@ -204,16 +204,14 @@ func TestCancelTimeoutMarksWatchdogTransient(t *testing.T) {
 	ch := newTestChannel()
 	w := newTestWorker(nil, ch)
 
-	w.activeTimeout = watchdogCallIDPrefix + "1"
-	w.activeTimeoutProvider = "timer"
+	w.activeTimeout = timerTicket{id: watchdogCallIDPrefix + "1", provider: "timer"}
 	w.cancelTimeout()
 	evts := ch.eventsOf(event.TypeRequestCancel)
 	if len(evts) != 1 || !evts[0].Transient {
 		t.Fatalf("watchdog cancel = %+v, want one transient request.cancel", evts)
 	}
 
-	w.activeTimeout = "c1"
-	w.activeTimeoutProvider = "timer"
+	w.activeTimeout = timerTicket{id: "c1", provider: "timer"}
 	w.cancelTimeout()
 	evts = ch.eventsOf(event.TypeRequestCancel)
 	if len(evts) != 2 || evts[1].Transient {

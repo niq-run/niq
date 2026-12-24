@@ -77,8 +77,8 @@ func (w *BaseReasonWorker) activityFactsLocked() ActivityFacts {
 		Unhandled:          w.unhandledCount,
 		Urgent:             w.urgentCount,
 		Compacting:         w.compaction != nil,
-		RateLimitPending:   w.rateLimitWaiting,
-		RateLimitRemaining: w.rateLimitRemaining,
+		RateLimitPending:   w.rateLimit.waiting(),
+		RateLimitRemaining: w.rateLimit.remaining(),
 	}
 	if w.requestTracker != nil {
 		facts.PendingTools = w.requestTracker.PendingCount()

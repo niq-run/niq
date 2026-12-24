@@ -164,7 +164,7 @@ Division between the loop and dispatch:
 | `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeRateLimitRetryTimer` (configured timer, delivering `worker.retry` with `retry_source=rate_limit_timer`); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
 | `provider.go` | provider management, exposed through the extension mechanism: `ProviderSources` / `ProviderInfo` + `registerBaseExtensions` (provider.switch/list/current) + `setActiveProvider` / `resolveContextWindow` |
 | `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.whoami` / `params.focus`, with runtime updates persisted in the snapshot |
-| `llmerror.go` | LLM error policy and failure facts: context overflow → compression request, rate limit → retry timer (`queue state: rateLimitRetryTimerID`), auth/bad request → non-retryable failure, else retry; the `lastAttempt` fact, `canRetryLocked`, and the backoff helpers |
+| `llmerror.go` | LLM error policy and failure facts: context overflow → compression request, rate limit → retry timer (`queue state: rateLimit.retry.id`), auth/bad request → non-retryable failure, else retry; the `lastAttempt` fact, `canRetryLocked`, and the backoff helpers |
 | `systemprompt.go` | renders the system prompt from the applied program set (a pure function of it — see "System prompt stability" below) |
 | `programs_ledger.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
 
@@ -248,7 +248,7 @@ Other events are dispatched by `process`:
 |---|---|---|---|
 | worker.discover | reply request.completed + contract | no | no |
 | worker.abort | park + recall + record; drop the queue; clear `lastAttempt` to interrupted | no | no |
-| worker.retry | control: validate per `retry_source` (user = no id check; `rate_limit_timer` must match `rateLimitRetryTimerID`), then `canRetryLocked` → `enqueue`; never writes the transcript | yes (only when admitted) | no |
+| worker.retry | control: validate per `retry_source` (user = no id check; `rate_limit_timer` must match `rateLimit.retry.id`), then `canRetryLocked` → `enqueue`; never writes the transcript | yes (only when admitted) | no |
 | timer.timeout | park leftover tools (cause=timeout) + schedule | yes | yes |
 | worker.ready/gone | record/forget the peer's type (presence only) | no | no |
 | request.completed/failed/rejected | resolve or park-late + update transcript + queue the result | yes | no (the gate opens when the last Pending settles) |
@@ -511,7 +511,8 @@ the worker idle until one of those two wakes it.
 
 `lastAttempt` — the outcome of the most recent completed attempt against the
 current transcript state (written at round end, set to `in_progress` when a
-round opens, `none` after restore):
+round opens; persisted in the snapshot, where a mid-round `in_progress`
+restores as `interrupted`; `none` for a worker that has never attempted):
 
 | `lastAttempt` | written when | retryable |
 |---|---|---|
@@ -524,42 +525,51 @@ round opens, `none` after restore):
 The terminal error response carries the same bit as
 `reason.response{stop_reason:error, meta.retryable}` — and the paired
 `reason.end` carries it in its meta too, for lifecycle-only consumers — so a
-client knows whether to offer a retry. A retryable failure never writes the transcript — this now
+client knows whether to offer a retry. A 429 backoff has no error response (the
+round ended quietly); its `reason.end(rate_limited)` carries
+`meta.retryable:true`, so the same retry action can be offered while the wait
+is armed. A retryable failure never writes the transcript — this now
 includes 429: the former `[system]` rate-limit note is dropped, so the retried
 request has the identical prompt prefix to the failed attempt.
 
-The rate-limit bookkeeping fields, and what "clear" vs "reset" means:
+The rate-limit bookkeeping lives in one `rateLimitState` (`rateLimit`: attempts
+consumed + the armed retry `timerTicket` = id + owning provider, captured at
+arm time). Waiting / remaining are **derived projections**, not stored flags:
 
-| field | meaning | exposed |
+| field / projection | meaning | exposed |
 |---|---|---|
-| `rateLimitAttempts` | 429s consumed by the current backoff chain; decides exhaustion (`> maxRateLimitRetries`) | no |
-| `rateLimitWaiting` | a 429 backoff is in progress (waiting for its timer) | activity `rate_limit_pending` |
-| `rateLimitRemaining` | `maxRateLimitRetries - rateLimitAttempts` | activity `rate_limit_remaining` |
-| `rateLimitRetryTimerID` | id of the timer that will deliver the next retry (`niq_rl_*`, the schedule call id); **single-valued** — only the latest is valid | no |
+| `rateLimit.attempts` | 429s consumed by the current backoff chain; decides exhaustion (`> maxRateLimitRetries`) | no |
+| `rateLimit.retry.id` | id of the timer that will deliver the next retry (`niq_rl_*`, the schedule call id); **single-valued** — only the latest is valid | no |
+| `rateLimit.retry.provider` | the timer worker that owns that timer (captured at arm time; cancel goes there, not to a re-looked-up config value) | no |
+| `rateLimit.waiting()` | `retry.id != ""` — a 429 backoff is in progress | activity `rate_limit_pending` |
+| `rateLimit.remaining()` | `maxRateLimitRetries - attempts` while a wait is armed, else 0 | activity `rate_limit_remaining` |
 
-- **clear waiting / remaining**: `rateLimitWaiting=false`, `rateLimitRemaining=0`
-  only. The worker is no longer "waiting for the reminder" it is about to
-  send; `rateLimitAttempts` is **kept**, so the next 429 is attempt N+1 and the
-  budget stays bounded no matter how often retry is clicked.
-- **reset** (`resetRateLimitBackoff`): additionally `rateLimitAttempts=0` and
-  `rateLimitRetryTimerID=""`; called only on a successful `CompleteStream` (and
-  abort).
-- Arming a new backoff overwrites `rateLimitRetryTimerID` (the previous timer,
-  if any, is cancelled best-effort). A firing timer whose `timer_id` is no longer
-  that field — cancelled late, replaced by a newer 429, or stale — is dropped
-  without touching any state.
+- **clear the wait** (`clearRateLimitWaitLocked`): drop the armed ticket
+  (`rateLimit.retry = timerTicket{}`), keeping `rateLimit.attempts`. The worker
+  is no longer waiting for a timer; the budget stays spent (the next 429 is
+  attempt N+1), so the budget is bounded no matter how often retry is clicked.
+- **reset** (`resetRateLimitBackoff`): zero the whole `rateLimitState`; called
+  only on a successful `CompleteStream` (and abort).
+- **across a restart** the snapshot carries `lastAttempt` and the 429 wait
+  (`rateLimit.attempts` + `rateLimit.retry`), so a retryable failure stays
+  retryable and a persisted timer still matches; waiting/remaining re-derive
+  from the restored ticket.
+- Arming a new backoff overwrites `rateLimit.retry` (the previous timer, if any,
+  is cancelled best-effort). A firing timer whose `timer_id` is no longer that
+  ticket — cancelled late, replaced by a newer 429, or stale — is dropped while
+  leaving the current ticket untouched.
+- The same `timerTicket{id, provider}` shape backs the round's `activeTimeout`
+  (tool-call timeout), so both timer kinds capture their owner at arm time.
 
 `worker.retry` is a **control event** (same family as `worker.abort`): it never
 writes the transcript. It is validated **per source** (`retry_source` in the
 payload) — each source gets its own branch, no generic "ticket":
 
-- `user` (default / absent): no id check. If `rateLimitRetryTimerID` is non-empty,
-  cancel that timer and clear the field; clear `rateLimitWaiting` /
-  `rateLimitRemaining`; keep `rateLimitAttempts`.
-- `rate_limit_timer`: requires `timer_id == rateLimitRetryTimerID`, otherwise the
+- `user` (default / absent): no id check. If `rateLimit.retry` is armed, cancel
+  that timer and clear the ticket; keep `rateLimit.attempts`.
+- `rate_limit_timer`: requires `timer_id == rateLimit.retry.id`, otherwise the
   event is dropped **without changing any field**. On a match the wait is
-  consumed: `rateLimitRetryTimerID=""`, `rateLimitWaiting=false`,
-  `rateLimitRemaining=0`; `rateLimitAttempts` kept.
+  consumed: clear the ticket; keep `rateLimit.attempts`.
 - A future source adds its own `case` and its own state field.
 
 After the source branch, every admitted retry runs the same derived admission
@@ -606,8 +616,8 @@ flowchart TD
     KIND -->|"worker.abort"| H4
     KIND -->|"其它"| H5
 
-    H3 -.-> H3A["user 分支（或省略 retry_source）<br/>无需 ID 校验<br/>撤销 rateLimitRetryTimerID 对应 timer 并清空<br/>清 rateLimitWaiting=false、rateLimitRemaining=0<br/>保留 rateLimitAttempts"]
-    H3 -.-> H3B["rate_limit_timer 分支<br/>timer_id 必须等于 rateLimitRetryTimerID<br/>不等：丢弃，不改任何字段、不入队<br/>相等：清 timerID、waiting=false、remaining=0<br/>保留 rateLimitAttempts"]
+    H3 -.-> H3A["user 分支（或省略 retry_source）<br/>无需 ID 校验<br/>撤销 rateLimit.retry.id 对应 timer 并清空<br/>清 rateLimit.waiting()=false、rateLimit.remaining()=0<br/>保留 rateLimit.attempts"]
+    H3 -.-> H3B["rate_limit_timer 分支<br/>timer_id 必须等于 rateLimit.retry.id<br/>不等：丢弃，不改任何字段、不入队<br/>相等：清 timerID、waiting=false、remaining=0<br/>保留 rateLimit.attempts"]
     H3 -.-> H3C["共同准入 canRetry<br/>lastAttempt 可重试 且 unhandled=0 且 urgent=0 且 isReasoning=false<br/>不通过：no-op；通过：enqueue，unhandled 加 1"]
 
     subgraph P3["③ gate 每次重读三项（不存状态）"]
@@ -624,13 +634,13 @@ flowchart TD
     GATE -->|"全满足"| OPEN
 
     subgraph P4["④ 开轮与轮次（写事实）"]
-        OPEN["开轮：isReasoning=true<br/>建 roundCtx 与 cancelRound<br/>清 rateLimitRetryTimerID<br/>rateLimitWaiting=false、rateLimitRemaining=0<br/>保留 rateLimitAttempts<br/>go reason(roundCtx)"]
+        OPEN["开轮：isReasoning=true<br/>建 roundCtx 与 cancelRound<br/>清 rateLimit.retry.id<br/>rateLimit.waiting()=false、rateLimit.remaining()=0<br/>保留 rateLimit.attempts<br/>go reason(roundCtx)"]
         PREP["prepareReasoning<br/>consume：unhandled=0、urgent=0<br/>lastAttempt=in_progress"]
         STREAM["openStream 瞬态退避重试 / consumeStream / finalMessage<br/>期间到达的事件只走 ① ②，继续累加 unhandled"]
         EXIT{"轮次出口"}
         R1["成功：finishReasoning<br/>lastAttempt=succeeded<br/>attempts=0、waiting=false、remaining=0、timerID 清空"]
         R2["终态失败：broadcastErrorAndEnd<br/>lastAttempt=failed，retryable 由错误分类决定<br/>不写 transcript"]
-        R3["429 且预算内：排 timer<br/>lastAttempt=rateLimited<br/>attempts 加 1；waiting=true；remaining 为 5 减 attempts<br/>rateLimitRetryTimerID=niq_rl_*"]
+        R3["429 且预算内：排 timer<br/>lastAttempt=rateLimited<br/>attempts 加 1；waiting=true；remaining 为 5 减 attempts<br/>rateLimit.retry.id=niq_rl_*"]
         R4["超窗让位：压缩接手<br/>lastAttempt=compacting；compaction 非空"]
         R5["被取消：interrupted<br/>lastAttempt=interrupted<br/>partial 或 abort 说明写入 transcript"]
 
@@ -663,9 +673,9 @@ Invariants kept by this shape:
 - **The gate does not grow a predicate.** The fact is consulted only by the
   retry admission, never by `tryReason`.
 - **The budget is bounded.** Manual retry, timer retry and new input all keep
-  `rateLimitAttempts`; only success or abort resets it.
+  `rateLimit.attempts`; only success or abort resets it.
 - **Wakeups are owned.** A timer wakeup is accepted only when its id is the
-  current `rateLimitRetryTimerID`; stale or replaced timers are dropped without
+  current `rateLimit.retry.id`; stale or replaced timers are dropped without
   side effects.
 
 ## Design principles

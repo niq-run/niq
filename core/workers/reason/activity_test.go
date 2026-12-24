@@ -38,8 +38,8 @@ func TestActivityFactsAndChanged(t *testing.T) {
 	w.mu.Lock()
 	w.enqueueUrgent()
 	w.compaction = &compaction{}
-	w.rateLimitWaiting = true
-	w.rateLimitRemaining = 3
+	// waiting() == true and remaining() == 3 (2 of 5 attempts consumed).
+	w.rateLimit = rateLimitState{attempts: 2, retry: timerTicket{id: "rl_test", provider: "timer"}}
 	facts := w.activityFactsLocked()
 	w.refreshActivityLocked()
 	w.mu.Unlock()
@@ -98,7 +98,7 @@ func TestRateLimitBackoffMarker(t *testing.T) {
 		t.Fatal("want backoff error")
 	}
 	w.mu.Lock()
-	waiting, remaining := w.rateLimitWaiting, w.rateLimitRemaining
+	waiting, remaining := w.rateLimit.waiting(), w.rateLimit.remaining()
 	w.mu.Unlock()
 	if !waiting || remaining != maxRateLimitRetries-1 {
 		t.Fatalf("after first 429: waiting=%v remaining=%d, want true/%d", waiting, remaining, maxRateLimitRetries-1)
@@ -112,8 +112,8 @@ func TestRateLimitBackoffMarker(t *testing.T) {
 		t.Fatalf("without timer: err = %v, want original error", err)
 	}
 	w2.mu.Lock()
-	if w2.rateLimitWaiting || w2.rateLimitAttempts != 0 {
-		t.Fatalf("without timer: waiting=%v attempts=%d, want false/0", w2.rateLimitWaiting, w2.rateLimitAttempts)
+	if w2.rateLimit.waiting() || w2.rateLimit.attempts != 0 {
+		t.Fatalf("without timer: waiting=%v attempts=%d, want false/0", w2.rateLimit.waiting(), w2.rateLimit.attempts)
 	}
 	w2.mu.Unlock()
 }

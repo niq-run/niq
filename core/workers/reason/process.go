@@ -88,7 +88,10 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	// Broadcast reason end
 	hadReasoning := w.cancelReason != nil
 	if !hadReasoning {
-		// No reasoning round was in flight to publish the interrupt lifecycle.
+		// No reasoning round is in flight to publish the interrupt lifecycle, so
+		// the abort itself records the attempt fact (an in-flight round writes
+		// interrupted when it exits via endRoundLocked).
+		w.setLastAttemptLocked(attemptInterrupted, false)
 		w.broadcastReasonEnd(w.currentTraceID, StopReasonAborted, nil)
 	}
 
@@ -112,10 +115,7 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 
 	w.clearUnhandled()
 	w.cancelRateLimitRetryTimerLocked()
-	w.rateLimitAttempts = 0
-	w.rateLimitWaiting = false
-	w.rateLimitRemaining = 0
-	w.lastAttempt = lastAttempt{outcome: attemptInterrupted}
+	w.rateLimit = rateLimitState{}
 	w.immediateReasoningCause = ""
 }
 
@@ -141,13 +141,12 @@ func (w *BaseReasonWorker) handleRetry(evt event.Event) {
 		// (cancelled late, replaced by a newer 429, stale) is dropped without
 		// touching any field.
 		timerID, _ := evt.Payload["timer_id"].(string)
-		if timerID == "" || timerID != w.rateLimitRetryTimerID {
+		if timerID == "" || timerID != w.rateLimit.retry.id {
 			log.Printf("[reason %s] worker.retry ignored: timer_id %q does not match %q",
-				w.ID(), timerID, w.rateLimitRetryTimerID)
+				w.ID(), timerID, w.rateLimit.retry.id)
 			return
 		}
-		w.rateLimitRetryTimerID = "" // consumed
-		w.clearRateLimitWaitLocked()
+		w.clearRateLimitWaitLocked() // consumed
 	default:
 		log.Printf("[reason %s] worker.retry ignored: unknown retry_source %q", w.ID(), source)
 		return
@@ -167,7 +166,7 @@ func (w *BaseReasonWorker) handleTimeout(evt event.Event) {
 
 	// Only the current round's timer is meaningful; an orphaned timer from a
 	// prior round (whose call_id no longer matches) is silently discarded.
-	if w.activeTimeout != "" && timerID == w.activeTimeout {
+	if w.activeTimeout.armed() && timerID == w.activeTimeout.id {
 		w.captureTraceID(evt)
 		msg := llm.Message{
 			Role:    llm.RoleUser,
@@ -363,15 +362,16 @@ func (w *BaseReasonWorker) parkPending(cause requesttracker.PreemptCause) []*req
 // request.cancel event to the worker that set it. Called when all tools have
 // resolved — the timeout is no longer needed.
 func (w *BaseReasonWorker) cancelTimeout() {
-	if w.activeTimeout == "" {
+	if !w.activeTimeout.armed() {
 		return
 	}
-	// Cancel goes to the worker that set the active timeout (captured at set
-	// time) — not re-looked-up, so it is correct even with multiple providers.
-	if w.activeTimeoutProvider == "" {
+	// Cancel goes to the worker that set the active timeout (captured in the
+	// ticket at set time) — not re-looked-up, so it is correct even with
+	// multiple providers.
+	if w.activeTimeout.provider == "" {
 		return
 	}
-	timerID := w.activeTimeout
+	timerID := w.activeTimeout.id
 	evt := event.New(event.TypeRequestCancel, w.ID(), map[string]any{
 		timerIDField: timerID,
 	})
@@ -380,10 +380,9 @@ func (w *BaseReasonWorker) cancelTimeout() {
 	// its cancellation is too: delivered live, not persisted. A model-armed timer's
 	// cancellation stays durable alongside its arm.
 	evt.Transient = strings.HasPrefix(timerID, watchdogCallIDPrefix)
-	_ = w.Channel.Send(context.Background(), evt, w.activeTimeoutProvider)
+	_ = w.Channel.Send(context.Background(), evt, w.activeTimeout.provider)
 
-	w.activeTimeout = ""
-	w.activeTimeoutProvider = ""
+	w.activeTimeout = timerTicket{}
 }
 
 // ── event → transcript input translation ──
