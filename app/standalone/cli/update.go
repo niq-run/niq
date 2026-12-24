@@ -46,7 +46,7 @@ type updateCache struct {
 	Latest  string `json:"latest"`
 }
 
-func updateCachePath() string { return filepath.Join(store.Root(), "update-check.json") }
+func updateCachePath() string { return store.UpdateCachePath() }
 
 // latestRelease asks the registry which version is published.
 func latestRelease(timeout time.Duration) (string, error) {
@@ -130,7 +130,7 @@ func writeUpdateCache(latest string) {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(store.Root(), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(updateCachePath()), 0755); err != nil {
 		return
 	}
 	_ = os.WriteFile(updateCachePath(), append(b, '\n'), 0644)

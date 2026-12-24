@@ -40,7 +40,7 @@ A remote gateway also takes basic-auth credentials:
 }
 ```
 
-The same values can live in `<niq home>/common/acp.json`:
+The same values can live in `<niq home>/gateway/client/acp.json`:
 
 ```json
 {

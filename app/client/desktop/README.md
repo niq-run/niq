@@ -70,7 +70,7 @@ Rust: ensure_running ───┴──> sidecar `niq --local`   (bundle)
 
 - **Discovery** (`src-tauri/src/gateway.rs`): `NIQ_GATEWAY_URL` (with
   `NIQ_GATEWAY_TOKEN` when that gateway needs one) → the active entry in
-  `~/.niq/common/gateways.json` → the CLI's `~/.niq/shell.json` →
+  `~/.niq/gateway/client/gateways.json` → the CLI's `~/.niq/gateway/host/runtime.json` →
   `niq status --json` → `127.0.0.1:9527`. An already running gateway is reused,
   so the shell is safe to launch twice.
 - **Remote gateways** are chosen from the 网关 menu. 添加或管理网关… opens the

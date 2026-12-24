@@ -40,8 +40,16 @@ Every path in this table derives from one root: `NIQ_HOME` when set, otherwise
 | `…/programs` | the project's default program mount |
 | `…/root_secret` | the project's token-signing secret |
 | `…/logs/niq-YYYY-MM-DD.log` | the project log; the date is the rotation |
-| `<root>/common/auth.json` | basic-auth file (`NIQ_AUTH_CONFIG` overrides it) |
+| `<root>/gateway/host/auth.json` | basic-auth file (`NIQ_AUTH_CONFIG` overrides it) |
+| `<root>/gateway/host/tokens.json` | gateway API token digests (`NIQ_TOKENS_CONFIG` overrides it) |
+| `<root>/gateway/host/config.json` | remembered listen-address preference |
+| `<root>/gateway/host/runtime.json` | local gateway daemon runtime record |
+| `<root>/gateway/client/gateways.json` | client gateway list (`NIQ_GATEWAYS_CONFIG` overrides it) |
+| `<root>/common/webui/onboarding.json` | WebUI first-run guide state |
 | `<root>/common/providers/provider.json` | provider config (`NIQ_PROVIDER_CONFIG` overrides it) |
+| `<root>/common/vault/` | shared credential vault |
+| `<root>/logs/niq.log`, `<root>/cache/update-check.json` | gateway log and update-check cache |
+| `<root>/workers/<program>/instances/<name>/` | self-managed worker program instances |
 
 Two files that live beside a project are named by their callers, not by
 `root.go`: `identities.json` is joined by the assembly and owned by the

@@ -69,34 +69,43 @@ func LogPath(id string) string {
 	return filepath.Join(ProjectDir(id), "logs", "niq-"+time.Now().Format("2006-01-02")+".log")
 }
 
-// AuthConfigPath returns the WebUI basic-auth file: <root>/common/auth.json, or
-// the NIQ_AUTH_CONFIG override. Its content belongs to the shell; this function
-// only says where it lives.
+// GatewayClientDir returns the directory holding this machine's outbound
+// gateway connection files (the client role): <root>/gateway/client.
+func GatewayClientDir() string { return filepath.Join(Root(), "gateway", "client") }
+
+// GatewayHostDir returns the directory holding this machine's inbound gateway
+// host files (the server role): <root>/gateway/host.
+func GatewayHostDir() string { return filepath.Join(Root(), "gateway", "host") }
+
+// AuthConfigPath returns the WebUI basic-auth file:
+// <root>/gateway/host/auth.json, or the NIQ_AUTH_CONFIG override. Its content
+// belongs to the shell; this function only says where it lives.
 func AuthConfigPath() string {
 	if p := os.Getenv("NIQ_AUTH_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(Root(), "common", "auth.json")
+	return filepath.Join(GatewayHostDir(), "auth.json")
 }
 
-// TokensPath returns the gateway API-token file: <root>/common/tokens.json, or
-// the NIQ_TOKENS_CONFIG override. Entries hold only token digests; the file
+// TokensPath returns the gateway API-token file: <root>/gateway/host/tokens.json,
+// or the NIQ_TOKENS_CONFIG override. Entries hold only token digests; the file
 // itself is still owner-only.
 func TokensPath() string {
 	if p := os.Getenv("NIQ_TOKENS_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(Root(), "common", "tokens.json")
+	return filepath.Join(GatewayHostDir(), "tokens.json")
 }
 
-// GatewaysPath returns the shared gateway list: <root>/common/gateways.json,
-// or the NIQ_GATEWAYS_CONFIG override. Entries carry credentials, so the file
-// is owner-only. The client-side gateways package owns the schema.
+// GatewaysPath returns the shared gateway list:
+// <root>/gateway/client/gateways.json, or the NIQ_GATEWAYS_CONFIG override.
+// Entries carry credentials, so the file is owner-only. The client-side
+// gateways package owns the schema.
 func GatewaysPath() string {
 	if p := os.Getenv("NIQ_GATEWAYS_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(Root(), "common", "gateways.json")
+	return filepath.Join(GatewayClientDir(), "gateways.json")
 }
 
 // ProviderConfigPath returns provider.json: <root>/common/providers/provider.json,
@@ -108,15 +117,30 @@ func ProviderConfigPath() string {
 	return filepath.Join(Root(), "common", "providers", "provider.json")
 }
 
-// ConfigPath returns the shell's start preference: <root>/common/config.json.
-// Only the CLI front-end reads it (see cli/startpref.go); by the time the
-// gateway runs, its address has already been decided and passed as --addr.
-func ConfigPath() string { return filepath.Join(Root(), "common", "config.json") }
+// ConfigPath returns the shell's start preference:
+// <root>/gateway/host/config.json. Only the CLI front-end reads it (see
+// cli/startpref.go); by the time the gateway runs, its address has already been
+// decided and passed as --addr.
+func ConfigPath() string { return filepath.Join(GatewayHostDir(), "config.json") }
 
-// OnboardingPath returns the first-run guide's state: <root>/common/onboarding.json.
-// The gateway owns it (the guide is served by the control plane) and the WebUI
-// only reads the two flags back.
-func OnboardingPath() string { return filepath.Join(Root(), "common", "onboarding.json") }
+// GatewayRuntimePath returns the local gateway daemon's live runtime record:
+// <root>/gateway/host/runtime.json (pid, bound address, start time). It is
+// cleared on stop and a stale record is treated as "not running".
+func GatewayRuntimePath() string { return filepath.Join(GatewayHostDir(), "runtime.json") }
+
+// GatewayLogPath returns the local gateway daemon's log: <root>/logs/niq.log.
+func GatewayLogPath() string { return filepath.Join(Root(), "logs", "niq.log") }
+
+// UpdateCachePath returns the passive update-check cache:
+// <root>/cache/update-check.json.
+func UpdateCachePath() string { return filepath.Join(Root(), "cache", "update-check.json") }
+
+// OnboardingPath returns the first-run guide's state:
+// <root>/common/webui/onboarding.json. The gateway owns it (the guide is
+// served by the control plane) and the WebUI only reads the two flags back.
+func OnboardingPath() string {
+	return filepath.Join(Root(), "common", "webui", "onboarding.json")
+}
 
 // SecretsDir returns the shared credential store: <root>/common/vault. The
 // on-disk directory keeps its historical name; it is the file-backed backend of

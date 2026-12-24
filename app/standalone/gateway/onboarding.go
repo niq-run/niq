@@ -1,8 +1,9 @@
 package gateway
 
 // First-run guide state: whether the onboarding was completed or skipped. It is
-// a user-level fact (one file under the common config root), not a project one,
-// so the control plane owns it and every shell reads the same answer.
+// a user-level fact (one file under the WebUI state root at
+// <root>/common/webui/onboarding.json), not a project one, so the control plane
+// owns it and every shell reads the same answer.
 //
 // The WebUI shows the guide only while both flags are false. "Done" and
 // "skipped" are kept apart on purpose: a later "show me the guide again" can

@@ -61,7 +61,7 @@ func (r Result) RequireStderrContains(t *testing.T, needles ...string) Result {
 	return r
 }
 
-// State is ~/.niq/shell.json: the gateway's own record of itself.
+// State is ~/.niq/gateway/host/runtime.json: the gateway's own record of itself.
 type State struct {
 	PID     int    `json:"pid"`
 	Addr    string `json:"addr"`
@@ -195,7 +195,7 @@ func (s *Sandbox) RunStdin(stdin string, args ...string) Result {
 
 // State reads the gateway's record, if it has written one.
 func (s *Sandbox) State() (State, bool) {
-	b, err := os.ReadFile(filepath.Join(s.Home, "shell.json"))
+	b, err := os.ReadFile(filepath.Join(s.Home, "gateway", "host", "runtime.json"))
 	if err != nil {
 		return State{}, false
 	}
@@ -211,7 +211,7 @@ func (s *Sandbox) RequireState() State {
 	s.t.Helper()
 	st, ok := s.State()
 	if !ok {
-		s.t.Fatal("no shell.json: the gateway did not record itself")
+		s.t.Fatal("no gateway/host/runtime.json: the gateway did not record itself")
 	}
 	return st
 }
@@ -220,7 +220,7 @@ func (s *Sandbox) RequireState() State {
 func (s *Sandbox) RequireNoState() {
 	s.t.Helper()
 	if _, ok := s.State(); ok {
-		s.t.Fatalf("shell.json still present: %+v", s.mustState())
+		s.t.Fatalf("gateway/host/runtime.json still present: %+v", s.mustState())
 	}
 }
 

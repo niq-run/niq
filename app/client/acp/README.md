@@ -98,13 +98,13 @@ work goes through `request(target, event, arguments)`.
 
 ## Config
 
-`<niq home>/common/acp.json` (or `NIQ_ACP_CONFIG`), owner-only:
+`<niq home>/gateway/client/acp.json` (or `NIQ_ACP_CONFIG`), owner-only:
 
 ```json
 { "gateway": "work", "project": "demo" }
 ```
 
-`gateway` is an **id** in the shared gateway list `common/gateways.json`
+`gateway` is an **id** in the shared gateway list `gateway/client/gateways.json`
 (or `NIQ_GATEWAYS_CONFIG`), managed with `niq gateway add|list|use|export|import`.
 An empty id means the built-in local gateway. One entry looks like:
 

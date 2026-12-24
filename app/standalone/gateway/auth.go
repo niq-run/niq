@@ -19,7 +19,7 @@ import (
 
 // AuthConfig is the persisted basic-auth credentials used to protect both the
 // control plane and project WebUIs from non-loopback (remote) access. Stored in
-// plaintext JSON under <niq root>/common/auth.json with owner-only permissions.
+// plaintext JSON under <niq root>/gateway/host/auth.json with owner-only permissions.
 type AuthConfig struct {
 	User string `json:"user"`
 	Pass string `json:"pass"`

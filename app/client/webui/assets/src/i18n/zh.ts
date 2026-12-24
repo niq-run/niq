@@ -1199,7 +1199,7 @@ export const zh: Record<StringKey, string> = {
   'workers.create.configFormat.niw': 'niw（环境变量）',
   'workers.create.configFormat.cli': 'interface worker（JSON）',
   'workers.create.remoteConfig.sdk': '将其作为工作单元 SDK 的环境变量（经 SDK 的 readBusEnv 读取）：',
-  'workers.create.remoteConfig.cliHint': '@niq.run/interface-worker 可直接使用的凭证文件：保存为 ~/.niq/interface.json，或执行 `niq-interface config import --from-file <文件>` 导入（会与已有 source 合并）。文件包含凭证，请妥善保管。',
+  'workers.create.remoteConfig.cliHint': '@niq.run/interface-worker 可直接使用的实例文件：保存为 ~/.niq/workers/interface-worker/instances/<name>/worker.json，或执行 `niq-interface config import --from-file <文件>` 导入（会与已有实例合并）。文件包含凭证，请妥善保管。',
   'workers.create.copyConfig': '复制配置',
   'workers.create.downloadConfig': '下载 JSON',
   'workers.create.copyCredential': '复制凭证',

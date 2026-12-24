@@ -15,7 +15,7 @@ import (
 func TestStartupAuthSpecPersistsAndReloads(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".niq", "common", "auth.json")
+	path := filepath.Join(home, ".niq", "gateway", "host", "auth.json")
 
 	// Providing a spec persists it, enabled, no warning (remote-reachable addr
 	// but auth configured).
@@ -60,7 +60,7 @@ func TestStartupAuthSpecPersistsAndReloads(t *testing.T) {
 func TestStartupAuthLoopbackNoAuthNoWarning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".niq", "common", "auth.json")
+	path := filepath.Join(home, ".niq", "gateway", "host", "auth.json")
 
 	u, p, enabled, warning := StartupAuth("127.0.0.1:1234", "", path)
 	if enabled {
@@ -80,7 +80,7 @@ func TestStartupAuthLoopbackNoAuthNoWarning(t *testing.T) {
 func TestStartupAuthRemoteNoAuthWarnsNotForced(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".niq", "common", "auth.json")
+	path := filepath.Join(home, ".niq", "gateway", "host", "auth.json")
 
 	u, p, enabled, warning := StartupAuth("0.0.0.0:9527", "", path)
 	if enabled {
@@ -102,7 +102,7 @@ func TestStartupAuthRemoteNoAuthWarnsNotForced(t *testing.T) {
 func TestStartupAuthInvalidSpecDisabled(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".niq", "common", "auth.json")
+	path := filepath.Join(home, ".niq", "gateway", "host", "auth.json")
 
 	_, _, enabled, _ := StartupAuth("0.0.0.0:9527", ":only-pass-missing-user", path)
 	if enabled {

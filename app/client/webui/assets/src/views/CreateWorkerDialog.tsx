@@ -384,7 +384,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   ].join('\n')
 
   // A complete credential file (one source named after the worker), so it can
-  // be dropped in as ~/.niq/interface.json or merged with `config import`.
+  // be dropped in as ~/.niq/workers/interface-worker/instances/<name>/worker.json or merged with `config import`.
   const interfaceConfig = (): string => {
     const id = result?.id || 'worker'
     return JSON.stringify({

@@ -86,7 +86,7 @@ func TestLayoutHonorsNIQHome(t *testing.T) {
 	if got, want := ProjectPath("a"), filepath.Join(root, "projects", "a", "project.json"); got != want {
 		t.Fatalf("ProjectPath = %q, want %q", got, want)
 	}
-	if got, want := AuthConfigPath(), filepath.Join(root, "common", "auth.json"); got != want {
+	if got, want := AuthConfigPath(), filepath.Join(root, "gateway", "host", "auth.json"); got != want {
 		t.Fatalf("AuthConfigPath = %q, want %q", got, want)
 	}
 	if got, want := ProviderConfigPath(), filepath.Join(root, "common", "providers", "provider.json"); got != want {

@@ -1,7 +1,7 @@
 // `niq token` manages the gateway's API tokens: named credentials a
 // programmatic caller (CI job, TUI on another machine, niq-acp) presents as
 // `Authorization: Bearer <token>`, so it does not have to hold the operator's
-// basic-auth password. Entries live in common/tokens.json as digests only; the
+// basic-auth password. Entries live in gateway/host/tokens.json as digests only; the
 // plaintext of a token is printed once at creation.
 //
 // Tokens gate the same surface basic auth does and are independent of the

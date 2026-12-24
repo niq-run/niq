@@ -3,10 +3,10 @@
 // terminal (or the shell sending SIGHUP) no longer takes the service down.
 // `niq status` / `niq stop` / `niq restart` operate on the recorded process.
 //
-// The record lives at <niq root>/shell.json: the child writes it as soon as
-// its listen socket is bound, and the parent waits for it (and for the port to
-// answer) before printing the banner, so both agree on the resolved address
-// even when the user passed ":0".
+// The record lives at <niq root>/gateway/host/runtime.json: the child writes
+// it as soon as its listen socket is bound, and the parent waits for it (and
+// for the port to answer) before printing the banner, so both agree on the
+// resolved address even when the user passed ":0".
 package cli
 
 import (
@@ -44,9 +44,9 @@ type shellState struct {
 // choice that also requires basic auth.
 const defaultAddr = "127.0.0.1:9527"
 
-func shellStatePath() string { return filepath.Join(store.Root(), "shell.json") }
+func shellStatePath() string { return store.GatewayRuntimePath() }
 
-// setupLogging sends the shell daemon's output to <root>/niq.log.
+// setupLogging sends the shell daemon's output to <root>/logs/niq.log.
 func setupLogging() {
 	path := shellLogPath()
 	_ = os.MkdirAll(filepath.Dir(path), 0755)
@@ -58,7 +58,7 @@ func setupLogging() {
 	log.SetOutput(f)
 }
 
-func shellLogPath() string { return filepath.Join(store.Root(), "niq.log") }
+func shellLogPath() string { return store.GatewayLogPath() }
 
 func readShellState() (*shellState, bool) {
 	b, err := os.ReadFile(shellStatePath())
@@ -76,7 +76,7 @@ func readShellState() (*shellState, bool) {
 // a temp file and a rename so a reader (the starting parent, `niq status`)
 // never sees a half-written record.
 func writeShellState(st *shellState) {
-	if err := os.MkdirAll(store.Root(), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(shellStatePath()), 0700); err != nil {
 		log.Printf("[shell] record pid file: %v", err)
 		return
 	}
@@ -368,7 +368,7 @@ func restartControl(withProjects bool) error {
 			addr = saved
 		}
 	}
-	// Credentials survive in ~/.niq/common/auth.json, so a restart needs no
+	// Credentials survive in ~/.niq/gateway/host/auth.json, so a restart needs no
 	// --auth to keep remote access behind the same basic-auth pair.
 	st, err := ensureGateway(addr, "", askOnTerminal())
 	if err != nil {

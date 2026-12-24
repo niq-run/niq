@@ -1210,7 +1210,7 @@ export const en = {
   'workers.create.configFormat.niw': 'niw (env)',
   'workers.create.configFormat.cli': 'interface worker (JSON)',
   'workers.create.remoteConfig.sdk': 'Set these as the worker SDK’s environment (read via the SDK’s readBusEnv):',
-  'workers.create.remoteConfig.cliHint': 'A ready-to-use @niq.run/interface-worker credential file: save it as ~/.niq/interface.json, or import it with `niq-interface config import --from-file <file>` (it merges with existing sources). It contains a credential — keep it private.',
+  'workers.create.remoteConfig.cliHint': 'A ready-to-use @niq.run/interface-worker instance file: save it as ~/.niq/workers/interface-worker/instances/<name>/worker.json, or import it with `niq-interface config import --from-file <file>` (it merges with existing instances). It contains a credential — keep it private.',
   'workers.create.copyConfig': 'copy configuration',
   'workers.create.downloadConfig': 'download JSON',
   'workers.create.copyCredential': 'copy credential',

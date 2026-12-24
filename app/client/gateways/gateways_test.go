@@ -27,7 +27,7 @@ func TestLoadSavePermissionsAndOverride(t *testing.T) {
 	if err := f.Use("work"); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(home, "common", "gateways.json")
+	p := filepath.Join(home, "gateway", "client", "gateways.json")
 	info, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestLocalDetection(t *testing.T) {
 // local gateway, not a broken config.
 func TestEmptyActiveMeansLocal(t *testing.T) {
 	home := setHome(t)
-	p := filepath.Join(home, "common", "gateways.json")
+	p := filepath.Join(home, "gateway", "client", "gateways.json")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}

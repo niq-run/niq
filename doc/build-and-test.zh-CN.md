@@ -120,7 +120,7 @@ go test -tags e2e ./e2e/suites/cli -run TestE2EStop -v
 
 | 套件 | 驱动什么 | 断言什么 |
 |---|---|---|
-| `cli` | 像用户一样驱动二进制 | 退出码、输出、`shell.json`、端口 |
+| `cli` | 像用户一样驱动二进制 | 退出码、输出、`gateway/host/runtime.json`、端口 |
 | `bus` | 以 dial-in 身份接真实 HTTP 传输 | 定向投递、广播、活动连接上的 ACL 变更、请求-回复、transient 与持久历史 |
 | `worker` | 内置 worker 类型 | timer 触发、workspace 挂载、directory 名册、program 存储、host 生命周期、一轮桩模型推理 |
 

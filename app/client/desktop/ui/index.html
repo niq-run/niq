@@ -420,7 +420,7 @@
       </div>
     </header>
     <div class="view-body">
-      <p class="view-hint">远程网关与 niq CLI 共用 ~/.niq/common/gateways.json（仅本人可读）。</p>
+      <p class="view-hint">远程网关与 niq CLI 共用 ~/.niq/gateway/client/gateways.json（仅本人可读）。</p>
       <p class="note" id="manager-note"></p>
       <div id="list"></div>
     </div>
@@ -482,7 +482,7 @@
       </div>
       <div class="modal-body">
         <p class="confirm-text">删除网关 <strong id="del-name"></strong>？</p>
-        <p class="confirm-hint">会从 ~/.niq/common/gateways.json 移除这条记录。删除正在使用的网关会切回本机网关。</p>
+        <p class="confirm-hint">会从 ~/.niq/gateway/client/gateways.json 移除这条记录。删除正在使用的网关会切回本机网关。</p>
         <div class="modal-error" id="del-error" hidden></div>
       </div>
       <div class="modal-foot">
@@ -515,7 +515,7 @@
     '浅色': 'Light',
     '返回': 'Back',
     '连接新网关': 'Connect a New Gateway',
-    '远程网关与 niq CLI 共用 ~/.niq/common/gateways.json（仅本人可读）。': 'Remote gateways share ~/.niq/common/gateways.json with the niq CLI (readable by you only).',
+    '远程网关与 niq CLI 共用 ~/.niq/gateway/client/gateways.json（仅本人可读）。': 'Remote gateways share ~/.niq/gateway/client/gateways.json with the niq CLI (readable by you only).',
     '关闭': 'Close',
     '名称': 'Name',
     '菜单和命令行里的网关 ID，只能包含字母、数字、-、_ 和 .': 'The gateway id used in menus and the CLI: letters, digits, -, _ and . only',
@@ -530,7 +530,7 @@
     '取消': 'Cancel',
     '连接': 'Connect',
     '删除网关': 'Delete Gateway',
-    '会从 ~/.niq/common/gateways.json 移除这条记录。删除正在使用的网关会切回本机网关。': 'This removes the entry from ~/.niq/common/gateways.json. Deleting the gateway in use switches back to the local one.',
+    '会从 ~/.niq/gateway/client/gateways.json 移除这条记录。删除正在使用的网关会切回本机网关。': 'This removes the entry from ~/.niq/gateway/client/gateways.json. Deleting the gateway in use switches back to the local one.',
     '启动失败': 'Failed to start',
     '用户名密码': 'username and password',
     '还没有远程网关。点右上角「连接新网关」添加一台。': 'No remote gateways yet. Use “Connect a New Gateway” in the header to add one.',
@@ -541,7 +541,7 @@
     '编辑': 'Edit',
     '删除': 'Delete',
     '留空表示沿用已保存的令牌。': 'Leave empty to keep the saved token.',
-    '令牌只保存在本机 ~/.niq/common/gateways.json。': 'The token is stored only in ~/.niq/common/gateways.json on this machine.',
+    '令牌只保存在本机 ~/.niq/gateway/client/gateways.json。': 'The token is stored only in ~/.niq/gateway/client/gateways.json on this machine.',
     '用户名和密码都留空表示沿用已保存的值。': 'Leave both empty to keep the saved values.',
     '用户名和密码需要同时填写。': 'Fill in both the username and the password.',
     '该网关不需要认证。': 'This gateway needs no authentication.',
@@ -794,7 +794,7 @@
     const edit = state.modal === 'edit';
     let hint = '';
     if (kind === 'token') {
-      hint = edit ? t('留空表示沿用已保存的令牌。') : t('令牌只保存在本机 ~/.niq/common/gateways.json。');
+      hint = edit ? t('留空表示沿用已保存的令牌。') : t('令牌只保存在本机 ~/.niq/gateway/client/gateways.json。');
     } else if (kind === 'basic') {
       hint = edit ? t('用户名和密码都留空表示沿用已保存的值。') : t('用户名和密码需要同时填写。');
     } else {

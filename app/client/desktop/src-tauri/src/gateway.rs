@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// The gateway's remembered default address (`~/.niq/common/config.json`).
+/// The gateway's remembered default address (`~/.niq/gateway/host/config.json`).
 pub const DEFAULT_URL: &str = "http://127.0.0.1:9527";
 
 /// The local Vite dev server the shell's 开发模式 switches to.
@@ -31,9 +31,9 @@ fn niq_root() -> Option<PathBuf> {
     }
 }
 
-/// The shared gateway list (`<root>/common/gateways.json`).
+/// The shared gateway list (`<root>/gateway/client/gateways.json`).
 fn gateways_path() -> Option<PathBuf> {
-    Some(niq_root()?.join("common").join("gateways.json"))
+    Some(niq_root()?.join("gateway").join("client").join("gateways.json"))
 }
 
 // MARK: - The CLI on this machine
@@ -202,11 +202,14 @@ fn parse_authority_with(url: &str, prefix: &str) -> Option<(String, u16)> {
     }
 }
 
-/// The address the CLI recorded in `<niq root>/shell.json`
+/// The address the CLI recorded in `<niq root>/gateway/host/runtime.json`
 /// (`{"pid","addr","bound","started"}`), without needing a binary to run.
 pub fn shell_record_url() -> Option<String> {
     let root = niq_root()?;
-    let text = std::fs::read_to_string(root.join("shell.json")).ok()?;
+    let text = std::fs::read_to_string(
+        root.join("gateway").join("host").join("runtime.json"),
+    )
+    .ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let bound = value.get("bound")?.as_str()?;
     // "127.0.0.1:9527" | "[::]:9527" | ":9527" → the port (loopback only).
@@ -816,8 +819,8 @@ mod tests {
     fn active_entry_parses_url_and_token() {
         let root =
             std::env::temp_dir().join(format!("niq-desktop-gateways-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("common")).unwrap();
-        let path = root.join("common").join("gateways.json");
+        std::fs::create_dir_all(root.join("gateway").join("client")).unwrap();
+        let path = root.join("gateway").join("client").join("gateways.json");
         std::fs::write(
             &path,
             r#"{"active":"work","entries":[{"id":"home","url":"http://127.0.0.1:9527"},{"id":"work","url":"https://gw.example:9527/","auth":{"token":"niq_t"}}]}"#,
@@ -880,10 +883,10 @@ mod menu_tests {
     #[test]
     fn set_active_persists_choice() {
         let home = std::env::temp_dir().join(format!("niq-desktop-active-{}", std::process::id()));
-        std::fs::create_dir_all(home.join("common")).unwrap();
+        std::fs::create_dir_all(home.join("gateway").join("client")).unwrap();
         std::env::set_var("NIQ_HOME", &home);
         std::env::set_var("NIQ_GATEWAYS_CONFIG", "");
-        let path = home.join("common").join("gateways.json");
+        let path = home.join("gateway").join("client").join("gateways.json");
         std::fs::write(
             &path,
             r#"{"entries":[{"id":"a","url":"https://a"},{"id":"b","url":"https://b"}]}"#,
@@ -926,7 +929,7 @@ mod menu_tests {
             value.get("active").is_none(),
             "local choice removes the key"
         );
-        let leftovers: Vec<String> = std::fs::read_dir(home.join("common"))
+        let leftovers: Vec<String> = std::fs::read_dir(home.join("gateway").join("client"))
             .unwrap()
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
