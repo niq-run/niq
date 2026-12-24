@@ -1414,6 +1414,9 @@ interface ThemeCtx {
   // Move a scheme next to another one inside its dark/light group (the order
   // the picker and the manager list it in). before places it above targetId.
   moveSchemeTo: (id: string, targetId: string, before: boolean) => void
+  // Replace the whole displayed scheme order (ids missing from it keep their
+  // shipped order after the named ones).
+  setSchemeOrder: (order: string[]) => void
   // The confirmed scheme per group, so dark and light each keep one active.
   selectedByGroup: { dark: string; light: string }
   activeScheme: ColorScheme
@@ -1458,6 +1461,7 @@ const ThemeContext = createContext<ThemeCtx>({
   textureEnabled: true,
   setTextureEnabled: () => {},
   moveSchemeTo: () => {},
+  setSchemeOrder: () => {},
   selectedByGroup: { dark: DEFAULT_DARK_SCHEME_ID, light: DEFAULT_LIGHT_SCHEME_ID },
   activeScheme: fallbackScheme,
   previewScheme: null,
@@ -1715,6 +1719,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const setSchemeOrder = useCallback((order: string[]) => {
+    setSchemeState((prev) => {
+      const ids = order.filter((id, i) => typeof id === 'string' && order.indexOf(id) === i)
+      if (ids.length > 0 && ids.every((id, i) => prev.order[i] === id) && prev.order.length === ids.length) return prev
+      return { ...prev, order: ids }
+    })
+  }, [])
+
   const confirmScheme = useCallback((id: string) => {
     const scheme = schemes.find((sc) => sc.id === id)
     if (!scheme) return
@@ -1781,7 +1793,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     <ThemeContext.Provider value={{
       dark, mode, setMode, colors,
       schemes, hiddenSchemes: schemeState.hidden, setSchemeHidden,
-      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo,
+      editedSchemes, saveSchemeEdit, resetSchemeEdit, saveSchemeCss, moveSchemeTo, setSchemeOrder,
       textureEnabled: schemeState.textureEnabled, setTextureEnabled,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
