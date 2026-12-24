@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTheme, fontSizes } from '../theme'
+import { useTheme, fontSizes, viewHeaderHeight } from '../theme'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
 import ViewHeader from '../components/shell/ViewHeader'
@@ -123,12 +123,20 @@ export default function ProgramsView({ project, isMobile }: ProgramsViewProps) {
 // name/form/type columns hold their width and long values truncate instead of
 // wrapping at narrow viewport widths.
 function listCell(): React.CSSProperties {
-  return { padding: '8px 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }
+  // 20px line box + 10px padding above/below = 40px, matching the sidebar's
+  // selector rows (20px line + 10px vertical padding).
+  return {
+    padding: '10px 12px', lineHeight: '20px',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0,
+  }
 }
 
-// listHeaderCell: header cells stay on one line too.
+// listHeaderCell: header cells stay on one line too and share the 40px rhythm.
 function listHeaderCell(colors: any): React.CSSProperties {
-  return { padding: '6px 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+  return {
+    padding: '10px 12px', lineHeight: '20px',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+  }
 }
 
 function formLabel(t: (k: any) => string, f?: string): string {
@@ -244,20 +252,23 @@ function ProgramDetailPanel({ name, onClose, onDeleted, onSaved }: PanelProps) {
 
   return (
     <div style={{ flex: 1, width: '100%', minWidth: 0, overflowY: 'auto', fontSize: fontSizes.base, background: colors.bg }}>
-      {/* Sticky header */}
+      {/* Sticky header: same height as the list's ViewHeader so the two
+          headers share one baseline and one continuous bottom rule while the
+          drawer overlays the list. */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', position: 'sticky', top: 0, zIndex: 1,
-        background: colors.bg, borderBottom: '1px solid ' + colors.border, padding: '12px 14px 8px',
+        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', position: 'sticky', top: 0, zIndex: 1,
+        height: viewHeaderHeight(), boxSizing: 'border-box',
+        background: colors.bg, borderBottom: '1px solid ' + colors.border, padding: '0 14px',
       }}>
-        <span style={{ color: locked ? colors.accent : colors.text, fontSize: fontSizes.md, fontWeight: locked ? 'bold' : 'normal' }}>{name}</span>
-        {prog?.form_type && <span style={tag}>{formLabel(t, prog.form_type)}</span>}
-        {locked && <span style={tag}>{t('programs.locked')}</span>}
+        <span style={{ color: locked ? colors.accent : colors.text, fontSize: fontSizes.lg, lineHeight: '22px', fontWeight: locked ? 'bold' : 'normal', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+        {prog?.form_type && <span style={{ ...tag, flexShrink: 0 }}>{formLabel(t, prog.form_type)}</span>}
+        {locked && <span style={{ ...tag, flexShrink: 0 }}>{t('programs.locked')}</span>}
         <span
           onClick={onClose}
           className="btn-hover"
           title={t('detail.close.tooltip')}
           style={{
-            cursor: 'pointer', marginLeft: 'auto', border: '1px solid ' + colors.border, borderRadius: 4,
+            cursor: 'pointer', marginLeft: 'auto', flexShrink: 0, border: '1px solid ' + colors.border, borderRadius: 4,
             padding: '0 8px', color: colors.textDim, fontSize: fontSizes.md, lineHeight: '20px', userSelect: 'none',
           }}
         >
@@ -559,14 +570,15 @@ function ContentTree({ name, paths, colors, selected, onSelect }: {
           onClick={clickable ? () => (isDir ? toggle(key) : onSelect?.(node.path!)) : undefined}
           title={isFile ? node.path : undefined}
           style={{
-            display: 'flex', alignItems: 'center', gap: 5, cursor: clickable ? 'pointer' : 'default', userSelect: 'none',
-            padding: '2px 4px', paddingLeft: depth * 16 + 4, borderRadius: 4,
+            display: 'flex', alignItems: 'center', gap: 6, cursor: clickable ? 'pointer' : 'default', userSelect: 'none',
+            height: 40, boxSizing: 'border-box',
+            padding: '0 8px', paddingLeft: depth * 16 + 8, borderRadius: 4,
             background: isSelected ? colors.bgLight : undefined,
             color: isFile && isSelected ? colors.accent : undefined,
           }}
         >
           <span style={{ width: 10, flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs, textAlign: 'center' }}>{arrow}</span>
-          <span style={{ color: isDir ? colors.textDim : colors.textMuted, fontSize: fontSizes.sm, wordBreak: 'break-all' }}>{node.name}</span>
+          <span style={{ color: isDir ? colors.textDim : colors.textMuted, fontSize: fontSizes.md, lineHeight: '20px', wordBreak: 'break-all' }}>{node.name}</span>
         </div>
         {isDir && expanded && (node.children || []).map((c) => renderNode(c, key + '/' + c.name, depth + 1))}
       </div>
@@ -700,14 +712,15 @@ function ContentList({ name, paths, body, dark, colors, t }: {
         <div
           onClick={viewMain}
           style={{
-            display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', userSelect: 'none',
-            padding: '2px 4px', borderRadius: 4,
+            display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none',
+            height: 40, boxSizing: 'border-box',
+            padding: '0 8px', borderRadius: 4,
             background: isMain ? colors.bgLight : undefined,
             color: isMain ? colors.accent : colors.text,
           }}
         >
           <span style={{ width: 10, flexShrink: 0 }} />
-          <span style={{ fontSize: fontSizes.sm }}>{t('programs.tab.main')}</span>
+          <span style={{ fontSize: fontSizes.md, lineHeight: '20px' }}>{t('programs.tab.main')}</span>
         </div>
         <ContentTree
           name={name}

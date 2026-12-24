@@ -1329,7 +1329,7 @@ export const zh: Record<StringKey, string> = {
   'programs.col.contents': '内容数',
   'programs.contentType.playbook': '手册',
   'programs.contentType.instruction': '指令',
-  'programs.form.prompt': '提示',
+  'programs.form.prompt': '提示词',
   'programs.form.script': '脚本',
   'programs.section.details': '详情',
   'programs.tab.info': '基础信息',

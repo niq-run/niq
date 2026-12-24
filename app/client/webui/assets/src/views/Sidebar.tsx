@@ -251,6 +251,21 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // The non-talk "back to Talk view" prompt fades out before the view changes,
+  // so its text does not vanish in one frame.
+  const [leavingTalkLink, setLeavingTalkLink] = useState(false)
+  const leaveTalkTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(leaveTalkTimerRef.current), [])
+  const leaveForTalk = () => {
+    if (leavingTalkLink) return
+    setLeavingTalkLink(true)
+    // Start the view switch / worker list load right away; the fading prompt
+    // stays as a ghost overlay for 300ms, masking the load instead of delaying it.
+    setView('talk')
+    onNavigate()
+    const reduce = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    leaveTalkTimerRef.current = window.setTimeout(() => setLeavingTalkLink(false), reduce ? 0 : 150)
+  }
   // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
   // elsewhere — the same pair the badges' click handler accepts). On a hovered
   // selector row it swaps the trailing controls for a 查看详情 hint, and the
@@ -2956,7 +2971,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               />
             </div>
           )}
-          {selectorIsPicker ? (<>
+          <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          {selectorIsPicker && (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -3065,7 +3081,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               <div>{t('sidebar.keyboard.hint.menu')}</div>
             </div>
           )}
-          </>) : (
+          </>)}
+          {(!selectorIsPicker || leavingTalkLink) && (
             // No worker list here — just a plain text link, styled like the
             // footer's resource link: no hover background, only a tint to the
             // accent. Clicking it does exactly what clicking the talk view does.
@@ -3073,14 +3090,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // just the words: with nothing else to click there, a dead region
             // around the only control only makes it harder to hit.
             <div
-              className="back-to-talk-link"
-              style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
-              onClick={() => { setView('talk'); onNavigate() }}
+              className={'back-to-talk-link' + (leavingTalkLink ? ' is-leaving' : '')}
+              aria-hidden={selectorIsPicker || undefined}
+              style={{
+                ...(leavingTalkLink
+                  ? { position: 'absolute', inset: 0, zIndex: 2, background: sidebarBg }
+                  : { flex: '1 1 auto', minHeight: 0 }),
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                '--link-idle': colors.textDimmed, '--link-hover': colors.accent,
+                fontSize: optSize, lineHeight: optLine,
+              } as unknown as CSSProperties}
+              onClick={selectorIsPicker ? undefined : leaveForTalk}
               title={t('sidebar.backToTalk')}
             >
               {t('sidebar.backToTalk')}
             </div>
           )}
+          </div>
 
         </div>
       )}
