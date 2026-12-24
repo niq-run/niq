@@ -522,8 +522,9 @@ round opens, `none` after restore):
 | `interrupted` | abort / interrupt (partial preserved or abort note written) | no |
 
 The terminal error response carries the same bit as
-`reason.response{stop_reason:error, meta.retryable}` so a client knows whether
-to offer a retry. A retryable failure never writes the transcript — this now
+`reason.response{stop_reason:error, meta.retryable}` — and the paired
+`reason.end` carries it in its meta too, for lifecycle-only consumers — so a
+client knows whether to offer a retry. A retryable failure never writes the transcript — this now
 includes 429: the former `[system]` rate-limit note is dropped, so the retried
 request has the identical prompt prefix to the failed attempt.
 

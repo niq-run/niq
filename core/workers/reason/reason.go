@@ -1220,15 +1220,29 @@ const (
 // is how the UI hangs the accounting on those tool cards without putting a
 // "meta" key into the tool arguments themselves.
 func (w *BaseReasonWorker) broadcastReasonEnd(traceID string, stopReason StopReason, msg *llm.Message) {
+	w.broadcastReasonEndMeta(traceID, stopReason, msg, nil)
+}
+
+// broadcastReasonEndMeta is broadcastReasonEnd with extra meta keys merged in
+// (used by the failure path to carry retryable so a lifecycle-only consumer
+// knows whether the round can be retried).
+func (w *BaseReasonWorker) broadcastReasonEndMeta(traceID string, stopReason StopReason, msg *llm.Message, extra map[string]any) {
 	payload := map[string]any{
 		"worker_id":   w.ID(),
 		"stop_reason": string(stopReason),
 	}
+	meta := map[string]any{}
 	if msg != nil {
 		// Same shape as reason.response's meta, so consumers share one parser.
 		if u := usageMeta(*msg, w.contextWindow, w.roundBreakdown); u != nil {
-			payload["meta"] = map[string]any{"usage": u}
+			meta["usage"] = u
 		}
+	}
+	for k, v := range extra {
+		meta[k] = v
+	}
+	if len(meta) > 0 {
+		payload["meta"] = meta
 	}
 	evt := event.New(TypeReasonEnd, w.ID(), payload)
 	evt.TraceID = traceID
@@ -1292,6 +1306,6 @@ func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID str
 	})
 	errEvt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), errEvt)
-	w.broadcastReasonEnd(traceID, StopReasonError, nil)
+	w.broadcastReasonEndMeta(traceID, StopReasonError, nil, map[string]any{"retryable": retryable})
 	w.endRoundLocked(ctx, true)
 }

@@ -231,6 +231,26 @@ func TestRateLimitRoundTrip(t *testing.T) {
 	}
 }
 
+// endHasRetryable reports whether a reason.end(error) event carries the given
+// meta.retryable value.
+func endHasRetryable(m *testChannel, want bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.out {
+		if e.Type != TypeReasonEnd {
+			continue
+		}
+		if sr, _ := e.Payload["stop_reason"].(string); sr != string(StopReasonError) {
+			continue
+		}
+		meta, _ := e.Payload["meta"].(map[string]any)
+		if v, ok := meta["retryable"].(bool); ok && v == want {
+			return true
+		}
+	}
+	return false
+}
+
 // hasStopReason reports whether any broadcast reason.end carries stopReason.
 func (m *testChannel) hasStopReason(stopReason string) bool {
 	m.mu.Lock()
@@ -316,6 +336,9 @@ func TestRetryableFailureAndRetry(t *testing.T) {
 	if meta["retryable"] != true {
 		t.Fatalf("error meta = %v, want retryable=true", meta)
 	}
+	if !endHasRetryable(ch, true) {
+		t.Fatal("reason.end(error) must carry meta.retryable=true")
+	}
 	w.mu.Lock()
 	la := w.lastAttempt
 	w.mu.Unlock()
@@ -394,6 +417,9 @@ func TestPermanentFailureIsNotRetryable(t *testing.T) {
 	meta, _ := resp.Payload["meta"].(map[string]any)
 	if meta["retryable"] != false {
 		t.Fatalf("error meta = %v, want retryable=false", meta)
+	}
+	if !endHasRetryable(ch, false) {
+		t.Fatal("reason.end(error) must carry meta.retryable=false")
 	}
 	w.mu.Lock()
 	la := w.lastAttempt
