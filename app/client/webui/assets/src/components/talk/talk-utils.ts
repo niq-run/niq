@@ -271,6 +271,7 @@ export function isToolInvocation(type: string): boolean {
   switch (type) {
     case 'worker.input':
     case 'worker.abort':
+    case 'worker.retry':
     case 'timer.timeout':
     case 'request.cancel':
     case 'reason.start':

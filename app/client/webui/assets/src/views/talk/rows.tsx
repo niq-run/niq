@@ -10,6 +10,7 @@ import { makeMdComponents } from '../../components/talk/MarkdownComponents'
 import CollapsibleCode from '../../components/ui/CollapsibleCode'
 import ThinkingBlock from '../../components/talk/ThinkingBlock'
 import ResponseBlock from '../../components/talk/ResponseBlock'
+import RetryButton from '../../components/talk/RetryButton'
 import SystemReminderBlock from '../../components/talk/SystemReminderBlock'
 import ImageLightbox from '../../components/media/ImageLightbox'
 import {
@@ -374,6 +375,43 @@ function AbortRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
 
 
 
+// RetryRequestRow is the card for a worker.retry control event: the human (or
+// a peer) asked the worker to re-run its last failed round. Same message shape
+// as an abort, with the retry cue instead of stop.
+function RetryRequestRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; ctx: RowCtx }) {
+  const { colors, t } = ctx
+  const target = ctx.addressee(evt)
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
+      <div
+        style={{
+          ...cardBox(ctx, alignRight),
+          textAlign: 'left',
+          boxSizing: 'border-box',
+          background: ctx.contentInputBg,
+          border: '1px solid ' + (alignRight ? colors.accent : colors.border),
+          padding: ctx.tPad,
+          fontSize: ctx.tFontSize,
+          lineHeight: 1.5,
+          color: colors.textDim,
+        }}
+      >
+        <div style={{ marginBottom: 4, display: 'flex', alignItems: 'baseline', gap: 6, justifyContent: alignRight ? 'flex-end' : 'flex-start', flexWrap: 'wrap', rowGap: 4 }}>
+          <MentionTarget id={evt.worker_id} ctx={ctx} arrow={false} bold />
+          {target && <MentionTarget id={target} ctx={ctx} />}
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title={t('talk.retry.hint')}>
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.accent, flexShrink: 0, opacity: 0.7 }} />
+          <span style={{ color: colors.text, fontSize: ctx.tFontSize }}>{t('talk.retry')}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function CancelRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   const { colors, t } = ctx
   const dir = ctx.directionOf(evt)
@@ -444,6 +482,33 @@ function InterruptedRow({ evt, ctx }: { evt: EventPayload; ctx: RowCtx }) {
   )
 }
 
+// RateLimitedRow is the visible notice of a 429 backoff round (reason.end with
+// stop_reason=rate_limited): the round wrote nothing and is waiting for the
+// retry timer, so the notice offers the same retry action to skip the wait.
+function RateLimitedRow({ evt, showBadge, ctx, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; retryable?: boolean }) {
+  const { colors, t } = ctx
+  return (
+    <div key={evt.id} data-evt-id={evt.id} style={{ marginBottom: 6, ...rowBox(ctx, false, true) }}>
+      <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
+      <div style={{ border: '1px solid ' + colors.border, background: ctx.contentBg, padding: ctx.tPad, fontSize: ctx.tFontSize, lineHeight: 1.5, color: colors.textDim }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.toolFailed, flexShrink: 0, opacity: 0.6 }} />
+            <span>{t('talk.rateLimited')}</span>
+          </span>
+          <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
+          <EventDetailLink evt={evt} ctx={ctx} />
+        </div>
+        {retryable && (
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <RetryButton workerId={evt.worker_id} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx }) {
   return (
     <div key={evt.id + '-thinking-' + ctx.thinkingExpanded} style={{ ...rowBox(ctx, false, true) }}>
@@ -453,7 +518,7 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage }) {
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; retryable?: boolean }) {
   // The quote is resolved by TalkRows against the full list; it is absent while
   // the trigger sits outside the loaded window.
   const ref = quote
@@ -499,6 +564,7 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage 
           return ctx.onQuickSend!(text)
         })}
         turnUsage={turnUsage}
+        retryable={retryable}
         viewShown={ctx.viewShown}
       />
     </div>
@@ -519,6 +585,7 @@ const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
   prev.quote?.evtId === next.quote?.evtId &&
   prev.quotePending === next.quotePending &&
+  prev.retryable === next.retryable &&
   turnSig(prev.turnUsage) === turnSig(next.turnUsage),
 )
 
@@ -591,7 +658,17 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divi
     <div key={evt.id} data-evt-id={evt.id} style={outerStyle}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={cardStyle}>
-        <div onClick={() => ctx.toggleExpanded(evt.id)} style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          onClick={() => ctx.toggleExpanded(evt.id)}
+          style={{
+            cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
+            ...(isExpanded ? {
+              position: 'sticky', top: 27, zIndex: 2,
+              margin: '-6px -12px 0', padding: '6px 12px 0',
+              background: ctx.contentBg,
+            } : null),
+          }}
+        >
           <span style={{ width: 8, height: 8, borderRadius: 4, background: statusColor, flexShrink: 0, opacity: 0.5 }} />
           <span style={{ color: colors.text, fontWeight: 600 }}>{t('talk.approval.title')}</span>
           <span style={{ fontFamily: 'monospace', color: colors.text, fontSize: fontSizes.sm }}>{origin}</span>
@@ -775,7 +852,20 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
         className={!isExpanded ? 'block-card' : undefined}
         style={cardStyle}
       >
-        <div onClick={() => ctx.toggleTool(evt.id)} style={{ cursor: 'pointer', userSelect: 'none' }}>
+        <div
+          onClick={() => ctx.toggleTool(evt.id)}
+          style={{
+            cursor: 'pointer', userSelect: 'none',
+            // Expanded argument/result cards can be much taller than the
+            // viewport: keep the call header parked at the top (under the
+            // sticky run chip at 27px, matching ThinkingBlock's header).
+            ...(isExpanded ? {
+              position: 'sticky', top: 27, zIndex: 2,
+              margin: '-6px -12px 0', padding: '6px 12px 0',
+              background: ctx.contentBg,
+            } : null),
+          }}
+        >
           {isMobile ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' }}>
@@ -893,9 +983,9 @@ const MemoToolRow = memo(ToolRowImpl,
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on
 // purpose, so they don't re-render on every event.
 export {
-  MemoInputRow as InputRow, MemoAbortRow as AbortRow,
+  MemoInputRow as InputRow, MemoAbortRow as AbortRow, RetryRequestRow,
   MemoTimeoutRow as TimeoutRow, MemoCancelRow as CancelRow, MemoReasonStartRow as ReasonStartRow,
-  MemoInterruptedRow as InterruptedRow,
+  MemoInterruptedRow as InterruptedRow, RateLimitedRow,
   MemoThinkingRow as ThinkingRow, ResponseRow,
   MemoApprovalRow as ApprovalRow, MemoToolRow as ToolRow,
 }

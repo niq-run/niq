@@ -10,12 +10,14 @@ import TurnUsagePopover from './TurnUsagePopover'
 import FontSizeChoices from '../theme/FontSizeChoices'
 import WidthChoices from '../theme/WidthChoices'
 import TextButton from '../ui/TextButton'
-import QuickSend from './QuickSend'
-import { useFullscreenLive } from './fullscreenLive'
+import FullscreenCorner, { QuickSendContext } from './FullscreenCorner'
+import RetryButton from './RetryButton'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
 import { makeMdComponents } from './MarkdownComponents'
+import StreamingText from './StreamingText'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
+import { isMacDesktopApp } from '../../services/desktop'
 import type { EventPayload } from '../../types'
 
 
@@ -45,6 +47,13 @@ interface ResponseBlockProps {
   // Sends a message from the full-screen reader's quick input (the corner
   // button). Absent outside the talk view, where there is nowhere to send.
   onQuickSend?: (text: string) => Promise<boolean>
+  // Shows the retry action on a terminal failed round (meta.retryable): it
+  // asks the worker to re-run the same transcript without sending a message.
+  // The talk rows only set it for a worker's latest failed response.
+  retryable?: boolean
+  // Live streaming reply text: fade in each newly arrived chunk instead of
+  // re-rendering the whole markdown block abruptly.
+  streaming?: boolean
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -212,7 +221,7 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
 // Dismissal is Escape or the corner button; the backdrop deliberately does not
 // close it, because a click that ends a text selection would otherwise throw
 // the reader out mid-sentence.
-function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend }: {
+function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend, streaming = false }: {
   text: string
   dark: boolean
   colors: any
@@ -222,6 +231,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
   // The quick message box in the corner; omitted when the reader has no way
   // to send (it is opened outside a conversation).
   onQuickSend?: (text: string) => Promise<boolean>
+  streaming?: boolean
 }) {
   // The reader's own size and measure, not the conversation's: the two are
   // independent, so Cmd+wheel or the corner control in one leaves the other
@@ -244,72 +254,6 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
   closeRef.current = onClose
   useEffect(() => pushEscape(() => closeRef.current()), [])
 
-  // Live cues from the conversation behind the reader. A reader opened while
-  // the conversation has events remembers the tail it opened on; any later
-  // relevant event (a quick-sent message, a response, a tool activity) becomes
-  // an unread cue until the reader leaves. Worker activity reuses the same
-  // breathing accent / accent-border language as the jump-to-bottom button.
-  const live = useFullscreenLive()
-  const openingTailRef = useRef(live.tailId)
-  const [newSinceOpen, setNewSinceOpen] = useState(false)
-  useEffect(() => {
-    const tail = live.tailId
-    if (!tail) return
-    if (openingTailRef.current === undefined) {
-      openingTailRef.current = tail
-      return
-    }
-    if (tail !== openingTailRef.current) setNewSinceOpen(true)
-  }, [live.tailId])
-  const active = live.active
-  const unread = live.unread || newSinceOpen
-  // Working wins while the worker is active; once it finishes, an unread
-  // result turns the same button into the "view new messages" action.
-  const liveLabel = active
-    ? t('response.fullscreen.live.working')
-    : unread
-      ? t('response.fullscreen.live.unread')
-      : ''
-  const liveTitle = active
-    ? t('response.fullscreen.live.workingTitle')
-    : t('response.fullscreen.live.unreadTitle')
-  const returnToLatest = () => { onClose(); live.returnToLatest?.() }
-  const liveStatus = liveLabel ? (
-    <span
-      key={`${colors.bg}|${colors.accent}`}
-      role="button"
-      tabIndex={0}
-      className={'btn-hover fullscreen-live-btn' + (active ? ' is-active' : '')}
-      data-fullscreen-live=""
-      data-state={active ? 'working' : 'unread'}
-      data-active={active ? '' : undefined}
-      data-unread={unread ? '' : undefined}
-      title={liveTitle}
-      aria-label={liveTitle}
-      onClick={returnToLatest}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          returnToLatest()
-        }
-      }}
-      style={{
-        // Same rectangular action-button language as the nearby quick-send
-        // button, so the corner reads as one control group rather than a round
-        // badge floating next to a pill.
-        cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        background: colors.bg,
-        border: '1px solid ' + colors.accent,
-        color: colors.accent,
-        fontSize: fontSizes.sm, whiteSpace: 'nowrap',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.15)', userSelect: 'none',
-      }}
-    >
-      <span className="fullscreen-live-label">{liveLabel}</span>
-    </span>
-  ) : null
-
   if (!placement) return null
   return createPortal(
     <FullscreenLayerContext.Provider value={layerEl}>
@@ -330,6 +274,12 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
           overflow: 'hidden',
         }}
       >
+        {isMacDesktopApp() && (
+          <div
+            data-tauri-drag-region="deep"
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 48, zIndex: 600 }}
+          />
+        )}
         <div style={{
           position: 'absolute', inset: 0, overflowY: 'auto',
           WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
@@ -337,28 +287,46 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
           <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
             {/* Line length is what the bubble never gets right in fullscreen:
                 cap the measure and let the text breathe at reading size. */}
-            <div
-              className="md-content md-fullscreen"
-              style={{
-                width: '100%', maxWidth: width + '%',
-                fontSize: Math.round(fontSizes.md * fontScale),
-                lineHeight: 1.75,
-                // The same body tone as the card: entering full screen must not
-                // change how the text reads, only how much room it has.
-                color: colors.replyText,
-              }}
-            >
-              <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
-            </div>
+            <QuickSendContext.Provider value={onQuickSend}>
+              {streaming ? (
+                <StreamingText
+                  text={text}
+                  className="md-content md-fullscreen"
+                  style={{
+                    width: '100%', maxWidth: width + '%',
+                    fontSize: Math.round(fontSizes.md * fontScale),
+                    lineHeight: 1.75, color: colors.replyText,
+                    whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere',
+                  }}
+                />
+              ) : (
+                <div
+                  className="md-content md-fullscreen"
+                  style={{
+                    width: '100%', maxWidth: width + '%',
+                    fontSize: Math.round(fontSizes.md * fontScale),
+                    lineHeight: 1.75,
+                    // The same body tone as the card: entering full screen must not
+                    // change how the text reads, only how much room it has.
+                    color: colors.replyText,
+                  }}
+                >
+                  <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+                </div>
+              )}
+            </QuickSendContext.Provider>
           </div>
         </div>
         {/* The reader's controls, top right: text size beside the close mark
             (the reading surface owns its own size, so the control belongs to
             the page chrome, not the corner). */}
-        <div style={{
-          position: 'absolute', top: 14, right: 18, zIndex: 601,
-          display: 'flex', alignItems: 'center', gap: 10,
-        }}>
+        <div
+          data-tauri-drag-region="false"
+          style={{
+            position: 'absolute', top: 14, right: 18, zIndex: 601,
+            display: 'flex', alignItems: 'center', gap: 10,
+          }}
+        >
           <FullscreenSizeControl colors={colors} t={t} />
           <span
             onClick={onClose}
@@ -375,7 +343,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
             {'\u2715'}
           </span>
         </div>
-        {onQuickSend && <QuickSend onSend={onQuickSend} status={liveStatus} position={placement.contained ? 'absolute' : 'fixed'} />}
+        <FullscreenCorner onSend={onQuickSend} onClose={onClose} position={placement.contained ? 'absolute' : 'fixed'} />
       </div>
     </FullscreenLayerContext.Provider>,
     placement.target,
@@ -386,11 +354,17 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend 
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false }: {
   text: string
+  // A terminal failure block (stop_reason=error) omits the reading actions
+  // (copy / back to top / full screen): it is an error notice, not a reply.
+  failure?: boolean
   // When the response landed; shown in the footer, at the end of the copy row.
   // Undefined while streaming, when there is no final time yet.
   timestamp?: number
+  // Set on a retryable failed round: the retry action sits INSIDE this block,
+  // below the error text, like the approval block's inline actions.
+  retryWorkerId?: string
   // This round's wall clock / time-to-first-token, from reason.response meta.
   // Zero/undefined while streaming or on older events (no meta).
   durationMs?: number
@@ -404,6 +378,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   onScrollToTop?: () => void
   // See ResponseBlockProps.onQuickSend.
   onQuickSend?: (text: string) => Promise<boolean>
+  // Live streaming reply text.
+  streaming?: boolean
 }) {
   const { contentInputBg } = useTheme()
   const [copied, setCopied] = useState(false)
@@ -502,14 +478,30 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         color: colors.replyText,
       }}
     >
-      <div className="md-content">
-        <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
-      </div>
+      <QuickSendContext.Provider value={onQuickSend}>
+        {streaming ? (
+          <StreamingText
+            text={text}
+            className="md-content"
+            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere' }}
+          />
+        ) : (
+          <div className="md-content">
+            <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
+          </div>
+        )}
+      </QuickSendContext.Provider>
+      {retryWorkerId && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <RetryButton workerId={retryWorkerId} />
+        </div>
+      )}
       {/* Footer: copy + back-to-top + fullscreen on the left, when the reply
           landed on the right. Marked so the card's shift-click gesture leaves
           these controls alone. */}
       <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
         {/* No gap of its own: the buttons' 6px side padding is the spacing. */}
+        {!failure && (
         <span style={{ display: 'inline-flex', alignItems: 'center' }}>
           <TextButton
             size="xs"
@@ -583,6 +575,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             </span>
           </span>
         </span>
+        )}
         {timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
             {durationMs ? (
@@ -626,6 +619,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           text={text} dark={dark} colors={colors} t={t} mode={full}
           onClose={() => setFull(null)}
           onQuickSend={onQuickSend}
+          streaming={streaming}
         />
       )}
     </div>
@@ -714,10 +708,11 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend, retryable = false, streaming = false }: ResponseBlockProps) {
   const { dark, colors, contentInputBg } = useTheme()
   const { t } = useI18n()
   const text = getContentText(evt)
+  const failed = evt.payload?.stop_reason === 'error'
   const round = getRoundMeta(evt)
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
@@ -732,7 +727,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} />
       </div>
     )
   }
@@ -791,7 +786,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} />
     </div>
   )
 }

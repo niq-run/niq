@@ -431,6 +431,12 @@ export async function abortWorker(target: string): Promise<void> {
   })
 }
 
+// retryWorker asks a reason worker to re-run its last failed round with the
+// same transcript (the worker.retry control event). It writes no message.
+export async function retryWorker(id: string): Promise<void> {
+  await sendWorkerEvent(id, 'worker.retry', { retry_source: 'user' })
+}
+
 export async function fetchWorkers(): Promise<WorkerInfo[]> {
   const res = await fetch(p('/api/workers'))
   return res.json()

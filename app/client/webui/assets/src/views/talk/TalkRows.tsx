@@ -2,7 +2,7 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isToolEvent, isToolInvocation, isToolResult, toolCallId,
@@ -21,8 +21,8 @@ import { buildBlocks, type RowRun } from './timeline'
 import { normalizeAgentEvents } from './agentEvents'
 import { resolveQuotes, type QuotedTrigger } from './quotes'
 import {
-  InputRow, AbortRow, TimeoutRow,
-  CancelRow, ReasonStartRow, InterruptedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
+  InputRow, AbortRow, RetryRequestRow, TimeoutRow,
+  CancelRow, ReasonStartRow, InterruptedRow, RateLimitedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
   RowBadge,
 } from './rows'
 
@@ -47,6 +47,15 @@ export interface TalkRowsProps {
   // quoted trigger has not loaded yet reserves the quote box (loading) only
   // while this is true; once the store is exhausted a missing trigger is final.
   mayHaveOlder?: boolean
+  // A live streaming tail follows the rows for the same speaker. The last
+  // row's trailing avatar would sit between the run and that live block (and
+  // duplicate the streaming block's own badge), so suppress it until the
+  // stream settles into real rows.
+  streamingTail?: boolean
+  // Live streaming tail. It renders inside the final open process run so the
+  // turn stays one visual group until the terminal response lands; folded or
+  // absent runs fall back to rendering it after the rows.
+  tail?: ReactNode
   ctx: RowCtx
 }
 
@@ -227,7 +236,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTail = false, tail, ctx }: TalkRowsProps) {
   // Each run's explicit open/closed choice, keyed by the stable visible-block id
   // (absent = the default). The summary chip is always shown; this only tracks
   // whether the reader flipped a run from its default. A run keeps its key as
@@ -263,6 +272,55 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     }
     return merged
   }, [displayEvents, resultByRequestId])
+  // Failed rounds that may offer a retry button: only the latest reason.response
+  // of a worker, when the failure is classified retryable and no newer round
+  // has started. The bit rides on reason.response meta (and on the paired
+  // reason.end meta for lifecycle-only consumers); an older error above a newer
+  // answer is history, not a prompt.
+  const retryableResponseIds = useMemo(() => {
+    const ids = new Set<string>()
+    const retryableTraces = new Set<string>()
+    const latestResponseByWorker = new Map<string, { evt: EventPayload; idx: number }>()
+    const lastStartIdxByWorker = new Map<string, number>()
+    displayEvents.forEach((evt, i) => {
+      const wid = evt.worker_id || ''
+      if (evt.type === 'reason.start') lastStartIdxByWorker.set(wid, i)
+      if (evt.type === 'reason.end' && evt.payload?.stop_reason === 'error') {
+        const meta = evt.payload?.meta as Record<string, unknown> | undefined
+        if (meta?.retryable === true && evt.trace_id) retryableTraces.add(evt.trace_id)
+      }
+      if (evt.type === 'reason.response') latestResponseByWorker.set(wid, { evt, idx: i })
+    })
+    for (const [wid, { evt, idx }] of latestResponseByWorker) {
+      if (evt.payload?.stop_reason !== 'error') continue
+      const meta = evt.payload?.meta as Record<string, unknown> | undefined
+      if (!(meta?.retryable === true || (evt.trace_id && retryableTraces.has(evt.trace_id)))) continue
+      if ((lastStartIdxByWorker.get(wid) ?? -1) > idx) continue
+      ids.add(evt.id)
+    }
+    return ids
+  }, [displayEvents])
+  // The same rule for the 429 waiting notice (a reason.end with
+  // stop_reason=rate_limited, which has no reason.response): latest end of the
+  // worker, meta.retryable=true, and no newer round started.
+  const retryableRateLimitedEndIds = useMemo(() => {
+    const ids = new Set<string>()
+    const latestEndByWorker = new Map<string, { evt: EventPayload; idx: number }>()
+    const lastStartIdxByWorker = new Map<string, number>()
+    displayEvents.forEach((evt, i) => {
+      const wid = evt.worker_id || ''
+      if (evt.type === 'reason.start') lastStartIdxByWorker.set(wid, i)
+      if (evt.type === 'reason.end') latestEndByWorker.set(wid, { evt, idx: i })
+    })
+    for (const [wid, { evt, idx }] of latestEndByWorker) {
+      if (evt.payload?.stop_reason !== 'rate_limited') continue
+      const meta = evt.payload?.meta as Record<string, unknown> | undefined
+      if (meta?.retryable !== true) continue
+      if ((lastStartIdxByWorker.get(wid) ?? -1) > idx) continue
+      ids.add(evt.id)
+    }
+    return ids
+  }, [displayEvents])
   // Per-trigger totals, keyed by the response that displays them (see
   // computeTurnUsage). Computed once per render over the scoped list; a turn
   // whose trigger is above the window comes from the backfill instead.
@@ -288,15 +346,18 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       const u = getUsageParts(evt, ctx.t)
       if (u.left || u.right) roundUsage.set(key, u)
       else roundUsage.delete(key)
-      // reason.end only closes the round's accounting; it is not a row.
-      continue
+      // reason.end normally only closes the round's accounting, not a row. The
+      // rate-limited pause is the exception: it has no reason.response, so its
+      // notice row (with the retry action) is rendered from this end event.
+      if (evt.payload?.stop_reason !== 'rate_limited') continue
+    } else {
+      // Response-only mode hides the intermediate process — reasoning start,
+      // thinking, reasoning interruptions, tool invocations (the domain-typed
+      // request starters) and the request.* lifecycle (cancels). The
+      // reason.response / worker.input terminal content is the only thing left
+      // visible.
+      if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
     }
-    // Response-only mode hides the intermediate process — reasoning start,
-    // thinking, reasoning interruptions, tool invocations (the domain-typed
-    // request starters) and the request.* lifecycle (cancels). The
-    // reason.response / worker.input terminal content is the only thing left
-    // visible.
-    if (responseOnly && (evt.type === 'reason.start' || evt.type === 'reason.thinking' || evt.type === 'reason.interrupted' || isToolEvent(evt.type) || isToolInvocation(evt.type))) continue
     // A terminal result answers an invocation and is merged into that
     // invocation's card; it never renders as its own row. Skipping it before
     // the avatar bookkeeping also avoids its callee worker id advancing the
@@ -417,12 +478,16 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         return <InputRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
       case 'worker.abort':
         return <AbortRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
+      case 'worker.retry':
+        return <RetryRequestRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
       case 'timer.timeout':
         return <TimeoutRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} ctx={ctx} />
       case 'request.cancel':
         return <CancelRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.interrupted':
         return <InterruptedRow key={evt.id} evt={evt} ctx={ctx} />
+      case 'reason.end':
+        return <RateLimitedRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} retryable={retryableRateLimitedEndIds.has(evt.id)} />
       case 'reason.start':
         return <ReasonStartRow key={evt.id} evt={evt} ctx={ctx} />
       case 'reason.thinking':
@@ -437,7 +502,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         // shift the rows below. A completed lookup with no trigger drops the
         // placeholder instead of leaving it pending forever.
         const quotePending = !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
-        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending} turnUsage={turnUsage[evt.id]} />
+        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending} turnUsage={turnUsage[evt.id]} retryable={retryableResponseIds.has(evt.id)} />
       }
       case 'approval.request':
       case 'elicitation.request': {
@@ -498,9 +563,11 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
 
   // The speaker marker closes a run; it travels with whatever ends the run, so
   // a collapsed run keeps it too (below the chip) rather than swallowing it.
+  const lastVisibleIdx = visibleIdx.length > 0 ? visibleIdx[visibleIdx.length - 1] : -1
   const trailFor = (i: number): React.ReactNode => {
     const trail = trails[i]
     if (!trail || rowFacts[i].alignRight) return null
+    if (streamingTail && i === lastVisibleIdx) return null
     return <TrailMarker key={rowFacts[i].evt.id + '-trail'} workerId={trail} usage={trailUsage[i]} ctx={ctx} />
   }
 
@@ -534,7 +601,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
-  for (const block of blocks) {
+  let tailPlaced = false
+  for (let bi = 0; bi < blocks.length; bi++) {
+    const block = blocks[bi]
+    const isLastBlock = bi === blocks.length - 1
     // One zero-height marker per visible block: the scroller counts these and
     // anchors on them, so a folded run stays one layout unit even while its
     // events grow at either end.
@@ -598,10 +668,11 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
             {trailFor(j)}
           </Fragment>
         ))}
+        {open && isLastBlock && tail && (() => { tailPlaced = true; return tail })()}
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
       </Fragment>,
     )
   }
-  return <>{nodes}</>
+  return <>{nodes}{tail && !tailPlaced ? tail : null}</>
 }
