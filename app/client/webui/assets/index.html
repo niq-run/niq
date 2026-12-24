@@ -2,8 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- PWA / standalone shell. Paths are relative so the same bundle installs
+         from the control plane ("/") and from a project page ("/p/<id>/"): the
+         manifest resolves against whichever URL served it, and start_url/scope
+         keep the app pinned to that page. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- Immersive status bar: the theme-color (kept in sync with the active
+         palette by App) tints Android Chrome / the installed app's status bar.
+         On iOS the web app draws under a translucent status bar and pads itself
+         with env(safe-area-inset-*), so the bar takes the app's own background. -->
+    <meta name="theme-color" content="#1f1f1f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="niq" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="niq" />
     <link rel="icon" type="image/svg+xml" href="/niq_logo.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <title>niq</title>
     <style>
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

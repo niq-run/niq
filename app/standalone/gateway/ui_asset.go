@@ -28,7 +28,7 @@ type uiFile struct {
 // is mostly JavaScript/CSS/HTML; fonts and images are already compressed.
 func compressible(rel string) bool {
 	switch strings.ToLower(pathpkg.Ext(rel)) {
-	case ".js", ".mjs", ".css", ".html", ".htm", ".svg", ".json", ".map", ".txt", ".xml", ".wasm":
+	case ".js", ".mjs", ".css", ".html", ".htm", ".svg", ".json", ".webmanifest", ".map", ".txt", ".xml", ".wasm":
 		return true
 	}
 	return false
@@ -112,7 +112,14 @@ func (g *Gateway) serveUIFile(w stdhttp.ResponseWriter, r *stdhttp.Request, fsys
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("ETag", tag)
-	if ct := mime.TypeByExtension(pathpkg.Ext(rel)); ct != "" {
+	// Go's mime table has no entry for the PWA manifest extension, and a
+	// sniffed text/plain answer makes browsers reject the manifest.
+	ext := pathpkg.Ext(rel)
+	ct := mime.TypeByExtension(ext)
+	if strings.EqualFold(ext, ".webmanifest") {
+		ct = "application/manifest+json"
+	}
+	if ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	stdhttp.ServeContent(w, r, rel, time.Time{}, bytes.NewReader(body))

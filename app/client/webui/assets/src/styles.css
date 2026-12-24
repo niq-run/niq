@@ -14,13 +14,22 @@ html, body {
   overscroll-behavior: none;
 }
 
-/* Fixed full-height app shell: 100vh fallback, 100dvh on iOS 16+. */
+/* Fixed full-height app shell: 100vh fallback, 100dvh on iOS 16+, then the
+   visual viewport when the hook has measured it. The on-screen keyboard shrinks
+   only the visual viewport on phones (iOS Safari overlays the keyboard on the
+   layout viewport; Android Chrome keeps the layout viewport by default too), so
+   a 100dvh shell would still reach behind it and hide the bottom composer.
+   --niq-vv-top keeps the shell inside the visible part when the browser scrolls
+   the visual viewport to reveal a focused field. */
 .app-shell {
   height: 100vh;
+  height: var(--niq-vv-height, 100vh);
+  top: var(--niq-vv-top, 0px);
 }
 @supports (height: 100dvh) {
   .app-shell {
     height: 100dvh;
+    height: var(--niq-vv-height, 100dvh);
   }
 }
 

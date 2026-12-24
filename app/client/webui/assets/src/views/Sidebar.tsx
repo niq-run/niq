@@ -1670,7 +1670,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : dividerGlow,
     background: sidebarBg,
     borderRight: '1px solid ' + dividerColor,
-    padding: '0 24px 16px',
+    // Immersive status bar / home indicator: the drawer runs edge to edge, so
+    // its content pads itself clear of the notch and the gesture bar.
+    padding: 'env(safe-area-inset-top, 0px) 24px calc(16px + env(safe-area-inset-bottom, 0px))',
     display: 'flex',
     flexDirection: 'column',
     gap: 0,

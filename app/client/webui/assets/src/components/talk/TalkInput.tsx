@@ -61,16 +61,23 @@ const MIN_BOX_H = 56
 // panel's own chrome (grip strip, action row, padding) and a usable slice
 // of the conversation above.
 const RESERVED_H = 240
+// The viewport height the composer may use: the *visual* viewport when the
+// browser exposes it. A phone's on-screen keyboard shrinks only the visual
+// viewport (see hooks/useVisualViewport); the layout viewport
+// (window.innerHeight) stays full size, so measuring it would let the box grow
+// behind the keyboard.
+function visibleViewportHeight(): number {
+  if (typeof window === 'undefined') return 800
+  return window.visualViewport ? window.visualViewport.height : window.innerHeight
+}
 // The tallest the box may get, so the conversation never disappears.
 function maxBoxHeight(): number {
-  const h = typeof window !== 'undefined' ? window.innerHeight : 800
-  return Math.max(MIN_BOX_H, h - RESERVED_H)
+  return Math.max(MIN_BOX_H, visibleViewportHeight() - RESERVED_H)
 }
 // The expand preset: a fairly tall box, but never more than the room the
 // layout can spare.
 function expandedBoxHeight(): number {
-  const h = typeof window !== 'undefined' ? window.innerHeight : 800
-  return Math.round(Math.min(maxBoxHeight(), h * 0.45))
+  return Math.round(Math.min(maxBoxHeight(), visibleViewportHeight() * 0.45))
 }
 
 // skillMatches is the skill picker's case-insensitive filter: every

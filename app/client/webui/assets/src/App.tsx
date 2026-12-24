@@ -32,6 +32,7 @@ import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
+import { useVisualViewport } from './hooks/useVisualViewport'
 import { FocusProvider, type FocusContextValue, type FocusOwner } from './keyboard/focus'
 import { useWindowCommands } from './keyboard/useWindowCommands'
 import { useGlobalKeys } from './keyboard/useGlobalKeys'
@@ -439,6 +440,9 @@ export default function App() {
   const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
+  // Keep the fixed shell (and the composer at its bottom edge) above the
+  // on-screen keyboard: the keyboard shrinks the visual viewport only.
+  useVisualViewport()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   // The current project's API base ('' on the control surface), derived from
   // the pathname at render time so an in-SPA project switch is seen at once.
@@ -450,6 +454,16 @@ export default function App() {
     document.body.style.background = colors.bg
     const root = document.getElementById('root')
     if (root) root.style.background = colors.bg
+    // System chrome around the page (Android status bar / installed app,
+    // Safari's tab bar) follows the active palette, so the immersive bar reads
+    // as part of the app instead of the static default in index.html.
+    let meta = document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (!meta) {
+      meta = document.createElement('meta')
+      meta.name = 'theme-color'
+      document.head.appendChild(meta)
+    }
+    meta.content = colors.bg
   }, [colors.bg])
 
   // Mirror the theme onto <html> as well: styles.css keys off [data-theme],
@@ -457,6 +471,10 @@ export default function App() {
   // attribute has to live on the root for those subtree rules to apply.
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    // Native controls and the browser's own surfaces (scrollbars, the
+    // standalone status bar text where the OS picks by scheme) follow the
+    // palette's polarity, not the OS preference the scheme was derived from.
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
   }, [dark])
 
   // ── State ──
