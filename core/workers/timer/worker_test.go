@@ -119,6 +119,34 @@ func TestElapseFiresReminder(t *testing.T) {
 
 // TestAbsoluteTimerAt verifies the "at" tool schedules a reminder from an
 // RFC3339 fire_at and delivers it as a worker.input.
+// TestElapseDeliversCustomEvent verifies deliver_event + payload make the
+// timer fire a typed event to the caller instead of a worker.input reminder,
+// carrying the payload plus the timer id.
+func TestElapseDeliversCustomEvent(t *testing.T) {
+	ch := &stubChannel{}
+	w := New(Config{ID: "timer", Bus: ch})
+	w.DispatchExtension(toolCall("elapse", "niq_rl_1", "r1", map[string]any{
+		"duration_ms":   float64(30),
+		"purpose":       "retry",
+		"deliver_event": "worker.retry",
+		"payload":       map[string]any{"retry_source": "rate_limit_timer"},
+	}))
+
+	waitSent(t, ch, 2) // request.completed reply + worker.retry
+	evt := firedEvent(t, ch, "worker.retry")
+	if evt.Payload["retry_source"] != "rate_limit_timer" {
+		t.Fatalf("payload = %+v, want retry_source=rate_limit_timer", evt.Payload)
+	}
+	if evt.Payload["timer_id"] != "niq_rl_1" {
+		t.Fatalf("payload = %+v, want timer_id=niq_rl_1", evt.Payload)
+	}
+	for _, e := range ch.snapshot() {
+		if e.Type == event.TypeWorkerInput {
+			t.Fatal("custom delivery must not also fire a worker.input reminder")
+		}
+	}
+}
+
 func TestAbsoluteTimerAt(t *testing.T) {
 	ch := &stubChannel{}
 	w := New(Config{ID: "timer", Bus: ch})

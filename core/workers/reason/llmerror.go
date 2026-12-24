@@ -2,15 +2,20 @@
 // specific recovery action instead of a blind retry.
 //
 //	context overflow (ErrorContextLength) → request a compression
-//	rate limit (ErrorRateLimit)          → schedule a reminder-based backoff
-//	auth / bad request (4xx permanent)   → fail the round
+//	rate limit (ErrorRateLimit)          → schedule a retry timer (backoff)
+//	auth / bad request (4xx permanent)   → fail the round (not retryable)
 //	everything else                      → retry with backoff
 //
 // The policy dispatcher is decideLLMError, called from openStream's retry
 // loop. Both recovery actions are event-driven through the bus
-// (context.compress for compression, an elapse→worker.input for
-// rate limits) so they stay auditable and never block the reason goroutine
-// with a synchronous sleep.
+// (context.compress for compression, a timer delivering worker.retry for rate
+// limits) so they stay auditable and never block the reason goroutine with a
+// synchronous sleep.
+//
+// Failures are kept as a scheduling fact (lastAttempt), never written into
+// the transcript: the retried request is byte-identical to the failed attempt.
+// The gate (tryReason) never reads the fact; it is consulted only by the
+// worker.retry admission (canRetryLocked).
 package reason
 
 import (
@@ -20,14 +25,39 @@ import (
 	"log"
 	"time"
 
+	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
-	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
+
+// attemptOutcome records how the most recent reasoning attempt against the
+// current transcript state ended. It is a scheduling fact, not a mode: no
+// handler branches on it except the retry admission.
+type attemptOutcome string
+
+const (
+	attemptNone        attemptOutcome = ""
+	attemptInProgress  attemptOutcome = "in_progress"
+	attemptSucceeded   attemptOutcome = "succeeded"
+	attemptFailed      attemptOutcome = "failed"
+	attemptRateLimited attemptOutcome = "rate_limited"
+	attemptCompacting  attemptOutcome = "compacting"
+	attemptInterrupted attemptOutcome = "interrupted"
+)
+
+// lastAttempt is the fact "what happened to the most recent completed round".
+// retryable only carries meaning for attemptFailed: it is the terminal
+// error's classification (auth failed / bad request / unshrinkable window are
+// permanent; transient 5xx, timeouts, network and unclassified errors, and an
+// exhausted 429 budget, are retryable).
+type lastAttempt struct {
+	outcome   attemptOutcome
+	retryable bool
+}
 
 // decideLLMError classifies a failed LLM call and returns whether to retry it
 // (with backoff) or to surface err as terminal. It may schedule recovery work
 // as a side effect: a compression request for context overflows, or a
-// reminder-based backoff for rate limits.
+// timer-based backoff for rate limits.
 func (w *BaseReasonWorker) decideLLMError(reasonCtx context.Context, traceID string, callErr error) (retry bool, err error) {
 	var llmErr *llm.LLMError
 	if !errors.As(callErr, &llmErr) {
@@ -46,16 +76,32 @@ func (w *BaseReasonWorker) decideLLMError(reasonCtx context.Context, traceID str
 		return false, errCompactionDeferred
 	case llm.ErrorRateLimit:
 		// Decide here, at 429 detection time, whether more retries remain: if
-		// the budget is exhausted no reminder is scheduled and the round
-		// fails; otherwise a reminder fires later to retry (see below).
+		// the budget is exhausted no timer is scheduled and the round fails;
+		// otherwise a timer delivers a worker.retry later (see below).
 		return false, w.scheduleRateLimitBackoff(traceID, callErr)
 	case llm.ErrorAuthFailed, llm.ErrorBadRequest:
 		// Permanent: a retry cannot change the outcome.
 		return false, callErr
 	default:
-		// Rate limits, timeouts, provider-side blips and other transient LLM
-		// errors all deserve a few backoff attempts.
+		// Timeouts, provider-side blips and other transient LLM errors all
+		// deserve a few backoff attempts.
 		return true, callErr
+	}
+}
+
+// retryableFailure reports whether a terminal failure is worth offering a
+// retry for: permanent classification errors are not; transient errors,
+// exhausted retry budgets and unclassified errors are.
+func retryableFailure(err error) bool {
+	var llmErr *llm.LLMError
+	if !errors.As(err, &llmErr) {
+		return true
+	}
+	switch llmErr.Type {
+	case llm.ErrorAuthFailed, llm.ErrorBadRequest, llm.ErrorContextLength:
+		return false
+	default:
+		return true
 	}
 }
 
@@ -65,14 +111,14 @@ func (w *BaseReasonWorker) decideLLMError(reasonCtx context.Context, traceID str
 
 const (
 	// maxRateLimitRetries is how many times a 429 is re-attempted via a
-	// scheduled reminder before the round gives up.
+	// scheduled retry timer before the round gives up.
 	maxRateLimitRetries = 5
 	// rateLimitBackoffDuration is the delay before each retry.
 	rateLimitBackoffDuration = time.Minute
 )
 
-// errRateLimitBackoff ends the current round quietly: a retry reminder has
-// been scheduled, and reasoning resumes when it fires.
+// errRateLimitBackoff ends the current round quietly: a retry timer has
+// been scheduled, and reasoning resumes when it fires worker.retry.
 var errRateLimitBackoff = fmt.Errorf("rate limit: backoff scheduled")
 
 // errCompactionDeferred ends the current round quietly: the request overflowed
@@ -81,30 +127,19 @@ var errRateLimitBackoff = fmt.Errorf("rate limit: backoff scheduled")
 // (a new one would only overflow again on the same transcript).
 var errCompactionDeferred = fmt.Errorf("context overflow: compaction in progress")
 
-// scheduleRateLimitBackoff records one more 429. The 429 is always recorded in
-// the transcript so the LLM sees it. If the retry budget remains, a reminder
-// is also scheduled after rateLimitBackoffDuration and errRateLimitBackoff is
-// returned so the round pauses; when the reminder fires later the LLM already
-// has the 429 in its context. If the budget is exhausted, no timer is
-// scheduled and the original error is returned so the round fails.
+// scheduleRateLimitBackoff records one more 429. Nothing is written to the
+// transcript (the retried request keeps the same prompt prefix). If the retry
+// budget remains, a timer is scheduled to deliver worker.retry with
+// retry_source=rate_limit_timer and its id is recorded in
+// rateLimitRetryTimerID; errRateLimitBackoff is returned so the round pauses.
+// If the budget is exhausted, no timer is scheduled and the original error is
+// returned so the round fails (as a retryable terminal failure).
 func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr error) error {
 	w.mu.Lock()
 	w.rateLimitAttempts++
 	attempt := w.rateLimitAttempts
 	exhausted := attempt > maxRateLimitRetries
 	w.mu.Unlock()
-
-	// Always record the 429 in the transcript, whether a retry is scheduled or
-	// the budget is exhausted, so the LLM knows what happened.
-	note := fmt.Sprintf("[system] API rate limit (HTTP 429) hit; retrying after %s (attempt %d/%d)",
-		rateLimitBackoffDuration, attempt, maxRateLimitRetries)
-	if exhausted {
-		note = fmt.Sprintf("[system] API rate limit (HTTP 429) hit; retries exhausted after %d attempts, giving up", attempt)
-	}
-	w.transcript.Apply(transcript.InputPatch{Messages: []llm.Message{{
-		Role:    llm.RoleUser,
-		Content: []llm.ContentBlock{{Type: llm.ContentText, Text: note}},
-	}}})
 
 	if exhausted {
 		log.Printf("[reason %s] rate limit retries exhausted (%d), giving up", w.ID(), attempt)
@@ -114,13 +149,14 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 
 	log.Printf("[reason %s] rate limited (%d/%d), retrying in %s",
 		w.ID(), attempt, maxRateLimitRetries, rateLimitBackoffDuration)
-	// Ask the reminder capability (elapse) to wake the round after the backoff;
-	// the 429 itself is already in the transcript.
+	// Ask the timer to deliver worker.retry after the backoff. The timer id
+	// (callID) is both the handle to cancel it and the id the retry event
+	// carries back, so a stale timer can be told apart from the current one.
 	callID := fmt.Sprintf("niq_rl_%d_%d", time.Now().UnixNano(), attempt)
-	if !w.invokeElapseReminder(rateLimitBackoffDuration.Milliseconds(),
+	if !w.invokeRateLimitRetryTimer(rateLimitBackoffDuration.Milliseconds(),
 		fmt.Sprintf("API rate limit (HTTP 429) hit; retrying after %s, attempt %d/%d",
 			rateLimitBackoffDuration, attempt, maxRateLimitRetries), callID, traceID) {
-		// No reminder could be scheduled: surface the error instead of pausing
+		// No timer could be scheduled: surface the error instead of pausing
 		// forever with nothing to wake the worker.
 		log.Printf("[reason %s] rate limit retry could not be scheduled; failing the round", w.ID())
 		w.resetRateLimitBackoff()
@@ -133,16 +169,66 @@ func (w *BaseReasonWorker) scheduleRateLimitBackoff(traceID string, callErr erro
 	w.mu.Lock()
 	w.rateLimitWaiting = true
 	w.rateLimitRemaining = remaining
+	w.rateLimitRetryTimerID = callID
+	w.lastAttempt = lastAttempt{outcome: attemptRateLimited, retryable: true}
 	w.mu.Unlock()
 	return errRateLimitBackoff
 }
 
 // resetRateLimitBackoff clears the rate-limit retry state after a successful
-// round or when the budget is exhausted.
+// call or when the budget is exhausted (or abort): the attempt counter starts
+// over and no retry timer is pending.
 func (w *BaseReasonWorker) resetRateLimitBackoff() {
 	w.mu.Lock()
 	w.rateLimitAttempts = 0
 	w.rateLimitWaiting = false
 	w.rateLimitRemaining = 0
+	w.rateLimitRetryTimerID = ""
 	w.mu.Unlock()
+}
+
+// clearRateLimitWaitLocked leaves the "waiting for the backoff timer" state
+// without touching the consumed attempts budget: the worker is retrying now,
+// so it is no longer waiting, but the budget stays spent (the next 429 is
+// attempt N+1). Caller holds w.mu.
+func (w *BaseReasonWorker) clearRateLimitWaitLocked() {
+	w.rateLimitWaiting = false
+	w.rateLimitRemaining = 0
+}
+
+// cancelRateLimitRetryTimerLocked cancels the timer that would deliver the
+// next 429 retry (if any) and forgets its id. Best-effort: a timer that
+// already fired is rejected later by the id check in handleRetry. Caller
+// holds w.mu.
+func (w *BaseReasonWorker) cancelRateLimitRetryTimerLocked() {
+	timerID := w.rateLimitRetryTimerID
+	if timerID == "" {
+		return
+	}
+	w.rateLimitRetryTimerID = ""
+	if w.timerWorkerID == "" || w.Channel == nil {
+		return
+	}
+	evt := event.New(event.TypeRequestCancel, w.ID(), map[string]any{
+		timerIDField: timerID,
+	})
+	evt.RequestId = timerID + "-cancel"
+	_ = w.Channel.Send(context.Background(), evt, w.timerWorkerID)
+}
+
+// canRetryLocked is the derived admission for worker.retry: the last attempt
+// must be a retryable failure (or a rate-limit backoff wait) and the worker
+// must have nothing else queued or in flight. Caller holds w.mu.
+func (w *BaseReasonWorker) canRetryLocked() bool {
+	if w.isReasoning || w.unhandledCount > 0 || w.urgentCount > 0 {
+		return false
+	}
+	switch w.lastAttempt.outcome {
+	case attemptFailed:
+		return w.lastAttempt.retryable
+	case attemptRateLimited:
+		return true
+	default:
+		return false
+	}
 }

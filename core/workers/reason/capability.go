@@ -163,7 +163,8 @@ func isRunProgramCap(cap Capability) bool { return cap.Event == TypeRunProgram }
 // not discoveries — but their target is decided per capability:
 //
 //	context.compress  self  — shrink THIS worker's own context (invokeContextCompress)
-//	elapse            peer  — a reminder service (invokeElapseReminder)
+//	elapse            peer  — a reminder service, also used to deliver the
+//	                         429 retry wakeup as worker.retry
 //	timeout           peer  — armed by the LLM's own call, only recognized here
 //
 // (A model may also invoke a peer's context.compress as an ordinary discovered
@@ -204,7 +205,7 @@ const watchdogCallIDPrefix = "niq_wd_"
 // own event type, caller = this worker, directed to target, echoing requestID
 // (empty = notification) and traceID. The single place a capability invocation
 // is sent — the LLM's dispatched tool calls (handleToolCalls), invokeContextCompress
-// and invokeElapseReminder all funnel through it.
+// and invokeRateLimitRetryTimer all funnel through it.
 func (w *BaseReasonWorker) invokeCapability(ctx context.Context, eventType event.EventType, target string, args map[string]any, requestID, traceID string) {
 	_ = w.sendCapability(ctx, eventType, target, args, requestID, traceID, false)
 }
@@ -238,21 +239,26 @@ func (w *BaseReasonWorker) invokeContextCompress(ctx context.Context, reason com
 		map[string]any{"reason": string(reason)}, "", w.currentTraceID)
 }
 
-// invokeElapseReminder is the service convention: ask whichever peer offers the
-// "elapse" capability to fire a reminder after durationMS, carrying purpose.
-// Fire-and-forget (nothing is tracked); absent a provider, nothing is scheduled
-// — logged, not fatal.
-func (w *BaseReasonWorker) invokeElapseReminder(durationMS int64, purpose, requestID, traceID string) bool {
+// invokeRateLimitRetryTimer is the service convention: ask whichever peer
+// offers the "elapse" capability to fire a timer after durationMS that
+// delivers worker.retry with retry_source=rate_limit_timer (and timer_id =
+// requestID), instead of a reminder worker.input. The retry is a scheduling
+// signal, not conversational content, so it must never enter the transcript.
+// Fire-and-forget (nothing is tracked); absent a provider, nothing is
+// scheduled — logged, not fatal.
+func (w *BaseReasonWorker) invokeRateLimitRetryTimer(durationMS int64, purpose, requestID, traceID string) bool {
 	provider := w.timerWorkerID
 	if provider == "" {
-		log.Printf("[reason %s] no timer worker configured for %q; reminder not scheduled", w.ID(), elapseTool)
+		log.Printf("[reason %s] no timer worker configured for %q; retry timer not scheduled", w.ID(), elapseTool)
 		return false
 	}
 	if err := w.sendCapability(context.Background(), elapseTool, provider, map[string]any{
-		"duration_ms": durationMS,
-		"purpose":     purpose,
+		"duration_ms":   durationMS,
+		"purpose":       purpose,
+		"deliver_event": string(event.TypeWorkerRetry),
+		"payload":       map[string]any{"retry_source": "rate_limit_timer"},
 	}, requestID, traceID, false); err != nil {
-		log.Printf("[reason %s] elapse reminder %q could not be sent: %v", w.ID(), elapseTool, err)
+		log.Printf("[reason %s] retry timer %q could not be sent: %v", w.ID(), elapseTool, err)
 		return false
 	}
 	return true

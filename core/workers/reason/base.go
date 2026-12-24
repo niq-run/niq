@@ -483,6 +483,11 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	if !w.Restored() {
 		return
 	}
+	// A canceled run context cannot host a round: opening one would cancel
+	// immediately and (with queued work) re-enter the gate forever on shutdown.
+	if ctx.Err() != nil {
+		return
+	}
 	// Publish activity facts whenever the gate leaves (defer LIFO: refresh runs
 	// before the unlock registered above).
 	defer w.refreshActivityLocked()
@@ -512,11 +517,21 @@ func (w *BaseReasonWorker) tryReason(ctx context.Context) {
 	}
 
 	w.isReasoning = true
-	// Opening a round consumes any rate-limit wait (the reminder or other input
-	// arrived); the attempt counter keeps counting the chain until success.
-	w.rateLimitWaiting = false
-	w.rateLimitRemaining = 0
-	go w.reason(ctx)
+	// Opening a round consumes any rate-limit wait (the retry timer fired, or
+	// other input arrived): cancel the timer that would wake us and leave the
+	// waiting state. The attempt counter keeps counting the chain until a
+	// successful call.
+	w.cancelRateLimitRetryTimerLocked()
+	w.clearRateLimitWaitLocked()
+	// The most recent attempt is now in progress; its outcome is written back
+	// at the round's exit (see llmerror.go).
+	w.lastAttempt = lastAttempt{outcome: attemptInProgress}
+	// The round owns its cancelable context from the moment it opens, so an
+	// abort or interrupt arriving before reason() reaches the stream can
+	// still cancel it (no window where cancelReason is nil while reasoning).
+	roundCtx, cancel := context.WithCancel(ctx)
+	w.cancelReason = cancel
+	go w.reason(ctx, roundCtx, cancel)
 }
 
 // endRoundLocked closes the in-flight round. It is the single place that clears
@@ -878,11 +893,20 @@ type BaseReasonWorker struct {
 
 	// Rate-limit backoff state (429 handling); guarded by w.mu
 	rateLimitAttempts int // consecutive 429s consumed in the current backoff chain
-	// rateLimitWaiting marks the pause after a 429: a retry reminder is
+	// rateLimitWaiting marks the pause after a 429: a retry timer is
 	// scheduled and the worker waits for it. rateLimitRemaining is how many
 	// retries are left after that scheduled one.
 	rateLimitWaiting   bool
 	rateLimitRemaining int
+	// rateLimitRetryTimerID is the timer scheduled to deliver the next 429
+	// retry (worker.retry with retry_source=rate_limit_timer). Single-valued:
+	// only the latest id is valid; a timer firing with any other id is stale
+	// and is dropped. Guarded by w.mu.
+	rateLimitRetryTimerID string
+	// lastAttempt records how the most recent completed round ended (a
+	// scheduling fact, not a mode). The gate never reads it; only the
+	// worker.retry admission (canRetryLocked) does. Guarded by w.mu.
+	lastAttempt lastAttempt
 
 	// Activity facts bookkeeping; guarded by w.mu. lastActivity is the last
 	// snapshot broadcast as worker.activity.changed.

@@ -19,7 +19,20 @@ import (
 	"github.com/niq-run/niq/core/workers/reason/transcript"
 )
 
-func (w *BaseReasonWorker) reason(ctx context.Context) {
+func (w *BaseReasonWorker) reason(ctx context.Context, reasonCtx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+	// The round owns its cancelable context from the moment it opens
+	// (tryReason installs cancelReason before spawning this goroutine). An
+	// abort/interrupt that lands in this window cancels reasonCtx before the
+	// request is built: never send it — close the round as interrupted.
+	if reasonCtx.Err() != nil {
+		w.mu.Lock()
+		traceID := w.currentTraceID
+		w.mu.Unlock()
+		w.finishCanceledBeforeStart(ctx, traceID)
+		return
+	}
+
 	// Phase 1: Setup (lock). Park leftover tools, snapshot state, build request.
 	// A nil request means prepareReasoning handled a context-window overflow
 	// before sending (it requested compression or ended the round with a clear
@@ -28,14 +41,15 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 	if req == nil {
 		return
 	}
+	// An abort may have landed while prepareReasoning held the lock (so the
+	// handler waited), canceling reasonCtx before we got here. Do not send.
+	if reasonCtx.Err() != nil {
+		w.finishCanceledBeforeStart(ctx, traceID)
+		return
+	}
 
 	// Phase 2: Streaming LLM call.
 	w.broadcastReasonStart(traceID)
-
-	reasonCtx, cancel := context.WithCancel(ctx)
-	w.mu.Lock()
-	w.cancelReason = cancel
-	w.mu.Unlock()
 
 	// Wall-clock timing of the LLM request, measured from just before the call
 	// is issued to the moment the final message lands. It rides on the round's
@@ -58,13 +72,18 @@ func (w *BaseReasonWorker) reason(ctx context.Context) {
 		return
 	}
 	if outcome.streamErr != nil {
-		w.broadcastErrorAndEnd(ctx, traceID, outcome.streamErr)
+		// A stream error is retryable only when no content was streamed yet
+		// (ttft == 0): once deltas went out, the UI already showed partial
+		// text that a re-run would duplicate, and the transcript does not
+		// retain that partial.
+		retryable := outcome.ttft == 0 && retryableFailure(outcome.streamErr)
+		w.broadcastErrorAndEnd(ctx, traceID, outcome.streamErr, retryable)
 		return
 	}
 
 	finalMsg, err := w.finalMessage(stream)
 	if err != nil {
-		w.broadcastErrorAndEnd(ctx, traceID, err)
+		w.broadcastErrorAndEnd(ctx, traceID, err, retryableFailure(err))
 		return
 	}
 	w.finishReasoning(ctx, traceID, finalMsg, roundTiming{
@@ -172,6 +191,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	if over {
 		w.budgetReminded = false
 		if shrinkable {
+			w.lastAttempt = lastAttempt{outcome: attemptCompacting}
 			w.endRoundLocked(context.Background(), false)
 			log.Printf("[reason %s] pre-flight context ~%d tokens (+output) exceeds the %d-token model window - requesting compress before sending",
 				w.ID(), prompt, w.contextWindow)
@@ -192,7 +212,7 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 		w.broadcastErrorAndEnd(context.Background(), traceID, fmt.Errorf(
 			"request is ~%d tokens (plus output reserve) but the selected model's window is %d; "+
 				"the transcript cannot be shrunk further, so switch to a model with a larger context window",
-			prompt, w.contextWindow))
+			prompt, w.contextWindow), false)
 		return traceID, nil
 	}
 	w.mu.Unlock()
@@ -562,8 +582,9 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 	w.cancelReason = nil
 
 	if errors.Is(err, errRateLimitBackoff) {
-		// A retry reminder is already scheduled; end the round quietly. The
-		// reminder (a worker.input) triggers the next attempt — no tryReason here.
+		// scheduleRateLimitBackoff already recorded lastAttempt=rateLimited and
+		// armed the retry timer; end the round quietly. The timer's worker.retry
+		// (or a user retry / new input) triggers the next attempt — no tryReason.
 		w.broadcastReasonEnd(traceID, StopReasonRateLimited, nil)
 		w.endRoundLocked(ctx, false)
 		return
@@ -574,6 +595,7 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 		// quietly as "compacting": the compaction's completion wakes the worker
 		// on the shrunk transcript. Scheduling a round here would only send the
 		// same over-length request again.
+		w.lastAttempt = lastAttempt{outcome: attemptCompacting}
 		w.broadcastReasonEnd(traceID, StopReasonCompacting, nil)
 		w.endRoundLocked(ctx, false)
 		return
@@ -581,31 +603,26 @@ func (w *BaseReasonWorker) handleStreamStartError(ctx context.Context, reasonCtx
 
 	if reasonCtx.Err() != nil {
 		log.Printf("[reason %s] reasoning interrupted", w.ID())
-		w.interruptReason = "" // consumed; don't let it leak into a later round
-		w.broadcastReasonEnd(traceID, StopReasonInterrupted, nil)
-		w.endRoundLocked(ctx, true)
+		w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), "")
 		return
 	}
 
-	w.broadcastErrorAndEnd(ctx, traceID, err)
+	w.broadcastErrorAndEnd(ctx, traceID, err, retryableFailure(err))
 }
 
-// finishInterrupted broadcasts the interrupted lifecycle for reasoning that
-// was cancelled mid-stream. The partial content is preserved in the
-//
-//	Expects w.mu to be held; unlocks it and calls tryReason before
-//
-// returning.
-func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string, out streamOutcome) {
-	cause := w.interruptReason
-	w.interruptReason = "" // consumed; don't let it leak into a later round
+// finishInterruptedLocked closes a round that was canceled (abort or interrupt
+// input) and publishes the interrupted lifecycle (reason.interrupted +
+// reason.end). Expects w.mu to be held; endRoundLocked unlocks and evaluates
+// the gate.
+func (w *BaseReasonWorker) finishInterruptedLocked(ctx context.Context, traceID, cause, preserved string) {
 	if cause == "" {
 		cause = "unknown"
 	}
-	preserved := out.partialThinking + out.partialText
+	w.interruptReason = "" // consumed; don't let it leak into a later round
+	w.lastAttempt = lastAttempt{outcome: attemptInterrupted}
 	log.Printf("[reason %s] reasoning interrupted (cause=%s, preserved=%d chars)", w.ID(), cause, len(preserved))
 	evt := event.New(TypeReasonInterrupted, w.ID(), map[string]any{
-		"reason":          string(cause),
+		"reason":          cause,
 		"preserved_chars": len(preserved),
 		"preserved_text":  preserved,
 	})
@@ -615,11 +632,30 @@ func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string
 	w.endRoundLocked(ctx, true)
 }
 
+// finishCanceledBeforeStart closes a round whose context was canceled before
+// the request went out (abort/interrupt landed in the open window or while
+// prepareReasoning held the lock): never send the request, and pair
+// reason.start with the interrupted end so the lifecycle stays balanced.
+func (w *BaseReasonWorker) finishCanceledBeforeStart(ctx context.Context, traceID string) {
+	w.mu.Lock()
+	w.cancelReason = nil
+	w.broadcastReasonStart(traceID)
+	w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), "")
+}
+
+// finishInterrupted closes a round canceled mid-stream, preserving the partial
+// output the transcript already holds. Expects w.mu to be held; unlocks it and
+// calls tryReason before returning.
+func (w *BaseReasonWorker) finishInterrupted(ctx context.Context, traceID string, out streamOutcome) {
+	w.finishInterruptedLocked(ctx, traceID, string(w.interruptReason), out.partialThinking+out.partialText)
+}
+
 // finishReasoning completes a successful reasoning: records the final
 // message, publishes thinking blocks, and either dispatches tool calls or
 // broadcasts the text response. Expects w.mu to be held; unlocks it and calls
 // tryReason before returning.
 func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, finalMsg llm.Message, timing roundTiming) {
+	w.lastAttempt = lastAttempt{outcome: attemptSucceeded}
 	log.Printf("[reason %s] LLM response: stop_reason=%s, content_blocks=%d",
 		w.ID(), finalMsg.StopReason, len(finalMsg.Content))
 
@@ -1241,13 +1277,18 @@ func (w *BaseReasonWorker) broadcastTextDelta(text, traceID string) {
 	_ = w.Channel.Broadcast(context.Background(), evt)
 }
 
-// broadcastErrorAndEnd broadcasts an error response and ends the current reasoning
-// round. Expects w.mu to be held; unlocks it and calls tryReason before returning.
-func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID string, err error) {
-	log.Printf("[reason %s] LLM error: %v", w.ID(), err)
+// broadcastErrorAndEnd is the single terminal-failure exit: it records the
+// lastAttempt fact (with the error's retryable classification), broadcasts the
+// error response (carrying meta.retryable for clients) and ends the round
+// without writing the transcript. Expects w.mu to be held; unlocks it and
+// calls tryReason before returning.
+func (w *BaseReasonWorker) broadcastErrorAndEnd(ctx context.Context, traceID string, err error, retryable bool) {
+	log.Printf("[reason %s] LLM error (retryable=%v): %v", w.ID(), retryable, err)
+	w.lastAttempt = lastAttempt{outcome: attemptFailed, retryable: retryable}
 	errEvt := event.New(TypeReasonResponse, w.ID(), map[string]any{
 		"content":     []any{fmt.Sprintf("Error: %v", err)},
 		"stop_reason": "error",
+		"meta":        map[string]any{"retryable": retryable},
 	})
 	errEvt.TraceID = traceID
 	_ = w.Channel.Broadcast(context.Background(), errEvt)

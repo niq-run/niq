@@ -18,6 +18,7 @@ func directTimer(ctx builtin.BuildContext) builtin.Direct {
 		event.NewPublishPattern("request.*"),
 		event.NewPublishPattern("timer.timeout"),
 		event.NewPublishPattern("worker.input"),
+		event.NewPublishPattern("worker.retry"),
 		event.NewPublishPattern("worker.ready"),
 	}
 	sub := []event.EventPattern{event.NewPattern("worker.health")}

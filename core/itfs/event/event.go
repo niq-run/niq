@@ -38,6 +38,12 @@ const (
 	TypeWorkerHealth EventType = "worker.health"
 	TypeWorkerInput  EventType = "worker.input"
 	TypeWorkerAbort  EventType = "worker.abort"
+	// TypeWorkerRetry is a control event: run the current transcript again
+	// without writing anything to it (the model re-attempts the last request).
+	// It never carries conversational content; the retry_source payload field
+	// names who asked (absent/"user" = a human/UI, "rate_limit_timer" = the
+	// timer that was armed by the 429 backoff, carrying timer_id).
+	TypeWorkerRetry EventType = "worker.retry"
 	// TypeWorkerReadme asks a worker to describe itself — an agent-facing usage
 	// guide (what it does, its events, how to call them). Directed to the
 	// worker; the reply is the usual request.completed. It is the generic

@@ -81,6 +81,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 			event.NewPattern("worker.gone"),
 			event.NewPattern("worker.health"),
 			event.NewPattern("worker.abort"),
+			event.NewPattern("worker.retry"),
 			event.NewPattern("worker.input"),
 		})
 	programs := ParsePrograms(p, id)

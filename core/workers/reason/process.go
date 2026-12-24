@@ -51,6 +51,8 @@ func (w *BaseReasonWorker) process(_ context.Context, evt event.Event) {
 	switch {
 	case evt.Type == event.TypeWorkerAbort:
 		w.handleAbort(evt)
+	case evt.Type == event.TypeWorkerRetry:
+		w.handleRetry(evt)
 	case evt.Type == TypeTimerTimeout:
 		w.handleTimeout(evt)
 	case evt.Type == event.TypeWorkerReady:
@@ -109,10 +111,52 @@ func (w *BaseReasonWorker) handleAbort(_ event.Event) {
 	}}})
 
 	w.clearUnhandled()
+	w.cancelRateLimitRetryTimerLocked()
 	w.rateLimitAttempts = 0
 	w.rateLimitWaiting = false
 	w.rateLimitRemaining = 0
+	w.lastAttempt = lastAttempt{outcome: attemptInterrupted}
 	w.immediateReasoningCause = ""
+}
+
+// handleRetry serves worker.retry: a control request to run the same
+// transcript again, either from a client/peer (retry_source absent or "user")
+// or from the timer armed for a 429 backoff (retry_source="rate_limit_timer",
+// carrying the timer_id it was scheduled under). It never writes the
+// transcript: the source branch validates the request, the derived admission
+// (canRetryLocked) decides whether there is still a failed attempt to retry,
+// and then enqueue() lets the watch loop's gate open the round.
+func (w *BaseReasonWorker) handleRetry(evt event.Event) {
+	source, _ := evt.Payload["retry_source"].(string)
+
+	switch source {
+	case "", "user":
+		// A user/UI retry needs no id check. If a rate-limit retry timer is
+		// still armed, cancel it; leave the waiting state but keep the spent
+		// attempts budget (the next 429 is attempt N+1).
+		w.cancelRateLimitRetryTimerLocked()
+		w.clearRateLimitWaitLocked()
+	case "rate_limit_timer":
+		// The timer source must match the one currently armed; anything else
+		// (cancelled late, replaced by a newer 429, stale) is dropped without
+		// touching any field.
+		timerID, _ := evt.Payload["timer_id"].(string)
+		if timerID == "" || timerID != w.rateLimitRetryTimerID {
+			log.Printf("[reason %s] worker.retry ignored: timer_id %q does not match %q",
+				w.ID(), timerID, w.rateLimitRetryTimerID)
+			return
+		}
+		w.rateLimitRetryTimerID = "" // consumed
+		w.clearRateLimitWaitLocked()
+	default:
+		log.Printf("[reason %s] worker.retry ignored: unknown retry_source %q", w.ID(), source)
+		return
+	}
+
+	if !w.canRetryLocked() {
+		return
+	}
+	w.enqueue()
 }
 
 // handleTimeout processes a timer.timeout event (from timeout).
