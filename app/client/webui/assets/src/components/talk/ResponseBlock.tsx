@@ -508,6 +508,11 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
             tone="dim"
             onClick={() => copy(text)}
             title={t('response.copy.tooltip')}
+            // TextButton's 6px inline padding is the hover band; pull the box
+            // left by the same amount so its resting label aligns with the
+            // reply text's left edge (the band then bleeds into the card's
+            // padding as usual when hovered).
+            style={{ marginLeft: -6 }}
           >
             {copied ? t('response.copied') : t('response.copy')}
           </TextButton>
