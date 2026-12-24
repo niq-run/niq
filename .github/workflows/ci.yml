@@ -2,8 +2,10 @@ name: CI
 
 # Pull requests are the gate: every PR builds, vets, runs the unit tests with the
 # race detector, the black-box suites, the two Node trees, and — when its own files
-# changed — the desktop shell on all three platforms. A push to `main` repeats it,
-# because that is the branch a release is cut from.
+# changed — the desktop shell on Windows and Linux. A push to `main` repeats it,
+# including the macOS desktop build (see the `desktop` job), because that is the
+# branch a release is cut from. `workflow_dispatch` runs the whole set on any
+# branch for an on-demand check.
 #
 # A push to `dev` does not: merging a PR there has already run the same commit, so
 # repeating it only spends minutes. (A commit pushed straight to `dev`, bypassing a
@@ -16,6 +18,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 # A push to a PR branch cancels the run it superseded. Nothing here publishes, so
 # a cancelled run costs only time.
@@ -185,10 +188,21 @@ jobs:
   # time: the Windows and Linux ones (msi/NSIS, AppImage/deb/rpm around a native
   # sidecar) have no other place to break. It stays path-gated, so a PR that does
   # not touch the shell pays nothing for it.
+  #
+  # macOS runs out of matrix on pull requests. The hosted macOS arm64 pool
+  # regularly never hands out a runner (job cancelled after 15 minutes, zero
+  # steps, "The job was not acquired by Runner of type hosted even after
+  # multiple attempts"), and a job whose runner never arrives cannot be made
+  # non-red from the workflow: `continue-on-error: true` keeps the run green
+  # but still leaves that job's own check red. So the PR gate covers Windows
+  # and Linux, and macOS is verified on the `main` push (and via
+  # `workflow_dispatch` on any branch before merging).
   desktop:
     name: desktop build (${{ matrix.platform }})
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: >-
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true') &&
+      (github.event_name != 'pull_request' || matrix.platform != 'macos')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -196,7 +210,11 @@ jobs:
       matrix:
         include:
           - platform: macos
-            os: macos-latest
+            # Standard x86_64 image. The universal bundle builds both slices
+            # from either host (rustup adds aarch64-apple-darwin, the Go
+            # sidecars cross-compile, lipo merges them), and the Intel pool is
+            # not the capacity-bound one macOS arm64 is.
+            os: macos-26-intel
             args: --universal
           - platform: windows
             os: windows-latest
