@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { ThemeProvider } from './theme'
 import { LanguageProvider } from './i18n'
 import App from './App'
+import StreamOverlapDemo from './components/talk/StreamOverlapDemo'
 import { isDesktopShell } from './services/desktop'
 import './styles.css'
 
@@ -19,5 +20,5 @@ if (isDesktopShell()) {
 
 
 createRoot(document.getElementById('root')!).render(
-  <LanguageProvider><ThemeProvider><App /></ThemeProvider></LanguageProvider>
+  <LanguageProvider><ThemeProvider><App /><StreamOverlapDemo /></ThemeProvider></LanguageProvider>
 )

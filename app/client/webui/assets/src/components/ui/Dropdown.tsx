@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
+import { useIsMobile } from '../../hooks/useIsMobile'
+import { MODAL_RADIUS } from './Modal'
 import { CONTROL_H, COMPACT_CONTROL_H } from './Form'
 import CheckBox from '../CheckBox'
 import { reactMenuMoveDelta, menuPageDelta, asMenuKeyEvent, scrollMenuRow } from '../../keyboard/menuKeys'
@@ -139,6 +141,7 @@ export default function Dropdown<T extends string = string>({
 }: DropdownProps<T>) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const isMobile = useIsMobile()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [hover, setHover] = useState(false)
@@ -250,9 +253,9 @@ export default function Dropdown<T extends string = string>({
 
   // Place before the first paint so the panel never flashes at the wrong side.
   useLayoutEffect(() => {
-    if (open) place()
+    if (open && !isMobile) place()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [open, isMobile])
 
   // A searchable panel also takes keyboard focus on open (the input already
   // carries autoFocus; this re-asserts it after the portal has positioned).
@@ -392,18 +395,38 @@ export default function Dropdown<T extends string = string>({
     if (o && !o.disabled) pick(o.value)
   }
 
-  const panel = open && pos && createPortal(
+  const panel = open && (isMobile || pos) && createPortal(
+    <>
+    {isMobile && (
+      <div
+        onClick={() => setOpen(false)}
+        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 900 }}
+      />
+    )}
     <div
       ref={panelRef}
       data-dropdown-panel={dropdownId}
       role={panelContent ? 'dialog' : 'listbox'}
       aria-multiselectable={panelContent ? undefined : multiple || undefined}
-      style={{
+      style={isMobile ? {
+        position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
+        width: 'min(440px, calc(100vw - 24px))', maxHeight: '78vh',
+        // Option lists keep their filter pinned and scroll only the rows; a
+        // custom panel body still owns its own scrolling.
+        ...(panelContent
+          ? { overflowY: 'auto' }
+          : { overflow: 'hidden', display: 'flex', flexDirection: 'column' }),
+        background: colors.overlayBg,
+        border: '1px solid ' + colors.border,
+        borderRadius: MODAL_RADIUS,
+        boxShadow: 'var(--niq-popup-shadow)',
+        zIndex: 901,
+      } : {
         position: 'fixed',
-        left: pos.left,
-        width: pos.width,
-        ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }),
-        maxHeight: pos.maxHeight,
+        left: pos!.left,
+        width: pos!.width,
+        ...(pos!.up ? { bottom: pos!.bottom } : { top: pos!.top }),
+        maxHeight: pos!.maxHeight,
         // Option lists keep their filter pinned and scroll only the rows; a
         // custom panel body still owns its own scrolling.
         ...(panelContent
@@ -413,7 +436,7 @@ export default function Dropdown<T extends string = string>({
         border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS,
         boxShadow: 'var(--niq-popup-shadow)',
-        zIndex: pos.z,
+        zIndex: pos!.z,
       }}
     >
       {panelContent ? panelContent(() => setOpen(false)) : (
@@ -448,7 +471,7 @@ export default function Dropdown<T extends string = string>({
             }}
             placeholder={searchPlaceholder ?? t('dropdown.search')}
             aria-label={searchPlaceholder ?? t('dropdown.search')}
-            style={{ padding: '8px 12px' }}
+            style={{ padding: isMobile ? '12px 16px' : '8px 12px' }}
           />
         </div>
       )}
@@ -467,7 +490,7 @@ export default function Dropdown<T extends string = string>({
           style={{
             display: 'flex', alignItems: 'center', gap: 8,
             cursor: 'pointer', userSelect: 'none',
-            padding: '7px 12px', fontSize: fontSizes.md,
+            padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.md,
             color: active ? colors.accent : colors.textDimmed,
             borderBottom: '1px solid ' + colors.border,
             marginBottom: 2,
@@ -479,7 +502,7 @@ export default function Dropdown<T extends string = string>({
       <MenuListScroller
         data-dd-scroll
         rowSelector='[data-dd-row="0"]'
-        refreshKey={`${shown.length}|${q}|${pos.maxHeight}|${searchable ? 1 : 0}|${allowClear && !q ? 1 : 0}`}
+        refreshKey={`${shown.length}|${q}|${pos?.maxHeight ?? 0}|${searchable ? 1 : 0}|${allowClear && !q ? 1 : 0}`}
       >
       {shown.map((o, i) => {
         const on = isOn(o.value)
@@ -504,7 +527,7 @@ export default function Dropdown<T extends string = string>({
               display: 'flex', alignItems: 'center', gap: 8,
               cursor: o.disabled ? 'default' : 'pointer',
               userSelect: 'none',
-              padding: '7px 12px', fontSize: fontSizes.md,
+              padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.md,
               color: on ? colors.accent : colors.text,
               opacity: o.disabled ? 0.45 : 1,
               background: activeRowNow ? 'rgba(128,128,128,0.15)' : undefined,
@@ -525,14 +548,15 @@ export default function Dropdown<T extends string = string>({
         )
       })}
       {q && shown.length === 0 && (
-        <div style={{ padding: '7px 12px', fontSize: fontSizes.md, color: colors.textDimmed }}>
+        <div style={{ padding: isMobile ? '13px 16px' : '7px 12px', fontSize: fontSizes.md, color: colors.textDimmed }}>
           {t('dropdown.noMatch')}
         </div>
       )}
       </MenuListScroller>
         </>
       )}
-    </div>,
+    </div>
+    </>,
     document.body,
   )
 

@@ -149,7 +149,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
 // folded, expandable in place. Because a run is one speaker on one side, the
 // chip's badge and its edge are unambiguous; the run's trailing marker still
 // renders below the chip when folded, so the block keeps its speaker hint.
-function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed }: {
+function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed, revealChrome = false, revealSpeed = 2 }: {
   run: RowRun
   open: boolean
   blockKey: string
@@ -160,6 +160,10 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   onToggle: (chip: HTMLElement) => void
   children: React.ReactNode
   ctx: RowCtx
+  // A live thinking row handoff keeps its own height, so the group itself must
+  // not collapse to 0 — only the newly inserted chip + its 6px row gap ease in.
+  revealChrome?: boolean
+  revealSpeed?: number
 }) {
   const { colors, t, centered, columnMax } = ctx
   // A label whose {n} is a rolling number: the words around it stay still.
@@ -186,6 +190,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
       <div style={centered ? { width: '100%', maxWidth: columnMax, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
         {badge}
       </div>
+      <BlockReveal animate={revealChrome} speed={revealSpeed} unwrapWhenSettled>
       <div
         // A block, not background: the timeline's click-away rule leaves
         // anything inside [data-block] alone, so folding a run never wipes the
@@ -240,7 +245,9 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
           </span>
         )}
       </div>
-      {open && <div style={{ marginTop: 6 }}>{children}</div>}
+      {revealChrome && <div style={{ height: 6 }} />}
+      </BlockReveal>
+      {open && <div style={{ marginTop: revealChrome ? 0 : 6 }}>{children}</div>}
     </div>
   )
 }
@@ -693,6 +700,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     // A brand-new run group (all its rows just arrived) reveals as one block
     // (chip + rows); rows appended to an existing run reveal individually.
     const animateGroup = revealOn && run.rows.length > 0 && run.rows.every(canRevealRow)
+    const animateChrome = revealOn && run.rows.length > 0 && run.rows.every(j => j >= newFrom) && !animateGroup
     const rowReveal = (j: number) => !animateGroup && canRevealRow(j)
     // Elapsed on the chip: the span of the folded events. The tail run normally
     // keeps growing, so measure to "now" instead of its last event — unless the
@@ -719,6 +727,8 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         ctx={ctx}
         blockKey={block.key}
         elapsed={elapsed}
+        revealChrome={animateChrome}
+        revealSpeed={growthSpeed}
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null

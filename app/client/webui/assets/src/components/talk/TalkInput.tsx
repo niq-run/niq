@@ -6,6 +6,7 @@ import CascadePicker, { type CascadeOption, type CascadeSelectContext } from '..
 import { menuListKeyAction } from '../../keyboard/menuKeys'
 import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from '../worker/WorkerPickerModal'
+import Modal from '../ui/Modal'
 import PopupMenu from '../ui/PopupMenu'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../ui/ChevronButton'
 import SelectDropdown from '../ui/SelectDropdown'
@@ -683,7 +684,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }, [loneTarget, adoptModelList])
   // Outside click closes the model popover.
   useEffect(() => {
-    if (!modelOpen) return
+    if (!modelOpen || isMobile) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as Element | null
       // The dropdown's option panel is portalled to the body, outside the
@@ -696,7 +697,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
-  }, [modelOpen])
+  }, [modelOpen, isMobile])
   // The live reason.end usage wins while it is at least as new as the fetched
   // snapshot: the fetch happens once when the target is picked, whereas the
   // timeline receives one reason.end per completed LLM call (tool-call rounds
@@ -2037,6 +2038,37 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     setModelOpen(true)
   }
+  const modelPickerBody = (
+    <>
+      <ModelPickerFields
+        providers={modelProviders}
+        provider={selProvider}
+        model={selModel}
+        effort={selEffort}
+        contextWindow={selContextWindow}
+        loading={modelBusy}
+        error={modelErr}
+        onContextWindowCommit={(v) => { void commitModel('', '', undefined, v) }}
+        onChange={(next, reason) => {
+          setSelProvider(next.provider)
+          setSelModel(next.model)
+          setSelEffort(next.effort)
+          setSelContextWindow(next.contextWindow)
+          if (reason === 'effort') void commitModel('', '', next.effort)
+          else if (reason === 'context') { /* commit on slider release */ }
+          else {
+            const capChanged = next.contextWindow !== (currentSel.context_window_cap ?? 0)
+            void commitModel(next.provider, next.model, next.effort, capChanged ? next.contextWindow : undefined)
+          }
+        }}
+      />
+      <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        {modelBusy && (
+          <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+        )}
+      </div>
+    </>
+  )
   const modelChip = loneTarget ? (
     // The model name and the context percentage sit flush (each control brings
     // its own padding); only the worker name keeps a gap before the model.
@@ -2094,41 +2126,29 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </TextButton>
       </span>
       )}
-        {modelOpen && (
+        {modelOpen && isMobile && (
+          <Modal
+            onClose={() => { setModelPop(null); setModelOpen(false) }}
+            title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
+            headerBorder
+            width={480}
+            maxHeight="82vh"
+            padded={false}
+            zIndex={400}
+            bodyStyle={{ padding: '12px 16px 16px', paddingBottom: 'calc(16px + env(safe-area-inset-bottom))' }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{modelPickerBody}</div>
+          </Modal>
+        )}
+        {modelOpen && !isMobile && (
           <div ref={modelPopRef} style={{
             // Centred on the model name, not on the whole chip.
             position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
-            width: isMobile ? 280 : 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            width: 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
             background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
             boxShadow: 'var(--niq-popup-shadow)', cursor: 'default',
           }}>
-            <ModelPickerFields
-              providers={modelProviders}
-              provider={selProvider}
-              model={selModel}
-              effort={selEffort}
-              contextWindow={selContextWindow}
-              loading={modelBusy}
-              error={modelErr}
-              onContextWindowCommit={(v) => { void commitModel('', '', undefined, v) }}
-              onChange={(next, reason) => {
-                setSelProvider(next.provider)
-                setSelModel(next.model)
-                setSelEffort(next.effort)
-                setSelContextWindow(next.contextWindow)
-                if (reason === 'effort') void commitModel('', '', next.effort)
-                else if (reason === 'context') { /* commit on slider release */ }
-                else {
-                  const capChanged = next.contextWindow !== (currentSel.context_window_cap ?? 0)
-                  void commitModel(next.provider, next.model, next.effort, capChanged ? next.contextWindow : undefined)
-                }
-              }}
-            />
-            <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              {modelBusy && (
-                <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-              )}
-            </div>
+            {modelPickerBody}
           </div>
         )}
       {!hidePct && ctxPercent !== null && (

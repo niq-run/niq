@@ -832,11 +832,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               gap when it sticks), while a spacer just scrolls away above it.
               On mobile there is no in-view header to carry the older-history
               dots, so the fixed-height inset doubles as their slot. */}
-          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {isMobile && loadingEarlier && (
-              <LoadingDots label={t('talk.loadEarlier.loading')} />
-            )}
-          </div>
+          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
           {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
@@ -896,6 +892,17 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             {loading
               ? <LoadingDots label={t('app.loading')} style={{ transform: 'scale(1.25)' }} />
               : <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>}
+          </div>
+        )}
+        {/* Mobile has no in-pane header for the loading dots, and while a
+            near-top page is loading the very top of the list can already be
+            just above the viewport. A non-layout overlay pill keeps the
+            progress visible without shifting the list. */}
+        {isMobile && loadingEarlier && !contentHidden && (
+          <div style={{ position: 'absolute', top: 8, left: 0, right: 0, display: 'flex', justifyContent: 'center', pointerEvents: 'none', zIndex: 4 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 10px', borderRadius: 4, background: colors.bgLight, border: '1px solid ' + colors.border }}>
+              <LoadingDots label={t('talk.loadEarlier.loading')} />
+            </div>
           </div>
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned

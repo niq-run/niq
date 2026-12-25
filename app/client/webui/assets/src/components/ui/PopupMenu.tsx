@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, POPUP_RADIUS} from '../../theme'
+import { useIsMobile } from '../../hooks/useIsMobile'
+import Modal from './Modal'
 import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
@@ -53,6 +55,7 @@ interface PopupMenuProps {
 // no room below. Closes on outside click and Escape.
 export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseLeave, direction = 'down', zIndex = 300, align = 'center', radius = POPUP_RADIUS }: PopupMenuProps) {
   const { colors } = useTheme()
+  const isMobile = useIsMobile()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const [activeRow, setActiveRow] = useState(0)
@@ -144,6 +147,39 @@ export default function PopupMenu({ x, y, items, onClose, onMouseEnter, onMouseL
       document.removeEventListener('keydown', onKey)
     }
   }, [onClose, items, activeRow, handleMenuKey])
+
+  if (isMobile) {
+    return (
+      <Modal onClose={onClose} padded={false} width={420} maxHeight="78vh" zIndex={zIndex} bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 4 }}>
+          {items.map((item, i) => (
+            <div
+              key={item.label}
+              className={item.disabled ? undefined : 'btn-hover'}
+              title={item.title}
+              onClick={item.disabled ? undefined : () => { item.onSelect?.(); onClose() }}
+              style={{
+                display: 'flex', alignItems: 'baseline', gap: 14,
+                padding: '14px 16px', cursor: item.disabled ? 'default' : 'pointer',
+                fontSize: fontSizes.base,
+                color: item.accent ? colors.accent : colors.text,
+                opacity: item.disabled ? 0.55 : 1,
+                whiteSpace: 'nowrap', userSelect: 'none',
+                borderTop: i > 0 ? '1px solid ' + colors.border : undefined,
+              }}
+            >
+              <span>{item.label}</span>
+              {item.value && (
+                <span style={{ marginLeft: 'auto', color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
+                  {item.value}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </Modal>
+    )
+  }
 
   return createPortal(
     <div

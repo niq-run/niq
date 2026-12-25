@@ -19,9 +19,13 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-export default function BlockReveal({ animate = false, speed = 2, children }: {
+export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSettled = false, children }: {
   animate?: boolean
   speed?: number
+  // For chrome wrappers whose child must become a direct child of its real
+  // container after the reveal (e.g. a sticky chip, whose sticky range is
+  // bounded by its parent): render children directly once inactive.
+  unwrapWhenSettled?: boolean
   children: ReactNode
 }) {
   // The decision is taken at mount only: a row is either newly appended (and
@@ -118,6 +122,8 @@ export default function BlockReveal({ animate = false, speed = 2, children }: {
       if (raf) cancelAnimationFrame(raf)
     }
   }, [revealing])
+
+  if (!revealing && unwrapWhenSettled) return <>{children}</>
 
   return (
     <div

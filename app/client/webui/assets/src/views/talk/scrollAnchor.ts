@@ -27,9 +27,12 @@ export interface ScrollAnchor {
   deadline: number
 }
 
-// HOLD_MS bounds one anchor's life. History pages and expansions land in well
-// under a second locally; this only guards against a lost response.
-const HOLD_MS = 3000
+// HOLD_MS bounds one anchor's life. Local pages land in milliseconds, but the
+// UI is routinely used over a remote/slow link: expiring before the response
+// lands lets the prepended page shift the viewport (and re-trigger the loader).
+// Keep the hold long enough to outlast a slow round trip; a reader who moves
+// updates the anchor, and this only guards against a lost response.
+const HOLD_MS = 60_000
 
 // captureScrollAnchor anchors on the first matching element inside the
 // scroller. Talk passes the block selector; the events view still passes its
@@ -191,10 +194,12 @@ export function settleScrollAnchor(scroller: HTMLElement | null, a: ScrollAnchor
   const current = scroller.scrollTop
   if (current !== a.scrollTop) {
     // The reader moved. Their position wins: take the row's new offset as the
-    // place to hold, instead of pulling them back.
+    // place to hold, instead of pulling them back. Refresh the hold window:
+    // an active reader can keep waiting on a slow remote page for a while.
     a.offset = rowTop - scrollerTop
     a.scrollTop = current
     a.scrollHeight = scroller.scrollHeight
+    a.deadline = Date.now() + HOLD_MS
     return true
   }
   // Absolute target: the row's content coordinate minus the viewport offset it

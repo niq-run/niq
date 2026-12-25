@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {fontSizes, useTheme, POPUP_RADIUS } from '../../theme'
-import { MODAL_RADIUS } from '../ui/Modal'
+import Modal from '../ui/Modal'
 import { useI18n } from '../../i18n'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import type { UsageMeta } from './talk-utils'
@@ -49,6 +49,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (isMobile) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as Element | null
       // The label that opened this panel toggles it itself; dismissing on its
@@ -63,7 +64,7 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, isMobile])
 
   const surface: React.CSSProperties = {
     background: colors.panelBg,
@@ -72,27 +73,65 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
     borderRadius: POPUP_RADIUS,
   }
 
+
+  const detailBtn = workerId && onOpenDetail ? (
+    <TextButton
+      band
+      onClick={() => { onOpenDetail(workerId, 'context'); onClose() }}
+      title={t('talk.usage.openDetail')}
+    >
+      {t('talk.usage.viewDetail')}
+    </TextButton>
+  ) : null
+
+  const report = (
+    <ContextUsageReport
+      contextWindow={meta.contextWindow}
+      used={meta.total}
+      breakdown={meta.breakdown}
+      cache={{
+        read: meta.cacheRead,
+        creation: meta.cacheCreation,
+        hitPercent: meta.cacheHitPercent,
+        reported: meta.cacheReported,
+      }}
+      compact={false}
+      collapsibleGroups={isMobile}
+      lastRound={lastRound}
+    />
+  )
+
+  if (isMobile) {
+    return (
+      <Modal
+        onClose={onClose}
+        title={t(lastRound ? 'talk.usage.titleLast' : 'talk.usage.title')}
+        headerExtra={detailBtn}
+        headerBorder
+        width={520}
+        maxHeight="82vh"
+        padded={false}
+        zIndex={400}
+        bodyStyle={{ padding: '12px 16px 16px', paddingBottom: 'calc(16px + env(safe-area-inset-bottom))' }}
+      >
+        {report}
+      </Modal>
+    )
+  }
+
   const body = (
     <div
       ref={ref}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      style={{ padding: isMobile ? '10px 14px 8px' : '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: isMobile ? 8 : 10 }}
+      style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}
     >
       {/* Header: title + producing model + close */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: fontSizes.base, color: colors.text, flexShrink: 0 }}>{t(lastRound ? 'talk.usage.titleLast' : 'talk.usage.title')}</span>
         {/* The breakdown explains the window, so the next step is the full
             detail page's Context tab (when this label knows its worker). */}
-        {workerId && onOpenDetail && (
-          <TextButton
-            band
-            onClick={() => { onOpenDetail(workerId, 'context'); onClose() }}
-            title={t('talk.usage.openDetail')}
-          >
-            {t('talk.usage.viewDetail')}
-          </TextButton>
-        )}
+        {detailBtn}
         <button
           onClick={onClose}
           aria-label={t('talk.usage.close')}
@@ -105,42 +144,9 @@ export default function ContextUsagePanel({ meta, anchor, onClose, workerId, onO
           {'\u00d7'}
         </button>
       </div>
-
-      <ContextUsageReport
-        contextWindow={meta.contextWindow}
-        used={meta.total}
-        breakdown={meta.breakdown}
-        cache={{
-          read: meta.cacheRead,
-          creation: meta.cacheCreation,
-          hitPercent: meta.cacheHitPercent,
-          reported: meta.cacheReported,
-        }}
-        compact={isMobile}
-        collapsibleGroups={isMobile}
-        lastRound={lastRound}
-      />
+      {report}
     </div>
   )
-
-  if (isMobile) {
-    return createPortal(
-      <>
-        <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 400 }} />
-        <div
-          style={{
-            ...surface, position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, maxHeight: '72vh', overflowY: 'auto',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
-        >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '8px auto 0' }} />
-          {body}
-        </div>
-      </>,
-      document.body,
-    )
-  }
 
   // Desktop: anchored to the label, right edges aligned, on whichever side has
   // more room — and capped to that room, so a short window can scroll the panel

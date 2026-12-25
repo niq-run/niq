@@ -8,6 +8,8 @@ import WidthChoices from './WidthChoices'
 import TextButton from '../ui/TextButton'
 import StreamSweepDialog from '../talk/StreamSweepDialog'
 import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../../views/talk/column'
+import { useIsMobile } from '../../hooks/useIsMobile'
+import Modal from '../ui/Modal'
 import type { ViewSettings, ViewSettingKey } from '../../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
@@ -27,12 +29,14 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }:
   const track = on ? colors.accent : colors.border
   const knob = on ? colors.onAccent : colors.textDim
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+    <div
+      onClick={onToggle}
+      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, cursor: 'pointer', userSelect: 'none', padding: '4px 0' }}
+    >
       <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
         {action}
         <span
-          onClick={onToggle}
           style={{
             width: 32, height: 18, borderRadius: 9, display: 'inline-block',
             background: track,
@@ -67,6 +71,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const isMobile = useIsMobile()
   const [open, setOpen] = useState(false)
   const [streamDialogOpen, setStreamDialogOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -99,7 +104,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   }, [open])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || isMobile) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node
       if (ref.current?.contains(target) || panelRef.current?.contains(target)) return
@@ -122,7 +127,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onResize)
     }
-  }, [open])
+  }, [open, isMobile])
 
   const rows: { key: ViewSettingKey; label: string }[] = [
     { key: 'streamingMode', label: t('view.toggle.streamingMode') },
@@ -133,31 +138,8 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
     { key: 'wheelZoom', label: t('view.toggle.wheelZoom') },
   ]
 
-  return (
-    // inline-flex, not a block: an inline-flex child in a block would sit on the
-    // header's (large) inherited line box and land a couple of pixels low; as a
-    // shrink-wrapped flex box it simply centres on the trigger's own line.
-    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', marginRight: flushRight ? -8 : undefined }}>
-      <TextButton band onClick={toggle} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
-        {t('talk.viewSettings')}
-      </TextButton>
-      {open && anchor && createPortal(
-        <div ref={panelRef} style={{
-          // Laid out at the viewport's left edge and moved into place by the
-          // transform: anchoring with `left` would make the browser's
-          // shrink-to-fit width depend on the trigger's position, squeezing the
-          // content near the right edge. This way the width is the content's.
-          position: 'fixed', top: anchor.top, left: 0,
-          transform: `translateX(calc(${anchor.cx}px - 50% + ${shift}px))`,
-          zIndex: 400,
-          // Hug the content (the widest row: the four-step size picker in
-          // English, a shorter one in Chinese) instead of a fixed width sized
-          // for English, which leaves the Chinese panel half empty.
-          width: 'max-content', minWidth: 200, maxWidth: 'calc(100vw - 16px)',
-          padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
-          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
-          boxShadow: 'var(--niq-popup-shadow)',
-        }}>
+  const panelContent = (
+    <>
           {rows.map(r => (
             <ToggleRow
               key={r.key}
@@ -165,6 +147,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
               on={settings[r.key]}
               onToggle={() => onToggle(r.key)}
               colors={colors}
+              size={isMobile ? fontSizes.md : fontSizes.sm}
               action={r.key === 'streamingMode' ? (
                 <span
                   role="button"
@@ -217,6 +200,49 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
             </span>
             <WidthChoices value={settings.talkWidth ?? TALK_WIDTH_STANDARD} onChange={onWidth} steps={TALK_WIDTHS} />
           </div>
+    </>
+  )
+
+  return (
+    // inline-flex, not a block: an inline-flex child in a block would sit on the
+    // header's (large) inherited line box and land a couple of pixels low; as a
+    // shrink-wrapped flex box it simply centres on the trigger's own line.
+    <div ref={ref} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', marginRight: flushRight ? -8 : undefined }}>
+      <TextButton band onClick={toggle} title={t('talk.viewSettings')} style={{ color: colors.textMuted }}>
+        {t('talk.viewSettings')}
+      </TextButton>
+      {open && isMobile && (
+        <Modal
+          onClose={() => setOpen(false)}
+          title={t('talk.viewSettings')}
+          headerBorder
+          width={500}
+          maxHeight="82vh"
+          padded={false}
+          zIndex={400}
+          bodyStyle={{ padding: '12px 16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          {panelContent}
+        </Modal>
+      )}
+      {open && !isMobile && anchor && createPortal(
+        <div ref={panelRef} style={{
+          // Laid out at the viewport's left edge and moved into place by the
+          // transform: anchoring with `left` would make the browser's
+          // shrink-to-fit width depend on the trigger's position, squeezing the
+          // content near the right edge. This way the width is the content's.
+          position: 'fixed', top: anchor.top, left: 0,
+          transform: `translateX(calc(${anchor.cx}px - 50% + ${shift}px))`,
+          zIndex: 400,
+          // Hug the content (the widest row: the four-step size picker in
+          // English, a shorter one in Chinese) instead of a fixed width sized
+          // for English, which leaves the Chinese panel half empty.
+          width: 'max-content', minWidth: 200, maxWidth: 'calc(100vw - 16px)',
+          padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 12,
+          background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
+          boxShadow: 'var(--niq-popup-shadow)',
+        }}>
+          {panelContent}
         </div>,
         document.body,
       )}

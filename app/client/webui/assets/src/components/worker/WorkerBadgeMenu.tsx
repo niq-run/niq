@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
-import { MODAL_RADIUS } from '../ui/Modal'
+import Modal from '../ui/Modal'
 import { useI18n } from '../../i18n'
 import { useIsMobile } from '../../hooks/useIsMobile'
 
@@ -57,47 +57,39 @@ export default function WorkerBadgeMenu({ x, y, workerId, onDetail, onFocus, onR
   }
 
   if (isMobile) {
-    // Phone: a bottom sheet — full-width panel at the bottom, dimmed backdrop.
-    return createPortal(
-      <>
-        <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 400 }} />
-        <div
-          ref={ref}
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            background: colors.panelBg, borderTop: '1px solid ' + colors.border,
-            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, boxShadow: 'var(--niq-popup-shadow)',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
-        >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '10px auto 6px' }} />
-          <div style={{ padding: '4px 8px 8px 20px', color: colors.textDim, fontSize: fontSizes.sm }}>{workerId}</div>
-          {onMention && (
-            <div className="btn-hover" style={item} onClick={() => { onMention(); onClose() }}>{t('badge.menu.mention')}</div>
-          )}
-          <div className="btn-hover" style={item} onClick={() => { onDetail(); onClose() }}>{t('badge.menu.detail')}</div>
-          {onReadme && (
-            <div className="btn-hover" style={{ ...item, borderTop: '1px solid ' + colors.border }} onClick={() => { onReadme(); onClose() }}>
-              {t('badge.menu.readme')}
+    // Phone: a centered action dialog with large tap targets and a dimmed
+    // backdrop (phones have no hover/right-click, so this is the menu).
+    const entries: Array<{ key: string; label: string; run: () => void }> = []
+    if (onMention) entries.push({ key: 'mention', label: t('badge.menu.mention'), run: onMention })
+    entries.push({ key: 'detail', label: t('badge.menu.detail'), run: onDetail })
+    if (onReadme) entries.push({ key: 'readme', label: t('badge.menu.readme'), run: onReadme })
+    if (onContext) entries.push({ key: 'context', label: t('badge.menu.context'), run: onContext })
+    if (onAddFilter) entries.push({ key: 'addFilter', label: t('badge.menu.addFilter'), run: onAddFilter })
+    entries.push({ key: 'focus', label: t('badge.menu.focus', { worker: workerId }), run: onFocus })
+    return (
+      <Modal
+        onClose={onClose}
+        title={workerId}
+        headerBorder
+        width={440}
+        maxHeight="82vh"
+        padded={false}
+        zIndex={400}
+        bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {entries.map((entry, i) => (
+            <div
+              key={entry.key}
+              className="btn-hover"
+              style={{ ...item, borderTop: i > 0 ? '1px solid ' + colors.border : undefined }}
+              onClick={() => { entry.run(); onClose() }}
+            >
+              {entry.label}
             </div>
-          )}
-          {onContext && (
-            <div className="btn-hover" style={{ ...item, borderTop: '1px solid ' + colors.border }} onClick={() => { onContext(); onClose() }}>
-              {t('badge.menu.context')}
-            </div>
-          )}
-          {onAddFilter && (
-            <div className="btn-hover" style={{ ...item, borderTop: '1px solid ' + colors.border }} onClick={() => { onAddFilter(); onClose() }}>
-              {t('badge.menu.addFilter')}
-            </div>
-          )}
-          <div className="btn-hover" style={{ ...item, borderTop: '1px solid ' + colors.border }} onClick={() => { onFocus(); onClose() }}>
-            {t('badge.menu.focus', { worker: workerId })}
-          </div>
+          ))}
         </div>
-      </>,
-      document.body,
+      </Modal>
     )
   }
 

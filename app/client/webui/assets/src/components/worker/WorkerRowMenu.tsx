@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, POPUP_RADIUS} from '../../theme'
 import { useI18n } from '../../i18n'
+import { useIsMobile } from '../../hooks/useIsMobile'
+import Modal from '../ui/Modal'
 import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 
@@ -50,6 +52,8 @@ interface WorkerRowMenuProps {
   // Omitted when the host cannot suspend this worker (protected, builtin,
   // remote, or not started) — the entry then does not appear.
   onToggleSleep?: () => void
+  // Optional heading for the centered mobile dialog (usually the worker's name).
+  title?: string
   onClose: () => void
 }
 
@@ -67,9 +71,10 @@ interface MenuEntry {
 // the same thing in both places. Closes on outside click / Escape; while open,
 // ↑/↓ or j/k move the active row and Enter runs it (the sidebar's `m` shortcut
 // opens it keyboard-first).
-export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, onClose }: WorkerRowMenuProps) {
+export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, mentionable, onMention, onDetail, onOpenSplit, onOpenLeft, onOpenRight, onReadme, onContext, onRename, temporary, onToggleTemporary, onTogglePin, onMoveTop, onToggleSleep, title, onClose }: WorkerRowMenuProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
+  const isMobile = useIsMobile()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const [active, setActive] = useState(0)
@@ -162,6 +167,41 @@ export default function WorkerRowMenu({ x, y, anchor = 'point', pinned, asleep, 
   const item: React.CSSProperties = {
     padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
     color: colors.text, whiteSpace: 'nowrap', userSelect: 'none',
+  }
+
+  if (isMobile) {
+    return (
+      <Modal
+        onClose={onClose}
+        title={title}
+        headerBorder={!!title}
+        width={440}
+        maxHeight="82vh"
+        padded={false}
+        zIndex={400}
+        bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', paddingTop: title ? 0 : 4 }}>
+          {entries.map((entry, i) => (
+            <div
+              key={entry.key}
+              className="btn-hover"
+              onClick={() => { entry.run(); onClose() }}
+              style={{
+                ...item,
+                padding: '14px 18px',
+                fontSize: fontSizes.base,
+                color: entry.dim ? colors.textDim : colors.text,
+                borderTop: i > 0 || !title ? '1px solid ' + colors.border : undefined,
+                ...(i === 0 && !title ? { borderTop: 'none' } : null),
+              }}
+            >
+              {entry.label}
+            </div>
+          ))}
+        </div>
+      </Modal>
+    )
   }
 
   return createPortal(

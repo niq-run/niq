@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
@@ -11,6 +11,8 @@ import TextButton from '../ui/TextButton'
 import FullscreenCorner, { QuickSendContext } from './FullscreenCorner'
 import RetryButton from './RetryButton'
 import { useMetaKey } from '../../hooks/useMetaKey'
+import { useIsMobile } from '../../hooks/useIsMobile'
+import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
@@ -372,6 +374,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   streamKey?: string
 }) {
   const { contentInputBg } = useTheme()
+  const isMobile = useIsMobile()
   const [copied, setCopied] = useState(false)
   // What the right-click menu will copy: the link under the pointer, the
   // current selection, or (neither) the whole reply. Captured when the menu
@@ -508,18 +511,20 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               menu still offers both without a hover target. */}
           <span
             data-response-hover-actions=""
-            aria-hidden={!(hovering || fullHover)}
+            aria-hidden={!(hovering || fullHover || isMobile)}
             style={{
               display: 'inline-flex', alignItems: 'center',
-              opacity: hovering || fullHover ? 1 : 0,
-              visibility: hovering || fullHover ? 'visible' : 'hidden',
-              pointerEvents: hovering || fullHover ? 'auto' : 'none',
+              // Phones have no hover: keep copy/top/fullscreen actions visible
+              // and tappable so the reply can still be opened in the reader.
+              opacity: hovering || fullHover || isMobile ? 1 : 0,
+              visibility: hovering || fullHover || isMobile ? 'visible' : 'hidden',
+              pointerEvents: hovering || fullHover || isMobile ? 'auto' : 'none',
               transition: 'opacity 0.16s ease, visibility 0.16s ease',
             }}
           >
             {onScrollToTop && (
               <TextButton
-                size="xs"
+                size={isMobile ? 'sm' : 'xs'}
                 tone="dim"
                 onClick={onScrollToTop}
                 title={t('response.top.tooltip')}
@@ -534,7 +539,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
               style={{ display: 'inline-flex', alignItems: 'center' }}
             >
               <TextButton
-                size="xs"
+                size={isMobile ? 'sm' : 'xs'}
                 tone="dim"
                 onClick={(e) => {
                   setFullHover(false)
@@ -653,13 +658,38 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
     }
   }, [onClose])
 
+  const isMobile = useIsMobile()
   const w = typeof window !== 'undefined' ? window.innerWidth : x
   const h = typeof window !== 'undefined' ? window.innerHeight : y
-  const rowStyle = {
-    padding: '5px 12px', cursor: 'pointer', fontSize: fontSizes.sm,
+  const rowStyle: CSSProperties = {
+    padding: isMobile ? '14px 16px' : '5px 12px', cursor: 'pointer',
+    fontSize: isMobile ? fontSizes.base : fontSizes.sm,
     color: colors.text, whiteSpace: 'nowrap', userSelect: 'none',
     display: 'flex', alignItems: 'center', gap: 8,
-  } as const
+    ...(isMobile ? { borderTop: '1px solid ' + colors.border } : {}),
+  }
+  if (isMobile) {
+    const items: Array<{ key: string; label: string; run: () => void }> = []
+    if (onScrollToTop) items.push({ key: 'top', label: t('response.top'), run: onScrollToTop })
+    items.push({ key: 'full', label: t('fullscreen.app'), run: () => onFullscreen('app') })
+    items.push({ key: 'copy', label: copied ? t('response.copied') : copyLabel, run: onCopy })
+    return (
+      <Modal onClose={onClose} padded={false} width={420} zIndex={300}>
+        <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 4, paddingBottom: 4 }}>
+          {items.map((it, i) => (
+            <div
+              key={it.key}
+              className="btn-hover"
+              onClick={() => { it.run(); onClose() }}
+              style={i === 0 ? { ...rowStyle, borderTop: 'none' } : rowStyle}
+            >
+              {it.label}
+            </div>
+          ))}
+        </div>
+      </Modal>
+    )
+  }
   return createPortal(
     <div
       ref={ref}

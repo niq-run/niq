@@ -312,6 +312,14 @@ button.btn-round { border-radius: 50% !important; }
   opacity: 1;
   pointer-events: auto;
 }
+/* Touch devices have no hover: keep the saved view's edit/delete actions
+   directly tappable instead of hiding them behind a hover reveal. */
+@media (hover: none) {
+  .saved-view-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 
 /* The entry animation when the conversation is rebuilt (another worker
    selected, the filter changed). A scheme may override it for the same class

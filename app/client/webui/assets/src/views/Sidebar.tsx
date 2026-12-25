@@ -1098,12 +1098,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
   // to the rows under the title, which the block that opens the sidebar widens
   // so it matches its own top inset.
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean }) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; onLongPress?: () => void }) => (
     <SectionHeader
       label={label}
       sectionId={id}
       collapsed={overrides?.collapsed ?? !sectionOpen(id)}
       onToggle={overrides?.onToggle ?? (() => toggleSection(id))}
+      onLongPress={overrides?.onLongPress}
       disabled={overrides?.disabled}
       keepMargin={overrides?.keepMargin}
       highlighted={overrides?.highlighted}
@@ -2043,7 +2044,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         'projectViews',
         t('sidebar.projectViews'),
         swapped ? 0 : 16,
-        projectHover ? (
+        projectHover && !isMobile ? (
           <span
             onClick={(e) => { e.stopPropagation(); toggleAllProjectSections() }}
             title={projectNavAnyOpen ? t('sidebar.section.collapseAll') : t('sidebar.section.expandAll')}
@@ -2065,9 +2066,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             {projectNavAnyOpen ? t('sidebar.section.collapseShort') : t('sidebar.section.expandShort')}
           </span>
         ) : undefined,
+        8,
+        isMobile ? { onLongPress: toggleAllProjectSections } : undefined,
       )}
       {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
-      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
+      {sectionHeader('projectResources', t('sidebar.projectResources'), 16, undefined, 8, isMobile ? { onLongPress: toggleAllProjectSections } : undefined)}
       {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
     </div>
   )
@@ -2260,7 +2263,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // unclipped while the slot animates.
   const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    const live = rowLive(rowKey)
+    // Phones have no hover, so keep the row's menu dots visible/tappable there.
+    const live = rowLive(rowKey) || isMobile
     const hasMeta = !!(workerActivityLabel(w) || workerAuxText(w))
     const unread = !!unreadWorkers?.has(id)
     return (
@@ -2510,7 +2514,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           style={{
             width: 16, height: 16, flexShrink: 0,
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || collapsed ? 1 : 0,
+            opacity: hovered || collapsed || isMobile ? 1 : 0,
             transition: 'opacity 0.12s',
           }}
         >
@@ -2542,8 +2546,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             style={{
               flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
               display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-              opacity: hovered ? 1 : 0,
-              pointerEvents: hovered ? 'auto' : 'none',
+              opacity: hovered || isMobile ? 1 : 0,
+              pointerEvents: hovered || isMobile ? 'auto' : 'none',
               transition: 'opacity 0.12s',
             }}
           >
@@ -2566,9 +2570,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
               color: colors.textDimmed,
               // Revealed by hovering the row; it keeps its slot either way, so
-              // the title does not shift when it appears.
-              opacity: hovered ? 1 : 0,
-              pointerEvents: hovered ? 'auto' : 'none',
+              // the title does not shift when it appears. Phones have no hover,
+              // so keep it visible there for direct tapping.
+              opacity: hovered || isMobile ? 1 : 0,
+              pointerEvents: hovered || isMobile ? 'auto' : 'none',
               transition: 'opacity 0.12s',
             }}
           >
@@ -2614,7 +2619,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           style={{
             width: 16, height: 16, flexShrink: 0,
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || !open ? 1 : 0,
+            opacity: hovered || !open || isMobile ? 1 : 0,
             transition: 'opacity 0.12s',
           }}
         >
@@ -3610,6 +3615,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <WorkerRowMenu
           x={rowMenu.x}
           y={rowMenu.y}
+          title={(() => { const w = workers.find(x => x.id === rowMenu.id); return w?.label || w?.id || rowMenu.id })()}
           anchor={rowMenu.viaDots ? 'center' : 'point'}
           asleep={rowMenuAsleep}
           mentionable={rowMenuMentionable}
@@ -3681,15 +3687,52 @@ function LogoWordmark() {
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highlighted, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
+function SectionHeader({ label, collapsed, onToggle, onLongPress, disabled, keepMargin, highlighted, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; onLongPress?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
+  const lpTimer = useRef<number | null>(null)
+  const lpStart = useRef<{ x: number; y: number } | null>(null)
+  const lpHit = useRef(false)
+  const clearLp = () => {
+    if (lpTimer.current != null) {
+      window.clearTimeout(lpTimer.current)
+      lpTimer.current = null
+    }
+    lpStart.current = null
+  }
+  useEffect(() => () => clearLp(), [])
   return (
     <strong
       role={disabled ? undefined : 'button'}
       data-section={sectionId}
       aria-expanded={disabled ? undefined : !collapsed}
       title={disabled ? undefined : collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
-      onClick={disabled ? undefined : onToggle}
+      onClick={disabled ? undefined : () => {
+        // A long-press on the project section header toggles both project
+        // sections (the desktop hover button's action); suppress the tap that
+        // ends the same gesture.
+        if (lpHit.current) { lpHit.current = false; return }
+        onToggle()
+      }}
+      onTouchStart={onLongPress ? (e) => {
+        if (disabled || e.touches.length !== 1) return
+        const t0 = e.touches[0]
+        lpHit.current = false
+        clearLp()
+        lpStart.current = { x: t0.clientX, y: t0.clientY }
+        lpTimer.current = window.setTimeout(() => {
+          lpTimer.current = null
+          lpHit.current = true
+          onLongPress()
+        }, 500)
+      } : undefined}
+      onTouchMove={onLongPress ? (e) => {
+        const t0 = e.touches[0]
+        const st = lpStart.current
+        if (!t0 || !st) return
+        if (Math.hypot(t0.clientX - st.x, t0.clientY - st.y) > 12) clearLp()
+      } : undefined}
+      onTouchEnd={onLongPress ? clearLp : undefined}
+      onTouchCancel={onLongPress ? clearLp : undefined}
       className="section-header"
       style={{
         '--section-arrow': colors.textDim,
@@ -3706,6 +3749,7 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highl
         // one language than the other (and the sidebar's bottom line move).
         lineHeight: '20px',
         cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
+        WebkitTouchCallout: 'none',
       } as CSSProperties}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>

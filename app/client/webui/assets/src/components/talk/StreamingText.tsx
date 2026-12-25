@@ -46,11 +46,23 @@ interface StreamHandoff {
   highlights: ActiveRange[]
   text: string
   at: number
+  // The StreamingText instance that wrote this record. An unmounting
+  // instance only clears the entry while it still owns it, so a replacement
+  // mounted in the same commit can keep the height going.
+  owner: number
 }
 
 const HANDOFF_TTL_MS = 2500
 const streamHandoffs = new Map<string, StreamHandoff>()
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+let handoffOwnerSeq = 0
+// TEMPORARY preview hook: when true, behave like the pre-fix handoff rules
+// (live tail remounts do not inherit height, committed rows do not re-record)
+// so the temporary overlap preview can compare before/after playback.
+let previewLegacyHandoff = false
+export function setStreamHandoffPreviewLegacy(legacy: boolean): void {
+  previewLegacyHandoff = legacy
+}
 
 function takeStreamHandoff(key: string): StreamHandoff | null {
   const h = streamHandoffs.get(key)
@@ -148,11 +160,18 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     '--stream-sweep-angle': sweep.angleDeg + 'deg',
   } as CSSProperties
 
-  // A committed row that mounts right after its live tail can inherit the
-  // tail's last displayed height + active mask ranges and continue smoothly.
-  const [handoff] = useState<StreamHandoff | null>(() => (
-    !streaming && streamKey ? takeStreamHandoff(streamKey) : null
-  ))
+  // A row that mounts right after the same stream's previous instance can
+  // inherit its last displayed height + active mask ranges and continue
+  // smoothly. This covers both the live-tail -> committed-row swap and a live
+  // row remounting when TalkRows moves the tail into a newly committed process
+  // group (thinking terminalizing while the reply is still streaming).
+  const ownerRef = useRef(0)
+  if (ownerRef.current === 0) ownerRef.current = ++handoffOwnerSeq
+  const [handoff] = useState<StreamHandoff | null>(() => {
+    if (!streamKey) return null
+    if (previewLegacyHandoff && streaming) return null
+    return takeStreamHandoff(streamKey)
+  })
   const initialHandoffRef = useRef(handoff)
 
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -218,12 +237,18 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
   // Record the live state so the committed row that replaces this tail can
   // inherit the same displayed height and still-running mask sweeps.
   const recordHandoff = () => {
-    if (!streaming || !streamKey) return
+    if (!streamKey) return
+    // Live rows keep the handoff fresh so a parent move can resume them; a
+    // committed row only needs it if it resumed from a handoff itself (its
+    // process-group key can change when the turn's response tree changes).
+    const keep = streaming || (!previewLegacyHandoff && !!initialHandoffRef.current)
+    if (!keep) return
     streamHandoffs.set(streamKey, {
       height: displayHeightRef.current,
       highlights: highlightsRef.current.map(h => ({ ...h })),
       text: textRef.current,
       at: nowMs(),
+      owner: ownerRef.current,
     })
   }
 
@@ -299,15 +324,21 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current)
   }, [])
 
-  // A live tail's handoff is consumed during the render of the committed row
-  // that replaces it in the same update. If the tail instead unmounts for an
-  // unrelated reason (scope switch, navigation, closing a preview), drop the
-  // entry right after the commit so a much later remount cannot inherit it.
+  // If this instance unmounts for an unrelated reason (scope switch,
+  // navigation, closing a preview), drop its handoff after the commit — unless
+  // a replacement mounted in the same commit has already written a newer
+  // entry under the same key (a live -> committed swap or a parent move).
+  const handoffKeyRef = useRef(streamKey)
+  handoffKeyRef.current = streamKey
   useEffect(() => () => {
-    if (!streaming || !streamKey) return
-    const key = streamKey
-    window.setTimeout(() => { streamHandoffs.delete(key) }, 0)
-  }, [streaming, streamKey])
+    const key = handoffKeyRef.current
+    if (!key) return
+    const owner = ownerRef.current
+    window.setTimeout(() => {
+      const cur = streamHandoffs.get(key)
+      if (cur && cur.owner === owner) streamHandoffs.delete(key)
+    }, 0)
+  }, [])
 
   const mdComponents = useMemo(() => makeMdComponents(dark, colors), [dark, colors])
   const ranges = activeHighlights
