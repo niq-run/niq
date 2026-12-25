@@ -21,7 +21,7 @@ import { buildBlocks, type RowRun } from './timeline'
 import BlockReveal from '../../components/talk/BlockReveal'
 import { useStreamSweep } from '../../services/streamSweep'
 import { normalizeAgentEvents } from './agentEvents'
-import { resolveQuotes, resolveLiveQuotes, type QuotedTrigger } from './quotes'
+import type { QuotedTrigger, ResolvedQuotes } from './quotes'
 import StreamingTail from './StreamingTail'
 import type { StreamTrace } from './streaming'
 import {
@@ -33,8 +33,11 @@ import {
 export interface TalkRowsProps {
   // Events already scoped to the current talk filter (TalkView's memo).
   relevantEvents: EventPayload[]
-  // The full event list — response quotes are resolved from it.
-  allEvents: EventPayload[]
+  // Full-list quote pairing and live trigger lookups, resolved once in
+  // TalkView and shared with useQuoteBackfill so each event page is scanned
+  // once rather than once per consumer.
+  resolvedQuotes: ResolvedQuotes
+  liveQuotes: Map<string, QuotedTrigger>
   responseOnly: boolean
   talkWorkers: Set<string>
   resultByRequestId: Record<string, EventPayload>
@@ -60,6 +63,12 @@ export interface TalkRowsProps {
   // True while the pane is pinned at the bottom: newly appended process-event
   // rows/groups ease their height in instead of snapping the whole page up.
   revealNewProcess?: boolean
+  // Accordion state passed per-row rather than through ctx, so a single card
+  // toggle does not invalidate every memoized row in the timeline.
+  expandedContent: Set<string>
+  toggleExpanded: (key: string) => void
+  openToolId: string | null
+  toggleTool: (key: string) => void
   ctx: RowCtx
 }
 
@@ -110,7 +119,8 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
     if (!row) return
     const measure = () => {
       const badgeWidth = badgeRef.current?.offsetWidth ?? 0
-      setAvailable(Math.max(0, row.clientWidth - badgeWidth - 8))
+      const next = Math.max(0, row.clientWidth - badgeWidth - 8)
+      setAvailable((prev) => (prev === next ? prev : next))
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -118,7 +128,9 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
     ro.observe(row)
     if (badgeRef.current) ro.observe(badgeRef.current)
     return () => ro.disconnect()
-  }, [usage, isMobile])
+    // usage gets a fresh object per row rebuild; only its rendered values (and
+    // the mobile variant) affect the measurement, so key on those.
+  }, [usage?.left, usage?.right, isMobile])
   return (
     // Keep one constant row height whether or not a usage label is present:
     // the live streaming tail shows the same trailing marker without usage
@@ -149,11 +161,13 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
 // folded, expandable in place. Because a run is one speaker on one side, the
 // chip's badge and its edge are unambiguous; the run's trailing marker still
 // renders below the chip when folded, so the block keeps its speaker hint.
-function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsed, revealChrome = false, revealSpeed = 2 }: {
+function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, elapsedStart, elapsedEnd, elapsedLive = false, revealChrome = false, revealSpeed = 2, revealDuration = 600 }: {
   run: RowRun
   open: boolean
   blockKey: string
-  elapsed?: string
+  elapsedStart: number
+  elapsedEnd: number
+  elapsedLive?: boolean
   // The run's opening speaker badge, shown only while folded: expanded, the
   // first row renders its own.
   badge: React.ReactNode
@@ -164,8 +178,21 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   // not collapse to 0 — only the newly inserted chip + its 6px row gap ease in.
   revealChrome?: boolean
   revealSpeed?: number
+  revealDuration?: number
 }) {
   const { colors, t, centered, columnMax } = ctx
+  // Keep the one-second counter local to the folded chip instead of ticking
+  // TalkRows: a parent-level timer would rebuild every block/row on each tick.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!elapsedLive) return
+    setNow(Date.now())
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [elapsedLive])
+  const endAt = elapsedLive ? now : elapsedEnd
+  const elapsedMs = elapsedStart > 0 && endAt > 0 ? Math.max(0, endAt - elapsedStart) : 0
+  const elapsed = elapsedMs > 0 ? formatElapsed(elapsedMs / 1000) : ''
   // A label whose {n} is a rolling number: the words around it stay still.
   // The template is queried with a sentinel to find where the number sits in
   // each translation.
@@ -190,7 +217,7 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
       <div style={centered ? { width: '100%', maxWidth: columnMax, marginLeft: 'auto', marginRight: 'auto' } : undefined}>
         {badge}
       </div>
-      <BlockReveal animate={revealChrome} speed={revealSpeed} unwrapWhenSettled>
+      <BlockReveal animate={revealChrome} speed={revealSpeed} durationMs={revealDuration} unwrapWhenSettled>
       <div
         // A block, not background: the timeline's click-away rule leaves
         // anything inside [data-block] alone, so folding a run never wipes the
@@ -252,11 +279,11 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, expandedContent, toggleExpanded, openToolId, toggleTool, ctx }: TalkRowsProps) {
   const streamingTail = !responseOnly && !!streamingTraces && streamingTraces.length > 0
-  const liveQuotes = useMemo(() => resolveLiveQuotes(allEvents), [allEvents])
   const [sweep] = useStreamSweep()
   const growthSpeed = sweep.followSpeed
+  const growthDuration = sweep.durationMs
   // Each run's explicit open/closed choice, keyed by the stable visible-block id
   // (absent = the default). The summary chip is always shown; this only tracks
   // whether the reader flipped a run from its default. A run keeps its key as
@@ -355,7 +382,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   // response means the model stopped, so a turn should produce exactly one;
   // when a trace does hold several (a new input resumed it, or old events with
   // no round meta), quoting each one repeats the same input above every reply.
-  const { lastTerminalByTrace, quoteByResponse } = resolveQuotes(allEvents)
+  const { lastTerminalByTrace, quoteByResponse } = resolvedQuotes
   // A round's accounting arrives on reason.end, immediately before the tool
   // calls that round dispatched (same trace). Keep the latest value per trace,
   // so a tool card can show the LLM call that produced it.
@@ -583,13 +610,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
       case 'elicitation.request': {
         if (evt.type === 'approval.request' || evt.payload?.mode === 'decision') {
           const decision = decisionByRequestId[toolCallId(evt)]
-          return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} segmented={segmented} divider={divider} ctx={ctx} />
+          return <ApprovalRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} decision={decision} segmented={segmented} divider={divider} flipped={expandedContent.has(evt.id)} toggleExpanded={toggleExpanded} ctx={ctx} />
         }
         const callId = toolCallId(evt)
         const resultEvt = resultsForRows[callId]
         const partial = toolPartials[callId] || ''
         const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       }
       default: {
         const callId = toolCallId(evt)
@@ -600,7 +627,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
         // with no reply in the timeline it must not show an elapsed badge that
         // counts up forever.
         const interrupted = !resultEvt && (stoppedAt > i || rowFacts[i].evt.worker_id === ctx.humanId)
-        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} ctx={ctx} />
+        return <ToolRow key={evt.id} evt={evt} alignRight={alignRight} showBadge={showBadge} resultEvt={resultEvt} partial={partial} usage={rowFacts[i].roundUsage} interrupted={interrupted} segmented={segmented} divider={divider} open={openToolId === evt.id} toggleTool={toggleTool} ctx={ctx} />
       }
     }
   }
@@ -661,12 +688,6 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const lastBlock = blocks[blocks.length - 1]
   const lastRun = lastBlock && lastBlock.kind === 'run' ? lastBlock.run : null
   const tailRunKey = lastRun && lastRun.workerId !== ctx.humanId ? lastRun.key : null
-  const [nowTick, setNowTick] = useState(() => Date.now())
-  useEffect(() => {
-    if (!tailRunKey) return
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [tailRunKey])
 
   // A run starts folded when the style setting asks for collapsed-by-default
   // (collapseEvents), and open otherwise; the summary chip exists either way and
@@ -714,21 +735,21 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const runStart = run.rows.length > 0 ? run.rows[0] : -1
     const runStopped = runStart >= 0 && stopSignals.some((s) => s.at >= runStart && s.workers.has(run.workerId))
     const ongoing = block.key === tailRunKey && !runStopped
-    const endAt = ongoing ? nowTick : run.lastAt
-    const elapsedMs = run.firstAt > 0 && endAt > 0 ? Math.max(0, endAt - run.firstAt) : 0
-    const elapsed = elapsedMs > 0 ? formatElapsed(elapsedMs / 1000) : ''
     nodes.push(
       <Fragment key={block.key}>
         {marker}
-        <BlockReveal animate={animateGroup} speed={growthSpeed}>
+        <BlockReveal animate={animateGroup} speed={growthSpeed} durationMs={growthDuration}>
         <ProcessGroup
         run={run}
         open={open}
         ctx={ctx}
         blockKey={block.key}
-        elapsed={elapsed}
+        elapsedStart={run.firstAt}
+        elapsedEnd={run.lastAt}
+        elapsedLive={ongoing}
         revealChrome={animateChrome}
         revealSpeed={growthSpeed}
+        revealDuration={growthDuration}
         badge={<RowBadge ctx={ctx} workerId={run.workerId} showBadge={rowFacts[head].showBadge} alignRight={run.alignRight} extraPad />}
         onToggle={(chip) => {
           const scroller = chip.closest('.' + TALK_SCROLL_CLASS) as HTMLElement | null
@@ -747,7 +768,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
             {/* Expanded rows are their own visible blocks for counting and
                 anchoring; folded, only the run's chip marker exists. */}
             <div data-sub-block={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
-            <BlockReveal animate={rowReveal(j)} speed={growthSpeed}>
+            <BlockReveal animate={rowReveal(j)} speed={growthSpeed} durationMs={growthDuration}>
               {renderRow(j, j === head)}
             </BlockReveal>
             {/* The trailing avatar stays outside the clipped reveal: when a

@@ -1465,6 +1465,9 @@ export default function App() {
   // notifications; legacy ApprovalEntry projections feed the talk quick-approve
   // pill and the existing notification hook.
   const [elicitations, setElicitations] = useState<ElicitationListResult>(EMPTY_ELICITATIONS)
+  // The poll runs every 2 s; remember the last payload so an unchanged inbox
+  // does not replace state (and re-render the whole App) on every tick.
+  const elicitationsSigRef = useRef('')
   const approvals = useMemo(
     () => approvalsFromElicitations(elicitations.pending, elicitations.decided),
     [elicitations],
@@ -1487,11 +1490,14 @@ export default function App() {
   announceResponseRef.current = announceResponse
   const applyElicitations = useCallback((r: ElicitationListResult) => {
     const next: ElicitationListResult = { pending: r.pending ?? [], decided: r.decided ?? [] }
+    const sig = JSON.stringify(next)
+    if (sig === elicitationsSigRef.current) return
+    elicitationsSigRef.current = sig
     setElicitations(next)
     announceApprovals(approvalsFromElicitations(next.pending, next.decided))
   }, [announceApprovals])
   useEffect(() => {
-    if (mode !== 'project') { setElicitations(EMPTY_ELICITATIONS); return }
+    if (mode !== 'project') { elicitationsSigRef.current = ''; setElicitations(EMPTY_ELICITATIONS); return }
     let alive = true
     const load = () => fetchElicitations()
       .then(r => { if (alive) applyElicitations(r) })
@@ -2200,13 +2206,17 @@ export default function App() {
   // transient request.completed) would never reach this page; while a detail is
   // open, a second stream scoped to that worker listens for it alone.
   const [detailReplies, setDetailReplies] = useState<EventPayload[]>([])
+  // A detail is active only while its overlay is open or the workers view is
+  // showing. Leaving that view stops the extra stream and discover polling.
+  const detailId = detailOverlayId || (view === 'workers' ? selectedWorkerId : null)
   useEffect(() => {
-    const id = detailOverlayId || selectedWorkerId
+    const id = detailId
+    const clearReplies = () => setDetailReplies((prev) => (prev.length === 0 ? prev : []))
     if (!id || mode !== 'project' || !projectName || projRunning === false || panel) {
-      setDetailReplies([])
+      clearReplies()
       return
     }
-    setDetailReplies([])
+    clearReplies()
     const params = new URLSearchParams({ worker: id, type: 'request.completed' })
     const src = new EventSource(projectBase + '/api/stream?' + params.toString())
     src.onmessage = (m) => {
@@ -2217,7 +2227,7 @@ export default function App() {
       } catch { /* keepalives and non-JSON frames */ }
     }
     return () => src.close()
-  }, [detailOverlayId, selectedWorkerId, mode, projectName, projRunning, panel, projectBase])
+  }, [detailId, mode, projectName, projRunning, panel, projectBase])
 
   const workerWatch = useMemo(() => {
     const map: Record<string, { entries: WatchEntry[]; detailed: boolean }> = {}
@@ -2255,7 +2265,7 @@ export default function App() {
   const workersRef = useRef(workers)
   workersRef.current = workers
   useEffect(() => {
-    const id = detailOverlayId || selectedWorkerId
+    const id = detailId
     if (!id) return
     let cancelled = false
     let timer: number | undefined
@@ -2290,7 +2300,7 @@ export default function App() {
     askIndex()
     timer = window.setTimeout(tick, 300)
     return () => { cancelled = true; if (timer) window.clearTimeout(timer) }
-  }, [detailOverlayId, selectedWorkerId])
+  }, [detailId])
 
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined
@@ -2905,10 +2915,15 @@ export default function App() {
       title: t('nav.backToTalk'),
     }
   }, [backToTalk, mode, panel, view, selectView, t])
+  const sidebarReveal = useMemo(() => ({
+    hidden: !isMobile && sidebarHidden,
+    folded: !isMobile && (sidebarHidden || sidebarClosing || sidebarEntering),
+    show: () => setSidebarHidden(false),
+  }), [isMobile, sidebarHidden, sidebarClosing, sidebarEntering])
   return (
     <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
-    <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, folded: !isMobile && (sidebarHidden || sidebarClosing || sidebarEntering), show: () => setSidebarHidden(false) }}>
+    <SidebarRevealContext.Provider value={sidebarReveal}>
     {appBackground && (
       <div
         data-niq-app-background=""

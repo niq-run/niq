@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import SyntaxHighlighter from './LazySyntaxHighlighter'
 import { useTheme, fontSizes } from '../../theme'
 import { syntaxTheme } from '../theme/syntaxTheme'
 import { useI18n } from '../../i18n'

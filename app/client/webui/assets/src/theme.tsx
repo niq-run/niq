@@ -478,6 +478,55 @@ function hextechLightTextureCss(): string {
 `
 }
 
+// Zaun texture: a chem-green pipe grid and amber rivet ticks under the
+// undercity stone, with violet chem-mist washes in the corners and a faint
+// toxic hazard hatch. Kept as restrained as Hextech's layer so text stays
+// crisp on every surface.
+function zaunTextureCss(): string {
+  return `
+/* Zaun texture: green pipe grid, amber rivets and violet chem haze. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 85% 55% at 88% -10%, rgba(196, 102, 255, 0.085), transparent 62%),
+    radial-gradient(ellipse 80% 55% at 8% 112%, rgba(95, 224, 138, 0.075), transparent 64%),
+    linear-gradient(rgba(216, 177, 58, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(95, 224, 138, 0.03) 1px, transparent 1px),
+    radial-gradient(circle at 0 0, rgba(216, 177, 58, 0.14) 0 1.5px, transparent 2px),
+    repeating-linear-gradient(135deg, rgba(196, 102, 255, 0.02) 0 1px, transparent 1px 24px);
+  background-size: auto, auto, 56px 56px, 56px 56px, 56px 56px, auto;
+}
+::selection { background: rgba(95, 224, 138, 0.28); color: #eaf7ec; }
+`
+}
+
+// Piltover texture: the same blueprint grid shape as Hextech Light, recolored
+// for the City of Progress — brass grid lines, royal-blue node ticks and a
+// faint brass diagonal hatch over the even ivory stone.
+function piltoverTextureCss(): string {
+  return `
+/* Piltover texture: gold grid, royal-blue node ticks and brass hatch. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    linear-gradient(rgba(138, 104, 37, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 104, 37, 0.055) 1px, transparent 1px),
+    radial-gradient(circle at 0 0, rgba(31, 95, 168, 0.20) 0 1.5px, transparent 2px),
+    repeating-linear-gradient(135deg, rgba(127, 86, 20, 0.022) 0 1px, transparent 1px 26px);
+  background-size: 48px 48px, 48px 48px, 48px 48px, auto;
+}
+::selection { background: rgba(31, 95, 168, 0.20); color: #1c2a3a; }
+`
+}
+
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     key: 'blue',
@@ -1032,6 +1081,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
         toolCalls: '#3f8f7b', thinking: '#9b6bd0', output: '#808f86',
       },
     },
+    textureCss: zaunTextureCss(),
   },
   {
     // Piltover — the City of Progress above ground: sun-warmed ivory stone
@@ -1063,6 +1113,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
         toolCalls: '#2d62a0', thinking: '#6d55a4', output: '#6d737d',
       },
     },
+    textureCss: piltoverTextureCss(),
   },
 ]
 

@@ -18,6 +18,7 @@ import PopupMenu from '../components/ui/PopupMenu'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
+import { resolveLiveQuotes, resolveQuotes, type QuotedTrigger } from './talk/quotes'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
 import type { ScrollRestore } from './talk/scrollAnchor'
@@ -27,6 +28,7 @@ import type { ScrollRestore } from './talk/scrollAnchor'
 // a blacklist, not "worker.* except …", so a new capability event shows up by
 // default.
 const TALK_HIDDEN = new Set(['worker.ready', 'worker.gone', 'worker.health'])
+const EMPTY_QUOTES: Map<string, QuotedTrigger> = new Map()
 
 interface TalkViewProps {
   events: EventPayload[]
@@ -320,9 +322,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
   // in on the side, without adding those events to the timeline.
   const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
+  // Trigger quotes resolved once per event list and shared by the committed
+  // rows and the backfill lookup, so each page is scanned once not twice.
+  const resolvedQuotes = useMemo(() => resolveQuotes(events), [events])
   // Trigger quotes for replies whose input sits above the loaded window: looked
   // up by trace so the row shows its quote without the reader scrolling up.
-  const quoteExtra = useQuoteBackfill(relevantEvents, events, fetchTrigger)
+  const quoteExtra = useQuoteBackfill(relevantEvents, resolvedQuotes, fetchTrigger)
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -350,6 +355,11 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const toolPartials = useMemo<Record<string, string>>(() => (
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
+  // Live trigger quotes are only rendered for the streaming tail, so skip the
+  // full-list scan whenever no tail is on screen.
+  const liveQuotes = useMemo(() => (
+    !responseOnly && streamingTraces.length > 0 ? resolveLiveQuotes(events) : EMPTY_QUOTES
+  ), [events, responseOnly, streamingTraces])
 
   const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
     relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq, restoreScroll,
@@ -450,12 +460,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const ctx = useMemo<RowCtx>(() => ({
     dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, viewShown: visible,
   }), [
     dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
     scrollToEvent, deactivateFollow, onQuickSend, visible,
   ])
 
@@ -864,7 +874,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
             <TalkRows
               relevantEvents={relevantEvents}
-              allEvents={events}
+              resolvedQuotes={resolvedQuotes}
+              liveQuotes={liveQuotes}
               responseOnly={responseOnly}
               talkWorkers={talkWorkers}
               resultByRequestId={resultByRequestId}
@@ -875,6 +886,10 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               mayHaveOlder={hasOlder}
               streamingTraces={streamingTraces}
               revealNewProcess={atBottom && visible}
+              expandedContent={expandedContent}
+              toggleExpanded={toggleExpanded}
+              openToolId={openToolId}
+              toggleTool={toggleTool}
               ctx={ctx}
             />
             </FullscreenWidthProvider>

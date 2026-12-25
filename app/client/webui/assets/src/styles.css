@@ -648,7 +648,9 @@ input[type='checkbox']:disabled {
    While active, a soft accent tint breathes inside the circle; the arrow
    itself stays still and nothing pulses or bounces. */
 .scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
-.scroll-bottom-btn.is-active::before {
+.scroll-bottom-primary,
+.scroll-bottom-split { border-radius: 0 !important; }
+.scroll-bottom-btn.is-active .scroll-bottom-primary::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -683,7 +685,7 @@ input[type='checkbox']:disabled {
   z-index: 2;
 }
 @media (prefers-reduced-motion: reduce) {
-  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
+  .scroll-bottom-btn.is-active .scroll-bottom-primary::before { animation: none; opacity: 0.16; }
 }
 
 /* Rectangular full-screen live button ("工作中"): the same soft accent

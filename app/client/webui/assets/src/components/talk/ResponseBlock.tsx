@@ -261,7 +261,6 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
         ref={layerRef}
         role="dialog"
         aria-modal="true"
-        className="fade-in"
         data-font-zoom="fullscreen"
         data-fullscreen-mode={mode}
         data-pane={placement.pane}
@@ -291,6 +290,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
               <StreamingText
                 text={text}
                 streaming={streaming}
+                staticInitial
                 dark={dark}
                 colors={colors}
                 className="md-content md-fullscreen"

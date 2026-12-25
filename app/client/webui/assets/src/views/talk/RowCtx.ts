@@ -50,12 +50,6 @@ export interface RowCtx {
   addressee: (evt: EventPayload) => string
   // Opens the event in the detail drawer (the same panel the events list uses).
   onShowEvent?: (evt: EventPayload) => void
-  expandedContent: Set<string>
-  toggleExpanded: (key: string) => void
-  // Tool/request cards are an accordion: at most one is open (openToolId), so
-  // only one code body is rendered/highlighted at a time.
-  openToolId: string | null
-  toggleTool: (key: string) => void
   onMention?: (id: string) => void
   // False while this conversation view is cached but hidden (single mode).
   viewShown: boolean

@@ -787,7 +787,6 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         <div
           role="dialog"
           aria-modal="true"
-          className="fade-in"
           data-fullscreen-mode={fullMode}
           data-pane={fsPlacement.pane}
           data-niq-sharp=""
@@ -808,12 +807,10 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
             onDragStart={(e) => e.preventDefault()}
             style={{
               position: 'absolute', inset: 0, overflow: 'hidden', boxSizing: 'border-box',
-              // No reserved top band: the fitted diagram now uses the full
-              // height, and the invisible window drag strip at the top sits
-              // over visible diagram content (same as the full-screen reply,
-              // where scrolled text can be seen underneath it). The opaque
+              // Fill the whole full-screen layer edge to edge. The fitted
+              // diagram uses the full viewport height, and the opaque
               // toolbar at top-right still covers only its own controls.
-              padding: '0 24px 40px',
+              padding: 0,
               cursor: 'grab',
             }}
           >

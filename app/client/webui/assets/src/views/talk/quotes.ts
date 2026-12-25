@@ -26,10 +26,12 @@ export function resolveLiveQuotes(events: EventPayload[]): Map<string, QuotedTri
   return quoteByTrace
 }
 
-export function resolveQuotes(allEvents: EventPayload[]): {
+export interface ResolvedQuotes {
   lastTerminalByTrace: Map<string, string>
   quoteByResponse: Map<string, QuotedTrigger>
-} {
+}
+
+export function resolveQuotes(allEvents: EventPayload[]): ResolvedQuotes {
   const lastTerminalByTrace = new Map<string, string>()
   for (const evt of allEvents) {
     if (evt.type !== 'reason.response' || !evt.trace_id) continue

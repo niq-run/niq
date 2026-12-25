@@ -12,16 +12,18 @@
 // breaks sticky descendants (the thinking header and the process-run chip would
 // stick to the wrapper's temporary scrollport instead of the conversation).
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { growthEaseFor, notifyStreamLayout } from '../../services/streamSweep'
+import { nextRevealHeight, notifyStreamLayout, streamNow } from '../../services/streamSweep'
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSettled = false, children }: {
+export default function BlockReveal({ animate = false, speed = 2, durationMs = 600, unwrapWhenSettled = false, children }: {
   animate?: boolean
   speed?: number
+  // Hard cap for this reveal: even a tall row finishes within this window.
+  durationMs?: number
   // For chrome wrappers whose child must become a direct child of its real
   // container after the reveal (e.g. a sticky chip, whose sticky range is
   // bounded by its parent): render children directly once inactive.
@@ -35,6 +37,8 @@ export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSett
   const innerRef = useRef<HTMLDivElement>(null)
   const speedRef = useRef(speed)
   speedRef.current = speed
+  const durationRef = useRef(durationMs)
+  durationRef.current = durationMs
 
   // Once the reveal hands off to display: contents, tell the scroller the
   // final layout is in place so it can pin before paint if the hand-off moved
@@ -65,6 +69,7 @@ export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSett
     let raf = 0
     let stopped = false
     let lastTs = 0
+    const deadline = streamNow() + Math.max(0, durationRef.current)
     // Final display is `contents`: collapsing margins and trailing margins do
     // not always contribute exactly the same pixels as a clipped block. Measure
     // the difference once now (full natural block vs contents) and apply it to
@@ -97,7 +102,7 @@ export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSett
       // scroller again after that commit.
       setRevealing(false)
     }
-    const tick = (ts: number) => {
+    const tick = () => {
       if (stopped) return
       const target = Math.max(0, inner.getBoundingClientRect().height + targetAdjust)
       const cur = parseFloat(outer.style.height) || 0
@@ -106,14 +111,16 @@ export default function BlockReveal({ animate = false, speed = 2, unwrapWhenSett
         finish()
         return
       }
-      const dt = lastTs > 0 ? Math.min(4, Math.max(0.25, (ts - lastTs) / 16.6667)) : 1
-      lastTs = ts
-      const { factor, maxPx } = growthEaseFor(speedRef.current)
-      const eased = 1 - Math.pow(1 - factor, dt)
-      const step = Math.min(maxPx * dt, Math.max(0.5 * dt, remaining * eased))
-      const next = Math.min(target, cur + step)
+      const now = streamNow()
+      const dtMs = lastTs > 0 ? Math.min(100, Math.max(0.5, now - lastTs)) : 16.6667
+      lastTs = now
+      const next = nextRevealHeight(cur, target, dtMs, speedRef.current, deadline, now)
       outer.style.height = next + 'px'
       notifyStreamLayout(outer)
+      if (next >= target - 0.5) {
+        finish()
+        return
+      }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)

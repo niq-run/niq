@@ -4,10 +4,18 @@
 import type { CSSProperties } from 'react'
 import type { Palette } from '../../theme'
 
+// Theme palettes are immutable objects replaced on theme edits, so the token
+// map can be cached per palette instead of rebuilding it in every code block's
+// render. SyntaxHighlighter consumes this as a style object prop; a stable
+// identity also lets it skip re-registering its stylesheet.
+const cache = new WeakMap<Palette, Record<string, CSSProperties>>()
+
 export function syntaxTheme(colors: Palette): Record<string, CSSProperties> {
+  const cached = cache.get(colors)
+  if (cached) return cached
   const baseText: CSSProperties = { color: colors.text, textShadow: 'none', background: 'none' }
   const muted = colors.textMuted
-  return {
+  const theme: Record<string, CSSProperties> = {
     'code[class*="language-"]': { ...baseText },
     'pre[class*="language-"]': { ...baseText, background: 'transparent' },
     comment: { color: colors.textDimmed, fontStyle: 'italic' },
@@ -43,4 +51,6 @@ export function syntaxTheme(colors: Palette): Record<string, CSSProperties> {
     italic: { fontStyle: 'italic' },
     variable: { color: muted },
   }
+  cache.set(colors, theme)
+  return theme
 }

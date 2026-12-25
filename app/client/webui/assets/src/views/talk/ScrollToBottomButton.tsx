@@ -6,15 +6,15 @@
 //   unread — a new timeline entry arrived while the reader was scrolled up,
 //            shown only as a small static accent dot on the circle's border.
 //            Reaching the bottom clears it.
-import { useState, type CSSProperties } from 'react'
-import type { Palette } from '../../theme'
-import PopupMenu from '../../components/ui/PopupMenu'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { fontSizes, type Palette } from '../../theme'
+import { pushEscape } from '../../components/ui/escapeStack'
 
 export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLabel, title, colors, bottom = 12, active = false, unread = false }: {
   onClick: () => void
-  // Optional split action: right-click opens a one-item menu, Cmd/Ctrl+click
-  // runs it directly, so the reader can keep their place and watch new messages
-  // in a second pane.
+  // Optional split action: right-click morphs the circle into a right-growing
+  // capsule carrying the split action, Cmd/Ctrl+click runs it directly, so the
+  // reader can keep their place and watch new messages in a second pane.
   onSplitOpen?: () => void
   splitOpenLabel?: string
   title: string
@@ -25,72 +25,120 @@ export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLa
   active?: boolean
   unread?: boolean
 }) {
+  const hasSplit = !!onSplitOpen
   const cls = 'btn-round scroll-bottom-btn'
     + (active ? ' is-active' : '')
     + (unread ? ' is-unread' : '')
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const closeMenu = () => setMenu(null)
+  const [expanded, setExpanded] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const closeSplit = () => setExpanded(false)
   const openSplit = () => {
-    setMenu(null)
+    setExpanded(false)
     onSplitOpen?.()
   }
+
+  useEffect(() => {
+    if (!expanded) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setExpanded(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    const releaseEscape = pushEscape(() => setExpanded(false))
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      releaseEscape()
+    }
+  }, [expanded])
+
   return (
-    <>
-    <button
+    <div
+      ref={rootRef}
       // Restart the breathing pseudo-animation when the palette changes: a
       // theme switch recolours the button while the animation is running.
       key={`${colors.bg}|${colors.accent}`}
-      onClick={(e) => {
-        if (onSplitOpen && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault()
-          e.stopPropagation()
-          openSplit()
-          return
-        }
-        closeMenu()
-        onClick()
-      }}
       onContextMenu={(e) => {
-        if (!onSplitOpen) return
+        if (!hasSplit) return
         e.preventDefault()
         e.stopPropagation()
-        setMenu({ x: e.clientX, y: e.clientY })
+        setExpanded(true)
       }}
-      title={title}
-      aria-label={title}
-      aria-haspopup={onSplitOpen ? 'menu' : undefined}
       className={cls}
       data-scroll-bottom=""
       data-active={active ? '' : undefined}
       data-unread={unread ? '' : undefined}
+      data-expanded={expanded ? '' : undefined}
       style={{
-        position: 'absolute', bottom, left: '50%', transform: 'translateX(-50%)',
-        width: 36, height: 36, borderRadius: '50%', padding: 0,
+        // Anchor the circle's left edge at its original position: the pill
+        // grows only to the right, leaving the arrow where the reader saw it.
+        position: 'absolute', bottom, left: 'calc(50% - 18px)',
+        width: 'max-content', height: 36, boxSizing: 'border-box',
+        borderRadius: expanded ? '18px 0 0 18px' : 18,
         border: '1px solid ' + (active ? colors.accent : colors.border),
         background: colors.bg,
-        color: active ? colors.accent : colors.textDim,
-        cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
         boxShadow: '0 2px 8px rgba(0,0,0,0.25)', zIndex: 5,
+        display: 'inline-flex', alignItems: 'stretch',
+        transition: 'border-radius 180ms ease',
         ['--niq-scroll-bg' as string]: colors.bg,
       } as CSSProperties}
     >
-      {unread && <span className="scroll-bottom-unread" aria-hidden="true" />}
-      {/* Drawn arrow — glyph baselines sit off-center in the mono font. */}
-      <svg className="scroll-bottom-arrow" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-        <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </button>
-    {menu && onSplitOpen && (
-      <PopupMenu
-        x={menu.x}
-        y={menu.y}
-        align="left"
-        radius={0}
-        zIndex={900}
-        items={[{ label: splitOpenLabel ?? '', onSelect: openSplit }]}
-        onClose={closeMenu}
-      />
-    )}
-    </>
+      <button
+        type="button"
+        onClick={(e) => {
+          if (hasSplit && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault()
+            e.stopPropagation()
+            openSplit()
+            return
+          }
+          closeSplit()
+          onClick()
+        }}
+        title={title}
+        aria-label={title}
+        aria-haspopup={hasSplit ? 'menu' : undefined}
+        aria-expanded={hasSplit ? expanded : undefined}
+        className="scroll-bottom-primary"
+        style={{
+          position: 'relative', width: 34, height: '100%', flex: '0 0 34px',
+          padding: 0, border: 'none', background: 'transparent',
+          color: active ? colors.accent : colors.textDim,
+          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}
+      >
+        {unread && <span className="scroll-bottom-unread" aria-hidden="true" />}
+        {/* Drawn arrow — glyph baselines sit off-center in the mono font. */}
+        <svg className="scroll-bottom-arrow" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {hasSplit && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            openSplit()
+          }}
+          title={splitOpenLabel}
+          aria-label={splitOpenLabel}
+          tabIndex={expanded ? 0 : -1}
+          aria-hidden={!expanded}
+          className="btn-hover scroll-bottom-split"
+          style={{
+            width: 'max-content', minWidth: 0, height: '100%', display: 'flex', alignItems: 'center', whiteSpace: 'nowrap',
+            // width auto + max-width animates the action strip open from the
+            // circle's right edge and lets the pill hug the translated label.
+            maxWidth: expanded ? 180 : 0, padding: expanded ? '0 12px' : 0,
+            opacity: expanded ? 1 : 0, overflow: 'hidden',
+            border: 'none', background: 'var(--btn-bg, transparent)',
+            color: colors.text, fontFamily: 'inherit', fontSize: fontSizes.sm,
+            cursor: 'pointer', pointerEvents: expanded ? 'auto' : 'none',
+            transition: 'max-width 180ms ease, padding 180ms ease, opacity 120ms ease',
+          }}
+        >
+          {splitOpenLabel}
+        </button>
+      )}
+    </div>
   )
 }

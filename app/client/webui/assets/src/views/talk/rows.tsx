@@ -609,7 +609,7 @@ function TimeoutRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; al
   )
 }
 
-function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divider, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; segmented?: boolean; divider?: boolean; ctx: RowCtx }) {
+function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divider, flipped, toggleExpanded, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; decision?: EventPayload; segmented?: boolean; divider?: boolean; flipped: boolean; toggleExpanded: (key: string) => void; ctx: RowCtx }) {
   const { colors, t } = ctx
   const approved = decision?.type === 'elicitation.response'
     ? decision.payload?.action === 'accept'
@@ -624,7 +624,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divi
   // was flipped from this default, so it means "collapsed" while pending and
   // "expanded" once decided.
   const defaultExpanded = !decision
-  const isExpanded = ctx.expandedContent.has(evt.id) ? !defaultExpanded : defaultExpanded
+  const isExpanded = flipped ? !defaultExpanded : defaultExpanded
   const statusColor = decision ? (approved ? colors.toolCompleted : colors.toolFailed) : colors.toolRequested
   // The trigger, not the workspace that forwarded the request: that is who the
   // human is being asked to vouch for. The target path is the other half of
@@ -659,7 +659,7 @@ function ApprovalRowImpl({ evt, alignRight, showBadge, decision, segmented, divi
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
       <div data-block="" className={!isExpanded ? 'block-card' : undefined} style={cardStyle}>
         <div
-          onClick={() => ctx.toggleExpanded(evt.id)}
+          onClick={() => toggleExpanded(evt.id)}
           style={{
             cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: 8,
             ...(isExpanded ? {
@@ -765,9 +765,12 @@ function ToolElapsed({ startedAt, endedAt, t, color, size, sep }: {
   )
 }
 
-function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, segmented, divider, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; segmented?: boolean; divider?: boolean; ctx: RowCtx }) {
+function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, interrupted, segmented, divider, open, toggleTool, ctx }: { evt: EventPayload; alignRight: boolean; showBadge: boolean; resultEvt?: EventPayload; partial: string; usage?: UsageParts; interrupted?: boolean; segmented?: boolean; divider?: boolean; open: boolean; toggleTool: (key: string) => void; ctx: RowCtx }) {
   const { colors, t, dark, isMobile } = ctx
-  const isExpanded = ctx.openToolId === evt.id
+  // Accordion state lives in TalkView and arrives as a per-row boolean: putting
+  // it in ctx would replace the shared object on every toggle and re-render the
+  // whole memoized timeline.
+  const isExpanded = open
   const content = toolContent(evt, isExpanded)
   const mergedResult = resultEvt ? toolContent(resultEvt, isExpanded) : ''
   // A code-running call (`run`) is read as code: its source is the body, the
@@ -859,7 +862,7 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
         style={cardStyle}
       >
         <div
-          onClick={() => ctx.toggleTool(evt.id)}
+          onClick={() => toggleTool(evt.id)}
           style={{
             cursor: 'pointer', userSelect: 'none',
             // Expanded argument/result cards can be much taller than the
@@ -979,13 +982,15 @@ const MemoInterruptedRow = memo(InterruptedRow)
 const MemoThinkingRow = memo(ThinkingRow)
 const MemoApprovalRow = memo(ApprovalRowImpl, (p, n) =>
   p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
-  p.decision === n.decision && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+  p.decision === n.decision && p.segmented === n.segmented && p.divider === n.divider &&
+  p.flipped === n.flipped && p.toggleExpanded === n.toggleExpanded && p.ctx === n.ctx,
 )
 const MemoToolRow = memo(ToolRowImpl,
   (p, n) =>
     p.evt === n.evt && p.alignRight === n.alignRight && p.showBadge === n.showBadge &&
     p.resultEvt === n.resultEvt && p.partial === n.partial && p.usage === n.usage &&
-    p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider && p.ctx === n.ctx,
+    p.interrupted === n.interrupted && p.segmented === n.segmented && p.divider === n.divider &&
+    p.open === n.open && p.toggleTool === n.toggleTool && p.ctx === n.ctx,
 )
 
 // Note: response rows are memoized above (ResponseRow) ignoring allEvents on

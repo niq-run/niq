@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
@@ -14,7 +14,7 @@ import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { isEditableTarget, isMacOS } from '../shortcuts'
+import { isEditableTarget, isMacOS, isMacPlatform } from '../shortcuts'
 import { isMacDesktopApp } from '../services/desktop'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
@@ -277,8 +277,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
     // is the right-click gesture, so it must not arm the hint there.
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-    const modKey = mac ? 'Meta' : 'Control'
+    const modKey = isMacPlatform() ? 'Meta' : 'Control'
     const set = (down: boolean) => (e: KeyboardEvent) => {
       if (e.key === modKey) setModDown(down)
     }
@@ -317,7 +316,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [pendingFold, setPendingFold] = useState<Record<string, boolean>>({})
   // The server's tags are the source of truth: once the refreshed list lands,
   // the optimistic entries are no longer needed.
-  useEffect(() => { setPendingFold({}) }, [workers])
+  useEffect(() => {
+    setPendingFold((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+  }, [workers])
   const isResident = (id: string) => {
     if (id in pendingFold) return pendingFold[id]
     const tags = workers.find((w) => w.id === id)?.tags ?? []
@@ -3852,7 +3853,7 @@ function SectionHeader({ label, collapsed, onToggle, onLongPress, disabled, keep
 // there is an activity status pill (e.g. 工作中): then the meta block wins so
 // the pill stays whole and the left-hand text gives way. Once the pointer is
 // on the row, priority follows the pointer instead.
-function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
+const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
   name: string
   // The row under the pointer. Leaving it returns the blocks to the default
   // priority (meta when a status pill is present, name otherwise); moving
@@ -4053,4 +4054,4 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
       )}
     </span>
   )
-}
+})

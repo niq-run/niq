@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import SyntaxHighlighter from './LazySyntaxHighlighter'
 import { syntaxTheme } from '../theme/syntaxTheme'
 
 // JsonEditor is a syntax-highlighted JSON editor styled after the talk view's

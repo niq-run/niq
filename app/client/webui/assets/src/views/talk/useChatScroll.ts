@@ -319,6 +319,10 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // conversation. Measured after each commit in a layout effect, so the view
   // learns it before paint instead of flashing an empty state.
   const [hasBlocks, setHasBlocks] = useState(false)
+  // Remember the first block element: while it stays connected the timeline
+  // still has blocks, so a commit only needs to query the DOM when that block
+  // was removed (or none has been seen yet).
+  const firstBlockRef = useRef<Element | null>(null)
   const loadEarlier = useCallback(async (): Promise<boolean> => {
     if (loadingRef.current || !loadMoreRef.current || !hasOlderRef.current) return false
     loadingRef.current = true
@@ -352,14 +356,14 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // run that folds to one chip): leaving it that way would show blank space
     // and offer no scrollbar to page history back in.
     if (trimSuppressRef.current && sc.scrollHeight > sc.clientHeight + 1) return
-    const blocks = sc.querySelectorAll('[data-block-key]').length
     const fits = sc.scrollHeight <= sc.clientHeight + 1
     const nearTop = sc.scrollTop <= nearTopPx(sc)
     if (autoPagingHeldRef.current) {
       // The previous page is done (or this is after a manual load): keep the
       // viewport frozen. A timeline that fits the screen has no scrollbar to
       // make another gesture, so offer the explicit control instead.
-      setManualLoad(fits && blocks > 0)
+      const blocks = sc.querySelector('[data-block-key]') !== null
+      setManualLoad(fits && blocks)
       return
     }
     if (!fits) setManualLoad(false)
@@ -522,7 +526,13 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useLayoutEffect(() => {
     const sc = scrollRef.current
     if (!sc) return
-    const any = sc.querySelectorAll('[data-block-key]').length > 0
+    let any: boolean
+    if (firstBlockRef.current && firstBlockRef.current.isConnected && sc.contains(firstBlockRef.current)) {
+      any = true
+    } else {
+      firstBlockRef.current = sc.querySelector('[data-block-key]')
+      any = firstBlockRef.current !== null
+    }
     setHasBlocks((prev) => (prev === any ? prev : any))
   })
 

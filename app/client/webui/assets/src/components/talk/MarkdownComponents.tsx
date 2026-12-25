@@ -1,5 +1,5 @@
 import { Children, isValidElement } from 'react'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import SyntaxHighlighter from '../ui/LazySyntaxHighlighter'
 import MermaidBlock from './MermaidBlock'
 import MarkdownTable from './MarkdownTable'
 import { syntaxTheme } from '../theme/syntaxTheme'

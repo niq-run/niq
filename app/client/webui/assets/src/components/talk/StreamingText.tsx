@@ -16,7 +16,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { growthEaseFor, notifyStreamLayout, useStreamSweep } from '../../services/streamSweep'
+import { nextRevealHeight, notifyStreamLayout, streamNow, useStreamSweep } from '../../services/streamSweep'
 import { makeMdComponents } from './MarkdownComponents'
 
 interface StreamMarkProps {
@@ -33,6 +33,10 @@ interface StreamMarkProps {
   // jumping to full height/opaque text (especially when the terminal event
   // arrives right behind the last delta).
   streamKey?: string
+  // A freshly opened reader (or other copy of already-streamed text) starts
+  // visible instead of replaying the stream reveal from height 0. New deltas
+  // arriving afterwards still animate normally.
+  staticInitial?: boolean
 }
 
 interface ActiveRange {
@@ -46,6 +50,9 @@ interface StreamHandoff {
   highlights: ActiveRange[]
   text: string
   at: number
+  // When the latest delta's burst must finish revealing. A replacement
+  // inherits it so a remount does not restart or extend the window.
+  deadline: number
   // The StreamingText instance that wrote this record. An unmounting
   // instance only clears the entry while it still owns it, so a replacement
   // mounted in the same commit can keep the height going.
@@ -54,21 +61,13 @@ interface StreamHandoff {
 
 const HANDOFF_TTL_MS = 2500
 const streamHandoffs = new Map<string, StreamHandoff>()
-const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 let handoffOwnerSeq = 0
-// TEMPORARY preview hook: when true, behave like the pre-fix handoff rules
-// (live tail remounts do not inherit height, committed rows do not re-record)
-// so the temporary overlap preview can compare before/after playback.
-let previewLegacyHandoff = false
-export function setStreamHandoffPreviewLegacy(legacy: boolean): void {
-  previewLegacyHandoff = legacy
-}
 
 function takeStreamHandoff(key: string): StreamHandoff | null {
   const h = streamHandoffs.get(key)
   if (!h) return null
   streamHandoffs.delete(key)
-  return nowMs() - h.at <= HANDOFF_TTL_MS ? h : null
+  return streamNow() - h.at <= HANDOFF_TTL_MS ? h : null
 }
 
 const REMARK_PLUGINS = [remarkGfm]
@@ -151,7 +150,7 @@ function makeMaskPlugin(ranges: { start: number; end: number; delayMs: number }[
   }
 }
 
-export default function StreamingText({ text, streaming = false, dark, colors, className, style, streamKey }: StreamMarkProps) {
+export default function StreamingText({ text, streaming = false, dark, colors, className, style, streamKey, staticInitial = false }: StreamMarkProps) {
   const [sweep] = useStreamSweep()
   const sweepRef = useRef(sweep)
   sweepRef.current = sweep
@@ -167,12 +166,12 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
   // group (thinking terminalizing while the reply is still streaming).
   const ownerRef = useRef(0)
   if (ownerRef.current === 0) ownerRef.current = ++handoffOwnerSeq
-  const [handoff] = useState<StreamHandoff | null>(() => {
-    if (!streamKey) return null
-    if (previewLegacyHandoff && streaming) return null
-    return takeStreamHandoff(streamKey)
-  })
+  const [handoff] = useState<StreamHandoff | null>(() => (
+    streamKey ? takeStreamHandoff(streamKey) : null
+  ))
   const initialHandoffRef = useRef(handoff)
+  const staticInitialRef = useRef(staticInitial && !handoff)
+  const deadlineRef = useRef(initialHandoffRef.current ? initialHandoffRef.current.deadline : 0)
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -184,7 +183,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
   // natural height; appended growth eases. A terminal commit without a handoff
   // snaps; with a handoff it resumes easing from the tail's displayed height.
   const heightModeRef = useRef<'append' | 'replace'>(
-    streaming || initialHandoffRef.current ? 'append' : 'replace',
+    initialHandoffRef.current || (streaming && !staticInitialRef.current) ? 'append' : 'replace',
   )
 
   // Active appended source ranges for the mask sweep. Kept in a ref so text
@@ -193,16 +192,19 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     initialHandoffRef.current ? initialHandoffRef.current.highlights.map(h => ({ ...h })) : [],
   )
   const prevTextRef = useRef<string | null>(
-    initialHandoffRef.current ? initialHandoffRef.current.text : (streaming ? null : text),
+    initialHandoffRef.current
+      ? initialHandoffRef.current.text
+      : (streaming && !staticInitialRef.current ? null : text),
   )
   const handoffAppendRef = useRef(!!initialHandoffRef.current)
   const [, bumpExpiry] = useState(0)
-  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  const now = streamNow()
   const prevText = prevTextRef.current
   if (prevText === null) {
     prevTextRef.current = text
     if (streaming && text.length > 0) {
       highlightsRef.current = [{ start: 0, end: text.length, startedAt: now }]
+      deadlineRef.current = now + sweepRef.current.durationMs
     }
   } else if (text !== prevText) {
     prevTextRef.current = text
@@ -211,10 +213,14 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
         ? [{ start: 0, end: text.length, startedAt: now }]
         : []
       if (prevText !== '') heightModeRef.current = 'replace'
+      if (streaming && text.length > 0) deadlineRef.current = now + sweepRef.current.durationMs
     } else {
       const active = highlightsRef.current.filter(h => now - h.startedAt < sweepRef.current.durationMs)
       if ((streaming || handoffAppendRef.current) && text.length > prevText.length) {
         active.push({ start: prevText.length, end: text.length, startedAt: now })
+        // A new delta gives the whole pending burst one fresh window: all
+        // unfinished height growth plus this delta must land by this deadline.
+        deadlineRef.current = now + sweepRef.current.durationMs
       }
       highlightsRef.current = active.length > 80 ? active.slice(active.length - 60) : active
     }
@@ -241,13 +247,14 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     // Live rows keep the handoff fresh so a parent move can resume them; a
     // committed row only needs it if it resumed from a handoff itself (its
     // process-group key can change when the turn's response tree changes).
-    const keep = streaming || (!previewLegacyHandoff && !!initialHandoffRef.current)
+    const keep = streaming || !!initialHandoffRef.current
     if (!keep) return
     streamHandoffs.set(streamKey, {
       height: displayHeightRef.current,
       highlights: highlightsRef.current.map(h => ({ ...h })),
       text: textRef.current,
-      at: nowMs(),
+      at: streamNow(),
+      deadline: deadlineRef.current,
       owner: ownerRef.current,
     })
   }
@@ -289,12 +296,13 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     recordHandoff()
     if (heightRafRef.current !== null) return
     let lastTs = 0
-    const tick = (ts: number) => {
+    const tick = () => {
       const w = wrapRef.current
       const c = contentRef.current
       if (!w || !c) { heightRafRef.current = null; return }
-      const dt = lastTs > 0 ? Math.min(4, Math.max(0.25, (ts - lastTs) / 16.6667)) : 1
-      lastTs = ts
+      const now = streamNow()
+      const dtMs = lastTs > 0 ? Math.min(100, Math.max(0.5, now - lastTs)) : 16.6667
+      lastTs = now
       const target = c.getBoundingClientRect().height
       const cur = displayHeightRef.current
       const diff = target - cur
@@ -307,10 +315,18 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
         recordHandoff()
         return
       }
-      const { factor, maxPx } = growthEaseFor(sweepRef.current.followSpeed)
-      const eased = 1 - Math.pow(1 - factor, dt)
-      const step = Math.min(maxPx * dt, Math.max(0.5 * dt, diff * eased))
-      const next = Math.min(target, cur + step)
+      const next = nextRevealHeight(
+        cur, target, dtMs, sweepRef.current.followSpeed, deadlineRef.current, now,
+      )
+      if (next >= target - 0.5) {
+        w.style.height = ''
+        w.style.overflow = ''
+        displayHeightRef.current = target
+        heightRafRef.current = null
+        notifyStreamLayout(w)
+        recordHandoff()
+        return
+      }
       displayHeightRef.current = next
       w.style.height = next + 'px'
       notifyStreamLayout(w)

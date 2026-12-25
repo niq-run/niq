@@ -21,16 +21,45 @@ export const DEFAULT_STREAM_SWEEP: StreamSweepConfig = {
   followSpeed: 2,
 }
 
-// growthEaseFor turns the three-level speed option into the per-frame height
-// growth parameters: 1 = gentle, 2 = balanced, 3 = quicker. Each frame the
-// displayed height moves toward the new natural height by
-// min(maxPx, remaining * factor). Out-of-range values normalize to a level.
+// growthEaseFor turns the three-level speed option into the preferred per-frame
+// height growth parameters: 1 = gentle, 2 = balanced, 3 = quicker. The speed
+// level shapes slow streams; the deadline below still guarantees completion.
+// Out-of-range values normalize to a level.
 export function growthEaseFor(speed: number): { factor: number; maxPx: number } {
   const raw = Number.isFinite(speed) ? speed : DEFAULT_STREAM_SWEEP.followSpeed
   const v = Math.round(Math.min(3, Math.max(1, raw)))
   if (v === 1) return { factor: 0.12, maxPx: 8 }
   if (v === 3) return { factor: 0.38, maxPx: 28 }
   return { factor: 0.22, maxPx: 16 }
+}
+
+export function streamNow(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+// nextRevealHeight computes one frame of height reveal. The speed level gives
+// the preferred easing, while `deadline` is a hard cap: if the preferred step
+// would miss it, the remaining height is covered in the remaining time. Every
+// reveal therefore finishes at its deadline even when content arrives faster
+// than the preferred speed can reveal, while slow streams keep their calm ease.
+export function nextRevealHeight(
+  current: number,
+  target: number,
+  dtMs: number,
+  speed: number,
+  deadline: number,
+  now: number = streamNow(),
+): number {
+  const diff = target - current
+  if (diff <= 0) return target
+  const frames = Math.min(4, Math.max(0.25, dtMs / 16.6667))
+  const { factor, maxPx } = growthEaseFor(speed)
+  const eased = 1 - Math.pow(1 - factor, frames)
+  const preferred = Math.min(maxPx * frames, Math.max(0.5 * frames, diff * eased))
+  const left = deadline - now
+  const required = left > 0 ? diff * Math.min(1, dtMs / left) : diff
+  const step = Math.min(diff, Math.max(preferred, required))
+  return current + step
 }
 
 // Live height changes bubble this event so the nearest pinned scroller

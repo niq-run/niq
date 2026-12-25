@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { EventPayload } from '../../types'
 import { inputContent } from '../../components/talk/talk-utils'
-import { resolveQuotes, type QuotedTrigger } from './quotes'
+import type { QuotedTrigger, ResolvedQuotes } from './quotes'
 
 // useQuoteBackfill resolves the trigger for terminal responses whose input sits
 // outside the loaded timeline window. Rather than waiting for the reader to
@@ -15,7 +15,7 @@ import { resolveQuotes, type QuotedTrigger } from './quotes'
 // Keys not yet looked up stay absent and keep the existing loading state.
 export function useQuoteBackfill(
   relevantEvents: EventPayload[],
-  allEvents: EventPayload[],
+  resolvedQuotes: ResolvedQuotes,
   fetchTrigger?: (responseId: string, traceId: string) => Promise<EventPayload[]>,
 ): Record<string, QuotedTrigger | null> {
   const [quotes, setQuotes] = useState<Record<string, QuotedTrigger | null>>({})
@@ -28,7 +28,7 @@ export function useQuoteBackfill(
     return () => { aliveRef.current = false }
   }, [])
 
-  const { lastTerminalByTrace, quoteByResponse } = useMemo(() => resolveQuotes(allEvents), [allEvents])
+  const { lastTerminalByTrace, quoteByResponse } = resolvedQuotes
 
   // Terminal responses rendered in this window whose quote is missing both from
   // the loaded events and from an out-of-band lookup. Only the last terminal
