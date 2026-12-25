@@ -66,6 +66,12 @@ func TestInputAppendDoesNotInterruptReasoning(t *testing.T) {
 func seedPendingCall(w *BaseReasonWorker, callID, name, target string) {
 	call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: callID, ToolName: name}
 	w.requestTracker.Add(target, []llm.ContentBlock{call})
+	// A real pending round already wrote its assistant tool_call before the
+	// placeholders; seed that first so the fixture is a valid transcript.
+	w.transcript.Apply(transcript.AssistantOutputPatch{Message: llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.ContentBlock{call},
+	}})
 	w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
 }
 
@@ -93,11 +99,11 @@ func TestSnapshotRestoreParksPendingRequests(t *testing.T) {
 		t.Fatal("restored pending call must be parked (resolved), not awaited")
 	}
 	msgs := fresh.transcript.Render()
-	if len(msgs) != 1 || msgs[0].Role != llm.RoleToolResult {
-		t.Fatalf("expected the placeholder to survive restore, got %+v", msgs)
+	if len(msgs) != 2 || msgs[0].Role != llm.RoleAssistant || msgs[1].Role != llm.RoleToolResult {
+		t.Fatalf("expected the assistant call + parked placeholder to survive restore, got %+v", msgs)
 	}
-	if !strings.Contains(msgs[0].Content[0].Text, "did not survive the restart") {
-		t.Fatalf("placeholder should carry the restart explanation, got %q", msgs[0].Content[0].Text)
+	if !strings.Contains(msgs[1].Content[0].Text, "did not survive the restart") {
+		t.Fatalf("placeholder should carry the restart explanation, got %q", msgs[1].Content[0].Text)
 	}
 
 	// The result still arrives afterwards: matched as a late result.
@@ -106,7 +112,7 @@ func TestSnapshotRestoreParksPendingRequests(t *testing.T) {
 	fresh.handleToolResult(late)
 
 	msgs = fresh.transcript.Render()
-	if len(msgs) != 2 {
+	if len(msgs) != 3 {
 		t.Fatalf("late result should append one message, got %d", len(msgs))
 	}
 	last := msgs[len(msgs)-1]

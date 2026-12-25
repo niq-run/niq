@@ -7,6 +7,7 @@ package transcript
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -270,10 +271,16 @@ func (b *AccumulateTranscript) FoldHead(f Fork, head []llm.Message, tailTokens i
 	msgs := make([]llm.Message, 0, len(head)+len(b.messages)-cut)
 	msgs = append(msgs, head...)
 	msgs = append(msgs, b.messages[cut:]...)
-	sanitizeDanglingToolCalls(msgs)
-	b.messages = msgs
+	// The fold joins two independently valid views (digest head + retained
+	// tail): re-check the transcript contract across that seam and repair any
+	// dangling tool call / orphan result it opens.
+	repaired, report := PrepareRequestMessages(msgs)
+	if !report.Clean() {
+		log.Printf("[transcript] fold repair: %s", report.Summary())
+	}
+	b.messages = repaired
 	b.generation++
-	return FoldResult{Applied: true, Cut: cut, Kept: len(msgs)}
+	return FoldResult{Applied: true, Cut: cut, Kept: len(repaired)}
 }
 
 // tailTokensCut returns the cut index (start of the retained tail) for a
@@ -326,45 +333,6 @@ func TailTokensBudget(msgs []llm.Message, tailTokens int) []llm.Message {
 	return msgs[cut:]
 }
 
-// sanitizeDanglingToolCalls strips tool_calls from assistant messages that
-// have no following tool_result. Compaction can orphan a tool call two ways:
-// a cut landing between an assistant tool_calls and its results, or a meta
-// tool call (compress) that never produces a result. A dangling tool_calls
-// message is rejected by providers ("assistant with tool_calls must be
-// followed by tool messages"), so the call is dropped while the
-// message's text/thinking is kept.
-//
-// The rewrite is copy-on-write: the message's Content slice is shared with
-// the live transcript and possibly with a fork's snapshot, so it is never
-// mutated in place.
-func sanitizeDanglingToolCalls(msgs []llm.Message) {
-	for i := range msgs {
-		if msgs[i].Role != llm.RoleAssistant {
-			continue
-		}
-		hasToolCalls := false
-		for _, b := range msgs[i].Content {
-			if b.Type == llm.ContentToolCall {
-				hasToolCalls = true
-				break
-			}
-		}
-		if !hasToolCalls {
-			continue
-		}
-		if i+1 < len(msgs) && msgs[i+1].Role == llm.RoleToolResult {
-			continue // paired with a following tool result
-		}
-		kept := make([]llm.ContentBlock, 0, len(msgs[i].Content))
-		for _, b := range msgs[i].Content {
-			if b.Type != llm.ContentToolCall {
-				kept = append(kept, b)
-			}
-		}
-		msgs[i].Content = kept
-	}
-}
-
 // accumulateState is the serializable projection cache. The field set must
 // only grow (older blobs stay readable).
 type accumulateState struct {
@@ -387,9 +355,20 @@ func (b *AccumulateTranscript) Restore(state []byte) error {
 	if err := json.Unmarshal(state, &s); err != nil {
 		return fmt.Errorf("transcript restore: %w", err)
 	}
+	// A restored transcript is not trusted to be structurally valid (legacy
+	// state, a partial write, or hand-edited data): check the contract and
+	// repair copy-on-write. Fatal errors (unknown roles) mean the blob cannot
+	// be interpreted safely — fail the restore instead of shipping it.
+	msgs, report := PrepareRequestMessages(s.Messages)
+	if len(report.Fatal) > 0 {
+		return fmt.Errorf("transcript restore: %s", report.Summary())
+	}
+	if len(report.Repaired) > 0 {
+		log.Printf("[transcript] restored state repaired: %s", report.Summary())
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.messages = s.Messages
+	b.messages = msgs
 	b.generation++
 	return nil
 }

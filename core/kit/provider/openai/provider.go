@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/kit/provider/internal/reqheaders"
+	"github.com/niq-run/niq/core/kit/provider/internal/wireguard"
 )
 
 // ---------------------------------------------------------------------------
@@ -353,7 +355,12 @@ func buildMessagesWithEcho(ctx *llm.Context, echoReasoningContent bool) []chatMe
 		})
 	}
 
-	for _, m := range ctx.Messages {
+	// Request guard: wire-safe copy of the messages (tool-call name/args
+	// normalization, empty messages dropped, empty tool_result filled) without
+	// mutating the caller's snapshot. Transcript pairing/ordering is owned by
+	// the worker validator before sending, not repaired here.
+	prepared := wireguard.PrepareRequestMessages(ctx.Messages)
+	for _, m := range prepared {
 		cm, ok := messageToChatWithEcho(m, echoReasoningContent)
 		if !ok {
 			// Skip a message with neither content nor tool calls: it is an
@@ -628,7 +635,10 @@ func (p *Provider) toCompletionResponse(cr *chatCompletionResponse) *llm.Complet
 		for i, tc := range c.Message.ToolCalls {
 			id := tc.ID
 			if id == "" {
-				id = fmt.Sprintf("call_%d", i)
+				// Provider fallback namespace, distinct from the worker's
+				// call_<seq>; the worker remains the id owner and dedupes at
+				// ingress anyway.
+				id = fmt.Sprintf("niq_fallback_%d", i)
 			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
@@ -642,6 +652,7 @@ func (p *Provider) toCompletionResponse(cr *chatCompletionResponse) *llm.Complet
 			msg.StopReason = *c.FinishReason
 		}
 	}
+	wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 
 	resp := &llm.CompletionResponse{Message: msg}
 
@@ -923,17 +934,21 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		})
 	}
 
-	for idx := 0; ; idx++ {
-		pc, ok := calls[idx]
-		if !ok {
-			break
-		}
+	// Tool-call indices are not guaranteed to be contiguous; iterate the
+	// present ones in index order instead of stopping at the first gap.
+	idxs := make([]int, 0, len(calls))
+	for idx := range calls {
+		idxs = append(idxs, idx)
+	}
+	sort.Ints(idxs)
+	for _, idx := range idxs {
+		pc := calls[idx]
 		id := pc.id
 		if id == "" {
 			// Some models (e.g. THUDM/GLM) omit the tool-call id. OpenAI-format
 			// APIs require it on both the call and its result, so synthesize a
 			// stable one keyed by the call index within this turn.
-			id = fmt.Sprintf("call_%d", idx)
+			id = fmt.Sprintf("niq_fallback_%d", idx)
 			pc.id = id
 		}
 		msg.Content = append(msg.Content, llm.ContentBlock{
@@ -943,6 +958,7 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			ToolArguments: pc.argsBuf.String(),
 		})
 	}
+	wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 
 	es.End(msg)
 }

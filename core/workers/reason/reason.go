@@ -156,17 +156,21 @@ func (w *BaseReasonWorker) prepareReasoning() (traceID string, req *llm.Completi
 	// point. The lock is held throughout, so anything arriving after the render
 	// is queued for the next gate evaluation rather than being lost.
 	w.clearUnhandled()
+	// Send-time structural repair: check the snapshot against the transcript
+	// contract and fix it copy-on-write before it reaches a provider — legacy /
+	// restored state, duplicate call ids, dangling calls, empty messages. The
+	// live transcript is not mutated here; Restore/FoldHead repair it in
+	// place, and new output is already normalized at ingress.
+	msgs, report := transcript.PrepareRequestMessages(msgs)
+	if !report.Clean() {
+		log.Printf("[reason %s] transcript repair before send (trace=%s): %s", w.ID(), traceID, report.Summary())
+	}
 	if !w.modelSupportsImages() {
 		// A text-only model cannot ingest image content blocks; downgrade them to
 		// a textual hint before handing the messages to the provider (the
 		// transcript itself is untouched — this is a send-time copy).
 		msgs = sanitizeImages(msgs)
 	}
-	// The snapshot may carry tool calls persisted by a build that predates the
-	// ingress guard; repair them on the send-time copy so a restored transcript
-	// cannot wedge the first round after an upgrade. New output is already
-	// repaired before it enters the transcript.
-	msgs = helper.NormalizeToolCallsCopy(msgs)
 	c := &llm.Context{
 		SystemPrompt:    w.buildInstruction(),
 		Messages:        msgs,
@@ -757,9 +761,22 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 	// tool-call rounds too, which never publish a reason.response.
 	w.recordContextUsage(finalMsg)
 	w.handleContextBudget(ctx, finalMsg)
-	if len(thinkingBlocks) > 0 {
-		log.Printf("[reason %s] publishing %d thinking block(s)", w.ID(), len(thinkingBlocks))
-		w.broadcastThinking(thinkingBlocks, traceID, timing)
+	// Only visible thinking is published. A provider can return a thinking block
+	// that carries only replay metadata (Responses ReasoningID/encrypted content,
+	// Anthropic signature) with no readable text; the block must stay in the
+	// transcript for the next request, but broadcasting it would render an empty
+	// thinking card in the UI.
+	visibleThinking := make([]llm.ContentBlock, 0, len(thinkingBlocks))
+	for _, b := range thinkingBlocks {
+		if strings.TrimSpace(b.Text) != "" {
+			visibleThinking = append(visibleThinking, b)
+		}
+	}
+	if len(visibleThinking) > 0 {
+		log.Printf("[reason %s] publishing %d thinking block(s)", w.ID(), len(visibleThinking))
+		w.broadcastThinking(visibleThinking, traceID, timing)
+	} else if len(thinkingBlocks) > 0 {
+		log.Printf("[reason %s] %d thinking block(s) carry only metadata (no visible text) - not published", w.ID(), len(thinkingBlocks))
 	} else {
 		log.Printf("[reason %s] no thinking blocks in response (content_blocks=%d)", w.ID(), len(finalMsg.Content))
 	}
@@ -873,12 +890,64 @@ func (w *BaseReasonWorker) handleContextBudget(ctx context.Context, msg llm.Mess
 // Ids are monotonic across rounds because the tracker keeps pending calls
 // between rounds — a per-turn "call_0" would collide with a still-pending one
 // from an earlier round and mispair a result against the wrong call.
+// ensureToolCallIDs makes every tool call in a model response carry a
+// non-empty, globally unique call id. The worker is the single owner of call
+// ids: an id the model supplied is kept only when no earlier transcript
+// message (assistant call or tool_result) already uses it; a missing or
+// duplicate id gets a fresh `call_<seq>` from the persisted monotonic counter,
+// skipping any id the transcript already holds so the spaces cannot collide.
+// Mutates msg in place (it is the discarded response being prepared for the
+// transcript).
 func (w *BaseReasonWorker) ensureToolCallIDs(msg llm.Message) {
+	hasCall := false
 	for i := range msg.Content {
-		if msg.Content[i].Type == llm.ContentToolCall && msg.Content[i].ToolCallID == "" {
-			msg.Content[i].ToolCallID = fmt.Sprintf("call_%d", atomic.AddUint64(&w.toolCallSeq, 1))
+		if msg.Content[i].Type == llm.ContentToolCall {
+			hasCall = true
+			break
 		}
 	}
+	if !hasCall {
+		return
+	}
+	taken := w.transcriptCallIDs()
+	for i := range msg.Content {
+		b := &msg.Content[i]
+		if b.Type != llm.ContentToolCall {
+			continue
+		}
+		id := b.ToolCallID
+		if id == "" || taken[id] {
+			if id != "" {
+				log.Printf("[reason %s] duplicate tool-call id %q in model output - assigning a fresh id", w.ID(), id)
+			}
+			for {
+				id = fmt.Sprintf("call_%d", atomic.AddUint64(&w.toolCallSeq, 1))
+				if !taken[id] {
+					break
+				}
+			}
+			b.ToolCallID = id
+		}
+		taken[id] = true
+	}
+}
+
+// transcriptCallIDs collects every tool-call id already present in the
+// transcript (assistant call blocks and tool_result messages). Lazy: only
+// called when a model response actually contains tool calls.
+func (w *BaseReasonWorker) transcriptCallIDs() map[string]bool {
+	taken := map[string]bool{}
+	for _, m := range w.transcript.Render() {
+		if m.ToolCallID != "" {
+			taken[m.ToolCallID] = true
+		}
+		for _, b := range m.Content {
+			if b.Type == llm.ContentToolCall && b.ToolCallID != "" {
+				taken[b.ToolCallID] = true
+			}
+		}
+	}
+	return taken
 }
 
 // failToolCall records an error tool_result for a call that could not be
