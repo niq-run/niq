@@ -787,6 +787,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
         <div
           role="dialog"
           aria-modal="true"
+          className="fade-in"
           data-fullscreen-mode={fullMode}
           data-pane={fsPlacement.pane}
           data-niq-sharp=""

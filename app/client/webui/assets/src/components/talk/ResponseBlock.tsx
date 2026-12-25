@@ -253,6 +253,21 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useEffect(() => pushEscape(() => closeRef.current()), [])
+  // Paint the reader shell (opaque canvas + controls + fade-in) first, then
+  // mount the duplicated markdown on the next frame. For a long reply parsing
+  // and laying out a second markdown tree in the opening commit blocked the
+  // first paint, which made the fade start only after a visible pause.
+  const [bodyReady, setBodyReady] = useState(false)
+  useEffect(() => {
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setBodyReady(true))
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      if (second) cancelAnimationFrame(second)
+    }
+  }, [])
 
   if (!placement) return null
   return createPortal(
@@ -261,6 +276,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
         ref={layerRef}
         role="dialog"
         aria-modal="true"
+        className="fade-in"
         data-font-zoom="fullscreen"
         data-fullscreen-mode={mode}
         data-pane={placement.pane}
@@ -286,6 +302,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
           <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
             {/* Line length is what the bubble never gets right in fullscreen:
                 cap the measure and let the text breathe at reading size. */}
+            {bodyReady && (
             <QuickSendContext.Provider value={onQuickSend}>
               <StreamingText
                 text={text}
@@ -305,6 +322,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
                 streamKey={streamKey}
               />
             </QuickSendContext.Provider>
+            )}
           </div>
         </div>
         {/* The reader's controls, top right: text size beside the close mark

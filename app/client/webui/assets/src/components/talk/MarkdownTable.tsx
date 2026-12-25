@@ -313,7 +313,7 @@ export default function MarkdownTable({ children }: { children?: ReactNode }) {
           ref={fullRootRef}
           role="dialog"
           aria-modal="true"
-          className="md-content md-fullscreen md-table-fullscreen"
+          className="md-content md-fullscreen md-table-fullscreen fade-in"
           data-fullscreen-mode={fullMode}
           data-pane={placement.pane}
           data-niq-sharp=""
