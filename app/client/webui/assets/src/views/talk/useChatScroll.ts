@@ -10,7 +10,7 @@
 // answers both questions the old gesture bookkeeping tried to infer.
 import { useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react'
 import type { EventPayload } from '../../types'
-import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
+import { applyScrollRestore, captureScrollAnchor, settleScrollAnchor, type ScrollAnchor, type ScrollRestore } from './scrollAnchor'
 import { STREAM_LAYOUT_EVENT } from '../../services/streamSweep'
 
 // MAX_TALK_BACKFILL caps the automatic short-timeline backfill: ten pages,
@@ -43,17 +43,25 @@ export const AT_BOTTOM_PX = 48
 // (they anchor a folded row against it). One definition, no string drift.
 export const TALK_SCROLL_CLASS = 'talk-scroll'
 
-export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, onFollowChange, scopeSeq = 0 }: {
+export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq = 0, restoreScroll }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
   onLoadMore?: () => void | Promise<boolean>
   hasOlder?: boolean
   scrollToBottomSignal?: number
+  // A forced "show the newest content" request from a split action (unlike
+  // scrollToBottomSignal, this re-pins even a reader who was scrolled up).
+  pinToLatestSignal?: number
   onFollowChange?: (following: boolean) => void
   scopeSeq?: number
+  // Initial reading position for a remounted pane (single -> split); applied
+  // before paint and starts in a scrolled-up, non-following state.
+  restoreScroll?: ScrollRestore | null
 }) {
+  const initialRestoreRef = useRef<ScrollRestore | null>(restoreScroll ?? null)
+  const restoringInitially = !!initialRestoreRef.current
   const scrollRef = useRef<HTMLDivElement>(null)
-  const atBottomRef = useRef(true)
+  const atBottomRef = useRef(!restoringInitially)
   // App caps the live window (a big top-trim) on an append while the reader is
   // following. Refilling that history immediately would undo the trim and push
   // the list straight back over the same threshold, so the automatic backfill
@@ -84,7 +92,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   }, [])
   const onFollowChangeRef = useRef(onFollowChange)
   onFollowChangeRef.current = onFollowChange
-  const [atBottom, setAtBottom] = useState(true)
+  const [atBottom, setAtBottom] = useState(!restoringInitially)
   // Unread marker for the jump-to-bottom button: set when a new timeline tail
   // lands while the reader is scrolled up, cleared the moment they return to
   // the bottom (following again). A boolean is enough — the button only needs
@@ -156,8 +164,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])
 
-  // Mount pin: land at the newest row before the first paint.
+  // Mount pin: land at the newest row before the first paint, unless this
+  // pane was remounted to preserve a scrolled-up reading position (split open).
   useLayoutEffect(() => {
+    const restore = initialRestoreRef.current
+    const el = scrollRef.current
+    if (restore && el) {
+      applyScrollRestore(el, restore)
+      lastScrollTopRef.current = el.scrollTop
+      userMovedRef.current = true
+      return
+    }
     jumpToBottom()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -181,8 +198,11 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // non-empty snapshot must land at the bottom in one pre-paint step. Gliding
   // from the old/zero scrollTop across a rebuilt list is what made a switch
   // look like it jumped to the top and then crawled down forever.
-  const scopeSnapRef = useRef(true)
-  const prevRelevantCountRef = useRef(0)
+  const scopeSnapRef = useRef(!restoringInitially)
+  // On a restored mount the first snapshot is the existing timeline, not an
+  // empty -> populated rebuild; initializing the count avoids re-marking it as
+  // a scope snap and overriding the restored reading position.
+  const prevRelevantCountRef = useRef(restoringInitially ? relevantEvents.length : 0)
   // Switching conversations resets the unread marker and forgets the old tail,
   // so the first event of the newly scoped timeline is never read as unread.
   useLayoutEffect(() => {
@@ -426,6 +446,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     const el = scrollRef.current
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [setFollow])
+
+  // Explicit "open this pane at the latest" pulse (split action on the
+  // jump-to-bottom button): force the tail even if this pane was scrolled up.
+  const lastPinSignal = useRef(pinToLatestSignal)
+  useEffect(() => {
+    if (pinToLatestSignal === undefined) return
+    if (lastPinSignal.current === undefined) { lastPinSignal.current = pinToLatestSignal; return }
+    if (pinToLatestSignal === lastPinSignal.current) return
+    lastPinSignal.current = pinToLatestSignal
+    scrollToBottom()
+  }, [pinToLatestSignal, scrollToBottom])
 
   // deactivateFollow turns follow-to-bottom off, so a reader who toggles a block
   // (which changes the timeline height under them) is not yanked to the bottom by

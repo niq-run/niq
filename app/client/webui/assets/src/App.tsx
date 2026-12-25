@@ -38,7 +38,7 @@ import { useWindowCommands } from './keyboard/useWindowCommands'
 import { useGlobalKeys } from './keyboard/useGlobalKeys'
 import { windowPermutation, type WindowMove } from './keyboard/windowLayout'
 import { CONTROL } from './services/api'
-import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
+import { captureScrollAnchor, captureScrollRestore, settleScrollAnchor, type ScrollAnchor, type ScrollRestore } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
@@ -627,6 +627,11 @@ export default function App() {
   const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(initialSplit.right))
   const [split, setSplit] = useState(() => initialSplit.split)
   const [activePane, setActivePane] = useState<0 | 1>(() => initialSplit.activePane)
+  // The reading position the single left pane hands to the remounted left
+  // pane when a split opens from the jump-to-bottom button's split action.
+  const [leftScrollRestore, setLeftScrollRestore] = useState<ScrollRestore | null>(null)
+  // Per-pane force-pin pulses (split action when already split).
+  const [pinToLatestSignals, setPinToLatestSignals] = useState<[number, number]>([0, 0])
   // The single owner of normal-mode keyboard input: the sidebar selector or
   // one pane. Ctrl+W moves it; every key handler checks it. activePane stays
   // the last focused pane while the sidebar owns keys, so sidebar o/Enter
@@ -2390,6 +2395,40 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerInSplit, focusPane, selectView])
+  // Right-click / Cmd+click on the jump-to-bottom arrow: open the current
+  // pane's worker view in split (or the other pane when already split) at the
+  // newest messages, while keeping a single view's scrolled-up reading place
+  // in the left pane.
+  const openViewInSplit = useCallback((from: 0 | 1) => {
+    const source = from === 1 ? rightWorkers : leftWorkers
+    const copy = new Set(source)
+    if (!splitShown) {
+      const scroller = document.querySelector('[data-pane-shell="0"] .talk-scroll') as HTMLElement | null
+      const restore = captureScrollRestore(scroller)
+      if (restore) setLeftScrollRestore(restore)
+      enterSplit()
+      setRightWorkers(copy)
+      focusPane(1)
+    } else {
+      const target: 0 | 1 = from === 0 ? 1 : 0
+      if (target === 1) setRightWorkers(copy)
+      else setLeftWorkers(copy)
+      setPinToLatestSignals(prev => target === 1
+        ? [prev[0], prev[1] + 1]
+        : [prev[0] + 1, prev[1]])
+      focusPane(target)
+    }
+    selectView('talk')
+  }, [splitShown, leftWorkers, rightWorkers, enterSplit, focusPane, selectView])
+
+  // The restored pane already took its initial position in a child layout
+  // effect; drop the request so a later remount (leaving the split) starts at
+  // the live tail instead of replaying the old reading place.
+  useEffect(() => {
+    if (!leftScrollRestore || !splitShown) return
+    setLeftScrollRestore(null)
+  }, [leftScrollRestore, splitShown])
+
   // Closing a split window keeps the other pane and promotes it to the single
   // full-width view (Vim's :close / :only). Closing the left pane moves the
   // right pane's conversation, composer and view settings into the single view.
@@ -2835,6 +2874,9 @@ export default function App() {
         onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
+        onOpenInSplit={isMobile ? undefined : () => openViewInSplit(pi)}
+        restoreScroll={pi === 0 ? leftScrollRestore : undefined}
+        pinToLatestSignal={pinToLatestSignals[pi]}
         // A pane that is not the active one must not steer the other: only the
         // active conversation reports follow state or takes the pulse.
         scrollToBottomSignal={active ? sendPulse : undefined}

@@ -621,8 +621,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
+  let tailPlaced = false
   for (let bi = 0; bi < blocks.length; bi++) {
     const block = blocks[bi]
+    const isLastBlock = bi === blocks.length - 1
     // One zero-height marker per visible block: the scroller counts these and
     // anchors on them, so a folded run stays one layout unit even while its
     // events grow at either end.
@@ -686,13 +688,11 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
             {trailFor(j)}
           </Fragment>
         ))}
+        {open && isLastBlock && liveTail && (() => { tailPlaced = true; return liveTail })()}
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
       </Fragment>,
     )
   }
-  // The live tail always sits after the rows — the same place the committed
-  // reason.response row takes once it lands. Keeping it inside an expanded
-  // process group added a wrapper margin that made the card shift at the swap.
-  return <>{nodes}{liveTail}</>
+  return <>{nodes}{liveTail && !tailPlaced ? liveTail : null}</>
 }

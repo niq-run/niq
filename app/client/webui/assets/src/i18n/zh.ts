@@ -537,6 +537,8 @@ export const zh: Record<StringKey, string> = {
   'app.scrollToBottom': '滚动到底部',
   'app.scrollToBottom.unread': '有未读消息，滚动到底部',
   'app.scrollToBottom.active': '下方有新活动，滚动到底部',
+  'app.scrollToBottom.split': '分屏打开',
+  'app.scrollToBottom.splitHint': '右键或 ⌘+点击分屏打开',
   'dropdown.search': '搜索…',
   'dropdown.noMatch': '没有匹配项',
   'events.role.sent': '发送',

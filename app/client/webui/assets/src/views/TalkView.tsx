@@ -20,6 +20,7 @@ import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
+import type { ScrollRestore } from './talk/scrollAnchor'
 
 // Lifecycle presence: kept on the wire (the worker detail derives its watch
 // contract from worker.ready) but never rendered as conversation rows. This is
@@ -96,6 +97,14 @@ interface TalkViewProps {
   // "return to the live bottom" signal: even if the user had scrolled up to
   // read, we re-engage the follow and scroll to the newest content.
   scrollToBottomSignal?: number
+  // Force-pin this pane to the latest message (used when a split action opens
+  // this pane's worker view to watch new activity).
+  pinToLatestSignal?: number
+  // Initial scrolled-up reading position after a pane remount (single -> split).
+  restoreScroll?: ScrollRestore | null
+  // Right-click / Cmd+click on the jump-to-bottom button: open this pane's
+  // worker view in a split while keeping the current pane where it is.
+  onOpenInSplit?: () => void
   // The pane currently receiving keyboard/control focus (in split view);
   // false for a cached but hidden view in single mode.
   active?: boolean
@@ -130,7 +139,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors, contentBg, contentInputBg } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -343,7 +352,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   ), [events, talkWorkers, deliveries, streamingMode])
 
   const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange, scopeSeq,
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq, restoreScroll,
   })
 
   // Live activity for this pane: same "工作中" predicate as the sidebar, scoped
@@ -893,15 +902,20 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         {/* Following at the bottom means neither cue applies: the button is
             hidden, and even if this list is reused for another pane the
             breathing glow and unread dot stay gated on being scrolled away. */}
-        {!atBottom && !contentHidden && (
-          <ScrollToBottomButton
-            onClick={scrollToBottom}
-            title={unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')}
-            colors={colors}
-            active={paneWorking}
-            unread={unread}
-          />
-        )}
+        {!atBottom && !contentHidden && (() => {
+          const baseTitle = unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')
+          return (
+            <ScrollToBottomButton
+              onClick={scrollToBottom}
+              onSplitOpen={onOpenInSplit}
+              splitOpenLabel={t('app.scrollToBottom.split')}
+              title={onOpenInSplit ? baseTitle + ' · ' + t('app.scrollToBottom.splitHint') : baseTitle}
+              colors={colors}
+              active={paneWorking}
+              unread={unread}
+            />
+          )
+        })()}
         {contentHidden && (
           <div
             data-conversation-peek=""

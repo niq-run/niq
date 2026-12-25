@@ -6,11 +6,17 @@
 //   unread — a new timeline entry arrived while the reader was scrolled up,
 //            shown only as a small static accent dot on the circle's border.
 //            Reaching the bottom clears it.
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { Palette } from '../../theme'
+import PopupMenu from '../../components/ui/PopupMenu'
 
-export default function ScrollToBottomButton({ onClick, title, colors, bottom = 12, active = false, unread = false }: {
+export default function ScrollToBottomButton({ onClick, onSplitOpen, splitOpenLabel, title, colors, bottom = 12, active = false, unread = false }: {
   onClick: () => void
+  // Optional split action: right-click opens a one-item menu, Cmd/Ctrl+click
+  // runs it directly, so the reader can keep their place and watch new messages
+  // in a second pane.
+  onSplitOpen?: () => void
+  splitOpenLabel?: string
   title: string
   colors: Palette
   // Distance from the bottom edge: the talk composer and the events list sit
@@ -22,14 +28,37 @@ export default function ScrollToBottomButton({ onClick, title, colors, bottom = 
   const cls = 'btn-round scroll-bottom-btn'
     + (active ? ' is-active' : '')
     + (unread ? ' is-unread' : '')
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeMenu = () => setMenu(null)
+  const openSplit = () => {
+    setMenu(null)
+    onSplitOpen?.()
+  }
   return (
+    <>
     <button
       // Restart the breathing pseudo-animation when the palette changes: a
       // theme switch recolours the button while the animation is running.
       key={`${colors.bg}|${colors.accent}`}
-      onClick={onClick}
+      onClick={(e) => {
+        if (onSplitOpen && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault()
+          e.stopPropagation()
+          openSplit()
+          return
+        }
+        closeMenu()
+        onClick()
+      }}
+      onContextMenu={(e) => {
+        if (!onSplitOpen) return
+        e.preventDefault()
+        e.stopPropagation()
+        setMenu({ x: e.clientX, y: e.clientY })
+      }}
       title={title}
       aria-label={title}
+      aria-haspopup={onSplitOpen ? 'menu' : undefined}
       className={cls}
       data-scroll-bottom=""
       data-active={active ? '' : undefined}
@@ -51,5 +80,17 @@ export default function ScrollToBottomButton({ onClick, title, colors, bottom = 
         <path d="M7 2v9M3.2 7.6 7 11.4 10.8 7.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>
+    {menu && onSplitOpen && (
+      <PopupMenu
+        x={menu.x}
+        y={menu.y}
+        align="left"
+        radius={0}
+        zIndex={900}
+        items={[{ label: splitOpenLabel ?? '', onSelect: openSplit }]}
+        onClose={closeMenu}
+      />
+    )}
+    </>
   )
 }

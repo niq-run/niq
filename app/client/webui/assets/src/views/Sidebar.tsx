@@ -3819,15 +3819,38 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   }, [name, aux, status, preferMeta])
 
   // Explicit widths: the preferred block keeps its natural width (capped at
-  // the row), the other takes the remainder. Widths switch in one layout
-  // commit (no left-to-right slide when an activity pill appears); only the
-  // pill itself gets a quiet opacity fade.
+  // the row), the other takes the remainder. Hover priority, the trailing
+  // dots slot and text changes glide via a width transition; the one exception
+  // is an activity pill appearing/changing (工作中 / 压缩中 / 限流重试中): those
+  // switches land in one commit so the labels do not slide left and right,
+  // while the pill itself still fades quietly via CSS.
   const GAP = 6
   const avail = Math.max(0, dims.row - (hasMeta ? GAP : 0))
   const prefW = dims.row > 0 ? Math.min(metaWins ? dims.meta : dims.name, avail) : undefined
   const otherW = prefW !== undefined ? Math.max(0, avail - prefW) : undefined
   const nameW = metaWins ? otherW : prefW
   const metaW = metaWins ? prefW : otherW
+  // Suppress the width transition for the status-change commit and its
+  // follow-up measure commit (new pill width arrives via setDims), then restore
+  // it for ordinary hover/row-width transitions.
+  const suppressWidthRef = useRef(false)
+  const prevStatusRef = useRef(status)
+  if (prevStatusRef.current !== status) {
+    prevStatusRef.current = status
+    suppressWidthRef.current = true
+  }
+  const widthTransition = suppressWidthRef.current ? 'none' : 'width 0.18s ease'
+  useLayoutEffect(() => {
+    if (!suppressWidthRef.current) return
+    let inner = 0
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => { suppressWidthRef.current = false })
+    })
+    return () => {
+      cancelAnimationFrame(outer)
+      cancelAnimationFrame(inner)
+    }
+  }, [status, dims])
 
   // The preferred block may take the full row minus the 6px gap to the other
   // block; the other block shrinks to whatever is left.
@@ -3863,6 +3886,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
           ...maxBlock,
           ...(nameW !== undefined ? { width: nameW } : null),
           flex: nameW !== undefined ? '0 0 auto' : (metaWins ? '1 1 0%' : '0 0 auto'),
+          transition: widthTransition,
           ...(cut.name ? fadeRight : null),
         }}
       >
@@ -3880,7 +3904,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
             justifyContent: 'flex-end',
             opacity: hideMeta ? 0 : 1,
             transform: hideMeta ? 'translateX(6px)' : 'none',
-            transition: 'opacity 0.16s ease, transform 0.18s ease',
+            transition: 'opacity 0.16s ease, transform 0.18s ease, ' + widthTransition,
             pointerEvents: hideMeta ? 'none' : 'auto',
             ...(cut.meta ? fadeLeft : null),
           }}

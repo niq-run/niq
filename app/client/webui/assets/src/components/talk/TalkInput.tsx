@@ -2422,8 +2422,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           <div style={{
             // Anchored, not docked: above the recipient chip that opened it.
             // Clamped into the window; on mobile the panel centres itself.
+            // Above the split divider (zIndex 800) so the divider line never
+            // cuts across the mention picker in a split view.
             position: 'fixed',
-            zIndex: 100,
+            zIndex: 900,
             left: Math.max(8, Math.min(pickerAnchor?.left ?? 8, (window.innerWidth || 320) - 300)),
             ...(pickerAnchor?.above
               ? { bottom: Math.max(8, window.innerHeight - pickerAnchor.top + 4) }

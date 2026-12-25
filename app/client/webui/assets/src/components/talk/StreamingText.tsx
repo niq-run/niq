@@ -249,6 +249,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     const finishNow = () => {
       stop()
       wrap.style.height = ''
+      wrap.style.overflow = ''
       displayHeightRef.current = content.getBoundingClientRect().height
       if (shouldNotify) notifyStreamLayout(wrap)
       recordHandoff()
@@ -257,6 +258,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
       finishNow()
       return
     }
+    wrap.style.overflow = 'hidden'
     wrap.style.height = displayHeightRef.current + 'px'
     if (shouldNotify) notifyStreamLayout(wrap)
     recordHandoff()
@@ -273,6 +275,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
       const diff = target - cur
       if (diff <= 0.5) {
         w.style.height = ''
+        w.style.overflow = ''
         displayHeightRef.current = target
         heightRafRef.current = null
         notifyStreamLayout(w)
@@ -318,7 +321,11 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
   )
 
   return (
-    <div className={className} aria-live="polite" style={{ ...sweepVars, ...style }}>
+    <div
+      className={className}
+      aria-live={streaming || initialHandoffRef.current ? 'polite' : undefined}
+      style={{ ...sweepVars, ...style }}
+    >
       <div ref={wrapRef} className="stream-text-height">
         <div ref={contentRef} className="stream-text-content">
           <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={mdComponents}>{text}</Markdown>

@@ -538,6 +538,8 @@ export const en = {
   'app.scrollToBottom': 'Scroll to bottom',
   'app.scrollToBottom.unread': 'Unread messages — scroll to bottom',
   'app.scrollToBottom.active': 'New activity below — scroll to bottom',
+  'app.scrollToBottom.split': 'Open in split',
+  'app.scrollToBottom.splitHint': 'right-click or ⌘-click to open in split',
   'dropdown.search': 'Search…',
   'dropdown.noMatch': 'No matches',
   'events.role.sent': 'Sent',
