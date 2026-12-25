@@ -569,11 +569,6 @@ export default function App() {
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
   const [inputModes, setInputModes] = useState<Record<string, string>>(loadInputModes)
-  // Set while the live event stream is down / auto-reconnecting, so we can
-  // surface a visible "grab the logs" banner instead of silently missing new
-  // messages.
-  // A dropped live stream, per pane (each pane has its own subscription).
-  const [streamDroppedPanes, setStreamDroppedPanes] = useState<[boolean, boolean]>([false, false])
   // Bumped on each send; TalkView watches it to re-pin and scroll to the bottom
   // even if the user had scrolled up before sending.
   const [sendPulse, setSendPulse] = useState(0)
@@ -1365,13 +1360,6 @@ export default function App() {
     terminalAnnouncedRef.current.add(evt.id)
     announceResponseRef.current(evt, () => notificationOpenRef.current(evt.worker_id))
   }, [])
-  const setPaneDropped = useCallback((pi: 0 | 1, v: boolean) => {
-    setStreamDroppedPanes((prev) => {
-      if (prev[pi] === v) return prev
-      const next: [boolean, boolean] = pi === 0 ? [v, prev[1]] : [prev[0], v]
-      return next
-    })
-  }, [])
   const onTimelineRebuilt = useCallback(() => {
     setSelectedEventId(null)
     setDetailEvt(null)
@@ -1423,7 +1411,6 @@ export default function App() {
       ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
       : talkHistoryOpts(leftScope, leftVS.responseOnly, leftTalkTypes),
     key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix + leftRosterSuffix,
-    onDropped: (v) => setPaneDropped(0, v),
     keepSuffix: leftTalkSuffix,
     keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
   })
@@ -1438,7 +1425,6 @@ export default function App() {
     exclude: rightTalkExclude,
     history: talkHistoryOpts(rightScope, rightVS.responseOnly, rightTalkTypes),
     key: 'talk-' + rightScope.join(',') + rightTalkSuffix + rightRosterSuffix,
-    onDropped: (v) => setPaneDropped(1, v),
     keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
   })
@@ -2489,7 +2475,6 @@ export default function App() {
       saveViewSettings(1, next[1])
       return next
     })
-    setStreamDroppedPanes((prev) => permutePair(prev, perm))
     setTargetPromptPane((prev) => (prev == null ? prev : (perm[prev] as 0 | 1)))
     const nextActive = perm[current] as 0 | 1
     setActivePane(nextActive)
@@ -3059,21 +3044,6 @@ export default function App() {
             >
               {startingProj && <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 2, borderColor: colors.accent, borderTopColor: 'transparent' }} />}
               {startingProj ? t('projects.starting') : t('projects.start')}
-            </span>
-          </div>
-        )}
-        {mode === 'project' && !panel && streamDroppedPanes[view === 'talk' && splitShown && activePane === 1 ? 1 : 0] && projRunning !== false && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
-            <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>●</span>
-            <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
-              {t('stream.dropped')}
-            </span>
-            <span
-              onClick={() => window.location.reload()}
-              className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-            >
-              {t('stream.reload')}
             </span>
           </div>
         )}

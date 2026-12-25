@@ -83,8 +83,6 @@ export interface TimelineStreamConfig {
   onTerminalReply?: (evt: EventPayload) => void
   // The rebuilt timeline drops what was selected in it.
   onRebuild?: () => void
-  // The live stream dropped / came back.
-  onDropped?: (v: boolean) => void
   // The most recent send, for the re-pull diagnostic.
   recentSend?: () => { t: number; text: string } | null
 }
@@ -276,7 +274,6 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       es = src
       src.onopen = () => {
         if (disposed || src !== es) return
-        cfgRef.current.onDropped?.(false)
         retry = 0
         sseOpenAtRef.current = Date.now()
         sseReconnectsRef.current += 1
@@ -296,7 +293,6 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         if (disposed || src !== es) return
         if (keyRef.current === myKey) {
           setLoadedKey(myKey)
-          cfgRef.current.onDropped?.(true)
           const now = Date.now()
           const ls = cfgRef.current.recentSend?.()
           const rsName = src.readyState === 1 ? 'OPEN' : src.readyState === 2 ? 'CLOSED' : 'CONNECTING'
