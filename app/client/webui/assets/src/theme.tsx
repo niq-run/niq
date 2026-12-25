@@ -76,6 +76,9 @@ export interface Palette {
   textDim: string
   textDimmed: string
   accent: string
+  // Sidebar/chrome highlight. Matches accent in every shipped scheme except
+  // Monokai, whose rail uses the classic hot pink while content stays cyan.
+  sidebarAccent: string
   // Text drawn ON an accent fill (selected tabs, solid segments).
   onAccent: string
   accentDim: string
@@ -161,6 +164,7 @@ const darkPalette: Palette = {
   textDim: '#888',
   textDimmed: '#707070',
   accent: 'rgb(60,120,180)',
+  sidebarAccent: 'rgb(60,120,180)',
   onAccent: '#f5f5f5',
   accentDim: 'rgba(60,120,180,0.6)',
   accentBg: 'rgba(60,120,180,0.15)',
@@ -218,6 +222,7 @@ const lightPalette: Palette = {
   textDim: '#666',
   textDimmed: '#7c7c7c',
   accent: 'rgb(60,120,180)',
+  sidebarAccent: 'rgb(60,120,180)',
   onAccent: '#f5f5f5',
   accentDim: 'rgba(60,120,180,0.6)',
   accentBg: 'rgba(60,120,180,0.1)',
@@ -285,7 +290,7 @@ export interface ColorScheme {
 // Palette fields the scheme editor exposes. The first few are surfaced as the
 // "main colors" before the rest fold away under more details.
 export const SCHEME_EDIT_KEYS = [
-  'accent', 'bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'overlayBg',
+  'accent', 'sidebarAccent', 'bg', 'bgLight', 'bgLighter', 'bgChip', 'inputBg', 'panelBg', 'overlayBg',
   'trackBg', 'selectedBg', 'border', 'borderLight', 'text', 'textMuted', 'replyText',
   'textDim', 'textDimmed', 'onAccent', 'detailBg', 'toolRequested', 'toolCompleted', 'toolFailed',
 ] as const
@@ -307,17 +312,21 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech' | 'hextechLight' | 'zaun' | 'piltover'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
   lightLabelKey?: string
-  // Dark-only official themes (Monokai Dimmed has no official light variant;
-  // do not invent one).
+  // Single-mode official themes (Monokai Dimmed has no official light variant;
+  // do not invent one). Light-only schemes skip the dark build entirely.
   darkOnly?: boolean
-  darkAccent: [number, number, number]
+  lightOnly?: boolean
+  darkAccent?: [number, number, number]
   lightAccent?: [number, number, number]
-  darkSurface: SurfaceTint
+  // Optional separate sidebar highlight; defaults to the content accent.
+  darkSidebarAccent?: [number, number, number]
+  lightSidebarAccent?: [number, number, number]
+  darkSurface?: SurfaceTint
   lightSurface?: SurfaceTint
   darkExtra?: Partial<Pick<Palette, SchemeExtraKey>>
   lightExtra?: Partial<Pick<Palette, SchemeExtraKey>>
@@ -444,6 +453,31 @@ function hextechTextureCss(): string {
 `
 }
 
+// Light Hextech texture: the same blueprint grid re-inked for a porcelain
+// canvas — pale Hextech-blue washes, soft gold construction lines and gold
+// node ticks. Selection stays dark-ink for contrast on the bright background.
+function hextechLightTextureCss(): string {
+  return `
+/* Light Hextech blueprint texture: cool blue haze, gold grid and node ticks. */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% -12%, rgba(31, 111, 178, 0.08), transparent 62%),
+    radial-gradient(ellipse 75% 55% at 50% 112%, rgba(200, 170, 110, 0.13), transparent 64%),
+    linear-gradient(rgba(138, 104, 37, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 104, 37, 0.055) 1px, transparent 1px),
+    radial-gradient(circle at 0 0, rgba(138, 104, 37, 0.22) 0 1.5px, transparent 2px),
+    repeating-linear-gradient(135deg, rgba(31, 111, 178, 0.022) 0 1px, transparent 1px 26px);
+  background-size: auto, auto, 48px 48px, 48px 48px, 48px 48px, auto;
+}
+::selection { background: rgba(31, 111, 178, 0.20); color: #12263a; }
+`
+}
+
 const SCHEME_VARIANTS: SchemeVariant[] = [
   {
     key: 'blue',
@@ -544,12 +578,14 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
   },
   {
     // Monokai — Wimer Hazenberg's original classic palette: #272822 canvas,
-    // #f8f8f2 foreground and the official syntax colors. The accent uses its
-    // classic blue/cyan (#66d9ef) instead of the glaring hot-pink keyword.
+    // #f8f8f2 foreground and the official syntax colors. Content highlights
+    // use the classic blue/cyan (#66d9ef) while the sidebar takes the
+    // signature hot pink (#f92672), so both official accents are in play.
     // Dark only.
     key: 'monokai',
     darkOnly: true,
     darkAccent: [102, 217, 239], // #66d9ef
+    darkSidebarAccent: [249, 38, 114], // #f92672
     darkSurface: {
       bg: '#272822', bgLight: '#3e3d32', bgLighter: '#49483e', bgChip: '#3e3d32',
       inputBg: '#3e3d32', panelBg: '#3e3d32', trackBg: '#272822', selectedBg: '#272822', overlayBg: '#3e3d32',
@@ -933,14 +969,111 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
     textureCss: hextechTextureCss(),
   },
+  {
+    // Hextech Light — the same blue-white-gold Hextech world in daylight:
+    // porcelain/silver-blue canvas, Hextech-blue content accent for links and
+    // focus, and aged gold on the sidebar chrome. Dark text keeps contrast on
+    // the bright surfaces; cyan-teal and brass handle completed/request states.
+    key: 'hextechLight',
+    lightOnly: true,
+    lightLabelKey: 'theme.scheme.hextechLight',
+    lightAccent: [18, 107, 140], // #126b8c Hextech blue (content)
+    lightSidebarAccent: [133, 90, 22], // #855a16 aged gold (sidebar)
+    lightSurface: {
+      bg: '#f2f6fa', bgLight: '#e2ebf3', bgLighter: '#d3e0ec', bgChip: '#e8eff6',
+      inputBg: '#eaf1f8', panelBg: '#eaf1f8', trackBg: '#f7fafc', selectedBg: '#ffffff', overlayBg: '#eef4fa',
+      border: '#b9c9d8', borderLight: '#cfdbe6', eventRowBorder: '#dde6ee', detailBg: '#eaf1f8', detailBorder: '#c7d5e2',
+    },
+    lightExtra: {
+      text: '#12263a', textMuted: '#31465c', replyText: '#1b3047', textDim: '#5a6f84', textDimmed: '#8193a6',
+      onAccent: '#ffffff', toolRequested: '#855a16', toolCompleted: '#0b7f75', toolFailed: '#b83a32', warn: '#7c5412',
+      detailLabel: '#5a6f84', detailValue: '#12263a',
+      eventType: {
+        completed: '#0b7f75', failed: '#b23a32', reason: '#5b48ba', request: '#855a16', other: '#536579',
+      },
+      typeTag: {
+        builtin: '#22689c', reason: '#6448b0', external: '#855a16', mcp: '#0b7f75', niq: '#a35a2c', other: '#2d7280',
+      },
+      usage: {
+        system: '#4a76a0', program: '#7561a8', tools: '#9a7a32', messages: '#3a8275',
+        toolCalls: '#2f6fa8', thinking: '#6d54a6', output: '#6b7683',
+      },
+    },
+    textureCss: hextechLightTextureCss(),
+  },
+  {
+    // Zaun — the undercity beneath Piltover: wet black-green stone and pipe
+    // metal surfaces, sickly chemtech green for content highlights and
+    // shimmer violet-magenta on the sidebar chrome. Amber gas lamps and rust
+    // cover requests, warnings and failures. Dark only.
+    key: 'zaun',
+    darkOnly: true,
+    darkLabelKey: 'theme.scheme.zaun',
+    darkAccent: [95, 224, 138], // #5fe08a chemtech green (content)
+    darkSidebarAccent: [196, 102, 255], // #c466ff shimmer violet (sidebar)
+    darkSurface: {
+      bg: '#0b120e', bgLight: '#17251d', bgLighter: '#203328', bgChip: '#16241c',
+      inputBg: '#111c16', panelBg: '#111c16', trackBg: '#080e0b', selectedBg: '#0b120e', overlayBg: '#141f19',
+      border: '#2b4335', borderLight: '#1d3025', eventRowBorder: '#16251c', detailBg: '#101b15', detailBorder: '#273d30',
+    },
+    darkExtra: {
+      text: '#d8e6d5', textMuted: '#b6cab3', replyText: '#c7d8c4', textDim: '#81967f', textDimmed: '#566b5a',
+      onAccent: '#08110c',
+      toolRequested: '#d8b13a', toolCompleted: '#5fe08a', toolFailed: '#e66b5a', warn: '#d8b13a',
+      detailLabel: '#81967f', detailValue: '#d8e6d5',
+      eventType: {
+        completed: '#5fe08a', failed: '#e66b5a', reason: '#c88cff', request: '#d8b13a', other: '#7c9184',
+      },
+      typeTag: {
+        builtin: '#66c7a0', reason: '#c88cff', external: '#d99a4e', mcp: '#5fe08a', niq: '#e38a6b', other: '#62a8b8',
+      },
+      usage: {
+        system: '#4d7f78', program: '#8a72b8', tools: '#b08b3e', messages: '#4f9a62',
+        toolCalls: '#3f8f7b', thinking: '#9b6bd0', output: '#808f86',
+      },
+    },
+  },
+  {
+    // Piltover — the City of Progress above ground: sun-warmed ivory stone
+    // surfaces, royal Hextech blue for content highlights, and brass/gold on
+    // the sidebar chrome. Green, violet and amber carry statuses cleanly on
+    // the light stone background. Light only.
+    key: 'piltover',
+    lightOnly: true,
+    lightLabelKey: 'theme.scheme.piltover',
+    lightAccent: [31, 95, 168], // #1f5fa8 Piltover blue (content)
+    lightSidebarAccent: [127, 86, 20], // #7f5614 brass/gold (sidebar)
+    lightSurface: {
+      bg: '#f7f2e8', bgLight: '#ebe1cf', bgLighter: '#dfd1b8', bgChip: '#f0e8d8',
+      inputBg: '#efe6d5', panelBg: '#efe6d5', trackBg: '#faf6ee', selectedBg: '#fffdf8', overlayBg: '#f3ebdc',
+      border: '#cdbb9a', borderLight: '#dfd2bb', eventRowBorder: '#e6dcc8', detailBg: '#f0e8d8', detailBorder: '#d7c8ad',
+    },
+    lightExtra: {
+      text: '#1c2a3a', textMuted: '#34455a', replyText: '#203044', textDim: '#667588', textDimmed: '#8e99a6',
+      onAccent: '#fffdf8', toolRequested: '#7f5614', toolCompleted: '#1f7a5a', toolFailed: '#b33a32', warn: '#7f5614',
+      detailLabel: '#667588', detailValue: '#1c2a3a',
+      eventType: {
+        completed: '#1f7a5a', failed: '#b33a32', reason: '#5c4aa8', request: '#7f5614', other: '#5d6b7d',
+      },
+      typeTag: {
+        builtin: '#1f5fa8', reason: '#6b4bb0', external: '#7f5614', mcp: '#1f7a5a', niq: '#a8552a', other: '#2c6f80',
+      },
+      usage: {
+        system: '#4c6f98', program: '#765fa6', tools: '#987629', messages: '#3c7d61',
+        toolCalls: '#2d62a0', thinking: '#6d55a4', output: '#6d737d',
+      },
+    },
+  },
 ]
 
-function accentPalette(base: Palette, rgb: [number, number, number], dark: boolean): Palette {
+function accentPalette(base: Palette, rgb: [number, number, number], dark: boolean, sidebarRgb: [number, number, number] = rgb): Palette {
   const [r, g, b] = rgb
+  const [sr, sg, sb] = sidebarRgb
   const accent = `rgb(${r},${g},${b})`
   return {
     ...base,
     accent,
+    sidebarAccent: `rgb(${sr},${sg},${sb})`,
     accentDim: `rgba(${r},${g},${b},0.6)`,
     accentBg: `rgba(${r},${g},${b},${dark ? '0.15' : '0.10'})`,
     accentBorder: `rgba(${r},${g},${b},${dark ? '0.25' : '0.20'})`,
@@ -952,6 +1085,7 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
   const surface = (dark ? variant.darkSurface : variant.lightSurface)!
   const extra = dark ? variant.darkExtra : variant.lightExtra
   const rgb = (dark ? variant.darkAccent : variant.lightAccent)!
+  const sidebarRgb = (dark ? variant.darkSidebarAccent : variant.lightSidebarAccent) ?? rgb
   const labelKey = dark
     ? (variant.darkLabelKey ?? 'theme.scheme.' + variant.key)
     : (variant.lightLabelKey ?? 'theme.scheme.' + variant.key)
@@ -960,14 +1094,14 @@ function builtinScheme(variant: SchemeVariant, dark: boolean): ColorScheme {
     name: labelKey,
     labelKey,
     dark,
-    colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark),
+    colors: accentPalette({ ...base, ...surface, ...extra }, rgb, dark, sidebarRgb),
     ...(variant.css ? { css: variant.css } : null),
     ...(variant.textureCss ? { textureCss: variant.textureCss } : null),
   }
 }
 
 export const BUILTIN_SCHEMES: ColorScheme[] = [
-  ...SCHEME_VARIANTS.map((v) => builtinScheme(v, true)),
+  ...SCHEME_VARIANTS.filter((v) => !v.lightOnly).map((v) => builtinScheme(v, true)),
   ...SCHEME_VARIANTS.filter((v) => !v.darkOnly).map((v) => builtinScheme(v, false)),
 ]
 
@@ -1124,8 +1258,12 @@ export function withAccentDerived(colors: Palette, dark: boolean): Palette {
   const rgb = parseColorRgb(colors.accent)
   if (!rgb) return colors
   const [r, g, b] = rgb
+  const sidebarAccent = typeof colors.sidebarAccent === 'string' && colors.sidebarAccent.trim()
+    ? colors.sidebarAccent
+    : colors.accent
   return {
     ...colors,
+    sidebarAccent,
     accentDim: `rgba(${r},${g},${b},0.6)`,
     accentBg: `rgba(${r},${g},${b},${dark ? '0.15' : '0.10'})`,
     accentBorder: `rgba(${r},${g},${b},${dark ? '0.25' : '0.20'})`,
@@ -1151,6 +1289,9 @@ function mergeStoredPalette(raw: unknown, dark: boolean): Palette {
       out[key] = merged
     }
   }
+  // Older saved palettes predate the separate sidebar accent: keep their
+  // sidebar on the same colour as their content accent instead of the base blue.
+  if (typeof src.sidebarAccent !== 'string' || !src.sidebarAccent.trim()) out.sidebarAccent = out.accent
   return withAccentDerived(out as Palette, dark)
 }
 
@@ -1229,6 +1370,10 @@ function applySchemeEdit(colors: Palette, edit: SchemeEdit, dark: boolean): Pale
     const value = edit[key]
     if (typeof value === 'string' && value.trim()) merged[key] = value
   }
+  // Old overrides only stored `accent`; on the themes whose pair matched, let
+  // them drive the sidebar highlight too. Monokai's two accents are distinct,
+  // so its sidebar keeps its own colour when only `accent` was edited.
+  if (edit.accent && !edit.sidebarAccent && colors.sidebarAccent === colors.accent) merged.sidebarAccent = edit.accent
   return withAccentDerived(merged as Palette, dark)
 }
 

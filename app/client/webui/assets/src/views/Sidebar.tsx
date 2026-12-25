@@ -698,7 +698,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             marginRight: workerSelectMode === 'single' ? 0 : checkSize + 6,
             outline: 'none',
             background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
-            border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
+            border: '1px solid ' + (renaming.error ? colors.toolFailed : withAlphaColor(colors.sidebarAccent, dark ? 0.25 : 0.20)),
             borderRadius: 4, padding: '0 4px',
           }}
         />
@@ -1145,7 +1145,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // must read at the same weight, so the resources group no longer looks paler
   // than a project's nav. The active row still takes the accent; the muted tone
   // stays for secondary text (ids, counts, hints).
-  const navColor = (active: boolean) => (active ? colors.accent : colors.text)
+  const navColor = (active: boolean) => (active ? colors.sidebarAccent : colors.text)
 
   // View labels must be computed inside the component (not module-level) so
   // they re-render when the language changes.
@@ -1194,7 +1194,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
-        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
+        <span style={{ border: '1px solid ' + colors.sidebarAccent, color: colors.sidebarAccent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
       )}
     </div>
   )
@@ -1653,8 +1653,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // translated off-screen when closed) that overlays the main area.
   // The right divider turns accent-colored and glows while the logo is dragged
   // against it, then fades when the logo leaves.
-  const accent = colors.accent
-  const accentDim = colors.accentDim
+  const accent = colors.sidebarAccent
+  const accentDim = withAlphaColor(accent, 0.6)
   const dividerColor = hittingEdge ? accent : colors.border
   const dividerGlow = hittingEdge ? 'inset -2px 0 8px ' + accentDim : 'none'
   const glowTransition = 'border-color 0.2s ease, box-shadow 0.2s ease'
@@ -1671,7 +1671,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     ? withAlphaColor(colors.inputBg, background.sidebarOpacity)
     : colors.inputBg
 
-  const rootStyle: React.CSSProperties = isMobile ? {
+  const rootStyle = {
+    ...(isMobile ? {
     position: 'fixed',
     top: 0,
     left: 0,
@@ -1713,7 +1714,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     display: 'flex',
     flexDirection: 'column',
     gap: 0,
-  }
+    }),
+    // Sidebar text actions (row hints, footer links) hover in the rail's own
+    // highlight colour even when it differs from the content accent.
+    ['--niq-accent' as string]: colors.sidebarAccent,
+  } as React.CSSProperties
 
   // Mobile touch: bigger text and taller hit areas so the options are easy to
   // tap on a phone. Desktop keeps the compact sizes, nudged up one pixel from
@@ -2095,7 +2100,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : active && workerSelectMode === 'single'
         ? colors.bg
         : rowLive(rowKey) ? colors.bgLight : 'transparent',
-    boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.accent : undefined,
+    boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.sidebarAccent : undefined,
     // Rows sit flush: a gap between them would show as a dark seam between a
     // hovered row and its selected neighbour, since their backgrounds are
     // painted per row. The padding above/below is what spaces them.
@@ -2214,7 +2219,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         style={workerRowStyle(rowKey, last, isActive)}
       >
         {workerSelectMode !== 'single' && (
-          <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+          <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
         )}
         {view === 'talk' ? (
           <>
@@ -2746,7 +2751,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             <span
               style={{
                 display: 'inline-flex', alignItems: 'center', flexShrink: 0,
-                marginLeft: 0, color: colors.accent,
+                marginLeft: 0, color: colors.sidebarAccent,
                 fontSize: 20, lineHeight: 1,
                 fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold',
                 userSelect: 'none', WebkitUserSelect: 'none',
@@ -2761,7 +2766,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           it to the divider) plays its flip. The band's empty space is inert, so
           a stray click in the header no longer hides the sidebar. */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.accent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
+        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.sidebarAccent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
           <span
             ref={logoRef}
             onClick={onLogoClick}
@@ -2811,7 +2816,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           // the icon just needs a short fade/grow, not a full-duration match.
           transition: dragging ? 'none' : 'opacity 0.12s ease, transform 0.12s ease, fill 0.2s ease',
           width: 28, height: 28, display: 'block', cursor: 'pointer',
-          userSelect: 'none', WebkitUserSelect: 'none', color: colors.accent, fill: colors.accent,
+          userSelect: 'none', WebkitUserSelect: 'none', color: colors.sidebarAccent, fill: colors.sidebarAccent,
         }}
       >
         <title>{t('sidebar.logo.pattern.tooltip')}</title>
@@ -2878,7 +2883,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   flexShrink: 0, cursor: 'pointer', userSelect: 'none',
                   display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                   width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-                  color: (searchOpen || workerFilter.query !== '') ? colors.accent : colors.textDim,
+                  color: (searchOpen || workerFilter.query !== '') ? colors.sidebarAccent : colors.textDim,
                 }}
               >
                 {/* A drawn magnifier: a ring plus a handle, crisp at this size. */}
@@ -3097,7 +3102,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   ? { position: 'absolute', inset: 0, zIndex: 2, background: sidebarBg }
                   : { flex: '1 1 auto', minHeight: 0 }),
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                '--link-idle': colors.textDimmed, '--link-hover': colors.accent,
+                '--link-idle': colors.textDimmed, '--link-hover': colors.sidebarAccent,
                 fontSize: optSize, lineHeight: optLine,
               } as unknown as CSSProperties}
               onClick={selectorIsPicker ? undefined : leaveForTalk}
@@ -3313,7 +3318,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                     <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                                   </span>
                                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                  {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
+                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
                                 </div>
                               )
                             })}
@@ -3348,7 +3353,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
-                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
                         </div>
                         {/* Background image row: clicking it opens the
                             per-scheme background drawer; the switch turns
@@ -3390,7 +3395,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                             style={{
                               position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
                               cursor: background.image ? 'pointer' : 'default',
-                              background: background.image && background.enabled !== false ? colors.accent : colors.border,
+                              background: background.image && background.enabled !== false ? colors.sidebarAccent : colors.border,
                               transition: 'background 0.15s ease',
                               opacity: background.image ? 1 : 0.45,
                             }}
@@ -3431,7 +3436,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                             style={{
                               position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
                               cursor: activeScheme.textureCss ? 'pointer' : 'default',
-                              background: activeScheme.textureCss && textureEnabled ? colors.accent : colors.border,
+                              background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
                               transition: 'background 0.15s ease',
                             }}
                           >
@@ -3688,14 +3693,14 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highl
       className="section-header"
       style={{
         '--section-arrow': colors.textDim,
-        '--section-arrow-hover': colors.accent,
+        '--section-arrow-hover': colors.sidebarAccent,
         display: 'flex', alignItems: 'center', gap: 8,
         marginTop,
         // A collapsed section has no body, so its bottom margin would read as
         // dead space. A header that folds something else (the worker title's
         // groups) keeps its margin: only the content inside folds.
         marginBottom: collapsed && !keepMargin ? 0 : marginBottom,
-        color: highlighted ? colors.accent : colors.textDim, fontSize: size, fontWeight: 400,
+        color: highlighted ? colors.sidebarAccent : colors.textDim, fontSize: size, fontWeight: 400,
         // A fixed line box: CJK and Latin faces set their own default leading,
         // so an unpinned line height makes every section a few pixels taller in
         // one language than the other (and the sidebar's bottom line move).
@@ -3846,7 +3851,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
       onMouseMove={(e) => decideFromPointer(e.clientX)}
       style={{
         display: 'flex', alignItems: 'center', gap: GAP,
-        color: active ? colors.accent : colors.textMuted, fontSize, lineHeight,
+        color: active ? colors.sidebarAccent : colors.textMuted, fontSize, lineHeight,
         flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
       }}
     >
@@ -3892,7 +3897,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
                 style={{
                   // Marker pill: the active theme colour is its background,
                   // with the theme's on-accent ink for contrast.
-                  background: colors.accent,
+                  background: colors.sidebarAccent,
                   color: colors.onAccent,
                   padding: '0 6px',
                   borderRadius: 4,
