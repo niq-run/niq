@@ -1479,6 +1479,8 @@ export default function App() {
     toggle: toggleNotify,
     sound: notifySound,
     setSound: setNotifySound,
+    tone: notifyTone,
+    setTone: setNotifyTone,
     announce: announceApprovals,
     announceResponse,
   } = useApprovalNotifications(notifyScope, view, openAllApprovals)
@@ -2960,6 +2962,8 @@ export default function App() {
         onToggleNotify={toggleNotify}
         notifySound={notifySound}
         onSetNotifySound={setNotifySound}
+        notifyTone={notifyTone}
+        onSetNotifyTone={setNotifyTone}
         isMobile={isMobile}
         open={sidebarOpen}
         onMention={handleMention}

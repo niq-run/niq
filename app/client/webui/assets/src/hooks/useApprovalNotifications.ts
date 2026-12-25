@@ -3,14 +3,20 @@ import { useI18n } from '../i18n'
 import { getContentText, oneLine } from '../components/talk/talk-utils'
 import type { ApprovalEntry, EventPayload, ViewMode } from '../types'
 import { getProjectStorage, removeProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
-import { isDesktopShell, playDesktopNotificationSound } from '../services/desktop'
+import {
+  isNotificationTone,
+  playNotificationChime,
+  unlockNotificationSound,
+  type NotificationTone,
+} from '../services/notificationSound'
 
 // Where the opt-in is remembered across reloads.
 // Kept under its original key so an existing opt-in survives the rename.
 const NOTIFY_KEY = 'niq-approval-notify'
-// Sound preference for browser notifications, per project. Defaults to on so
-// existing notification behavior is unchanged until the reader turns it off.
+// Sound preference and chosen tone for notifications, per project. Sound
+// defaults to on so the chime plays until the reader turns it off.
 const NOTIFY_SOUND_KEY = 'niq-approval-notify-sound'
+const NOTIFY_TONE_KEY = 'niq-approval-notify-tone'
 
 // The browser's answer to "may this page show notifications?".
 // 'unsupported' covers both a missing Notification API and a page served
@@ -31,6 +37,11 @@ function readSound(project?: string): boolean {
   return getProjectStorage(NOTIFY_SOUND_KEY, project) !== '0'
 }
 
+function readTone(project?: string): NotificationTone {
+  const value = getProjectStorage(NOTIFY_TONE_KEY, project)
+  return isNotificationTone(value) ? value : 'chime'
+}
+
 // Browser notifications: approval requests and finished turns. The sidebar's
 // switch is one opt-in for all of them.
 //
@@ -48,10 +59,12 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   const [permission, setPermission] = useState<NotifyPermission>(() => readPermission())
   const [on, setOn] = useState(() => readOptIn(projectScope))
   const [sound, setSoundState] = useState(() => readSound(projectScope))
+  const [tone, setToneState] = useState<NotificationTone>(() => readTone(projectScope))
 
   useEffect(() => {
     setOn(readOptIn(projectScope))
     setSoundState(readSound(projectScope))
+    setToneState(readTone(projectScope))
   }, [projectScope])
 
   // The values the notify path reads, kept in refs so the announce callback
@@ -62,6 +75,8 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   onRef.current = on
   const soundRef = useRef(sound)
   soundRef.current = sound
+  const toneRef = useRef(tone)
+  toneRef.current = tone
   const permRef = useRef(permission)
   permRef.current = permission
   const viewRef = useRef(view)
@@ -79,9 +94,26 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
   // run inside the click handler, so it is issued synchronously here — the
   // promise only resolves the outcome.
   const setSound = useCallback((next: boolean) => {
+    if (next) {
+      unlockNotificationSound()
+      playNotificationChime(toneRef.current, true)
+    }
     setSoundState(next)
     setProjectStorage(NOTIFY_SOUND_KEY, next ? '1' : '0', projectScope)
   }, [projectScope])
+
+  // Picking a tone previews it right away — the click is also the user gesture
+  // that lets the page start audio.
+  const setTone = useCallback((next: NotificationTone) => {
+    unlockNotificationSound()
+    setToneState(next)
+    setProjectStorage(NOTIFY_TONE_KEY, next, projectScope)
+    playNotificationChime(next, true)
+  }, [projectScope])
+
+  const unlock = useCallback(() => {
+    unlockNotificationSound()
+  }, [])
 
   const toggle = useCallback(() => {
     // Re-read: the user may have allowed (or blocked) notifications in the
@@ -91,18 +123,44 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     if (perm === 'granted') {
       const next = !onRef.current
       setOn(next)
-      if (next) setProjectStorage(NOTIFY_KEY, '1', projectScope)
-      else removeProjectStorage(NOTIFY_KEY, projectScope)
+      if (next) {
+        unlock()
+        setProjectStorage(NOTIFY_KEY, '1', projectScope)
+      } else {
+        removeProjectStorage(NOTIFY_KEY, projectScope)
+      }
       return
     }
     if (perm !== 'default') return
     Notification.requestPermission().then(p => {
       setPermission(p as NotifyPermission)
       if (p !== 'granted') return
+      unlock()
       setOn(true)
       setProjectStorage(NOTIFY_KEY, '1', projectScope)
     }).catch(() => { /* the prompt was dismissed */ })
-  }, [projectScope])
+  }, [projectScope, unlock])
+
+  // Browsers only let a page start audio after a user gesture. After a reload
+  // the opt-in and sound switch are already on, so catch the first pointer or
+  // key press to unlock the chime before a notification needs it.
+  useEffect(() => {
+    if (!on || !sound) return
+    let unlocked = false
+    const onGesture = () => {
+      if (unlocked) return
+      unlocked = true
+      window.removeEventListener('pointerdown', onGesture, true)
+      window.removeEventListener('keydown', onGesture, true)
+      unlockNotificationSound()
+    }
+    window.addEventListener('pointerdown', onGesture, true)
+    window.addEventListener('keydown', onGesture, true)
+    return () => {
+      window.removeEventListener('pointerdown', onGesture, true)
+      window.removeEventListener('keydown', onGesture, true)
+    }
+  }, [on, sound])
 
   // The permission can change outside the page (the site's own setting in the
   // browser, or a policy update). Re-reading it when the tab comes back means
@@ -130,7 +188,11 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     // The user is looking straight at the list: no notification needed.
     if (viewRef.current === 'approvals' && document.hasFocus()) return
     for (const a of fresh) {
-      showNotification(tRef.current('approvals.notify.title'), approvalBody(a), a.id, () => navRef.current(), soundRef.current)
+      const worker = (a.worker_id ?? '').trim()
+      const title = worker
+        ? tRef.current('approvals.notify.workerTitle', { worker })
+        : tRef.current('approvals.notify.title')
+      showNotification(title, approvalBody(a), a.id, () => navRef.current(), soundRef.current, toneRef.current)
     }
   }, [scope])
 
@@ -153,42 +215,46 @@ export function useApprovalNotifications(scope: string, view: ViewMode, onNaviga
     announcedRef.current.push(evt.id)
     if (announcedRef.current.length > 200) announcedRef.current.shift()
     const snippet = oneLine(getContentText(evt), 80)
-    const body = [evt.worker_id, snippet].filter(Boolean).join(' \u00b7 ')
-    showNotification(tRef.current('talk.notify.title'), body, 'response-' + evt.id, () => {
+    const worker = (evt.worker_id ?? '').trim()
+    const title = worker
+      ? tRef.current('talk.notify.workerTitle', { worker })
+      : tRef.current('talk.notify.title')
+    showNotification(title, snippet, 'response-' + evt.id, () => {
       window.focus()
       onOpen()
-    }, soundRef.current)
+    }, soundRef.current, toneRef.current)
   }, [])
 
-  return { permission, on, toggle, sound, setSound, announce, announceResponse }
+  return { permission, on, toggle, sound, setSound, tone, setTone, announce, announceResponse }
 }
 
-// The notification body: who triggered the request and the directory it wants
+// The notification body: who set the request in motion (when that differs from
+// the requesting worker already named in the title) and the directory it wants
 // mounted — the actionable part, without the envelope's bookkeeping.
 function approvalBody(a: ApprovalEntry): string {
   const origin = typeof a.payload?.origin === 'string' && a.payload.origin !== '' ? a.payload.origin : a.worker_id
-  return a.path ? origin + ' · ' + a.path : origin
+  const actor = origin !== a.worker_id ? origin : ''
+  return [actor, a.path].filter(Boolean).join(' \u00b7 ')
 }
 
 // Show one notification. Returns false when the browser refused — the API
 // is unavailable outside a secure context, and some browsers only allow it
 // from a service worker, in which case the constructor throws.
-function showNotification(title: string, body: string, tag: string, onClick: () => void, sound = true): boolean {
+function showNotification(title: string, body: string, tag: string, onClick: () => void, sound = true, tone: NotificationTone = 'chime'): boolean {
   if (typeof Notification === 'undefined') return false
   if (Notification.permission !== 'granted') return false
   try {
-    // Desktop: mute the notification and play the system alert sound once via
-    // the shell's native command (the Tauri notification plugin's own sound
-    // path is silent on recent macOS). Browser: let Notification handle its
-    // own system sound through `silent`; no custom media playback anywhere.
-    const desktop = isDesktopShell()
+    // The notification itself stays silent: browser/OS notification sounds are
+    // not controllable and follow the system alert volume, which can be zero
+    // while normal audio plays. The sound switch drives our own Web Audio chime
+    // instead — one implementation for both the browser and the desktop shell.
     const options: NotificationOptions = {
       body,
       tag: 'niq-approval-' + tag,
-      silent: desktop || !sound,
+      silent: true,
     }
     const n = new Notification(title, options)
-    if (desktop && sound) playDesktopNotificationSound()
+    if (sound) playNotificationChime(tone)
     n.onclick = () => {
       // Bring the tab forward, then jump to the approvals list.
       window.focus()

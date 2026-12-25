@@ -16,7 +16,6 @@
     "notification:default",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
-    "allow-read-clipboard-paste",
-    "allow-play-notification-sound"
+    "allow-read-clipboard-paste"
   ]
 }

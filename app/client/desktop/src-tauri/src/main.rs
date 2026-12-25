@@ -264,9 +264,8 @@ fn allow_gateway_origin(app: &AppHandle, label: &str, url: &str) {
         .window(label)
         .remote(origin.clone())
         .permission("notification:default")
-        // Custom commands granted by the app manifest (ARIA): native system
-        // alert sound and clipboard paste for the gateway-hosted WebUI.
-        .permission("allow-play-notification-sound")
+        // Custom command granted by the app manifest (ARIA): clipboard paste
+        // for the gateway-hosted WebUI.
         .permission("allow-read-clipboard-paste")
         // The WebUI header is the window's drag region; in the macOS desktop
         // shell it also sits under the native traffic lights.
@@ -515,24 +514,6 @@ fn boot(app: AppHandle, label: String) {
 }
 
 // MARK: - Commands used by the splash page
-
-/// Play the system alert sound for one notification. macOS uses the alert
-/// sound chosen in System Settings through AudioServices, which honors system
-/// volume/mute. The desktop notification itself is silent so nothing overlaps.
-#[tauri::command]
-fn play_notification_sound(app: AppHandle) {
-    let _ = app.run_on_main_thread(move || {
-        #[cfg(target_os = "macos")]
-        {
-            #[link(name = "AudioToolbox", kind = "framework")]
-            extern "C" {
-                fn AudioServicesPlayAlertSound(id: u32);
-            }
-            // kSystemSoundID_UserPreferredAlert.
-            unsafe { AudioServicesPlayAlertSound(0x0000_1000) };
-        }
-    });
-}
 
 #[tauri::command]
 fn ui_ready(app: AppHandle, window: WebviewWindow) {
@@ -2026,8 +2007,7 @@ fn main() {
             remove_gateway,
             use_gateway,
             close_gateway_manager,
-            read_clipboard_paste,
-            play_notification_sound
+            read_clipboard_paste
         ])
         .setup(|app| {
             *app.state::<Shell>().language.lock().unwrap() = Lang::system();

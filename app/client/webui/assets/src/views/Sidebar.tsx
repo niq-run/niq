@@ -21,6 +21,7 @@ import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
 import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
+import { NOTIFICATION_TONE_GROUPS, type NotificationTone } from '../services/notificationSound'
 import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
 import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
@@ -126,6 +127,8 @@ interface SidebarProps {
   onToggleNotify?: () => void
   notifySound?: boolean
   onSetNotifySound?: (on: boolean) => void
+  notifyTone?: NotificationTone
+  onSetNotifyTone?: (tone: NotificationTone) => void
   // Right-click "mention" action for a talk-partner worker: prefixes the
   // talk input with an @mention for that worker (let handleMention do it).
   onMention?: (id: string) => void
@@ -237,7 +240,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -735,6 +738,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  // Second-level flyout for the notification tone row, same shape as the
+  // color-scheme submenu next to it.
+  const [toneMenuOpen, setToneMenuOpen] = useState(false)
   const [schemeQuery, setSchemeQuery] = useState('')
   const schemeSearchRef = useRef<HTMLInputElement>(null)
   const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
@@ -1049,6 +1055,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     if (footerMenuOpen || themeDrawer) return
     setSchemeMenuOpen(false)
+    setToneMenuOpen(false)
     setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
@@ -3249,6 +3256,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   aria-expanded={schemeMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation()
+                    setToneMenuOpen(false)
                     if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
                     setSchemeMenuOpen(v => !v)
                   }}
@@ -3481,6 +3489,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                       onChange={(v) => {
                         // Blocked: the value cannot move, but the click still
                         // re-checks the permission (the hook re-reads it).
+                        if (v === 'off') setToneMenuOpen(false)
                         if (notifyPermission === 'denied') { onToggleNotify?.(); return }
                         if ((v === 'on') !== notifyOn) onToggleNotify?.()
                       }}
@@ -3500,8 +3509,72 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                       { value: 'off', label: t('sidebar.notify.switch.off') },
                       { value: 'on', label: t('sidebar.notify.switch.on') },
                     ]}
-                    onChange={(v) => onSetNotifySound?.(v === 'on')}
+                    onChange={(v) => {
+                      if (v === 'off') setToneMenuOpen(false)
+                      onSetNotifySound?.(v === 'on')
+                    }}
                   />
+                </div>
+              )}
+              {notifyPermission !== 'unsupported' && notifyOn && notifySound && (
+                <div style={{ position: 'relative' }}>
+                  <div
+                    style={{ ...footerMenuRow, cursor: 'pointer' }}
+                    aria-expanded={toneMenuOpen}
+                    title={t('sidebar.notify.tone.hint')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSchemeMenuOpen(false)
+                      setPreviewScheme(null)
+                      setSchemeQuery('')
+                      setToneMenuOpen(v => !v)
+                    }}
+                  >
+                    <span style={footerMenuLabel}>{t('sidebar.notify.tone.label')}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(`sidebar.notify.tone.${notifyTone}`)}</span>
+                      <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
+                    </span>
+                  </div>
+                  {toneMenuOpen && (
+                    <div
+                      className="notify-tone-submenu"
+                      style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{
+                        width: 172, background: colors.overlayBg, border: '1px solid ' + colors.border,
+                        borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+                        padding: '4px 0',
+                        maxHeight: 'min(520px, calc(100vh - 140px))', overflowY: 'auto',
+                      }}>
+                        {NOTIFICATION_TONE_GROUPS.map((group, gi) => (
+                          <div key={group.key} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                              {t(`sidebar.notify.tone.group.${group.key}`)}
+                            </div>
+                            {group.tones.map((id) => {
+                              const selected = id === notifyTone
+                              return (
+                                <div
+                                  key={id}
+                                  className={selected ? 'btn-hover is-active' : 'btn-hover'}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onSetNotifyTone?.(id)
+                                  }}
+                                  style={{ ...schemeSubmenuRow }}
+                                >
+                                  <span style={{ flex: 1 }}>{t(`sidebar.notify.tone.${id}`)}</span>
+                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               <div style={{ ...footerMenuRow, cursor: 'default' }}>

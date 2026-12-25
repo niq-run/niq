@@ -14,7 +14,6 @@ fn main() {
             "use_gateway",
             "close_gateway_manager",
             "read_clipboard_paste",
-            "play_notification_sound",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
