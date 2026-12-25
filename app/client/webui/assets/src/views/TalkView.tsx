@@ -820,7 +820,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           aria-hidden={contentHidden || undefined}
           style={{
             flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden',
-            padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none',
+            padding: isMobile ? '0 12px 60px' : '0 24px 32px', overflowAnchor: 'none',
             visibility: contentHidden ? 'hidden' : 'visible',
             pointerEvents: contentHidden ? 'none' : undefined,
           }}
@@ -878,6 +878,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
               streamingTraces={streamingTraces}
+              revealNewProcess={atBottom && visible}
               ctx={ctx}
             />
             </FullscreenWidthProvider>

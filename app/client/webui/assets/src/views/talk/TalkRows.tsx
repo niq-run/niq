@@ -18,6 +18,8 @@ import UsageLabel from '../../components/talk/UsageLabel'
 import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
+import BlockReveal from '../../components/talk/BlockReveal'
+import { useStreamSweep } from '../../services/streamSweep'
 import { normalizeAgentEvents } from './agentEvents'
 import { resolveQuotes, resolveLiveQuotes, type QuotedTrigger } from './quotes'
 import StreamingTail from './StreamingTail'
@@ -55,6 +57,9 @@ export interface TalkRowsProps {
   // visual group until the terminal response lands; folded/absent runs fall
   // back to rendering it after the rows.
   streamingTraces?: StreamTrace[]
+  // True while the pane is pinned at the bottom: newly appended process-event
+  // rows/groups ease their height in instead of snapping the whole page up.
+  revealNewProcess?: boolean
   ctx: RowCtx
 }
 
@@ -120,7 +125,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
     // metadata, and the committed response adds it — without a reserved height
     // the response card would shift up by the label height when the terminal
     // event lands.
-    <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, minHeight: 26, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
+    <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, minHeight: 26, margin: '0 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
       {usage && <UsageLabel usage={usage} isMobile={isMobile} availableWidth={available} workerId={workerId} />}
       <span ref={badgeRef} style={{ display: 'inline-flex', flexShrink: 0 }}>
         <WorkerBadge
@@ -240,9 +245,11 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, revealNewProcess = false, ctx }: TalkRowsProps) {
   const streamingTail = !responseOnly && !!streamingTraces && streamingTraces.length > 0
   const liveQuotes = useMemo(() => resolveLiveQuotes(allEvents), [allEvents])
+  const [sweep] = useStreamSweep()
+  const growthSpeed = sweep.followSpeed
   // Each run's explicit open/closed choice, keyed by the stable visible-block id
   // (absent = the default). The summary chip is always shown; this only tracks
   // whether the reader flipped a run from its default. A run keeps its key as
@@ -469,6 +476,43 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     }
   }
 
+  // Newly appended tail rows: compare the previous committed row ids with the
+  // current ones. The previous tail id still marks the old end, so only rows
+  // after it are genuinely appended live events (history prepends and scope
+  // rebuilds are ignored), and only when the pane was following at the bottom.
+  const prevRowIdsRef = useRef<string[] | null>(null)
+  const prevRowIds = prevRowIdsRef.current
+  // Thinking phases that were visible in the live streaming tail on the
+  // previous render. When their terminal reason.thinking event lands, the
+  // committed row inherits that live block's height through StreamingText's
+  // handoff; wrapping it in BlockReveal would collapse and re-grow content the
+  // reader can already see.
+  const prevLiveThinkingRef = useRef<Set<string>>(new Set())
+  const prevLiveThinking = prevLiveThinkingRef.current
+  const liveThinking = new Set<string>()
+  if (streamingTraces) {
+    for (const tr of streamingTraces) {
+      if (tr.thinking && !tr.thinkingDone && tr.traceId) liveThinking.add(tr.traceId)
+    }
+  }
+  let newFrom = -1
+  if (revealNewProcess && !responseOnly && prevRowIds && prevRowIds.length > 0 && rowFacts.length > 0) {
+    const prevTail = prevRowIds[prevRowIds.length - 1]
+    const tailIdx = rowFacts.findIndex(f => f.evt.id === prevTail)
+    if (tailIdx >= 0 && tailIdx < rowFacts.length - 1) newFrom = tailIdx + 1
+  }
+  const revealOn = newFrom >= 0
+  const canRevealRow = (j: number) => {
+    if (!revealOn || j < newFrom) return false
+    const evt = rowFacts[j].evt
+    if (evt.type === 'reason.thinking' && evt.trace_id && prevLiveThinking.has(evt.trace_id)) return false
+    return true
+  }
+  useLayoutEffect(() => {
+    prevRowIdsRef.current = rowFacts.map(f => f.evt.id)
+    prevLiveThinkingRef.current = liveThinking
+  })
+
   // The live tail reuses the committed row markup (badge streak, quote bar,
   // card, trailing marker). Only the footer's "● streaming" line differs from
   // the final duration/timestamp, which sits on the same line and adds no
@@ -642,6 +686,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     const { run } = block
     const head = run.rows[0]
     const open = runOpen(run)
+    // A brand-new run group (all its rows just arrived) reveals as one block
+    // (chip + rows); rows appended to an existing run reveal individually.
+    const animateGroup = revealOn && run.rows.length > 0 && run.rows.every(canRevealRow)
+    const rowReveal = (j: number) => !animateGroup && canRevealRow(j)
     // Elapsed on the chip: the span of the folded events. The tail run normally
     // keeps growing, so measure to "now" instead of its last event — unless the
     // turn was cut after that run started (an abort, a cancelled request or an
@@ -660,6 +708,7 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     nodes.push(
       <Fragment key={block.key}>
         {marker}
+        <BlockReveal animate={animateGroup} speed={growthSpeed}>
         <ProcessGroup
         run={run}
         open={open}
@@ -684,13 +733,20 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
             {/* Expanded rows are their own visible blocks for counting and
                 anchoring; folded, only the run's chip marker exists. */}
             <div data-sub-block={'row:' + rowFacts[j].evt.id} aria-hidden style={{ height: 0, overflow: 'hidden' }} />
-            {renderRow(j, j === head)}
+            <BlockReveal animate={rowReveal(j)} speed={growthSpeed}>
+              {renderRow(j, j === head)}
+            </BlockReveal>
+            {/* The trailing avatar stays outside the clipped reveal: when a
+                row is appended the marker simply moves from the previous row
+                to this one at the same place, so hiding it inside a height-0
+                wrapper would make the page twitch before the row grows. */}
             {trailFor(j)}
           </Fragment>
         ))}
         {open && isLastBlock && liveTail && (() => { tailPlaced = true; return liveTail })()}
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
+        </BlockReveal>
       </Fragment>,
     )
   }
