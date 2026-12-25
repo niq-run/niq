@@ -594,6 +594,7 @@ export const en = {
   'talk.call': 'Request',
   'talk.subCalls': '{{n}} sub-calls in this run',
   'talk.arguments': 'Arguments',
+  'talk.arguments.empty': '(empty arguments)',
   'talk.result': 'Request Result',
   'talk.failed': 'Request Failed',
   'talk.rejected': 'Request Rejected',

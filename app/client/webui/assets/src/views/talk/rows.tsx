@@ -781,10 +781,12 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
     if (args) sections.push({ label: t('talk.arguments'), code: args, language: 'json' })
     if (mergedResult) sections.push({ label: t('talk.result'), code: mergedResult, language: 'json' })
   } else if (resultEvt) {
-    sections.push({ label: t('talk.arguments'), code: content, language: 'json' })
+    sections.push({ label: t('talk.arguments'), code: content || t('talk.arguments.empty'), language: 'json' })
     sections.push({ label: t('talk.result'), code: mergedResult, language: 'json' })
-  } else if (content) {
-    sections.push({ code: content, language: 'json' })
+  } else {
+    // An empty argument object is still worth naming: otherwise the expanded
+    // call shows a blank 参数 section and looks like the UI dropped the args.
+    sections.push({ label: t('talk.arguments'), code: content || t('talk.arguments.empty'), language: 'json' })
   }
   const contentLen = (source || toolContent(evt, false)).length +
     (resultEvt ? toolContent(resultEvt, false).length : 0)

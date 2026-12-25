@@ -591,6 +591,7 @@ export const zh: Record<StringKey, string> = {
   'talk.call': '请求',
   'talk.subCalls': '本次运行有 {{n}} 个子调用',
   'talk.arguments': '参数',
+  'talk.arguments.empty': '（空参数）',
   'talk.result': '请求结果',
   'talk.failed': '请求失败',
   'talk.rejected': '请求被拒',

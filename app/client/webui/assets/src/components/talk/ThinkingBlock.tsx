@@ -18,6 +18,7 @@ export default function ThinkingBlock({ evt, defaultExpanded = true, streaming =
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState(!defaultExpanded)
   const text = getContentText(evt)
+  if (!text.trim()) return null
   const streamKey = evt.trace_id ? `${evt.trace_id}:${evt.type}:thinking` : undefined
   // The round's thinking span (time to the last thinking delta), carried on the
   // event's meta. Absent for rounds that never streamed thinking.

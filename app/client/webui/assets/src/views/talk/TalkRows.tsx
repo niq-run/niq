@@ -7,7 +7,7 @@ import { fontSizes } from '../../theme'
 import {
   isToolEvent, isToolInvocation, isToolResult, toolCallId,
   getUsageParts, computeTurnUsage, formatElapsed,
-  isAgentNarrativeType,
+  isAgentNarrativeType, getContentText,
   type TurnUsage, type UsageParts,
 } from '../../components/talk/talk-utils'
 import type { EventPayload } from '../../types'
@@ -378,6 +378,10 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     // decisionByRequestId, not a standalone card.
     if (isToolResult(evt.type) && evt.request_id) continue
     if (evt.type === 'elicitation.response' || evt.type === 'approval.decision') continue
+    // A metadata-only thinking block (Responses ReasoningID / Anthropic
+    // signature with no text) has nothing to show; older logs may still carry
+    // one as reason.thinking.
+    if (evt.type === 'reason.thinking' && !getContentText(evt).trim()) continue
     const alignRight = isRightAligned(evt, ctx, talkWorkers)
     rowFacts.push({ evt, alignRight, showBadge: false, roundUsage: roundUsage.get(evt.trace_id || '') })
   }
