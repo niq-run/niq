@@ -775,18 +775,22 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
   // else is still an argument object. One ordered list, one renderer.
   const source = toolSource(evt)
   const args = source ? toolArgs(evt, isExpanded) : ''
-  const sections: { label?: string; code: string; language: string }[] = []
+  const sections: { label?: string; code: string; language: string; hint?: boolean }[] = []
   if (source) {
     sections.push({ code: source, language: 'javascript' })
     if (args) sections.push({ label: t('talk.arguments'), code: args, language: 'json' })
     if (mergedResult) sections.push({ label: t('talk.result'), code: mergedResult, language: 'json' })
   } else if (resultEvt) {
-    sections.push({ label: t('talk.arguments'), code: content || t('talk.arguments.empty'), language: 'json' })
+    sections.push(content
+      ? { label: t('talk.arguments'), code: content, language: 'json' }
+      : { label: t('talk.arguments'), code: t('talk.arguments.empty'), language: 'json', hint: true })
     sections.push({ label: t('talk.result'), code: mergedResult, language: 'json' })
   } else {
     // An empty argument object is still worth naming: otherwise the expanded
     // call shows a blank 参数 section and looks like the UI dropped the args.
-    sections.push({ label: t('talk.arguments'), code: content || t('talk.arguments.empty'), language: 'json' })
+    sections.push(content
+      ? { label: t('talk.arguments'), code: content, language: 'json' }
+      : { label: t('talk.arguments'), code: t('talk.arguments.empty'), language: 'json', hint: true })
   }
   const contentLen = (source || toolContent(evt, false)).length +
     (resultEvt ? toolContent(resultEvt, false).length : 0)
@@ -942,7 +946,9 @@ function ToolRowImpl({ evt, alignRight, showBadge, resultEvt, partial, usage, in
             {sec.label && (
               <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{sec.label}</div>
             )}
-            <CollapsibleCode code={sec.code} language={sec.language} />
+            {sec.hint
+              ? <div style={{ fontStyle: 'italic', color: colors.textDimmed, fontSize: fontSizes.sm }}>{sec.code}</div>
+              : <CollapsibleCode code={sec.code} language={sec.language} />}
           </div>
         ))}
         {partialText && (
