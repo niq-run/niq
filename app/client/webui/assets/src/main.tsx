@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client'
 import { ThemeProvider } from './theme'
 import { LanguageProvider } from './i18n'
 import App from './App'
-import ProcessRevealDemo from './components/talk/ProcessRevealDemo'
 import { isDesktopShell } from './services/desktop'
 import './styles.css'
 
@@ -20,5 +19,5 @@ if (isDesktopShell()) {
 
 
 createRoot(document.getElementById('root')!).render(
-  <LanguageProvider><ThemeProvider><App /><ProcessRevealDemo /></ThemeProvider></LanguageProvider>
+  <LanguageProvider><ThemeProvider><App /></ThemeProvider></LanguageProvider>
 )

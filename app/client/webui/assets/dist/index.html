@@ -8,15 +8,18 @@
          manifest resolves against whichever URL served it, and start_url/scope
          keep the app pinned to that page. -->
     <link rel="manifest" href="./manifest.webmanifest" />
-    <!-- Immersive status bar: the theme-color (kept in sync with the active
+    <!-- Theme/status bar colour: the theme-color (kept in sync with the active
          palette by App) tints Android Chrome / the installed app's status bar.
-         On iOS the web app draws under a translucent status bar and pads itself
-         with env(safe-area-inset-*), so the bar takes the app's own background. -->
+         On iOS do NOT set apple-mobile-web-app-status-bar-style to
+         black-translucent: that mode is deprecated and on iOS 26/27 Home Screen
+         web apps the layout viewport comes up one status-bar inset short,
+         leaving an unpainted strip at the bottom of the screen. Without the
+         tag the status bar takes the page colour and the page fills from below
+         it to the bottom edge. (Update the icon by re-adding it after deploy.) -->
     <meta name="theme-color" content="#1f1f1f" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="application-name" content="niq" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="niq" />
     <link rel="icon" type="image/svg+xml" href="./niq_logo.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
@@ -27,7 +30,7 @@
       html, body, #root { height: 100%; width: 100%; }
       body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
     </style>
-    <script type="module" crossorigin src="./assets/index-CmscKgeh.js"></script>
+    <script type="module" crossorigin src="./assets/index-DdVV1eNh.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-CRTH-fvD.css">
   </head>
   <body>
