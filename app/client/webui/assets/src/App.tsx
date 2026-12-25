@@ -43,7 +43,7 @@ import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isDesktopShell, isMacDesktopApp, readDesktopPaste } from './services/desktop'
+import { isDesktopShell, isMacDesktopApp, readDesktopClipboardText } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
@@ -1859,8 +1859,7 @@ export default function App() {
       let text = ''
       try {
         if (isDesktopShell()) {
-          const pasted = await readDesktopPaste()
-          text = pasted?.text ?? ''
+          text = (await readDesktopClipboardText()) ?? ''
         } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
           text = await navigator.clipboard.readText()
         }

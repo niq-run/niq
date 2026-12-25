@@ -615,41 +615,80 @@ fn mime_for(path: &std::path::Path) -> &'static str {
 /// `clipboardData`, so the page cannot read what the user copied; the host can.
 /// This is the shape the WebUI's paste handler falls back to (see
 /// app/client/webui/assets/src/services/desktop.ts).
-fn clipboard_paste() -> Result<ClipboardPaste, String> {
-    use base64::Engine as _;
-    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+///
+/// Everything that touches the OS pasteboard (`arboard` / `NSPasteboard` /
+/// AppKit) MUST run on the main thread: calling it from a tokio worker thread
+/// crashes intermittently inside AppKit (`objc_msgSend` / `objc_retain`). The
+/// snapshot below therefore captures only cheap pasteboard handles/bytes on
+/// the main thread; file reads, PNG encoding and base64 happen later on a
+/// blocking worker.
+enum ClipboardSnapshot {
+    Text(Option<String>),
+    Files(Vec<std::path::PathBuf>),
+    Image { width: usize, height: usize, bytes: Vec<u8> },
+}
 
+fn clipboard_snapshot(text_only: bool) -> Result<ClipboardSnapshot, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
-    let mut files = Vec::new();
+
+    // The focus check only wants text (worker JSON on the clipboard). Do not
+    // read files or images there: a copied screenshot would be pulled off the
+    // pasteboard and encoded on every window focus.
+    if text_only {
+        return Ok(ClipboardSnapshot::Text(clipboard.get().text().ok()));
+    }
 
     // A copied file (Finder / Explorer / a file manager) comes first: it is what
     // the user meant, and its bytes are already in the file's own format.
     if let Ok(paths) = clipboard.get().file_list() {
-        for path in paths {
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "file".to_string());
-            files.push(ClipboardFile {
-                name,
-                mime: mime_for(&path).to_string(),
-                data: encode(bytes),
-            });
+        if !paths.is_empty() {
+            return Ok(ClipboardSnapshot::Files(paths));
         }
     }
 
     // Otherwise a picture on the pasteboard (a screenshot) arrives as raw
     // pixels; PNG is what the composer inlines.
-    if files.is_empty() {
-        if let Ok(image) = clipboard.get().image() {
-            if let Some(rgba) = image::RgbaImage::from_raw(
-                image.width as u32,
-                image.height as u32,
-                image.bytes.into_owned(),
-            ) {
+    if let Ok(image) = clipboard.get().image() {
+        if image.width.checked_mul(image.height).and_then(|n| n.checked_mul(4)) == Some(image.bytes.len()) {
+            return Ok(ClipboardSnapshot::Image {
+                width: image.width,
+                height: image.height,
+                bytes: image.bytes.into_owned(),
+            });
+        }
+    }
+
+    // Text only when there is nothing else: a paste that carries a file is not
+    // also a text paste.
+    Ok(ClipboardSnapshot::Text(clipboard.get().text().ok()))
+}
+
+fn encode_clipboard(snapshot: ClipboardSnapshot) -> Result<ClipboardPaste, String> {
+    use base64::Engine as _;
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    match snapshot {
+        ClipboardSnapshot::Text(text) => Ok(ClipboardPaste { text, files: Vec::new() }),
+        ClipboardSnapshot::Files(paths) => {
+            let mut files = Vec::new();
+            for path in paths {
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "file".to_string());
+                files.push(ClipboardFile {
+                    name,
+                    mime: mime_for(&path).to_string(),
+                    data: encode(bytes),
+                });
+            }
+            Ok(ClipboardPaste { text: None, files })
+        }
+        ClipboardSnapshot::Image { width, height, bytes } => {
+            let mut files = Vec::new();
+            if let Some(rgba) = image::RgbaImage::from_raw(width as u32, height as u32, bytes) {
                 let mut png = std::io::Cursor::new(Vec::new());
                 if rgba.write_to(&mut png, image::ImageFormat::Png).is_ok() {
                     files.push(ClipboardFile {
@@ -659,26 +698,29 @@ fn clipboard_paste() -> Result<ClipboardPaste, String> {
                     });
                 }
             }
+            Ok(ClipboardPaste { text: None, files })
         }
     }
-
-    // Text only when there is nothing else: a paste that carries a file is not
-    // also a text paste.
-    let text = if files.is_empty() {
-        clipboard.get().text().ok()
-    } else {
-        None
-    };
-    Ok(ClipboardPaste { text, files })
 }
 
 #[tauri::command]
-async fn read_clipboard_paste() -> Result<ClipboardPaste, String> {
+async fn read_clipboard_paste(app: AppHandle, text_only: Option<bool>) -> Result<ClipboardPaste, String> {
+    let text_only = text_only.unwrap_or(false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    // AppKit pasteboard access must stay on the main thread.
+    app.run_on_main_thread(move || {
+        let _ = tx.send(clipboard_snapshot(text_only));
+    })
+    .map_err(|error| error.to_string())?;
     // Decoding and re-encoding a full-screen screenshot takes hundreds of
-    // milliseconds; keep it off the UI thread.
-    tauri::async_runtime::spawn_blocking(clipboard_paste)
-        .await
-        .map_err(|error| error.to_string())?
+    // milliseconds; wait for the main-thread snapshot and do that work on a
+    // blocking worker instead of the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = rx.recv().map_err(|error| error.to_string())??;
+        encode_clipboard(snapshot)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 // MARK: - Commands used by the gateway manager page

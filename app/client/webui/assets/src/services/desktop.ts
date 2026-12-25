@@ -80,6 +80,19 @@ export async function readDesktopPaste(): Promise<{ text: string; files: File[] 
   }
 }
 
+/** Text-only clipboard read for the window-focus JSON check: never pulls files
+ *  or images off the pasteboard, and runs on the shell's main thread. */
+export async function readDesktopClipboardText(): Promise<string | null> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return null
+  try {
+    const res = (await bridge.invoke('read_clipboard_paste', { textOnly: true })) as ClipboardPastePayload | null
+    return res?.text ?? null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Play the system alert sound through the desktop shell. Honors the macOS
  * system volume/mute; no-op in a browser.
