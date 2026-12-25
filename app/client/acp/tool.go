@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/contract"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Tool calls on niq's bus are ordinary events: the reason worker dispatches the
@@ -77,8 +78,8 @@ func toolArgsSummary(payload map[string]any) string {
 	}
 	if src, ok := payload["source"].(string); ok && len(payload) == 1 {
 		body := src
-		if len(body) > 2000 {
-			body = body[:2000] + "\n… (truncated)"
+		if keep, cut := helper.TruncateRunes(body, 2000); cut {
+			body = keep + "\n… (truncated)"
 		}
 		return body
 	}
@@ -87,8 +88,8 @@ func toolArgsSummary(payload map[string]any) string {
 		return ""
 	}
 	out := string(b)
-	if len(out) > 2000 {
-		out = out[:2000] + "… (truncated)"
+	if keep, cut := helper.TruncateRunes(out, 2000); cut {
+		out = keep + "… (truncated)"
 	}
 	return out
 }

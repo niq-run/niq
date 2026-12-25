@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // MCP Events extension (io.modelcontextprotocol/events, Beta as of
@@ -266,8 +268,8 @@ func readSSEResponse(r io.Reader, wantID int64) (rpcResponseEnvelope, error) {
 
 func snippet(b []byte) string {
 	s := strings.TrimSpace(string(b))
-	if len(s) > 256 {
-		s = s[:256] + "…"
+	if keep, cut := helper.TruncateRunes(s, 256); cut {
+		return keep + "…"
 	}
 	return s
 }
