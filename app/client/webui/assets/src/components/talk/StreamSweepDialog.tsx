@@ -20,7 +20,7 @@ const PREVIEW_BATCH_KEYS = [
 ] as const
 
 export default function StreamSweepDialog({ onClose }: { onClose: () => void }) {
-  const { colors } = useTheme()
+  const { dark, colors } = useTheme()
   const { t } = useI18n()
   const [sweep, updateSweep] = useStreamSweep()
   const [run, setRun] = useState(0)
@@ -197,11 +197,11 @@ export default function StreamSweepDialog({ onClose }: { onClose: () => void }) 
           {text ? (
             <StreamingText
               text={text}
+              streaming
+              dark={dark}
+              colors={colors}
               className="md-content"
-              style={{
-                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                fontSize: fontSizes.sm, lineHeight: 1.7, color: colors.replyText,
-              }}
+              style={{ fontSize: fontSizes.sm, lineHeight: 1.7, color: colors.replyText }}
             />
           ) : (
             <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('app.loading')}</span>

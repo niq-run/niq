@@ -11,7 +11,6 @@ import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import { isEditableTarget } from '../shortcuts'
 import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
-import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
 import LoadingDots from '../components/ui/LoadingDots'
@@ -869,10 +868,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               turnUsageExtra={turnUsageExtra}
               quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
-              streamingTail={!responseOnly && streamingTraces.length > 0}
-              tail={!responseOnly && streamingTraces.length > 0
-                ? <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
-                : null}
+              streamingTraces={streamingTraces}
               ctx={ctx}
             />
             </FullscreenWidthProvider>

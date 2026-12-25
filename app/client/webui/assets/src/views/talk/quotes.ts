@@ -13,6 +13,19 @@ export interface QuotedTrigger {
 // resolveQuotes pairs each trace's terminal response with the last worker.input
 // seen for that trace before it. Both maps are scanned in timeline order from
 // the given event list; only the last terminal response of a trace is quoted.
+// Live trigger lookup for in-flight traces: the latest human/system input of
+// each trace, used to show the same quote bar on the streaming block that the
+// committed response will carry (so the end swap adds no layout height).
+export function resolveLiveQuotes(events: EventPayload[]): Map<string, QuotedTrigger> {
+  const quoteByTrace = new Map<string, QuotedTrigger>()
+  for (const evt of events) {
+    if (evt.type !== 'worker.input' || !evt.trace_id) continue
+    const text = inputContent(evt).text
+    if (text) quoteByTrace.set(evt.trace_id, { text, workerId: evt.worker_id, evtId: evt.id })
+  }
+  return quoteByTrace
+}
+
 export function resolveQuotes(allEvents: EventPayload[]): {
   lastTerminalByTrace: Map<string, string>
   quoteByResponse: Map<string, QuotedTrigger>

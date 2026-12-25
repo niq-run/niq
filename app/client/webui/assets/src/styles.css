@@ -410,7 +410,7 @@ button.btn-round { border-radius: 50% !important; }
    end (independent of line count or aspect ratio). The 60% transition zone
    gives a broad, gentle fade-in; opacity never decreases for any line. */
 .stream-text-height { overflow: hidden; }
-.stream-text-content { display: block; }
+.stream-text-content { display: flow-root; }
 .stream-text-chunk {
   -webkit-mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);
   mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);

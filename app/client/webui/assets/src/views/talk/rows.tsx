@@ -43,7 +43,7 @@ import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../
 // and the system notices fill the row), so the cap has to live here. Bubble rows
 // carry their own maxWidth via cardBox — capping the row as well would apply the
 // column twice (70% of 70%).
-function rowBox(ctx: RowCtx, alignRight = false, capped = false): CSSProperties {
+export function rowBox(ctx: RowCtx, alignRight = false, capped = false): CSSProperties {
   if (ctx.centered) {
     return { width: '100%', maxWidth: ctx.columnMax, marginLeft: 'auto', marginRight: 'auto', textAlign: 'left' }
   }

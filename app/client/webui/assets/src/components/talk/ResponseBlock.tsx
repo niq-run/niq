@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
@@ -14,7 +12,6 @@ import FullscreenCorner, { QuickSendContext } from './FullscreenCorner'
 import RetryButton from './RetryButton'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import type { UsageAnchor } from './ContextUsagePanel'
-import { makeMdComponents } from './MarkdownComponents'
 import StreamingText from './StreamingText'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
 import { isMacDesktopApp } from '../../services/desktop'
@@ -221,7 +218,7 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
 // Dismissal is Escape or the corner button; the backdrop deliberately does not
 // close it, because a click that ends a text selection would otherwise throw
 // the reader out mid-sentence.
-function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend, streaming = false }: {
+function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend, streaming = false, streamKey }: {
   text: string
   dark: boolean
   colors: any
@@ -232,6 +229,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   // to send (it is opened outside a conversation).
   onQuickSend?: (text: string) => Promise<boolean>
   streaming?: boolean
+  streamKey?: string
 }) {
   // The reader's own size and measure, not the conversation's: the two are
   // independent, so Cmd+wheel or the corner control in one leaves the other
@@ -288,32 +286,22 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
             {/* Line length is what the bubble never gets right in fullscreen:
                 cap the measure and let the text breathe at reading size. */}
             <QuickSendContext.Provider value={onQuickSend}>
-              {streaming ? (
-                <StreamingText
-                  text={text}
-                  className="md-content md-fullscreen"
-                  style={{
-                    width: '100%', maxWidth: width + '%',
-                    fontSize: Math.round(fontSizes.md * fontScale),
-                    lineHeight: 1.75, color: colors.replyText,
-                    whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere',
-                  }}
-                />
-              ) : (
-                <div
-                  className="md-content md-fullscreen"
-                  style={{
-                    width: '100%', maxWidth: width + '%',
-                    fontSize: Math.round(fontSizes.md * fontScale),
-                    lineHeight: 1.75,
-                    // The same body tone as the card: entering full screen must not
-                    // change how the text reads, only how much room it has.
-                    color: colors.replyText,
-                  }}
-                >
-                  <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
-                </div>
-              )}
+              <StreamingText
+                text={text}
+                streaming={streaming}
+                dark={dark}
+                colors={colors}
+                className="md-content md-fullscreen"
+                style={{
+                  width: '100%', maxWidth: width + '%',
+                  fontSize: Math.round(fontSizes.md * fontScale),
+                  lineHeight: 1.75,
+                  // The same body tone as the card: entering full screen must not
+                  // change how the text reads, only how much room it has.
+                  color: colors.replyText,
+                }}
+                streamKey={streamKey}
+              />
             </QuickSendContext.Provider>
           </div>
         </div>
@@ -354,7 +342,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false, streamKey }: {
   text: string
   // A terminal failure block (stop_reason=error) omits the reading actions
   // (copy / back to top / full screen): it is an error notice, not a reply.
@@ -380,6 +368,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   onQuickSend?: (text: string) => Promise<boolean>
   // Live streaming reply text.
   streaming?: boolean
+  // Shared handoff key between the live tail and committed response body.
+  streamKey?: string
 }) {
   const { contentInputBg } = useTheme()
   const [copied, setCopied] = useState(false)
@@ -479,17 +469,14 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       }}
     >
       <QuickSendContext.Provider value={onQuickSend}>
-        {streaming ? (
-          <StreamingText
-            text={text}
-            className="md-content"
-            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere' }}
-          />
-        ) : (
-          <div className="md-content">
-            <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
-          </div>
-        )}
+        <StreamingText
+          text={text}
+          streaming={streaming}
+          dark={dark}
+          colors={colors}
+          className="md-content"
+          streamKey={streamKey ? streamKey + ':card' : undefined}
+        />
       </QuickSendContext.Provider>
       {retryWorkerId && (
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
@@ -581,7 +568,11 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           </span>
         </span>
         )}
-        {timestamp !== undefined || durationMs ? (
+        {streaming ? (
+          <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', fontStyle: 'italic' }}>
+            {'\u25cf streaming'}
+          </span>
+        ) : timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
             {durationMs ? (
               <span
@@ -625,6 +616,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           onClose={() => setFull(null)}
           onQuickSend={onQuickSend}
           streaming={streaming}
+          streamKey={streamKey ? streamKey + ':full' : undefined}
         />
       )}
     </div>
@@ -718,6 +710,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const { t } = useI18n()
   const text = getContentText(evt)
   const failed = evt.payload?.stop_reason === 'error'
+  const streamKey = evt.trace_id ? `${evt.trace_id}:${evt.type}` : undefined
   const round = getRoundMeta(evt)
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
@@ -732,7 +725,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} />
       </div>
     )
   }
@@ -791,7 +784,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} />
     </div>
   )
 }

@@ -1,25 +1,145 @@
-// Streaming text renderer shared by live thinking and live reply blocks.
+// Live streaming markdown renderer shared by live thinking and live reply
+// blocks. The streaming and committed states render the same Markdown tree so
+// the terminal reason.response swap does not reflow the answer (headings,
+// lists, bold text and paragraph spacing are already in their final layout).
 //
 // Two coordinated effects on newly appended text:
-//  1. Height growth: the wrapper around the text clips to a displayed height
-//     that eases toward the content's natural height each frame. The scroller
-//     stays strictly pinned to the bottom, so existing content slides up
-//     smoothly while the new text emerges from below at the fixed bottom edge.
-//     Speed level 1/2/3 (settings dialog) changes the easing factor and cap.
-//  2. Mask sweep: the freshly added slice gets a soft, wide CSS mask sweep
-//     (duration and angle from the same settings).
-//
-// Old chunks merge into a static span so long streams keep a small DOM.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+//  1. Height growth: the wrapper around the markdown clips to a displayed
+//     height that eases toward the content's natural height each frame. The
+//     scroller stays strictly pinned to the bottom, so existing content slides
+//     up smoothly while the new text emerges from below at the fixed bottom
+//     edge. Speed level 1/2/3 (settings dialog) changes easing factor and cap.
+//  2. Mask sweep: the freshly added source range gets a soft, wide CSS mask
+//     sweep (duration and angle from the same settings). A rehype pass wraps
+//     only the text nodes belonging to the active source ranges in masked
+//     spans, so old lines stay still while the appended slice reveals.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { growthEaseFor, notifyStreamLayout, useStreamSweep } from '../../services/streamSweep'
+import { makeMdComponents } from './MarkdownComponents'
 
-interface StreamChunk { id: number; text: string; animate: boolean; block: boolean }
-
-export default function StreamingText({ text, className, style }: {
+interface StreamMarkProps {
   text: string
+  // True while deltas are still arriving; false on the committed response.
+  // Both states render the same markdown tree so switching does not reflow.
+  streaming?: boolean
+  dark: boolean
+  colors: any
   className?: string
   style?: CSSProperties
-}) {
+  // Identifies the streamed block across the live-tail -> committed-row swap so
+  // the committed row can resume the live height and mask animations instead of
+  // jumping to full height/opaque text (especially when the terminal event
+  // arrives right behind the last delta).
+  streamKey?: string
+}
+
+interface ActiveRange {
+  start: number
+  end: number
+  startedAt: number
+}
+
+interface StreamHandoff {
+  height: number
+  highlights: ActiveRange[]
+  text: string
+  at: number
+}
+
+const HANDOFF_TTL_MS = 2500
+const streamHandoffs = new Map<string, StreamHandoff>()
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+function takeStreamHandoff(key: string): StreamHandoff | null {
+  const h = streamHandoffs.get(key)
+  if (!h) return null
+  streamHandoffs.delete(key)
+  return nowMs() - h.at <= HANDOFF_TTL_MS ? h : null
+}
+
+const REMARK_PLUGINS = [remarkGfm]
+
+// makeMaskPlugin wraps the portions of markdown text nodes that come from an
+// active appended source range in a span carrying the sweep animation. Text
+// inside fenced code blocks (pre) is left untouched: the custom code renderer
+// reads its children as a string and must not receive React elements.
+function makeMaskPlugin(ranges: { start: number; end: number; delayMs: number }[]) {
+  return () => (tree: any) => {
+    if (ranges.length === 0) return
+    const walk = (node: any, inPre: boolean) => {
+      if (!node || !Array.isArray(node.children) || node.children.length === 0) return
+      const nowPre = inPre || node.tagName === 'pre'
+      if (nowPre) return
+      const next: any[] = []
+      for (const child of node.children) {
+        if (child.type !== 'text' || typeof child.value !== 'string' || child.value.length === 0) {
+          walk(child, false)
+          next.push(child)
+          continue
+        }
+        const value: string = child.value
+        const start: number | undefined = child.position?.start?.offset
+        const end: number | undefined = child.position?.end?.offset
+        if (typeof start !== 'number' || typeof end !== 'number') {
+          next.push(child)
+          continue
+        }
+        // Transformed/escaped text can differ in length from its source range;
+        // fall back to wrapping the whole node if an active range touches it.
+        if (value.length !== end - start) {
+          if (ranges.some(r => r.start < end && r.end > start)) {
+            next.push({
+              type: 'element', tagName: 'span',
+              properties: { className: ['stream-text-chunk'] },
+              children: [{ type: 'text', value }],
+            })
+          } else next.push(child)
+          continue
+        }
+        const relevant = ranges.filter(r => r.start < end && r.end > start)
+        if (relevant.length === 0) {
+          next.push(child)
+          continue
+        }
+        const cuts = new Set<number>([0, value.length])
+        for (const r of relevant) {
+          const a = Math.max(0, Math.min(value.length, r.start - start))
+          const b = Math.max(0, Math.min(value.length, r.end - start))
+          if (a < b) { cuts.add(a); cuts.add(b) }
+        }
+        const points = [...cuts].sort((a, b) => a - b)
+        for (let i = 0; i < points.length - 1; i++) {
+          const a = points[i]
+          const b = points[i + 1]
+          if (a === b) continue
+          const abs = start + a
+          const hit = relevant.find(r => abs >= r.start && abs < r.end)
+          const part = value.slice(a, b)
+          if (hit) {
+            next.push({
+              type: 'element', tagName: 'span',
+              properties: {
+                className: ['stream-text-chunk'],
+                // A negative delay resumes the sweep at the right point even
+                // if a markdown re-render reconciles this span from scratch.
+                style: `animation-delay:-${Math.min(hit.delayMs, 100000)}ms`,
+              },
+              children: [{ type: 'text', value: part }],
+            })
+          } else {
+            next.push({ type: 'text', value: part })
+          }
+        }
+      }
+      node.children = next
+    }
+    walk(tree, false)
+  }
+}
+
+export default function StreamingText({ text, streaming = false, dark, colors, className, style, streamKey }: StreamMarkProps) {
   const [sweep] = useStreamSweep()
   const sweepRef = useRef(sweep)
   sweepRef.current = sweep
@@ -27,76 +147,89 @@ export default function StreamingText({ text, className, style }: {
     '--stream-sweep-ms': sweep.durationMs + 'ms',
     '--stream-sweep-angle': sweep.angleDeg + 'deg',
   } as CSSProperties
-  const nextIdRef = useRef(0)
-  const [chunks, setChunks] = useState<StreamChunk[]>(() => [{
-    id: nextIdRef.current++,
-    text,
-    animate: text.length > 0,
-    block: true,
-  }])
-  const prevRef = useRef(text)
+
+  // A committed row that mounts right after its live tail can inherit the
+  // tail's last displayed height + active mask ranges and continue smoothly.
+  const [handoff] = useState<StreamHandoff | null>(() => (
+    !streaming && streamKey ? takeStreamHandoff(streamKey) : null
+  ))
+  const initialHandoffRef = useRef(handoff)
+
   const wrapRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  // Currently displayed clipped height (px). Kept as a ref so the per-frame
-  // height updates never re-render React.
-  const displayHeightRef = useRef(0)
+  const displayHeightRef = useRef(initialHandoffRef.current ? Math.max(0, initialHandoffRef.current.height) : 0)
   const heightRafRef = useRef<number | null>(null)
-  // A replacement (the prop no longer starts with the previous text) snaps to
-  // natural height instead of easing; only appended growth animates.
-  const heightModeRef = useRef<'append' | 'replace'>('append')
+  const textRef = useRef(text)
+  textRef.current = text
+  // A replacement (text no longer starts with the previous text) snaps to
+  // natural height; appended growth eases. A terminal commit without a handoff
+  // snaps; with a handoff it resumes easing from the tail's displayed height.
+  const heightModeRef = useRef<'append' | 'replace'>(
+    streaming || initialHandoffRef.current ? 'append' : 'replace',
+  )
 
-  // Update the chunk list before paint so the DOM and height measurements are
-  // in sync within the same commit as the text prop.
-  useLayoutEffect(() => {
-    const prev = prevRef.current
-    prevRef.current = text
-    if (text === prev) return
-    if (text.startsWith(prev)) {
-      const added = text.slice(prev.length)
-      if (!added) return
-      const fresh: StreamChunk[] = []
-      const push = (part: string, block: boolean) => {
-        if (!part) return
-        fresh.push({ id: nextIdRef.current++, text: part, animate: true, block })
-      }
-      if (prev.length === 0 || prev.endsWith('\n')) {
-        // Starting at a line boundary: one block so a multi-line chunk gets a
-        // single continuous mask sweep across its lines.
-        push(added, true)
-      } else {
-        const nl = added.indexOf('\n')
-        if (nl < 0) {
-          push(added, false)
-        } else {
-          // First fragment continues the current line; the rest starts on a
-          // new line and can sweep as one block.
-          push(added.slice(0, nl + 1), false)
-          push(added.slice(nl + 1), true)
-        }
-      }
-      setChunks(prevChunks => {
-        const next = [...prevChunks, ...fresh]
-        if (next.length > 80) {
-          const cut = next.length - 50
-          const merged: StreamChunk = {
-            id: nextIdRef.current++,
-            text: next.slice(0, cut).map(c => c.text).join(''),
-            animate: false,
-            block: false,
-          }
-          return [merged, ...next.slice(cut)]
-        }
-        return next
-      })
-    } else {
-      heightModeRef.current = 'replace'
-      setChunks([{ id: nextIdRef.current++, text, animate: text.length > 0, block: true }])
+  // Active appended source ranges for the mask sweep. Kept in a ref so text
+  // updates can extend it in the same render that produces the markdown tree.
+  const highlightsRef = useRef<ActiveRange[]>(
+    initialHandoffRef.current ? initialHandoffRef.current.highlights.map(h => ({ ...h })) : [],
+  )
+  const prevTextRef = useRef<string | null>(
+    initialHandoffRef.current ? initialHandoffRef.current.text : (streaming ? null : text),
+  )
+  const handoffAppendRef = useRef(!!initialHandoffRef.current)
+  const [, bumpExpiry] = useState(0)
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  const prevText = prevTextRef.current
+  if (prevText === null) {
+    prevTextRef.current = text
+    if (streaming && text.length > 0) {
+      highlightsRef.current = [{ start: 0, end: text.length, startedAt: now }]
     }
-  }, [text])
+  } else if (text !== prevText) {
+    prevTextRef.current = text
+    if (!text.startsWith(prevText)) {
+      highlightsRef.current = streaming && text.length > 0
+        ? [{ start: 0, end: text.length, startedAt: now }]
+        : []
+      if (prevText !== '') heightModeRef.current = 'replace'
+    } else {
+      const active = highlightsRef.current.filter(h => now - h.startedAt < sweepRef.current.durationMs)
+      if ((streaming || handoffAppendRef.current) && text.length > prevText.length) {
+        active.push({ start: prevText.length, end: text.length, startedAt: now })
+      }
+      highlightsRef.current = active.length > 80 ? active.slice(active.length - 60) : active
+    }
+  } else if (highlightsRef.current.length > 0) {
+    highlightsRef.current = highlightsRef.current.filter(h => now - h.startedAt < sweepRef.current.durationMs)
+  }
+  handoffAppendRef.current = false
+  const activeHighlights = highlightsRef.current.filter(h => now - h.startedAt < sweepRef.current.durationMs)
 
-  // Animate the clipped height after each chunk-list commit. The inner content
-  // keeps its natural layout height; only the wrapper's height grows, which is
-  // what clips unfurled text at the bottom and makes it emerge from below.
+  // Schedule a re-render when the oldest active range's animation ends so its
+  // mask span turns back into plain text.
+  useEffect(() => {
+    if (activeHighlights.length === 0) return
+    const earliest = Math.min(...activeHighlights.map(h => h.startedAt + sweep.durationMs))
+    const delay = Math.max(0, earliest - (typeof performance !== 'undefined' ? performance.now() : Date.now())) + 24
+    const id = window.setTimeout(() => bumpExpiry(v => v + 1), delay)
+    return () => window.clearTimeout(id)
+  })
+
+  // Record the live state so the committed row that replaces this tail can
+  // inherit the same displayed height and still-running mask sweeps.
+  const recordHandoff = () => {
+    if (!streaming || !streamKey) return
+    streamHandoffs.set(streamKey, {
+      height: displayHeightRef.current,
+      highlights: highlightsRef.current.map(h => ({ ...h })),
+      text: textRef.current,
+      at: nowMs(),
+    })
+  }
+
+  // Animate clipped height on text commits. The markdown tree keeps its
+  // natural layout height; only the wrapper height grows, which clips the new
+  // lower content and lets it emerge from below while the scroller pins bottom.
   useLayoutEffect(() => {
     const wrap = wrapRef.current
     const content = contentRef.current
@@ -112,25 +245,22 @@ export default function StreamingText({ text, className, style }: {
         heightRafRef.current = null
       }
     }
+    const shouldNotify = streaming || !!initialHandoffRef.current
     const finishNow = () => {
       stop()
       wrap.style.height = ''
       displayHeightRef.current = content.getBoundingClientRect().height
-      notifyStreamLayout(wrap)
+      if (shouldNotify) notifyStreamLayout(wrap)
+      recordHandoff()
     }
-    // Replacement, reduced motion, no growth (same height or shrink): snap.
     if (replace || reduce || natural <= displayHeightRef.current + 0.5) {
       finishNow()
       return
     }
-    // Growth: show the previous displayed height immediately (before paint),
-    // then let the rAF loop ease it up to the live natural height.
     wrap.style.height = displayHeightRef.current + 'px'
-    notifyStreamLayout(wrap)
+    if (shouldNotify) notifyStreamLayout(wrap)
+    recordHandoff()
     if (heightRafRef.current !== null) return
-    // Normalize the per-frame step to 60fps-equivalent units so 120Hz screens
-    // don't grow twice as fast; dt is clamped so a background tab returning
-    // does not leap.
     let lastTs = 0
     const tick = (ts: number) => {
       const w = wrapRef.current
@@ -138,8 +268,6 @@ export default function StreamingText({ text, className, style }: {
       if (!w || !c) { heightRafRef.current = null; return }
       const dt = lastTs > 0 ? Math.min(4, Math.max(0.25, (ts - lastTs) / 16.6667)) : 1
       lastTs = ts
-      // Re-measure every frame: a mid-animation resize/font swap or another
-      // appended batch simply moves the target; the loop keeps easing to it.
       const target = c.getBoundingClientRect().height
       const cur = displayHeightRef.current
       const diff = target - cur
@@ -148,6 +276,7 @@ export default function StreamingText({ text, className, style }: {
         displayHeightRef.current = target
         heightRafRef.current = null
         notifyStreamLayout(w)
+        recordHandoff()
         return
       }
       const { factor, maxPx } = growthEaseFor(sweepRef.current.followSpeed)
@@ -156,27 +285,43 @@ export default function StreamingText({ text, className, style }: {
       const next = Math.min(target, cur + step)
       displayHeightRef.current = next
       w.style.height = next + 'px'
-      // Pin the scroller in the same task as this height write, before paint.
       notifyStreamLayout(w)
+      recordHandoff()
       heightRafRef.current = requestAnimationFrame(tick)
     }
     heightRafRef.current = requestAnimationFrame(tick)
-  }, [chunks])
+  }, [text])
 
   useEffect(() => () => {
     if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current)
   }, [])
 
+  // A live tail's handoff is consumed during the render of the committed row
+  // that replaces it in the same update. If the tail instead unmounts for an
+  // unrelated reason (scope switch, navigation, closing a preview), drop the
+  // entry right after the commit so a much later remount cannot inherit it.
+  useEffect(() => () => {
+    if (!streaming || !streamKey) return
+    const key = streamKey
+    window.setTimeout(() => { streamHandoffs.delete(key) }, 0)
+  }, [streaming, streamKey])
+
+  const mdComponents = useMemo(() => makeMdComponents(dark, colors), [dark, colors])
+  const ranges = activeHighlights
+    .map(h => ({ start: h.start, end: h.end, delayMs: Math.max(0, now - h.startedAt) }))
+    .sort((a, b) => a.start - b.start)
+  const rehypePlugins = useMemo(
+    () => [makeMaskPlugin(ranges)],
+    // Rebuild only when the mask ranges actually change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [text, ranges.length, ranges.map(r => `${r.start}:${r.end}:${r.delayMs}`).join(',')],
+  )
+
   return (
     <div className={className} aria-live="polite" style={{ ...sweepVars, ...style }}>
       <div ref={wrapRef} className="stream-text-height">
         <div ref={contentRef} className="stream-text-content">
-          {chunks.map(chunk => (
-            <span
-              key={chunk.id}
-              className={(chunk.animate ? 'stream-text-chunk' : '') + (chunk.block ? ' stream-text-sweep' : '')}
-            >{chunk.text}</span>
-          ))}
+          <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={mdComponents}>{text}</Markdown>
         </div>
       </div>
     </div>

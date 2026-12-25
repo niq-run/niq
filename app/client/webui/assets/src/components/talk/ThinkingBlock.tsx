@@ -1,10 +1,7 @@
 import { useState } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { getContentText, formatTime, getRoundMeta, formatDuration } from './talk-utils'
-import { makeMdComponents } from './MarkdownComponents'
 import StreamingText from './StreamingText'
 import type { EventPayload } from '../../types'
 
@@ -21,6 +18,7 @@ export default function ThinkingBlock({ evt, defaultExpanded = true, streaming =
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState(!defaultExpanded)
   const text = getContentText(evt)
+  const streamKey = evt.trace_id ? `${evt.trace_id}:${evt.type}:thinking` : undefined
   // The round's thinking span (time to the last thinking delta), carried on the
   // event's meta. Absent for rounds that never streamed thinking.
   const round = getRoundMeta(evt)
@@ -81,24 +79,16 @@ export default function ThinkingBlock({ evt, defaultExpanded = true, streaming =
         )}
         <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, marginLeft: 'auto' }}>{formatTime(evt.timestamp)}</span>
       </div>
-      {!collapsed && text && streaming && (
+      {!collapsed && text && (
         <StreamingText
           text={text}
-          className="md-content thinking-md thinking-stream-body"
-          style={{
-            marginTop: 8, padding: '8px 0', borderTop: '1px solid ' + colors.borderLight,
-            color: colors.textDim, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-            overflowWrap: 'anywhere',
-          }}
-        />
-      )}
-      {!collapsed && text && !streaming && (
-        <div
+          streaming={streaming}
+          dark={dark}
+          colors={colors}
           className="md-content thinking-md"
+          streamKey={streamKey}
           style={{ marginTop: 8, padding: '8px 0', borderTop: '1px solid ' + colors.borderLight }}
-        >
-          <Markdown remarkPlugins={[remarkGfm]} components={makeMdComponents(dark, colors)}>{text}</Markdown>
-        </div>
+        />
       )}
     </div>
   )

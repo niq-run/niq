@@ -19,7 +19,9 @@ import type { RowCtx } from './RowCtx'
 import { TALK_SCROLL_CLASS } from './useChatScroll'
 import { buildBlocks, type RowRun } from './timeline'
 import { normalizeAgentEvents } from './agentEvents'
-import { resolveQuotes, type QuotedTrigger } from './quotes'
+import { resolveQuotes, resolveLiveQuotes, type QuotedTrigger } from './quotes'
+import StreamingTail from './StreamingTail'
+import type { StreamTrace } from './streaming'
 import {
   InputRow, AbortRow, RetryRequestRow, TimeoutRow,
   CancelRow, ReasonStartRow, InterruptedRow, RateLimitedRow, ThinkingRow, ResponseRow, ApprovalRow, ToolRow,
@@ -47,15 +49,12 @@ export interface TalkRowsProps {
   // quoted trigger has not loaded yet reserves the quote box (loading) only
   // while this is true; once the store is exhausted a missing trigger is final.
   mayHaveOlder?: boolean
-  // A live streaming tail follows the rows for the same speaker. The last
-  // row's trailing avatar would sit between the run and that live block (and
-  // duplicate the streaming block's own badge), so suppress it until the
-  // stream settles into real rows.
-  streamingTail?: boolean
-  // Live streaming tail. It renders inside the final open process run so the
-  // turn stays one visual group until the terminal response lands; folded or
-  // absent runs fall back to rendering it after the rows.
-  tail?: ReactNode
+  // Live traces (accumulated deltas) rendered with the same row geometry and
+  // chrome as their committed rows, so the final swap does not move anything.
+  // The tail renders inside the final open process run so the turn stays one
+  // visual group until the terminal response lands; folded/absent runs fall
+  // back to rendering it after the rows.
+  streamingTraces?: StreamTrace[]
   ctx: RowCtx
 }
 
@@ -116,7 +115,12 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
     return () => ro.disconnect()
   }, [usage, isMobile])
   return (
-    <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
+    // Keep one constant row height whether or not a usage label is present:
+    // the live streaming tail shows the same trailing marker without usage
+    // metadata, and the committed response adds it — without a reserved height
+    // the response card would shift up by the label height when the terminal
+    // event lands.
+    <div ref={rowRef} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: '100%', maxWidth: columnMax, minHeight: 26, margin: '2px 0 16px', ...(ctx.centered ? { marginLeft: 'auto', marginRight: 'auto' } : null) }}>
       {usage && <UsageLabel usage={usage} isMobile={isMobile} availableWidth={available} workerId={workerId} />}
       <span ref={badgeRef} style={{ display: 'inline-flex', flexShrink: 0 }}>
         <WorkerBadge
@@ -236,7 +240,9 @@ function ProcessGroup({ run, open, badge, onToggle, children, ctx, blockKey, ela
   )
 }
 
-export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTail = false, tail, ctx }: TalkRowsProps) {
+export default function TalkRows({ relevantEvents, allEvents, responseOnly, talkWorkers, resultByRequestId, decisionByRequestId, toolPartials, turnUsageExtra, quoteExtra, mayHaveOlder = false, streamingTraces, ctx }: TalkRowsProps) {
+  const streamingTail = !responseOnly && !!streamingTraces && streamingTraces.length > 0
+  const liveQuotes = useMemo(() => resolveLiveQuotes(allEvents), [allEvents])
   // Each run's explicit open/closed choice, keyed by the stable visible-block id
   // (absent = the default). The summary chip is always shown; this only tracks
   // whether the reader flipped a run from its default. A run keeps its key as
@@ -463,6 +469,20 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
     }
   }
 
+  // The live tail reuses the committed row markup (badge streak, quote bar,
+  // card, trailing marker). Only the footer's "● streaming" line differs from
+  // the final duration/timestamp, which sits on the same line and adds no
+  // height, so terminalization is a pure content/state swap.
+  const liveTail = streamingTail && streamingTraces ? (
+    <StreamingTail
+      traces={streamingTraces}
+      ctx={ctx}
+      quotes={liveQuotes}
+      initialAvatarId={lastAvatarId}
+      renderTrail={(workerId, key) => <TrailMarker key={key + '-live-trail'} workerId={workerId} ctx={ctx} />}
+    />
+  ) : null
+
   const renderRowBody = (i: number, suppressBadge: boolean, segmented: boolean, divider: boolean): React.ReactNode => {
     const { evt, alignRight } = rowFacts[i]
     const showBadge = rowFacts[i].showBadge && !suppressBadge
@@ -601,10 +621,8 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
   const toggleRun = (run: RowRun) => setOpenState(prev => ({ ...prev, [run.key]: !(prev[run.key] ?? defaultOpen) }))
 
   const nodes: React.ReactNode[] = []
-  let tailPlaced = false
   for (let bi = 0; bi < blocks.length; bi++) {
     const block = blocks[bi]
-    const isLastBlock = bi === blocks.length - 1
     // One zero-height marker per visible block: the scroller counts these and
     // anchors on them, so a folded run stays one layout unit even while its
     // events grow at either end.
@@ -668,11 +686,13 @@ export default function TalkRows({ relevantEvents, allEvents, responseOnly, talk
             {trailFor(j)}
           </Fragment>
         ))}
-        {open && isLastBlock && tail && (() => { tailPlaced = true; return tail })()}
         </ProcessGroup>
         {!open && trailFor(run.rows[run.rows.length - 1])}
       </Fragment>,
     )
   }
-  return <>{nodes}{tail && !tailPlaced ? tail : null}</>
+  // The live tail always sits after the rows — the same place the committed
+  // reason.response row takes once it lands. Keeping it inside an expanded
+  // process group added a wrapper margin that made the card shift at the swap.
+  return <>{nodes}{liveTail}</>
 }
