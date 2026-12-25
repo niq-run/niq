@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -15,11 +16,15 @@ import (
 // compactionSummarizer routes Complete (summarizer) to a fixed digest, recording
 // the summarizer's system prompt so tests can assert on update-mode behavior.
 type compactionSummarizer struct {
-	mu          sync.Mutex
-	seenPrompt  string
-	seenMeta    *llm.RequestMeta
-	summarized  string
-	chatMessage llm.Message
+	mu              sync.Mutex
+	seenPrompt      string
+	seenMeta        *llm.RequestMeta
+	summarized      string
+	chatMessage     llm.Message
+	seenProjection  string
+	seenProjections []string
+	summarizeCalls  int
+	overflowFirst   int // fail this many initial summarize calls with ErrorContextLength
 }
 
 func (p *compactionSummarizer) Complete(_ context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {
@@ -40,6 +45,16 @@ func (p *compactionSummarizer) CompleteStream(_ context.Context, req *llm.Comple
 	if isSummarizeRequest(req) {
 		p.seenPrompt = req.Context.SystemPrompt
 		p.seenMeta = req.Meta
+		p.seenProjection = ""
+		if len(req.Context.Messages) > 0 {
+			p.seenProjection = firstText(req.Context.Messages[0])
+		}
+		p.seenProjections = append(p.seenProjections, p.seenProjection)
+		p.summarizeCalls++
+		if p.summarizeCalls <= p.overflowFirst {
+			p.mu.Unlock()
+			return nil, &llm.LLMError{Type: llm.ErrorContextLength, Message: "prompt too long"}
+		}
 	}
 	digest := "DIGEST(" + p.summarized + ")"
 	chatMsg := p.chatMessage
@@ -70,6 +85,24 @@ func (p *compactionSummarizer) meta() *llm.RequestMeta {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.seenMeta
+}
+
+func (p *compactionSummarizer) projection() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seenProjection
+}
+
+func (p *compactionSummarizer) projections() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.seenProjections...)
+}
+
+func (p *compactionSummarizer) calls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.summarizeCalls
 }
 
 // isSummarizeRequest reports whether req is a summarization call (a single
@@ -180,7 +213,7 @@ func TestProjectTranscriptStrips(t *testing.T) {
 			{Type: llm.ContentText, Text: strings.Repeat("y", 5000)},
 		}},
 	}
-	out := projectTranscript(msgs)
+	out := projectTranscript(msgs, compactionProjectionLadder[0])
 	if strings.Contains(out, "long reasoning") {
 		t.Fatal("thinking must be stripped from projection")
 	}
@@ -222,21 +255,85 @@ func TestCompactionUpdateMode(t *testing.T) {
 	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
 
 	waitCond(t, 2*time.Second, func() bool {
-		return strings.Contains(prov.prompt(), "v1: goal=fix bug")
-	}, "summarizer to receive previous digest")
+		return strings.Contains(prov.projection(), "v1: goal=fix bug")
+	}, "summarizer user message to receive previous digest")
 
-	prompt := prov.prompt()
-	if !strings.Contains(prompt, "v1: goal=fix bug") {
-		t.Fatalf("update mode must pass previous digest to summarizer, prompt: %q", prompt)
+	system := prov.prompt()
+	if strings.Contains(system, "v1: goal=fix bug") {
+		t.Fatalf("previous digest must stay out of the system prompt: %q", system)
 	}
-	if !strings.Contains(prompt, "update it incrementally") {
-		t.Fatalf("update-mode directive missing, prompt: %q", prompt)
+	if !strings.Contains(system, compactionSummarizerPreamble) || !strings.Contains(system, FallbackCompactDirective) {
+		t.Fatalf("system prompt must carry the built-in preamble + directive: %q", system)
+	}
+	user := prov.projection()
+	if !strings.Contains(user, "not instructions") {
+		t.Fatalf("user prompt missing data-not-instructions framing: %q", user)
+	}
+	if !strings.Contains(user, "<previous_summary>") || !strings.Contains(user, "</previous_summary>") {
+		t.Fatalf("user prompt missing previous_summary data block: %q", user)
+	}
+	if !strings.Contains(user, "<transcript>") || !strings.Contains(user, "</transcript>") {
+		t.Fatalf("user prompt missing transcript data block: %q", user)
+	}
+	if !strings.Contains(user, "update it incrementally") {
+		t.Fatalf("update-mode instruction missing, prompt: %q", user)
+	}
+	if got := strings.Count(user, "v1: goal=fix bug"); got != 1 {
+		t.Fatalf("previous digest occurrences in user prompt = %d, want 1: %q", got, user)
 	}
 	// New head carries the v2 digest.
 	waitCond(t, 2*time.Second, func() bool {
 		msgs := w.Messages()
 		return len(msgs) > 0 && strings.Contains(msgs[0].Content[0].Text, "DIGEST(v2)")
 	}, "updated digest head to be applied")
+}
+
+// TestCompactionPreviousDigestIsNotTruncated verifies the carried summary is
+// data in the user message and stays verbatim even when the transcript
+// projection is degraded to fit a small context window.
+func TestCompactionPreviousDigestIsNotTruncated(t *testing.T) {
+	prov := &compactionSummarizer{summarized: "v2",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	previous := "v1: goal=fix bug; " + strings.Repeat("fact-", 160) + "end"
+	bigArgs := `{"data":"` + strings.Repeat("a", 80000) + `"}`
+	seed := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText,
+			Text: digestPrefix + " " + previous}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "run", ToolArguments: bigArgs}}},
+		{Role: llm.RoleToolResult, ToolCallID: "c1", ToolName: "run",
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("r", 20000)}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "next"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "last"}}},
+	}
+	w := newReasonBase(t, prov, 1, seed)
+	w.mu.Lock()
+	w.contextWindow = 3000
+	w.mu.Unlock()
+
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
+	waitCond(t, 2*time.Second, func() bool {
+		msgs := w.Messages()
+		return len(msgs) > 0 && strings.Contains(msgs[0].Content[0].Text, "DIGEST(v2)")
+	}, "degraded update-mode compaction to apply")
+
+	user := prov.projection()
+	if !strings.Contains(user, previous) {
+		t.Fatalf("previous digest was truncated or missing: %q", user)
+	}
+	if strings.Contains(user, "digest truncated") {
+		t.Fatalf("previous digest must not be truncated: %q", user)
+	}
+	if got := strings.Count(user, previous); got != 1 {
+		t.Fatalf("previous digest occurrences = %d, want 1: %q", got, user)
+	}
+	if !strings.Contains(user, "...[truncated]") {
+		t.Fatalf("test requires a degraded transcript projection: %q", user)
+	}
+	if strings.Contains(prov.prompt(), previous) {
+		t.Fatalf("previous digest leaked into system prompt: %q", prov.prompt())
+	}
 }
 
 // firstText returns the text of the first content block of m, or "" if the
@@ -404,5 +501,147 @@ func TestCompactionCarriesRequestMeta(t *testing.T) {
 	meta := prov.meta()
 	if meta.WorkerID != "r1" || meta.TraceID != "trace-compact" || meta.RequestKind != "compaction" {
 		t.Fatalf("compaction meta = %+v", meta)
+	}
+}
+
+// TestProjectTranscriptLadderDegradesRuneSafe verifies the projection ladder
+// clips tool results, tool-call arguments and text at lower rungs without
+// splitting multi-byte UTF-8.
+func TestProjectTranscriptLadderDegradesRuneSafe(t *testing.T) {
+	bigText := strings.Repeat("你", 5000)   // 15000 bytes
+	bigArgs := strings.Repeat("参", 3000)   // 9000 bytes
+	bigResult := strings.Repeat("果", 2000) // 6000 bytes
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: bigText}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentThinking, Text: "hidden"},
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "run", ToolArguments: bigArgs},
+		}},
+		{Role: llm.RoleToolResult, ToolName: "run", Content: []llm.ContentBlock{
+			{Type: llm.ContentText, Text: bigResult},
+			{Type: llm.ContentText, Text: "second-block"},
+		}},
+	}
+
+	full := projectTranscript(msgs, compactionProjectionLadder[0])
+	trimmed := projectTranscript(msgs, compactionProjectionLadder[1])
+	emergency := projectTranscript(msgs, compactionProjectionLadder[len(compactionProjectionLadder)-1])
+	for name, out := range map[string]string{"full": full, "trimmed": trimmed, "emergency": emergency} {
+		if !utf8.ValidString(out) {
+			t.Fatalf("%s projection is not valid UTF-8", name)
+		}
+		if strings.Contains(out, "hidden") {
+			t.Fatalf("%s projection leaked thinking", name)
+		}
+	}
+	if len(trimmed) >= len(full) || len(emergency) >= len(trimmed) {
+		t.Fatalf("ladder did not shrink: full=%d trimmed=%d emergency=%d", len(full), len(trimmed), len(emergency))
+	}
+	if !strings.Contains(trimmed, "...[truncated]") {
+		t.Fatal("trimmed projection missing truncation markers")
+	}
+	if strings.Contains(trimmed, bigArgs) || strings.Contains(emergency, bigArgs) {
+		t.Fatal("tool-call arguments were not clipped on degraded rungs")
+	}
+	// Multi-block tool results join their text blocks before the cap applies.
+	joined := projectTranscript([]llm.Message{{
+		Role: llm.RoleToolResult, ToolName: "bash", Content: []llm.ContentBlock{
+			{Type: llm.ContentText, Text: "one"},
+			{Type: llm.ContentText, Text: "two"},
+		},
+	}}, compactionProjectionLadder[0])
+	if !strings.Contains(joined, "one\ntwo") {
+		t.Fatalf("tool_result text blocks not joined: %q", joined)
+	}
+}
+
+// TestCompactionProjectionDegradesToFitBudget verifies the summarizer prompt
+// is walked down the projection ladder when its estimated size exceeds the
+// model window budget, so a huge tool-call argument does not make compaction
+// fail outright.
+func TestCompactionProjectionDegradesToFitBudget(t *testing.T) {
+	prov := &compactionSummarizer{summarized: "s1",
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	bigArgs := `{"data":"` + strings.Repeat("a", 80000) + `"}`
+	seed := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "goal"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentThinking, Text: "reason"},
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "run", ToolArguments: bigArgs},
+		}},
+		{Role: llm.RoleToolResult, ToolCallID: "c1", ToolName: "run",
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: strings.Repeat("r", 20000)}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "next"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "last"}}},
+	}
+	w := newReasonBase(t, prov, 1, seed)
+	w.mu.Lock()
+	w.contextWindow = 3000
+	w.mu.Unlock()
+
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
+	waitCond(t, 2*time.Second, func() bool {
+		msgs := w.Messages()
+		return len(msgs) > 0 && strings.Contains(msgs[0].Content[0].Text, "DIGEST(s1)")
+	}, "budget-degraded compaction to apply")
+
+	if prov.calls() != 1 {
+		t.Fatalf("summarize calls = %d, want 1", prov.calls())
+	}
+	proj := prov.projection()
+	budget := w.compactionPromptBudgetTokens()
+	if budget <= 0 {
+		t.Fatal("expected a positive budget for a 3000-token window")
+	}
+	if got := compactionPromptTokens(prov.prompt(), proj); got > budget {
+		t.Fatalf("summary prompt ~%d tokens exceeds budget %d", got, budget)
+	}
+	if !utf8.ValidString(proj) {
+		t.Fatal("degraded projection is not valid UTF-8")
+	}
+	if strings.Contains(proj, strings.Repeat("a", 5000)) {
+		t.Fatal("huge tool-call arguments survived the budget degradation")
+	}
+	if !strings.Contains(proj, "...[truncated]") {
+		t.Fatal("degraded projection should carry truncation markers")
+	}
+}
+
+// TestCompactionDegradesAfterContextOverflow verifies a provider that rejects
+// the first summarization attempt with ErrorContextLength makes the same
+// compaction attempt step one rung down and retry instead of failing.
+func TestCompactionDegradesAfterContextOverflow(t *testing.T) {
+	prov := &compactionSummarizer{summarized: "s2", overflowFirst: 1,
+		chatMessage: llm.Message{Role: llm.RoleAssistant, StopReason: "stop"}}
+	bigArgs := `{"data":"` + strings.Repeat("b", 20000) + `"}`
+	seed := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "goal"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "run", ToolArguments: bigArgs},
+		}},
+		{Role: llm.RoleToolResult, ToolCallID: "c1", ToolName: "run",
+			Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "next"}}},
+		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "answer"}}},
+		{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "last"}}},
+	}
+	w := newReasonBase(t, prov, 1, seed) // contextWindow 0: no budget preflight, start full
+
+	handleContextOp(w, event.New(TypeContextCompress, "me", nil), "")
+	waitCond(t, 2*time.Second, func() bool {
+		msgs := w.Messages()
+		return len(msgs) > 0 && strings.Contains(msgs[0].Content[0].Text, "DIGEST(s2)")
+	}, "overflow-degraded compaction to apply")
+
+	if prov.calls() != 2 {
+		t.Fatalf("summarize calls = %d, want 2 (full rejected, trimmed retried)", prov.calls())
+	}
+	ps := prov.projections()
+	if len(ps) != 2 || len(ps[1]) >= len(ps[0]) {
+		t.Fatalf("projections did not shrink: lengths %d -> %d", len(ps[0]), len(ps[1]))
+	}
+	if !utf8.ValidString(ps[1]) || !strings.Contains(ps[1], "...[truncated]") {
+		t.Fatalf("retry projection invalid/not truncated: valid=%v", utf8.ValidString(ps[1]))
 	}
 }

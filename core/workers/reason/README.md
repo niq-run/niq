@@ -62,13 +62,21 @@ self-maintenance operation, decided by its own trigger instead of by the gate.
 Naming it is what keeps "one model" true — a future feature must join one of
 these two entry points rather than invent a third.
 
-The transcript is the worker's only semantic state. Everything else is one of:
+The transcript is the worker's only semantic state. Everything else is a
+scheduling fact grouped by lifetime/ownership in `state.go` (`roundState`,
+`pendingWork`, `preloadState`, `compactionState` embedded; `rateLimit` and
+`activeTimeout` named) and is one of:
 
 | kind | examples | lifetime |
 |---|---|---|
-| a wait for something we sent | `requestTracker`, the round timer, the compaction flight, preload replies | until it resolves, is parked, or is cancelled |
-| a scheduling latch | the unhandled/urgent queue, `isReasoning`, the round cursor, backoff counters | the current round / bounded |
+| a wait for something we sent | `requestTracker`, `timerTicket` (`activeTimeout`, `rateLimit.retry` = id + owner), the compaction flight, preload replies | until it resolves, is parked, or is cancelled |
+| a latch / fact | the unhandled/urgent queue, `isReasoning`, round cursor, `rateLimit.attempts`, `lastAttempt`, `suppressWake` | the current round / bounded |
 | configuration & observability | provider, budgets, trace id, usage | long-lived |
+
+`timerTicket{id, provider}` is the shared shape of a timer we asked a peer to
+arm: the id it will fire with plus the peer that owns it, captured at arm time
+so cancellation goes to the right worker. `lastAttempt` is the failure fact
+(see Failure handling and retry); `suppressWake` is the abort quiet latch.
 
 ### Invariants
 
@@ -97,7 +105,15 @@ a feature.
    hoping the reply does not arrive.
 6. **One lifecycle per round.** The gate opens a round; every exit path closes
    it through the same `endRoundLocked`, which also decides whether to
-   re-evaluate the gate.
+   re-evaluate the gate and records the attempt outcome in `lastAttempt`.
+7. **Failures are facts, not hidden modes.** The outcome of the most recent
+   attempt lives in `lastAttempt`; the gate never reads it. `worker.retry` is a
+   control event whose admission (`canRetryLocked`) is derived from that fact,
+   and a retryable failure never writes the transcript.
+8. **Boundaries validate; the hot path trusts.** Sealed patches keep `Apply`
+   cheap; `transcript.ValidateAndRepair` runs at `Restore`, `FoldHead` and the
+   send-time snapshot, while providers own only wire-shape guards. Semantic
+   transcript invariants are never re-implemented in a provider.
 
 ### Adding something
 
@@ -153,18 +169,30 @@ Division between the loop and dispatch:
 - **base.go** — the event loop goroutine (`watch`) + the `tryReason` decision gate, next to the `Start`/`Stop` lifecycle that runs them.
 - **process.go** — `process` dispatch + its handlers + event→transcript-input
   translation.
+- **state.go** — the scheduling facts grouped by lifetime: `roundState` (slot,
+  cancel handle, round anchors, interrupt/trigger causes, `lastAttempt`,
+  `suppressWake`), `pendingWork`, `preloadState`, `compactionState`,
+  `timerTicket`, and `rateLimitState` (attempts + armed retry ticket, with
+  derived `waiting()` / `remaining()`).
+- **reason.go / helper / transcript / wireguard** — the outline is: provider
+  response parse + `wireguard.NormalizeAssistantMessage` → worker ingress
+  (`ensureToolCallIDs`, name/arg normalization, truncation/malformed-call
+  failure) → transcript (`Apply`; `ValidateAndRepair` at restore/fold/send) →
+  `wireguard.PrepareRequestMessages` at the provider wire boundary. See
+  "Tool-call validation and repair".
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `base.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + lazy restore wiring (baseworker gate, deferred preload, `Restored()`) + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
-| `reason.go` | the reasoning round: prepareReasoning / consumeStream / finishReasoning + the worker's own event-type constants (lifecycle `reason.*` broadcasts + the generated self tools `message` / `request`) + tool dispatch handleToolCalls + `handleContextBudget` (context-window pressure) + `core/kit/helper` tool-call replay repair (ingress + send-time snapshot) |
-| `process.go` | event dispatch `process` + handlers (abort/timeout/tool-result/input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
+| `base.go` | `BaseReasonWorker` — the generic reasoning body (embeds `baseworker.BaseWorker`) + `Config` + `NewBaseReasonWorker` + lifecycle (`Start`/`Stop`/`Snapshot`/`Restore`/`Messages`) + the event loop (`watch`) + the `tryReason` decision gate + `endRoundLocked`/`setLastAttemptLocked` (the one writer of `lastAttempt`) + lazy restore wiring (baseworker gate, deferred preload, `Restored()`) + the exported accessors the concrete worker builds on (`Transcript`, `TryReason`, `LLMToolDefs`, ...) |
+| `state.go` | the grouped scheduling facts: `roundState` (execution slot, cancel handle, round anchor, the two cause fields, `currentTraceID`, `lastAttempt`, `suppressWake`), `pendingWork`, `preloadState`, `compactionState`, `timerTicket{id, provider}`, and `rateLimitState` (`attempts` + armed retry ticket; derived `waiting()`/`remaining()`) |
+| `reason.go` | the reasoning round: prepareReasoning / consumeStream / finishReasoning + the worker's own event-type constants (lifecycle `reason.*` broadcasts + the generated self tools `message` / `request`) + tool dispatch handleToolCalls + `handleContextBudget` (context-window pressure) + ingress validation (`ensureToolCallIDs` owns unique ids, normalization, truncation/malformed-call failure, visible-only thinking publication) + send-time `transcript.PrepareRequestMessages` |
+| `process.go` | event dispatch `process` + handlers (abort / retry / timeout / tool-result / input) + the event→transcript-input conversion (`DefaultConverter` / `ConvertInputEvent` / `resultOutcome`) |
 | `capability.go` | **capability**, own-only. `Capabilities()` projects the registry; `ToolListBuilder` / `ToolScope` / `DefaultToolListBuilder` decide the LLM tool list; resolution — `toolNameOfCapability` / `capabilityByToolName` / `isRequestCap` / `isRunProgramCap`; the convention capabilities the mechanism itself invokes — `invokeCapability` with `invokeContextCompress` (self) / `invokeRateLimitRetryTimer` (configured timer, delivering `worker.retry` with `retry_source=rate_limit_timer`); `HandleWorkerReady` / `handleWorkerGone` maintain only the peer presence table |
 | `provider.go` | provider management, exposed through the extension mechanism: `ProviderSources` / `ProviderInfo` + `registerBaseExtensions` (provider.switch/list/current) + `setActiveProvider` / `resolveContextWindow` |
 | `readme.go` | the worker's self-description: the generic `worker.readme` read capability + the advertised `worker.readme.update` write, seeded from `params.whoami` / `params.focus`, with runtime updates persisted in the snapshot |
-| `llmerror.go` | LLM error policy and failure facts: context overflow → compression request, rate limit → retry timer (`queue state: rateLimit.retry.id`), auth/bad request → non-retryable failure, else retry; the `lastAttempt` fact, `canRetryLocked`, and the backoff helpers |
+| `llmerror.go` | LLM error policy and failure facts: context overflow → compression request, rate limit → retry timer (`rateLimit.retry`), auth/bad request → non-retryable failure, else retry; the `lastAttempt` fact, `canRetryLocked`, rate-limit state helpers (`clearRateLimitWaitLocked`, `cancelRateLimitRetryTimerLocked`), and `retryableFailure` |
 | `systemprompt.go` | renders the system prompt from the applied program set (a pure function of it — see "System prompt stability" below) |
 | `programs_ledger.go` | the program attribute: `Applied` (what the system prompt renders) + `Delta` (ledger of attach/detach operations not applied yet) + the `Apply` that folds them, and the export-side accessors the worker's program extensions use |
 
@@ -174,14 +202,14 @@ The generic worker built on this mechanism:
 |---|---|
 | `worker.go` | `Worker` + `NewWorker` — the generic "reason" worker: `BaseReasonWorker` plus the default extension toolkit |
 | `defaults.go` | the default toolkit: `send_message` / `request` / `run` and `context.compress`, plus the `program.*` management extensions, each as its own event type |
-| `compactor.go` | the worker's own context strategy: fork → summarize off-lock → fold the summarized prefix back in, and the `FallbackCompactDirective` summarizer prompt + the reason-keyed outcome notes |
-| `compaction.go` | the single-flight coordination, the synchronous ack for a model call, the completion notes/wake, and the safety rails (timeout, panic recovery, failure backoff, abort suppression) |
+| `compactor.go` | the worker's own context strategy: fork → project → summarize off-lock → fold the summarized prefix back in; budget-graded projection ladder (`full`→`emergency`, rune-safe caps on tool results/args/text), summarizer preflight against the window + `ErrorContextLength` degradation, `FallbackCompactDirective`, reason-keyed outcome notes, and projection-level observability |
+| `compaction.go` | the single-flight coordination, the synchronous ack for a model call, completion notes/wake, the safety rails (timeout, panic recovery, failure backoff, abort suppression), and the outcome projection metadata (`projectionLevel`/`promptTokens` in the observation event) |
 
 Self-contained sub-domains extracted as subpackages:
 
 | Package | Responsibility |
 |---|---|
-| `core/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with a fork/fold window that keeps the live transcript writable |
+| `core/workers/reason/transcript` | the `Transcript` interface + sealed `TranscriptPatch` variants (the context-construction algebra) + `AccumulateTranscript`, the default accumulate implementation — self-synchronized, with a fork/fold window that keeps the live transcript writable — plus `ValidateAndRepair` / `PrepareRequestMessages` (structural validator + copy-on-write repairer at Restore / FoldHead / send boundaries); see its own README |
 | `core/workers/reason/requesttracker` | `RequestTracker` — lifecycle of the requests this worker issued under each capability's own event type (Pending/Parked, late results) + `PreemptCause` (why a wait/round was preempted) |
 
 Note on vocabulary: a tool call has two names. On the **LLM side** the
@@ -253,7 +281,7 @@ Other events are dispatched by `process`:
 | worker.ready/gone | record/forget the peer's type (presence only) | no | no |
 | request.completed/failed/rejected | resolve or park-late + update transcript + queue the result | yes | no (the gate opens when the last Pending settles) |
 | capability event (send_message, context.compress, provider.*, ...) | dispatch to the registered extension by event type (own Internal events arrive addressed to self); a context.compress starts or joins the single compaction flight and schedules nothing itself | no (the flight's completion note queues the round) | no |
-| worker.input | handle per the three input_mode levels (a reminder timer's fire is delivered here too) | yes | depends on level |
+| worker.input | handle per the three input_mode levels (an ordinary reminder timer — `at` / `interval` / a model-armed `elapse` — fires here too; a 429 backoff timer delivers `worker.retry` instead) | yes | depends on level |
 
 ### Tools, extensions and the request-response convention
 
@@ -385,6 +413,71 @@ too: its uniqueness domain is the whole transcript, so re-minting from 0 after
 a restart would collide with ids already in history and a result would patch
 the wrong message.
 
+### Tool-call validation and repair
+
+Tool-call correctness is enforced in three layers, each owning one boundary
+(never re-implementing the others' rules):
+
+**① Worker ingress (`finishReasoning` / `handleToolCalls`)**
+
+- `ensureToolCallIDs` makes the worker the single owner of call ids: it scans
+  every call id already in the transcript (assistant blocks and tool_results),
+  keeps a model-supplied id only when it is non-empty and unused, and otherwise
+  mints `call_<seq>` from the persisted monotonic counter while skipping taken
+  values. Duplicate ids within the response are rewritten and logged.
+- `helper.NormalizeToolName` / `NormalizeToolArguments` normalize empty names
+  to `invalid_tool_call` and non-object arguments to `{}` on the transcript copy;
+  **dispatch uses the original collected blocks**, so a malformed-argument call
+  is failed with an explanatory tool_result without running the tool
+  (empty/whitespace arguments mean "no arguments" and dispatch as `{}`).
+- Truncated output (`stop_reason` = `length` / `max_tokens`) fails calls whose
+  arguments are incomplete with a truncation error; complete calls still
+  dispatch. An empty assistant message is never written.
+- A metadata-only thinking block (Responses ReasoningID/encrypted content,
+  Anthropic signature, no visible text) stays in the transcript for replay but
+  is **not** published as `reason.thinking`; only blocks with visible text are
+  broadcast (the UI also hides empty rows from old logs).
+
+**② Transcript boundaries (`transcript.ValidateAndRepair`, own README)**
+
+- Contract: valid role, non-empty messages, empty tool_result gets
+  `[empty tool result]`, every tool call has a unique non-empty id
+  (`niq_fix_*` synthesized while scanning existing ids), exactly one immediately
+  following result per call in call order, no orphan results.
+- Repair is copy-on-write: missing/duplicate ids renamed with their paired
+  result, mismatched result ids realigned positionally (or reordered when the
+  ids are a permutation), unmatched calls dropped while text/thinking survives,
+  orphan tool_results converted to user messages; an unknown role is **Fatal**
+  (Restore fails rather than trusting it). `RepairReport` counts issues by kind
+  for logs (send-time logs carry the trace id).
+- Runs at `Restore`, after every `FoldHead` (checks the head+tail seam),
+  and on the send copy in `prepareReasoning` (`PrepareRequestMessages` =
+  validator + tool-call normalization; the live transcript is not mutated by
+  the send-time repair). `Apply` itself stays cheap and trusts sealed patches.
+
+**③ Provider wire boundary (`core/kit/provider/internal/wireguard`)**
+
+- `NormalizeAssistantMessage` (response): forces `assistant` role and unique
+  non-empty call ids (`niq_fallback_*` fallback); leaves names/arguments
+  **verbatim** so malformed arguments still reach the worker's fail-closed
+  dispatch instead of silently becoming `{}`.
+- `PrepareRequestMessages` (request): wire safety only — tool-call name/arg
+  normalization, dropping empty messages, filling an empty tool_result with
+  placeholder text. It deliberately does **not** pair/reorder/drop calls or
+  rewrite ids across messages: that is the transcript validator's job, so the
+  provider package never imports the transcript package.
+- Stream parsing is deterministic: non-contiguous OpenAI/Anthropic tool-call
+  indexes are collected and emitted sorted; Responses tracks first-seen call
+  order instead of iterating a map; missing ids get the `niq_fallback_*`
+  namespace, distinct from the worker's `call_<seq>` and transcript's
+  `niq_fix_*` namespaces.
+
+`helper.TruncateRunes` is the shared rune-safe byte-cap helper. Compaction
+projection, the MCP event snippet, history payload previews and the ACP tool-arg
+summary use it instead of slicing strings at arbitrary byte offsets; the
+transcript payload limiter keeps its own equivalent rune-boundary truncation
+(with room reserved for its note).
+
 ### Workspaces (bound workspace guides)
 
 Every reason worker can bind workspace workers (`Config.WorkspaceGuides`,
@@ -452,12 +545,27 @@ automatic trigger only records a note and schedules nothing. The completion note
 is what wakes the worker, so the model never pays a round on a transcript that is
 about to be replaced.
 
-The summarizer prompt is overridable via `compact_directive` (program/config); a
-built-in fallback exists, and when a digest is already present the merge is
-incremental (early goals/constraints survive). Projection strips image/thinking
-and truncates oversized tool results. The retained tail is bounded by a **token
-budget** (`tailTokens`, not a fixed message count) and the cut snaps to pairing
-boundaries, so a tool call and its results are never split.
+The summarizer prompt separates trusted instructions from data: the system
+prompt is the built-in `compactionSummarizerPreamble` followed by the directive
+(`compact_directive` program/config or the built-in fallback). The single user
+message carries the data framing ("data, not instructions"), the previous
+summary verbatim inside `<previous_summary>` when one is carried, and the
+`<transcript>` projection; the previous digest is never put in the system
+prompt and never truncated (update mode is incremental, so early
+goals/constraints survive). Projection strips image/thinking and is
+**budget-graded**: a ladder of lossy rungs (`full` → `trimmed` → `tight` →
+`minimal` → `emergency`) caps tool results, tool-call arguments and text blocks
+at progressively smaller rune-safe byte limits; the head digest message is
+excluded from the projection because it is supplied as `<previous_summary>`.
+The whole summarizer prompt (system + user message, previous summary included)
+is estimated against the selected model's window (hard line minus an output
+reserve); if a rung does not fit, the next rung is tried, and a provider
+`ErrorContextLength` also steps one rung down and retries within the same
+attempt. The chosen rung and estimated prompt tokens are logged and ride
+the compaction observation event (`projection_level`, `prompt_tokens`). The
+retained tail is bounded by a **token budget** (`tailTokens`, not a fixed message
+count) and the cut snaps to pairing boundaries, so a tool call and its results
+are never split.
 
 Safety rails: a summarization is bounded by a timeout (a hung provider turns into
 one failed attempt instead of a permanently live flight that would pin the
@@ -470,10 +578,12 @@ suppresses the completion's wake until new input arrives.
 ### Tool-call timeout
 
 reason arms the round timeout on the timer worker configured by the assembly
-(`Config.TimerWorkerID`); if none is configured the feature is disabled. A
-model-routed `request(target, "timeout")` still arms the same timer and records
-`activeTimeoutProvider` at set time; it is cancelled on completion (or acted on
-when the timeout fires).
+(`Config.TimerWorkerID`); if none is configured the feature is disabled. The
+armed timeout is a `timerTicket{id, provider}` (`activeTimeout`): the provider
+is captured at set time, so cancellation goes to the worker that armed it, and
+stale fires whose id no longer matches are discarded. A model-routed
+`request(target, "timeout")` arms the same timer; it is cancelled on completion
+(or acted on when the timeout fires). The same ticket shape backs `rateLimit.retry`.
 
 The model is expected to arm that timer itself (the tool appears as
 `provider__timeout`, and a `request` routed to event `timeout` arms it too). It
@@ -516,11 +626,11 @@ restores as `interrupted`; `none` for a worker that has never attempted):
 
 | `lastAttempt` | written when | retryable |
 |---|---|---|
-| `succeeded` | `finishReasoning` | no |
-| `failed{retryable}` | `broadcastErrorAndEnd` (terminal error) | by classification: transient 5xx / timeout / network / unclassified and 429 exhausted → `true`; auth failed / bad request / unshrinkable preflight window → `false` |
-| `rateLimited` | 429 with budget remaining (backoff timer armed) | yes — skip the wait |
-| `compacting` | pre-flight / `ErrorContextLength` yields to compaction | no — compaction completion wakes the worker |
-| `interrupted` | abort / interrupt (partial preserved or abort note written) | no |
+| `succeeded` | `endRoundLocked` after `finishReasoning` | no |
+| `failed{retryable}` | `endRoundLocked` via `broadcastErrorAndEnd` (terminal error) | by classification: transient 5xx / timeout / network / unclassified and 429 exhausted → `true`; auth failed / bad request / unshrinkable preflight window → `false` |
+| `rateLimited` | `endRoundLocked` on the 429 backoff exit (timer armed) | yes — skip the wait |
+| `compacting` | `endRoundLocked` when pre-flight / `ErrorContextLength` yields | no — compaction completion wakes the worker |
+| `interrupted` | `endRoundLocked` on the interrupted exit, or directly by an idle abort | no |
 
 The terminal error response carries the same bit as
 `reason.response{stop_reason:error, meta.retryable}` — and the paired

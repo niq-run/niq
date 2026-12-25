@@ -187,6 +187,10 @@ func (w *BaseReasonWorker) broadcastCompactionOutcome(req compactionRequest, out
 		"cut":     out.cut,
 		"kept":    out.kept,
 	}
+	if out.projectionLevel != "" {
+		payload["projection_level"] = out.projectionLevel
+		payload["prompt_tokens"] = out.promptTokens
+	}
 	if out.failed {
 		payload["error"] = out.errText
 	}

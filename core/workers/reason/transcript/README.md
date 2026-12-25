@@ -5,16 +5,21 @@ state of a reason node is "the workbench notes", and this package holds them: a
 `Transcript` that folds lifecycle facts into a message list and renders it for
 the next LLM round. It is provider-agnostic and knows no bus, no worker identity
 and no IO — the reason worker translates its events into the sealed
-`TranscriptPatch` variants declared here, then reads back messages. It is used
-by `core/workers/reason` (`BaseReasonWorker`).
+`TranscriptPatch` variants declared here, then reads back messages. It imports
+only `core/itfs/llm` and the dependency-free `core/kit/helper` tool-call
+normalization; it is used by `core/workers/reason` (`BaseReasonWorker`).
 
 ## The shape — the interface and the patch algebra
 
-A `Transcript` (transcript.go) exposes `Apply`, `Render`, `EstimatedTokens`,
-`State`/`Restore`, and the fork pair `Fork` / `FoldHead`. The inputs are a
-**sealed** sum type: `TranscriptPatch` is an unexported-method interface, so the
-only variants are the seven declared in this package, one per `Apply` call,
-applied in order:
+A `Transcript` (transcript.go) exposes `Apply`, `Render`, `Snapshot`, `Mark`,
+`EstimatedTokens`, `State` → `Restore`, and the fork pair `Fork` → `FoldHead`.
+`Render` returns a copy; `Snapshot` returns `(messages, cursor, generation)` for
+exactly one locked view; `Mark` returns the atomic `(cursor, generation)` pair
+a round uses to validate its output anchor.
+
+The inputs are a **sealed** sum type: `TranscriptPatch` is an unexported-method
+interface, so the only variants are the seven declared in this package, one per
+`Apply` call, applied in order:
 
 | Variant | What it folds in |
 |---|---|
@@ -42,7 +47,9 @@ is never held across another lock.
 **`Apply` always takes effect.** There is no edit state to buffer or drop an
 input into: an input, a tool result, a round output and a park note all land
 immediately, in arrival order. A live fork changes nothing about that — a fork
-is a pure read, it pins nothing, and dropping one leaves no trace.
+is a pure read, it pins nothing, and dropping one leaves no trace. `Apply`
+trusts its sealed patches on purpose (it is the hot path); structural
+validation happens at the boundaries below.
 
 ### The stable boundary
 
@@ -69,6 +76,7 @@ the scan that finds one is bounded by the current turn. A fold never cuts past
 cut = min(tailCut(live, tailTokens), fork.Safe())
 cut is snapped back so the retained tail never opens on an orphan tool_result
 new = head + live[cut:]
+new = ValidateAndRepair(new) + tool-call normalization   // the seam is re-checked
 ```
 
 Three properties follow:
@@ -100,9 +108,64 @@ Payload-bearing messages (`InputPatch`, tool results, late results) pass through
 message is copied, never mutated. Model output (`AssistantOutputPatch`,
 `PartialOutputPatch`) is applied verbatim.
 
-`sanitizeDanglingToolCalls` runs at fold time and is copy-on-write: it drops
-`tool_calls` blocks whose result did not survive the cut, so the rendered
-transcript never violates the provider's assistant↔tool pairing rule.
+## Structural validation and repair (`validate.go`)
+
+The sealed patch algebra keeps the worker's own writes well-formed; a transcribed
+snapshot can still be damaged (a legacy build, a partial write, a hand-edited
+blob, a provider that echoed a duplicate id). `validate.go` defines the
+**contract of a replayable transcript** and a pure, copy-on-write repairer that
+runs at the boundaries:
+
+```
+role ∈ {system, user, assistant, tool_result}; no empty messages
+empty tool_result → placeholder text
+assistant tool_call: non-empty, globally unique id; exactly one immediately
+  following tool_result per call, in call order; no orphan tool_result
+```
+
+`ValidateAndRepair(msgs) ([]llm.Message, RepairReport)` never mutates its input
+slices/blocks. Repairs (each recorded in `RepairReport.Repaired` by kind and
+input index):
+
+| anomaly | repair |
+|---|---|
+| unknown role | **Fatal**: reported and kept out of the output (Restore fails) |
+| empty user / assistant / system message | dropped (`empty_message_dropped`) |
+| empty tool_result content | placeholder `[empty tool result]` (`empty_tool_result_filled`) |
+| missing call id | assigned `niq_fix_<n>` (`missing_call_id_assigned`) |
+| duplicate call id (same message or across turns) | later one renamed with its paired result (`duplicate_call_id_renamed`) |
+| results out of call order (ids are a permutation) | reordered to call order (`tool_results_reordered`) |
+| mismatched result ids | realigned positionally to the call id (`tool_result_id_realigned`) |
+| call with no result | call block dropped; text/thinking kept (`missing_tool_result_dropped_call`) |
+| orphan tool_result | converted to a user message naming it (`orphan_tool_result_converted`) |
+
+`niq_fix_<n>` scanning reserves every id already in the input, so synthesized ids
+cannot collide with existing or other synthesized ones. `RepairReport` carries
+`Repaired` and `Fatal` slices plus `Clean()` / `Summary()` (counts per kind) for
+logging; the send-time caller logs it with the trace id.
+
+Where it runs:
+
+- **`Restore`** — after JSON decode, before committing the state. Fatal errors
+  fail the restore (corrupt state is not trusted); repairs are logged; the
+  generation bumps so pre-restore forks are stale. Tool-call names/arguments are
+  normalized on the restored copy (`NormalizeToolCallsCopy`).
+- **`FoldHead`** — after `head + live[cut:]` is assembled, the seam is run
+  through `PrepareRequestMessages`; a dangling tool_call opened by the new head
+  or the cut boundary is stripped, an empty assistant is dropped, and an orphan
+  result is converted. The repaired list is what becomes the live transcript.
+- **Worker send copy** — `reason.prepareReasoning` calls
+  `transcript.PrepareRequestMessages` on the snapshot copy (with a trace-tagged
+  log); the live transcript is not rewritten by this repair.
+
+`PrepareRequestMessages(msgs)` is the combined send-time normalization:
+`ValidateAndRepair` followed by `helper.NormalizeToolCallsCopy` (replayable tool
+names and JSON-object arguments). Both steps are copy-on-write.
+
+The provider adapters do **not** call this package: their wire-only guard lives
+in `core/kit/provider/internal/wireguard`, which normalizes wire shape without
+reordering/pairing/ID ownership. That separation keeps the semantic contract
+here and the wire contract there.
 
 ## Estimation and the retained tail
 
@@ -122,8 +185,7 @@ It deliberately does **not** render the system prompt (that is the worker's
 programs), choose compaction policy (the caller decides the head and the
 budget), or produce exact token counts (heuristics only, never billing).
 `PayloadToLlmContent` (content.go) converts only events carrying a structured
-`"content"` array; plain-text events are the caller's. It imports only
-`core/itfs/llm`, in the `workers` layer.
+`"content"` array; plain-text events are the caller's.
 
 ```go
 tr := transcript.NewAccumulateTranscript(transcript.WithMaxPayloadBytes(n))
@@ -135,6 +197,10 @@ f := tr.Fork(-1)                  // snapshot; -1 = no positional write owed
 digest := summarize(f.Messages()) // off-transcript work; live writes keep landing
 res := tr.FoldHead(f, []llm.Message{digestMessage(digest)}, budget)
 // res.Applied / res.Stale / res.Cut / res.Kept
+
+// Send-time normalisation of a snapshot copy (the worker does this in prepareReasoning):
+msgs, report := transcript.PrepareRequestMessages(snapshotCopy)
+if !report.Clean() { log.Printf("transcript repair: %s", report.Summary()) }
 ```
 
 ## Files
@@ -142,7 +208,8 @@ res := tr.FoldHead(f, []llm.Message{digestMessage(digest)}, budget)
 | File | Responsibility |
 |---|---|
 | `transcript.go` | package doc, the `Transcript` interface, `Fork` / `FoldResult`, the sealed `TranscriptPatch` variants, the pairing invariant |
-| `transcript_accumulate.go` | `AccumulateTranscript`: `Apply`/`Render`/`EstimatedTokens`, `Fork`/`FoldHead` (stable-boundary fence), payload truncation, `TailTokensBudget`, `State`/`Restore` |
+| `transcript_accumulate.go` | `AccumulateTranscript`: `Apply`/`Render`/`Snapshot`/`Mark`/`EstimatedTokens`, `Fork`/`FoldHead` (stable-boundary fence + post-fold `PrepareRequestMessages`), payload truncation, `TailTokensBudget`, `State`/`Restore` (restore validation) |
+| `validate.go` | the structural contract: `ValidateAndRepair`, `RepairReport` / issue kinds, `PrepareRequestMessages` (validator + tool-call normalization) |
 | `estimate.go` | the token heuristic (`estimateMessageTokens`), `Kind`, `EstimateText`, `EstimateByKind` |
 | `content.go` | `PayloadToLlmContent`: structured event `"content"` array → `llm.ContentBlock` (text / image / file note) |
-| `*_test.go` | `content`, `estimate`, and `transcript_accumulate` suites pinning the behaviors above |
+| `*_test.go` | `content`, `estimate`, `transcript_accumulate` suites plus `validate_test.go` (repairs, fatal role, random-damage invariant property test, restore/fold seam) |
