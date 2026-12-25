@@ -11,6 +11,7 @@
 import { useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react'
 import type { EventPayload } from '../../types'
 import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
+import { STREAM_LAYOUT_EVENT } from '../../services/streamSweep'
 
 // MAX_TALK_BACKFILL caps the automatic short-timeline backfill: ten pages,
 // roughly 1000 events at the store's page size. Past it the reader gets an
@@ -100,14 +101,28 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     setAtBottom(v)
   }, [])
   const isAtEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX
-  // The one place that moves the view to the tail: adopted by the pre-paint
-  // layout effect and the follow loop alike, so both agree on "following" and
-  // neither can pin while a gesture is in flight.
+  const snapToBottomNow = () => {
+    const sc = scrollRef.current
+    if (!sc) return
+    prependAnchorRef.current = null
+    sc.scrollTop = sc.scrollHeight
+    lastScrollTopRef.current = sc.scrollTop
+  }
+  // The one place that moves the view to the tail while following. The scroll
+  // position is ALWAYS pinned directly to the real bottom; smooth streaming
+  // movement comes from StreamingText easing the new content's height, not
+  // from delaying scrollTop. Any layout jump (scope rebuild, history, resize)
+  // therefore lands at the true bottom immediately.
   const pinIfFollowing = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
-    if (atBottomRef.current && !manualRef.current) el.scrollTop = el.scrollHeight
-    setFollow(isAtEnd(el))
+    if (!atBottomRef.current || manualRef.current) {
+      setFollow(isAtEnd(el))
+      return
+    }
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+    setFollow(true)
   }, [setFollow])
 
   // Instant tail jump: the send signal and the mount pin both want "be at the
@@ -118,6 +133,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     const el = scrollRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
   }, [setFollow])
 
   const lastScrollSignal = useRef(scrollToBottomSignal)
@@ -160,16 +176,44 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // change while the reader is scrolled up is a new activity/message below.
   const prevRelevantTailRef = useRef<string | undefined>(undefined)
   const scrollScopeRef = useRef(scopeSeq)
+  // A rebuilt timeline (scope/filter switch, initial history, any empty →
+  // populated transition) is a replacement, not streaming growth: the next
+  // non-empty snapshot must land at the bottom in one pre-paint step. Gliding
+  // from the old/zero scrollTop across a rebuilt list is what made a switch
+  // look like it jumped to the top and then crawled down forever.
+  const scopeSnapRef = useRef(true)
+  const prevRelevantCountRef = useRef(0)
   // Switching conversations resets the unread marker and forgets the old tail,
   // so the first event of the newly scoped timeline is never read as unread.
   useLayoutEffect(() => {
     if (scrollScopeRef.current === scopeSeq) return
     scrollScopeRef.current = scopeSeq
     prevRelevantTailRef.current = undefined
+    pinnedTailRef.current = undefined
+    prevRelevantCountRef.current = 0
+    scopeSnapRef.current = true
+    userMovedRef.current = false
+    manualRef.current = false
+    prependAnchorRef.current = null
+    setFollow(true)
     setUnread(false)
-  }, [scopeSeq])
+  }, [scopeSeq, setFollow])
   useLayoutEffect(() => {
     const tail = relevantEvents[relevantEvents.length - 1]?.id
+    // Empty → non-empty is a fresh timeline render, even without a scope bump
+    // (a response-only / fold toggle clears and refills the same subscription).
+    if (tail !== undefined && prevRelevantCountRef.current === 0) scopeSnapRef.current = true
+    prevRelevantCountRef.current = relevantEvents.length
+    if (scopeSnapRef.current) {
+      // Land instantly at the real bottom, before the browser paints. While
+      // the new timeline is still empty keep the flag pending so its first
+      // history/live snapshot snaps too.
+      snapToBottomNow()
+      prevRelevantTailRef.current = tail
+      pinnedTailRef.current = tail
+      if (tail !== undefined) scopeSnapRef.current = false
+      return
+    }
     const prevTail = prevRelevantTailRef.current
     prevRelevantTailRef.current = tail
     const appended = tail !== pinnedTailRef.current
@@ -327,21 +371,25 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
+    const curTop = el.scrollTop
+    const prevTop = lastScrollTopRef.current
+    const movedUp = curTop < prevTop - 1
+    const atEnd = isAtEnd(el)
     // A genuine upward movement is the reader asking for history, so the
     // backfill may resume; the cap's own clamp/pin lands at the bottom and is
     // not such a gesture.
     // A real gesture upward (the wheel/pointer marks) counts as moving away;
     // a clamp or a programmatic jump does not. Back at the bottom, the reader
     // is following again and history may pin them.
-    if (el.scrollTop < lastScrollTopRef.current - 1 && manualRef.current) userMovedRef.current = true
-    if (isAtEnd(el)) userMovedRef.current = false
-    if (el.scrollTop < lastScrollTopRef.current - 1 && !isAtEnd(el)) {
+    if (movedUp && manualRef.current) userMovedRef.current = true
+    if (atEnd) userMovedRef.current = false
+    if (movedUp && !atEnd) {
       // A genuine upward gesture is also the reader asking for history: it
       // re-opens the bounded backfill.
       trimSuppressRef.current = false
       fillCountRef.current = 0
     }
-    lastScrollTopRef.current = el.scrollTop
+    lastScrollTopRef.current = curTop
     // Absorb the reader's own movement into the anchor as it happens, so a
     // page that lands mid-gesture (touch momentum especially) is still measured
     // against the position they just came to.
@@ -349,7 +397,25 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     if (anchor && !settleScrollAnchor(el, anchor)) prependAnchorRef.current = null
     // A self-driven smooth scroll (button, quote jump) fires scroll events too;
     // the flag is already set for it, so ignore them until it lands.
-    if (Date.now() >= programmaticUntilRef.current) setFollow(isAtEnd(el))
+    if (Date.now() >= programmaticUntilRef.current) {
+      if (atEnd) {
+        setFollow(true)
+      } else if (movedUp || manualRef.current) {
+        // Reader-driven upward/downward movement away from the bottom.
+        setFollow(false)
+      } else if (atBottomRef.current) {
+        // We were still following, but the scroll event from our own pin (or
+        // a layout reflow such as opening split view / a late font swap) can
+        // arrive after the content grew past the written scrollTop. That is
+        // not the reader leaving the bottom: re-pin instead of silently
+        // dropping follow and leaving a permanent gap.
+        el.scrollTop = el.scrollHeight
+        lastScrollTopRef.current = el.scrollTop
+        setFollow(true)
+      } else {
+        setFollow(false)
+      }
+    }
     maybeLoadMoreRef.current?.()
   }, [])
 
@@ -422,6 +488,25 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     const any = sc.querySelectorAll('[data-block-key]').length > 0
     setHasBlocks((prev) => (prev === any ? prev : any))
   })
+
+  // StreamingText eases new content height and fires this event in the same
+  // task as each height write. Pinning here (before paint) keeps the bottom
+  // edge locked while the content grows smoothly; a reader who scrolled up is
+  // left untouched and just re-evaluates the follow state.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onStreamLayout = () => {
+      if (atBottomRef.current && !manualRef.current) {
+        el.scrollTop = el.scrollHeight
+        lastScrollTopRef.current = el.scrollTop
+      } else {
+        setFollow(isAtEnd(el))
+      }
+    }
+    el.addEventListener(STREAM_LAYOUT_EVENT, onStreamLayout)
+    return () => el.removeEventListener(STREAM_LAYOUT_EVENT, onStreamLayout)
+  }, [setFollow])
 
   return { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }

@@ -1,20 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
 import {useTheme, fontSizes, type Palette, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import FontSizeChoices from './FontSizeChoices'
 import WidthChoices from './WidthChoices'
 import TextButton from '../ui/TextButton'
+import StreamSweepDialog from '../talk/StreamSweepDialog'
 import { TALK_WIDTHS, TALK_WIDTH_STANDARD, talkWidthLabel } from '../../views/talk/column'
 import type { ViewSettings, ViewSettingKey } from '../../types'
 
 // A labeled switch row (the pill toggle), shared by the view settings popover.
-function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm }: {
+function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }: {
   label: string
   on: boolean
   onToggle: () => void
   colors: Palette
   size?: number
+  action?: ReactNode
 }) {
   // On uses the theme accent as a filled track with the on-accent knob; off
   // uses the neutral border as a dark/light track with a text-dim knob. Tying
@@ -26,22 +29,25 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm }: {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
       <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
-      <div
-        onClick={onToggle}
-        style={{
-          width: 32, height: 18, borderRadius: 9,
-          background: track,
-          cursor: 'pointer', position: 'relative', transition: 'background 0.15s', flexShrink: 0,
-        }}
-      >
-        <div
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        {action}
+        <span
+          onClick={onToggle}
           style={{
-            width: 14, height: 14, borderRadius: 7,
-            background: knob,
-            position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.15s',
+            width: 32, height: 18, borderRadius: 9, display: 'inline-block',
+            background: track,
+            cursor: 'pointer', position: 'relative', transition: 'background 0.15s', flexShrink: 0,
           }}
-        />
-      </div>
+        >
+          <span
+            style={{
+              width: 14, height: 14, borderRadius: 7, display: 'block',
+              background: knob,
+              position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.15s',
+            }}
+          />
+        </span>
+      </span>
     </div>
   )
 }
@@ -62,6 +68,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const [streamDialogOpen, setStreamDialogOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   // The panel is portalled to the body and fixed to the trigger's rect: inside
@@ -152,7 +159,28 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
           boxShadow: 'var(--niq-popup-shadow)',
         }}>
           {rows.map(r => (
-            <ToggleRow key={r.key} label={r.label} on={settings[r.key]} onToggle={() => onToggle(r.key)} colors={colors} />
+            <ToggleRow
+              key={r.key}
+              label={r.label}
+              on={settings[r.key]}
+              onToggle={() => onToggle(r.key)}
+              colors={colors}
+              action={r.key === 'streamingMode' ? (
+                <span
+                  role="button"
+                  className="btn-hover"
+                  onClick={(e) => { e.stopPropagation(); setOpen(false); setStreamDialogOpen(true) }}
+                  title={t('view.streaming.more')}
+                  style={{
+                    cursor: 'pointer', padding: '1px 7px', borderRadius: 4,
+                    border: '1px solid ' + colors.border, color: colors.textDim,
+                    fontSize: fontSizes.xs, lineHeight: '18px', userSelect: 'none', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {t('view.streaming.more')}
+                </span>
+              ) : undefined}
+            />
           ))}
           {/* Text size: a choice, not a switch — four steps, the active one
               filled. It scales message bodies only (a reply, and what someone
@@ -192,6 +220,7 @@ export default function ViewSettingsControl({ settings, onToggle, onFontScale, o
         </div>,
         document.body,
       )}
+      {streamDialogOpen && <StreamSweepDialog onClose={() => setStreamDialogOpen(false)} />}
     </div>
   )
 }

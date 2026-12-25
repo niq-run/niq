@@ -403,17 +403,36 @@ button.btn-round { border-radius: 50% !important; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */
-/* Live thinking text: each newly appended chunk eases in instead of popping,
-   and old chunks settle into plain static spans (see StreamingThinkingText). */
+/* Live thinking/reply text: a wide soft CSS mask band sweeps diagonally
+   across the newly appended slice. The mask image is 5x the element in both
+   axes and slides from its bottom-right to top-left, so the element samples
+   the gradient's transparent-to-opaque transition exactly once from start to
+   end (independent of line count or aspect ratio). The 60% transition zone
+   gives a broad, gentle fade-in; opacity never decreases for any line. */
+.stream-text-height { overflow: hidden; }
+.stream-text-content { display: block; }
 .stream-text-chunk {
-  animation: niq-stream-chunk-in 280ms ease-out both;
+  -webkit-mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);
+  mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);
+  -webkit-mask-size: 500% 500%;
+  mask-size: 500% 500%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: 100% 100%;
+  mask-position: 100% 100%;
+  animation: niq-stream-sweep var(--stream-sweep-ms, 600ms) linear both;
 }
-@keyframes niq-stream-chunk-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+.stream-text-sweep { display: block; }
+@keyframes niq-stream-sweep {
+  from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
+  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stream-text-chunk { animation: none; }
+  .stream-text-chunk {
+    animation: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 @keyframes niq-fade-in {
