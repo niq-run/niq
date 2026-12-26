@@ -74,9 +74,11 @@ jobs:
       matrix:
         include:
           # Universal covers both Apple silicon and Intel in one bundle, which
-          # keeps the download list short.
+          # keeps the download list short. Standard x86_64 image: the universal
+          # bundle builds both slices from either host, and the Intel pool is
+          # not the capacity-bound arm64 one.
           - platform: macos
-            os: macos-latest
+            os: macos-26-intel
             args: --universal
           - platform: windows
             os: windows-latest
