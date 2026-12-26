@@ -382,6 +382,12 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
+  /* The row label is 16px/20px, and CJK glyphs ink about 1px below the
+     centre of that line box. An 18px pill centred on the box therefore sits
+     ~1px above the name it sits beside; nudge it down so the pill and the
+     name share the same optical centre. */
+  position: relative;
+  top: 1px;
   animation: niq-worker-activity-in 160ms ease-out both;
 }
 @keyframes niq-worker-activity-in {

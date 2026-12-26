@@ -2371,7 +2371,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           />
         )}
         <span style={{
-          position: 'relative', zIndex: 1,
+          // The hint text is a step smaller than the row label (13px vs 16px).
+          // Centring both line boxes left the smaller glyphs ~1px higher on
+          // the shared row; nudging them down 1px puts both on the same
+          // baseline, so the row's left name and right actions line up.
+          position: 'relative', top: 1, zIndex: 1,
           display: 'inline-flex', alignItems: 'center', gap: 4,
         }}>
         {hint === 'sides' ? (
@@ -4043,7 +4047,11 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
             ...(cut.meta ? fadeLeft : null),
           }}
         >
-          <span ref={metaInnerRef} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap' }}>
+          {/* Height pinned to the row's line box (20px on desktop, 40px on
+              mobile) so the meta block's overflow clip leaves room for the
+              activity pill's 1px optical-centre nudge; without it the clip
+              box was the pill's own 18px and trimmed its bottom edge. */}
+          <span ref={metaInnerRef} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap', height: lineHeight }}>
             {aux && (
               <span style={{ color: colors.textDimmed, fontSize: idFontSize, whiteSpace: 'nowrap', flexShrink: 0 }}>{aux}</span>
             )}
