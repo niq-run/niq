@@ -312,7 +312,7 @@ type SchemeExtraKey =
   | 'eventType' | 'typeTag' | 'usage'
 
 type SchemeVariant = {
-  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'rosepine' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech' | 'hextechLight' | 'zaun' | 'piltover'
+  key: 'blue' | 'classic' | 'carbon' | 'solarized' | 'desert' | 'github' | 'monokai' | 'cobalt2' | 'ayu' | 'one' | 'gruvbox' | 'dracula' | 'nord' | 'tokyoNight' | 'catppuccin' | 'terminal' | 'niqcrt' | 'vscode2026' | 'hextech' | 'hextechLight' | 'zaun' | 'piltover'
   // Optional distinct labels for the dark / light members (e.g. One Dark and
   // One Light share a family key but read as their own names).
   darkLabelKey?: string
@@ -573,7 +573,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // Blue 60 #0f62fe accent), with Carbon's official status colours.
     key: 'carbon',
     darkAccent: [120, 169, 255], // #78a9ff (Blue 40)
+    darkSidebarAccent: [8, 189, 186], // #08bdba Carbon Teal 40 (sidebar)
     lightAccent: [15, 98, 254], // #0f62fe (Blue 60)
+    lightSidebarAccent: [0, 93, 93], // #005d5d Carbon Teal 60 (sidebar)
     darkSurface: {
       bg: '#161616', bgLight: '#262626', bgLighter: '#393939', bgChip: '#262626',
       inputBg: '#262626', panelBg: '#262626', trackBg: '#262626', selectedBg: '#161616', overlayBg: '#262626',
@@ -599,7 +601,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // Solarized Dark / Light — Ethan Schoonover's classic base03..base3 ramp.
     key: 'solarized',
     darkAccent: [38, 139, 210],
+    darkSidebarAccent: [181, 137, 0], // #b58900 Solarized yellow (sidebar)
     lightAccent: [38, 139, 210],
+    lightSidebarAccent: [203, 75, 22], // #cb4b16 Solarized orange (sidebar)
     darkSurface: {
       bg: '#002b36', bgLight: '#0a3d49', bgLighter: '#104854', bgChip: '#073642',
       inputBg: '#073642', panelBg: '#073642', trackBg: '#042f3a', selectedBg: '#002b36', overlayBg: '#073642',
@@ -671,7 +675,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // Ayu — deep blue-black dark and airy light, signature orange accent.
     key: 'ayu',
     darkAccent: [255, 153, 64],
+    darkSidebarAccent: [89, 194, 255], // #59c2ff Ayu blue (sidebar)
     lightAccent: [250, 141, 62],
+    lightSidebarAccent: [30, 111, 173], // #1e6fad deep Ayu blue (sidebar)
     darkSurface: {
       bg: '#0b0e14', bgLight: '#131721', bgLighter: '#1b202b', bgChip: '#151a23',
       inputBg: '#131721', panelBg: '#131721', trackBg: '#0d1118', selectedBg: '#0b0e14', overlayBg: '#131721',
@@ -699,7 +705,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     darkLabelKey: 'theme.scheme.oneDark',
     lightLabelKey: 'theme.scheme.oneLight',
     darkAccent: [97, 175, 239],
+    darkSidebarAccent: [152, 195, 121], // #98c379 One Dark green (sidebar)
     lightAccent: [64, 120, 242],
+    lightSidebarAccent: [166, 38, 164], // #a626a4 One Light purple (sidebar)
     darkSurface: {
       bg: '#282c34', bgLight: '#353b45', bgLighter: '#3e4451', bgChip: '#30353f',
       inputBg: '#21252b', panelBg: '#21252b', trackBg: '#1e2227', selectedBg: '#282c34', overlayBg: '#21252b',
@@ -725,7 +733,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     // Gruvbox — retro warm earth tones, dark and light.
     key: 'gruvbox',
     darkAccent: [254, 128, 25],
+    darkSidebarAccent: [131, 165, 152], // #83a598 Gruvbox muted blue (sidebar)
     lightAccent: [214, 93, 14],
+    lightSidebarAccent: [7, 102, 120], // #076678 Gruvbox deep blue (sidebar)
     darkSurface: {
       bg: '#282828', bgLight: '#3c3836', bgLighter: '#504945', bgChip: '#3c3836',
       inputBg: '#32302f', panelBg: '#32302f', trackBg: '#1d2021', selectedBg: '#282828', overlayBg: '#3c3836',
@@ -756,6 +766,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     key: 'desert',
     darkOnly: true,
     darkAccent: [252, 211, 141], // #fcd38d (desertEx Statement yellow)
+    darkSidebarAccent: [135, 206, 235], // #87ceeb desertEx sky blue (sidebar)
     darkSurface: {
       bg: '#2b2b2b', bgLight: '#333333', bgLighter: '#4d4d4d', bgChip: '#333333',
       inputBg: '#333333', panelBg: '#333333', trackBg: '#262626', selectedBg: '#2b2b2b', overlayBg: '#333333',
@@ -800,6 +811,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     key: 'dracula',
     darkOnly: true,
     darkAccent: [189, 147, 249], // #bd93f9
+    darkSidebarAccent: [255, 121, 198], // #ff79c6 Dracula pink (sidebar)
     darkSurface: {
       bg: '#282a36', bgLight: '#44475a', bgLighter: '#44475a', bgChip: '#44475a',
       inputBg: '#21222c', panelBg: '#21222c', trackBg: '#21222c', selectedBg: '#282a36', overlayBg: '#21222c',
@@ -818,6 +830,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     key: 'nord',
     darkOnly: true,
     darkAccent: [136, 192, 208], // #88c0d0 (nord8)
+    darkSidebarAccent: [163, 190, 140], // #a3be8c Nord aurora green (sidebar)
     darkSurface: {
       bg: '#2e3440', bgLight: '#3b4252', bgLighter: '#434c5e', bgChip: '#3b4252',
       inputBg: '#3b4252', panelBg: '#3b4252', trackBg: '#3b4252', selectedBg: '#2e3440', overlayBg: '#3b4252',
@@ -836,6 +849,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     key: 'tokyoNight',
     darkOnly: true,
     darkAccent: [122, 162, 247], // #7aa2f7
+    darkSidebarAccent: [187, 154, 247], // #bb9af7 Tokyo Night purple (sidebar)
     darkSurface: {
       bg: '#1a1b26', bgLight: '#292e42', bgLighter: '#414868', bgChip: '#24283b',
       inputBg: '#16161e', panelBg: '#16161e', trackBg: '#16161e', selectedBg: '#1a1b26', overlayBg: '#16161e',
@@ -854,7 +868,9 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     darkLabelKey: 'theme.scheme.catppuccinDark',
     lightLabelKey: 'theme.scheme.catppuccinLight',
     darkAccent: [203, 166, 247], // #cba6f7 (Mocha mauve)
+    darkSidebarAccent: [148, 226, 213], // #94e2d5 Mocha teal (sidebar)
     lightAccent: [136, 57, 239], // #8839ef (Latte mauve)
+    lightSidebarAccent: [23, 146, 153], // #179299 Latte teal (sidebar)
     darkSurface: {
       bg: '#1e1e2e', bgLight: '#313244', bgLighter: '#45475a', bgChip: '#313244',
       inputBg: '#181825', panelBg: '#181825', trackBg: '#11111b', selectedBg: '#1e1e2e', overlayBg: '#181825',
@@ -877,36 +893,6 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     },
   },
   {
-    // Rosé Pine — official main (dark) and Dawn (light) palettes: base/
-    // surface/overlay/highlight ramp, text tiers, love accent and gold/pine/
-    // foam/iris secondaries.
-    key: 'rosepine',
-    darkLabelKey: 'theme.scheme.rosePine',
-    lightLabelKey: 'theme.scheme.rosePineDawn',
-    darkAccent: [235, 111, 146], // #eb6f92 (love)
-    lightAccent: [180, 99, 122], // #b4637a (love)
-    darkSurface: {
-      bg: '#191724', bgLight: '#26233a', bgLighter: '#403d52', bgChip: '#21202e',
-      inputBg: '#1f1d2e', panelBg: '#1f1d2e', trackBg: '#26233a', selectedBg: '#191724', overlayBg: '#1f1d2e',
-      border: '#403d52', borderLight: '#26233a', eventRowBorder: '#26233a', detailBg: '#1f1d2e', detailBorder: '#403d52',
-    },
-    lightSurface: {
-      bg: '#faf4ed', bgLight: '#f2e9e1', bgLighter: '#dfdad9', bgChip: '#f4ede8',
-      inputBg: '#fffaf3', panelBg: '#fffaf3', trackBg: '#f4ede8', selectedBg: '#faf4ed', overlayBg: '#fffaf3',
-      border: '#cecacd', borderLight: '#dfdad9', eventRowBorder: '#f2e9e1', detailBg: '#fffaf3', detailBorder: '#dfdad9',
-    },
-    darkExtra: {
-      text: '#e0def4', textMuted: '#e0def4', replyText: '#e0def4', textDim: '#908caa', textDimmed: '#6e6a86',
-      onAccent: '#191724', toolRequested: '#f6c177', toolCompleted: '#31748f', toolFailed: '#eb6f92', warn: '#f6c177',
-      detailLabel: '#c4a7e7', detailValue: '#e0def4',
-    },
-    lightExtra: {
-      text: '#575279', textMuted: '#575279', replyText: '#575279', textDim: '#797593', textDimmed: '#9893a5',
-      onAccent: '#fffaf3', toolRequested: '#ea9d34', toolCompleted: '#286983', toolFailed: '#b4637a', warn: '#ea9d34',
-      detailLabel: '#907aa9', detailValue: '#575279',
-    },
-  },
-  {
     // Terminal - the green-on-black screen of an old CRT workstation, tuned
     // for reading: the surfaces are neutral grey-black (a green-tinted page
     // reads as "everything is green" and glares), the text is a soft phosphor
@@ -917,6 +903,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     key: 'terminal',
     darkOnly: true,
     darkAccent: [51, 255, 51], // #33ff33
+    darkSidebarAccent: [212, 194, 90], // #d4c25a amber phosphor (sidebar)
     darkSurface: {
       bg: '#0a0a0a', bgLight: '#141414', bgLighter: '#1e1e1e', bgChip: '#161616',
       inputBg: '#101010', panelBg: '#101010', trackBg: '#080808', selectedBg: '#0a0a0a', overlayBg: '#141414',
@@ -995,6 +982,7 @@ const SCHEME_VARIANTS: SchemeVariant[] = [
     darkOnly: true,
     darkLabelKey: 'theme.scheme.hextech',
     darkAccent: [200, 170, 110], // #c8aa6e Hextech gold
+    darkSidebarAccent: [10, 200, 185], // #0ac8b9 arcane teal (sidebar)
     darkSurface: {
       bg: '#0a1428', bgLight: '#142742', bgLighter: '#1b3354', bgChip: '#13243e',
       inputBg: '#0e1d35', panelBg: '#0e1d35', trackBg: '#07101f', selectedBg: '#0a1428', overlayBg: '#10203a',

@@ -114,3 +114,81 @@ func TestTerminalThemeIgnoresBackgroundReport(t *testing.T) {
 		t.Fatalf("default palette state not updated while terminal theme active: light=%v", lightTheme)
 	}
 }
+
+func TestBuiltinThemeRegistry(t *testing.T) {
+	old := activeTheme
+	defer func() { activeTheme = old }()
+	activeTheme = defaultTheme
+
+	if len(Themes()) != len(themeRegistry) {
+		t.Fatalf("Themes() = %d entries, registry has %d", len(Themes()), len(themeRegistry))
+	}
+	ids := map[string]bool{}
+	for _, th := range themeRegistry {
+		if th.ID == "" || th.Label == "" {
+			t.Fatalf("theme with empty id/label: %+v", th.ThemeInfo)
+		}
+		if ids[th.ID] {
+			t.Fatalf("duplicate theme id %q", th.ID)
+		}
+		ids[th.ID] = true
+		if th.ID != "default" && th.colors == nil {
+			t.Fatalf("builtin theme %q has no colour table", th.ID)
+		}
+	}
+	for _, want := range []string{
+		"dark-blue", "light-blue", "dark-classic", "light-classic",
+		"dark-carbon", "light-carbon", "dark-solarized", "light-solarized",
+		"dark-monokai", "dark-cobalt2", "dark-ayu", "light-ayu",
+		"dark-one", "light-one", "dark-gruvbox", "light-gruvbox",
+		"dark-desert", "dark-github", "light-github", "dark-dracula", "dark-nord",
+		"dark-tokyoNight", "dark-catppuccin", "light-catppuccin", "dark-niqcrt",
+		"dark-vscode2026", "light-vscode2026", "dark-hextech", "light-hextechLight",
+		"dark-zaun", "light-piltover",
+	} {
+		if !ids[want] {
+			t.Fatalf("theme %q missing from the TUI registry", want)
+		}
+	}
+	// Rosé Pine was removed from the WebUI schemes; it must not linger here.
+	for _, gone := range []string{"dark-rosepine", "light-rosepine"} {
+		if ids[gone] {
+			t.Fatalf("removed theme %q still registered", gone)
+		}
+	}
+}
+
+func TestBuiltinThemeRendering(t *testing.T) {
+	oldAnsi, oldTrue, old256, oldTheme := Ansi, Truecolor, color256, activeTheme
+	defer func() { Ansi, Truecolor, color256, activeTheme = oldAnsi, oldTrue, old256, oldTheme }()
+	Ansi, Truecolor, color256 = true, true, true
+
+	// A light scheme paints its own light screen and dark ink.
+	if !SetTheme("light-github") {
+		t.Fatal("light-github not registered")
+	}
+	if got, want := ScreenStyle(), "\x1b[38;2;31;35;40;48;2;255;255;255m"; got != want {
+		t.Fatalf("light-github ScreenStyle = %q, want %q", got, want)
+	}
+
+	// The sidebar accent (One Dark green #98c379) drives selection/brand ink.
+	if !SetTheme("dark-one") {
+		t.Fatal("dark-one not registered")
+	}
+	if got, want := Selected("x"), "\x1b[48;2;152;195;121;38;2;0;0;0mx\x1b[0m"; got != want {
+		t.Fatalf("dark-one Selected = %q, want %q", got, want)
+	}
+
+	// Opaque builtins repaint the whole screen from the theme's background.
+	SetTheme("dark-monokai")
+	if got := ScreenStyle(); !strings.Contains(got, "48;2;39;40;34") {
+		t.Fatalf("dark-monokai ScreenStyle = %q, want Monokai canvas 39;40;34", got)
+	}
+
+	// 16-colour fallback still emits an ANSI code for a light theme.
+	Truecolor, color256 = false, false
+	SetTheme("light-github")
+	if got := Green("x"); got != "\x1b[32mx\x1b[0m" {
+		t.Fatalf("16-colour light Green = %q, want green fallback", got)
+	}
+}

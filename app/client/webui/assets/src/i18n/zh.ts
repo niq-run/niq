@@ -454,8 +454,6 @@ export const zh: Record<StringKey, string> = {
   'theme.scheme.tokyoNight': 'Tokyo Night',
   'theme.scheme.catppuccinDark': 'Catppuccin Mocha',
   'theme.scheme.catppuccinLight': 'Catppuccin Latte',
-  'theme.scheme.rosePine': 'Rosé Pine',
-  'theme.scheme.rosePineDawn': 'Rosé Pine Dawn',
   'theme.scheme.terminal': '终端',
   'theme.scheme.niqcrt': 'niq CRT',
   'theme.scheme.ayu': 'Ayu',

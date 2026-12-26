@@ -64,15 +64,17 @@ divider rule under the composer, and the context/model line at the very bottom
 
 ## Themes
 
-`/theme` opens the inline theme picker. The built-in themes are `default`, which
-follows the terminal's own light/dark background, and `terminal`, the green
-phosphor CRT scheme (near-black screen, green ink, amber/red kept for warnings
-and failures). A theme changes every semantic colour in `term` — brand accents,
-selection chips, bands, tool-card tones, syntax highlighting and warning text —
-and an opaque theme also paints every frame row with its own background and
-default ink (`term.ScreenStyle` + `term.PaintRow`). The chosen theme is saved to
-`~/.niq/common/tui.json` (`NIQ_HOME` relocates it) and restored on the next
-chat view.
+`/theme` opens the theme picker. `default` follows the terminal's own light/dark
+background; the other built-ins mirror the WebUI color schemes (all dark and
+light variants, with the same ids such as `dark-monokai`, `light-github`,
+`dark-one` and `light-piltover`), with `terminal` as the hand-tuned green
+phosphor CRT scheme. Their palettes live in `term/themes_builtin.go`; each uses
+its WebUI sidebar highlight for selection and brand ink. A theme changes every
+semantic colour in `term` — brand accents, selection chips, bands, tool-card
+tones, syntax highlighting and warning text — and an opaque theme also paints
+every frame row with its own background and default ink (`term.ScreenStyle` +
+`term.PaintRow`). The chosen theme is saved to `~/.niq/common/tui.json`
+(`NIQ_HOME` relocates it) and restored on the next chat view.
 
 ## Context usage and model
 
