@@ -10,9 +10,10 @@ import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {fontSizes, useTheme, POPUP_RADIUS } from '../../theme'
 import Modal from '../ui/Modal'
+import Dropdown, { type DropdownOption } from '../ui/Dropdown'
 import { useI18n, type StringKey } from '../../i18n'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { formatCompact, formatElapsed, formatPercent, type TurnUsage } from './talk-utils'
+import { formatCompact, formatElapsed, formatPercent, formatTime, type TurnUsage, type TurnInput } from './talk-utils'
 import type { UsageAnchor } from './ContextUsagePanel'
 
 interface TurnUsagePopoverProps {
@@ -21,10 +22,15 @@ interface TurnUsagePopoverProps {
   onClose: () => void
 }
 
+function inputText(input: TurnInput, t: (k: any, vars?: Record<string, string | number>) => string): string {
+  if (input.text) return input.text
+  return input.hasAttachments ? t('turn.start.attachmentOnly') : t('turn.start.empty')
+}
+
 // hhmmss renders a round's time of day: the list is almost always today, and a
 // date would only add width.
 function hhmmss(ts: number): string {
-  const d = new Date(ts * 1000)
+  const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
@@ -195,5 +201,129 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
       {body}
     </div>,
     document.body,
+  )
+}
+
+// TurnStartPicker is the timing-start dropdown, built on the app's shared
+// Dropdown component. Each option leads with a fixed-width timestamp chip so
+// the message previews all start on one vertical line; the final option pages
+// history ten messages at a time without touching the rendered timeline.
+export function TurnStartPicker({ turnInputs, turnInputCount = 0, olderInputs, loadingOlder = false, olderDone = false, olderError = false, onLoadOlder, turnStartId = '', defaultStartAt, defaultStartId, defaultStartType, onPickStart }: {
+  turnInputs?: TurnInput[]
+  turnInputCount?: number
+  olderInputs?: TurnInput[]
+  loadingOlder?: boolean
+  olderDone?: boolean
+  olderError?: boolean
+  onLoadOlder?: () => void
+  turnStartId?: string
+  defaultStartAt?: number
+  defaultStartId?: string
+  defaultStartType?: string
+  onPickStart: (startId: string) => void
+}) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const initialEarlier = turnInputs && turnInputCount > 0 ? turnInputs.slice(0, turnInputCount).reverse() : []
+  const seen = new Set<string>()
+  const earlierInputs = [...initialEarlier, ...(olderInputs ?? [])].filter(inp => {
+    if (seen.has(inp.id)) return false
+    seen.add(inp.id)
+    return true
+  })
+  const defaultInput = defaultStartId && turnInputs ? turnInputs.find(inp => inp.id === defaultStartId) : undefined
+  const defaultPreview = defaultInput
+    ? inputText(defaultInput, t)
+    : defaultStartType === 'timer.timeout' ? t('turn.start.timer')
+      : defaultStartType === 'worker.input' ? t('turn.start.input')
+        : t('turn.start.trigger')
+  const defaultTime = defaultStartAt ? formatTime(defaultStartAt) : ''
+  const autoText = t('turn.start.auto') + (defaultPreview ? ' · ' + defaultPreview : '')
+  const loadLabel = loadingOlder
+    ? t('turn.start.loading')
+    : olderError
+      ? t('turn.start.loadError')
+      : olderDone
+        ? t('turn.start.loadDone')
+        : t('turn.start.loadMore')
+  const canLoad = !!onLoadOlder && !loadingOlder && !olderDone
+  const visibleLabel = loadingOlder ? t('turn.start.loading') : t('turn.start.menuPick')
+
+  // The timestamp occupies a fixed-width tinted slot so rows stay aligned, but
+  // sized to the longest clock string actually present: plain HH:MM:SS rows do
+  // not reserve the room needed only by older dated timestamps.
+  const clockSamples = [defaultTime, ...earlierInputs.map(inp => formatTime(inp.timestamp))].filter(Boolean)
+  const longestClock = Math.max(8, ...clockSamples.map(s => s.length))
+  const timeWidth = Math.max(72, Math.round(longestClock * 6.4 + 12))
+  const rowLabel = (time: string, text: string) => (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, width: '100%' }}>
+      <span style={{
+        flex: '0 0 auto', width: timeWidth, boxSizing: 'border-box',
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        padding: '1px 5px', borderRadius: 3, background: colors.bgLight,
+        color: colors.textDim, fontSize: fontSizes.xs, lineHeight: 1.5,
+        fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+      }}>
+        {time || '\u00a0'}
+      </span>
+      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {text}
+      </span>
+    </span>
+  )
+
+  const options: DropdownOption[] = [
+    { value: '', label: rowLabel(defaultTime, autoText), title: `${defaultTime} ${autoText}`.trim() },
+    ...earlierInputs.map((inp) => ({
+      value: inp.id,
+      label: rowLabel(formatTime(inp.timestamp), inputText(inp, t)),
+      title: `${formatTime(inp.timestamp)} · ${inputText(inp, t)}`,
+    })),
+    ...(onLoadOlder ? [{
+      value: '__load_more__',
+      label: <span style={{ color: colors.textDimmed }}>{loadLabel}</span>,
+      title: loadLabel,
+      disabled: !canLoad,
+      align: 'center' as const,
+    }] : []),
+  ]
+
+  return (
+    <Dropdown
+      options={options}
+      value={turnStartId || ''}
+      onChange={(v) => {
+        if (v === '__load_more__') {
+          if (canLoad) onLoadOlder?.()
+          return
+        }
+        onPickStart(v)
+      }}
+      renderTrigger={() => (
+        // Match TextButton (the "回到消息" control beside it) exactly; the
+        // Dropdown trigger itself becomes an invisible hit box around it.
+        <span
+          className="btn-hover"
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+            padding: '1px 6px', borderRadius: 4, cursor: 'pointer', userSelect: 'none',
+            whiteSpace: 'nowrap', fontSize: fontSizes.xs, lineHeight: 1.5, color: colors.textDimmed,
+          }}
+        >
+          {visibleLabel}
+        </span>
+      )}
+      hideChevron
+      size="compact"
+      panelWidth={420}
+      maxHeight={300}
+      ariaLabel={t('turn.start.menuPick')}
+      title={t('turn.start.triggerTitle')}
+      containerStyle={{ width: 'auto', flexShrink: 0 }}
+      style={{
+        width: 'max-content', border: 'none', background: 'transparent', height: 'auto',
+        padding: 0, gap: 0, fontSize: fontSizes.xs, lineHeight: 1.5, color: colors.textDim,
+      }}
+    />
   )
 }

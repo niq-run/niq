@@ -2,15 +2,16 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isToolEvent, isToolInvocation, isToolResult, toolCallId,
-  getUsageParts, computeTurnUsage, formatElapsed,
-  isAgentNarrativeType, getContentText,
-  type TurnUsage, type UsageParts,
+  getUsageParts, computeTurnUsage, buildTurnInputScan, computeTurnUsageFromInput, formatElapsed,
+  isAgentNarrativeType, getContentText, TURN_USAGE_EVENT_TYPES,
+  type TurnUsage, type UsageParts, type TurnInput,
 } from '../../components/talk/talk-utils'
-import type { EventPayload } from '../../types'
+import { TALK_PARTNER_TYPES, type EventPayload } from '../../types'
+import { loadEventsBefore } from '../../services/api'
 import type { StringKey } from '../../i18n'
 import RollingNumber from '../../components/ui/RollingNumber'
 import WorkerBadge from './WorkerBadge'
@@ -372,6 +373,121 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
   // computeTurnUsage). Computed once per render over the scoped list; a turn
   // whose trigger is above the window comes from the backfill instead.
   const turnUsage = { ...computeTurnUsage(displayEvents), ...turnUsageExtra }
+  // Explicit timing-start overrides, keyed by the response whose chip the
+  // reader changed. Absent = the default trigger found by computeTurnUsage.
+  const [turnStarts, setTurnStarts] = useState<Record<string, string>>({})
+  // Accounting events paged in on the side for a start that sits above the
+  // rendered window, keyed by `${responseId}\0${startId}`. Never merged into
+  // the timeline.
+  const [turnFetchedEvents, setTurnFetchedEvents] = useState<Record<string, EventPayload[]>>({})
+  const turnReqSeqRef = useRef<Record<string, number>>({})
+  const turnScopeKey = useMemo(() => [...talkWorkers].sort().join('\u0000'), [talkWorkers])
+  const fetchScopedOlder = useCallback(async (beforeId: string, limit: number, types: string[]): Promise<EventPayload[]> => {
+    const workers = turnScopeKey ? turnScopeKey.split('\u0000') : []
+    const page = await loadEventsBefore(beforeId, limit, {
+      workers,
+      workerTypes: workers.length === 0 ? [...TALK_PARTNER_TYPES] : undefined,
+      types,
+    })
+    return Array.isArray(page) ? page as EventPayload[] : []
+  }, [turnScopeKey])
+  // The timing-start picker pages input messages directly from the history
+  // endpoint, ten at a time, rather than asking the main timeline to load.
+  const loadOlderInputs = useCallback(async (beforeId: string): Promise<TurnInput[]> => {
+    const page = await fetchScopedOlder(beforeId, 10, ['worker.input'])
+    // The history endpoint returns newest first; TurnInputScan preserves order.
+    return buildTurnInputScan(page).inputs
+  }, [fetchScopedOlder])
+  // Selecting a start above the loaded window pages the compact accounting
+  // event slice needed to compute it, independently of the rendered stream.
+  const loadOlderUsage = useCallback(
+    (beforeId: string) => fetchScopedOlder(beforeId, 200, TURN_USAGE_EVENT_TYPES),
+    [fetchScopedOlder],
+  )
+  const displayEventsRef = useRef(displayEvents)
+  displayEventsRef.current = displayEvents
+  const relevantEventsRef = useRef(relevantEvents)
+  relevantEventsRef.current = relevantEvents
+  const onPickTurnStart = useCallback((responseId: string, startId: string) => {
+    const seq = (turnReqSeqRef.current[responseId] ?? 0) + 1
+    turnReqSeqRef.current[responseId] = seq
+    setTurnStarts((prev) => {
+      if (!startId) {
+        if (!(responseId in prev)) return prev
+        const next = { ...prev }
+        delete next[responseId]
+        return next
+      }
+      if (prev[responseId] === startId) return prev
+      return { ...prev, [responseId]: startId }
+    })
+    if (!startId) return
+    if (computeTurnUsageFromInput(displayEventsRef.current, responseId, startId)) return
+    const firstId = relevantEventsRef.current[0]?.id
+    if (!firstId) return
+    void (async () => {
+      try {
+        const collected: EventPayload[] = []
+        let anchor = firstId
+        let found = false
+        for (let pages = 0; pages < 25; pages++) {
+          const page = await loadOlderUsage(anchor)
+          if (page.length === 0) break
+          collected.push(...page)
+          if (page.some((e) => e.id === startId)) { found = true; break }
+          let oldest = page[0]
+          for (const e of page) {
+            if (e.timestamp < oldest.timestamp || (e.timestamp === oldest.timestamp && e.id < oldest.id)) oldest = e
+          }
+          if (oldest.id === anchor) break
+          anchor = oldest.id
+        }
+        if (turnReqSeqRef.current[responseId] !== seq) return
+        if (found) {
+          setTurnFetchedEvents((prev) => ({ ...prev, [responseId + '\u0000' + startId]: collected }))
+        } else {
+          // The chosen start could not be reached from the loaded window; fall
+          // back to auto rather than leaving a selection with no computation.
+          setTurnStarts((prev) => {
+            if (prev[responseId] !== startId) return prev
+            const next = { ...prev }
+            delete next[responseId]
+            return next
+          })
+        }
+      } catch {
+        if (turnReqSeqRef.current[responseId] !== seq) return
+        setTurnStarts((prev) => {
+          if (prev[responseId] !== startId) return prev
+          const next = { ...prev }
+          delete next[responseId]
+          return next
+        })
+      }
+    })()
+  }, [loadOlderUsage])
+  const turnInputScan = useMemo(() => buildTurnInputScan(displayEvents), [displayEvents])
+  const customTurnUsage = useMemo(() => {
+    const out: Record<string, TurnUsage> = {}
+    for (const [responseId, startId] of Object.entries(turnStarts)) {
+      let u = computeTurnUsageFromInput(displayEvents, responseId, startId)
+      if (!u) {
+        const older = turnFetchedEvents[responseId + '\u0000' + startId]
+        if (older) {
+          // Merge the side-paged accounting slice with the visible timeline,
+          // deduped by event id and ordered the way the timeline is ordered.
+          const byId = new Map<string, EventPayload>()
+          for (const e of older) byId.set(e.id, e)
+          for (const e of displayEvents) byId.set(e.id, e)
+          const combined = [...byId.values()].sort((a, b) =>
+            a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          u = computeTurnUsageFromInput(combined, responseId, startId)
+        }
+      }
+      if (u) out[responseId] = u
+    }
+    return out
+  }, [displayEvents, turnStarts, turnFetchedEvents])
   // The quoted trigger for each response, resolved in one forward pass: at the
   // moment a response is reached, the map holds the last input of its trace.
   // Rows are memoized by this quote's identity, so a trigger that only arrives
@@ -604,7 +720,24 @@ export default function TalkRows({ relevantEvents, resolvedQuotes, liveQuotes, r
         // shift the rows below. A completed lookup with no trigger drops the
         // placeholder instead of leaving it pending forever.
         const quotePending = !quote && !lookedUp && mayHaveOlder && lastTerminalByTrace.get(evt.trace_id || '') === evt.id
-        return <ResponseRow key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending} turnUsage={turnUsage[evt.id]} retryable={retryableResponseIds.has(evt.id)} />
+        const baseTurnUsage = turnUsage[evt.id]
+        const pickedStart = turnStarts[evt.id] || ''
+        const overrideUsage = pickedStart ? customTurnUsage[evt.id] : undefined
+        return (
+          <ResponseRow
+            key={evt.id} evt={evt} showBadge={showBadge} ctx={ctx} quote={quote} quotePending={quotePending}
+            turnUsage={overrideUsage ?? baseTurnUsage}
+            turnInputs={baseTurnUsage ? turnInputScan.inputs : undefined}
+            turnInputCount={baseTurnUsage ? (turnInputScan.earlierCountByResponse[evt.id] ?? 0) : 0}
+            turnStartId={overrideUsage ? pickedStart : ''}
+            turnDefaultStartAt={baseTurnUsage?.startAt}
+            turnDefaultStartId={baseTurnUsage?.startId}
+            turnDefaultStartType={baseTurnUsage?.startType}
+            onPickTurnStart={baseTurnUsage ? onPickTurnStart : undefined}
+            fetchOlderInputs={baseTurnUsage ? loadOlderInputs : undefined}
+            retryable={retryableResponseIds.has(evt.id)}
+          />
+        )
       }
       case 'approval.request':
       case 'elicitation.request': {

@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
-import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage } from './talk-utils'
-import TurnUsagePopover from './TurnUsagePopover'
+import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
+import TurnUsagePopover, { TurnStartPicker } from './TurnUsagePopover'
 import FontSizeChoices from '../theme/FontSizeChoices'
 import WidthChoices from '../theme/WidthChoices'
 import TextButton from '../ui/TextButton'
@@ -34,6 +34,18 @@ interface ResponseBlockProps {
   // The trigger's accumulated cost, shown on the round that closed the turn
   // (tool_calls == 0). See computeTurnUsage.
   turnUsage?: TurnUsage
+  // Earlier input messages and the current/default timing start for this
+  // response; passed to the chip's popover so the reader can move the start.
+  turnInputs?: TurnInput[]
+  turnInputCount?: number
+  turnStartId?: string
+  turnDefaultStartAt?: number
+  turnDefaultStartId?: string
+  turnDefaultStartType?: string
+  onPickTurnStart?: (startId: string) => void
+  // Loads the next older batch (10) of input messages directly from history
+  // for the timing-start picker, independent of the rendered timeline.
+  fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>
   // The streaming tail is not a real event yet (its synthetic timestamp moves
   // with every delta), so it hides the clock until the response commits.
   showTimestamp?: boolean
@@ -753,15 +765,89 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend, retryable = false, streaming = false }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend, retryable = false, streaming = false }: ResponseBlockProps) {
   const { dark, colors, contentInputBg } = useTheme()
   const { t } = useI18n()
+  const isMobile = useIsMobile()
   const text = getContentText(evt)
   const failed = evt.payload?.stop_reason === 'error'
   const streamKey = evt.trace_id ? `${evt.trace_id}:${evt.type}` : undefined
   const round = getRoundMeta(evt)
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
   const quoted = quotedText ? splitSystemReminder(quotedText) : null
+  const quoteLine = quotedText
+    ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
+    : t('response.quote.loading')
+  const quoteFull = quotedText ? (quoted && quoted.content ? quoted.content : quotedText) : ''
+
+  // Older inputs are paged directly from history ten at a time by the picker;
+  // they never enter the rendered timeline or its pagination state.
+  const [olderInputs, setOlderInputs] = useState<TurnInput[]>([])
+  const [olderLoading, setOlderLoading] = useState(false)
+  const olderLoadingRef = useRef(false)
+  const [olderDone, setOlderDone] = useState(false)
+  const [olderError, setOlderError] = useState(false)
+  const canPickStart = !!turnUsage && !!onPickTurnStart && ((turnInputCount ?? 0) > 0 || !!fetchOlderInputs)
+  const initialEarlier = turnInputs && (turnInputCount ?? 0) > 0 ? turnInputs.slice(0, turnInputCount).reverse() : []
+  const loadOlder = () => {
+    if (!fetchOlderInputs || olderLoadingRef.current || olderDone) return
+    const anchor = olderInputs.length > 0
+      ? olderInputs[olderInputs.length - 1].id
+      : (turnInputs && turnInputCount && turnInputCount > 0 ? turnInputs[0].id : (turnDefaultStartId || evt.id))
+    olderLoadingRef.current = true
+    setOlderLoading(true)
+    setOlderError(false)
+    void (async () => {
+      try {
+        const batch = await fetchOlderInputs(anchor)
+        const seen = new Set<string>()
+        for (const inp of initialEarlier) seen.add(inp.id)
+        for (const inp of olderInputs) seen.add(inp.id)
+        const add = batch.filter(inp => !seen.has(inp.id))
+        if (add.length > 0) setOlderInputs((prev) => [...prev, ...add])
+        if (batch.length < 10 || add.length === 0) setOlderDone(true)
+      } catch {
+        setOlderError(true)
+      } finally {
+        olderLoadingRef.current = false
+        setOlderLoading(false)
+      }
+    })()
+  }
+
+  // Hover tip for the quoted message: show the full text (the row itself is a
+  // single truncated line). Same surface language as the model/provider tip
+  // under a response.
+  const [tipAt, setTipAt] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [tipVisible, setTipVisible] = useState(false)
+  const tipTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(tipTimer.current), [])
+  useEffect(() => {
+    if (!tipAt) return
+    const close = () => { setTipVisible(false); setTipAt(null) }
+    window.addEventListener('wheel', close, { passive: true })
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('wheel', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [tipAt])
+  const showQuoteTip = (e: React.MouseEvent<HTMLElement>) => {
+    if (!quotedText) return
+    window.clearTimeout(tipTimer.current)
+    const r = e.currentTarget.getBoundingClientRect()
+    const vw = window.innerWidth || 520
+    const width = Math.min(520, Math.max(220, vw - 16))
+    const left = Math.max(8, Math.min(r.left, vw - width - 8))
+    setTipAt({ left, top: r.bottom + 4, width })
+    requestAnimationFrame(() => setTipVisible(true))
+  }
+  const hideQuoteTip = () => {
+    setTipVisible(false)
+    tipTimer.current = window.setTimeout(() => setTipAt(null), 160)
+  }
 
   if (!quotedText && !quotePending) {
     return (
@@ -778,47 +864,84 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
     )
   }
 
-	  return (
-		<div style={{ marginBottom: 6 }}>
-		  {/* Quote box — shows only the user content (strips the system-reminder),
-			  collapsed to one line. Clicking jumps to the original message when it
-			  is available in the current list. */}
-		  <div
-			onClick={quotedEvtId && onQuoteClick ? () => onQuoteClick(quotedEvtId!) : undefined}
-			title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
-			style={{
-			  // The quoted input is a message too: one surface throughout.
-			  background: contentInputBg,
-			  border: '1px solid ' + colors.border,
-			  padding: '8px 14px',
-			  fontSize: fontSizes.sm,
-			  lineHeight: 1.5,
-			  color: colors.textDim,
-			  fontStyle: 'italic',
-			  cursor: quotedEvtId && onQuoteClick ? 'pointer' : undefined,
-			  whiteSpace: 'nowrap',
-			  overflow: 'hidden',
-			  textOverflow: 'ellipsis',
-			}}
-		  >
-			<div style={{ display: 'flex', gap: 6, alignItems: 'baseline', minWidth: 0 }}>
-			  {quotedWorker && (
-				<span style={{ color: colors.accent, fontWeight: 'bold', flexShrink: 0, fontStyle: 'normal' }}>
-				  @{quotedWorker}
-				</span>
-			  )}
-			  {/* The ellipsis must live on the text span itself: text-overflow does
-			      not reach into a flex child, so putting it on the box
-			      only clipped the quote mid-glyph with no "…". */}
-			  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-			    {quotedText
-			      ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
-			      : t('response.quote.loading')}
-			  </span>
-			  {/* What this message ended up costing, per round accounting. */}
-			  {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}
-			</div>
-		  </div>
+  return (
+    <div style={{ marginBottom: 6 }}>
+      {/* Quote box — shows only the user content (strips the system-reminder).
+          Clicking the quote or "回到消息" jumps to the source message; the
+          "切换消息" text button opens the native timing-start dropdown. */}
+      <div
+        onClick={quotedEvtId && onQuoteClick ? () => onQuoteClick(quotedEvtId!) : undefined}
+        title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
+        style={{
+          // The quoted input is a message too: one surface throughout.
+          background: contentInputBg,
+          border: '1px solid ' + colors.border,
+          padding: isMobile ? '8px 10px' : '8px 14px',
+          fontSize: fontSizes.sm,
+          lineHeight: 1.5,
+          color: colors.textDim,
+          fontStyle: 'italic',
+          cursor: quotedEvtId && onQuoteClick ? 'pointer' : undefined,
+          whiteSpace: isMobile ? 'normal' : 'nowrap',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', columnGap: 6, rowGap: 4, alignItems: 'center', minWidth: 0 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: isMobile ? '1 1 100%' : '1 1 auto' }}>
+            <span
+              onMouseEnter={showQuoteTip}
+              onMouseLeave={hideQuoteTip}
+              style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, minWidth: 0, flex: '0 1 auto' }}
+            >
+              {quotedWorker && (
+                <span style={{ color: colors.accent, fontWeight: 'bold', flexShrink: 0, fontStyle: 'normal' }}>
+                  @{quotedWorker}
+                </span>
+              )}
+              {/* The ellipsis must live on the text span itself: text-overflow does
+                  not reach into a flex child, so putting it on the box
+                  only clipped the quote mid-glyph with no "…". */}
+              <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 1 }}>
+                {quoteLine}
+              </span>
+            </span>
+            {canPickStart && onPickTurnStart && (
+              <span
+                onClick={(e) => e.stopPropagation()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0, fontStyle: 'normal' }}
+              >
+                <TurnStartPicker
+                  turnInputs={turnInputs}
+                  turnInputCount={turnInputCount}
+                  olderInputs={olderInputs}
+                  loadingOlder={olderLoading}
+                  olderDone={olderDone}
+                  olderError={olderError}
+                  onLoadOlder={fetchOlderInputs ? loadOlder : undefined}
+                  turnStartId={turnStartId}
+                  defaultStartAt={turnDefaultStartAt}
+                  defaultStartId={turnDefaultStartId}
+                  defaultStartType={turnDefaultStartType}
+                  onPickStart={onPickTurnStart}
+                />
+                {quotedEvtId && onQuoteClick && (
+                  <TextButton
+                    size="xs"
+                    tone="dim"
+                    title={t('response.jump.tooltip')}
+                    style={{ padding: '1px 6px' }}
+                    onClick={(e) => { e.stopPropagation(); onQuoteClick(quotedEvtId) }}
+                  >
+                    {t('turn.start.menuJump')}
+                  </TextButton>
+                )}
+              </span>
+            )}
+          </span>
+          {/* What this message ended up costing, per round accounting. */}
+          {turnUsage && <TurnChip turnUsage={turnUsage} colors={colors} t={t} />}
+        </div>
+      </div>
 
       {/* Vertical connector line */}
       <div
@@ -833,6 +956,30 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
 
       {/* Response card */}
       <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} />
+
+      {tipAt && quotedText && createPortal(
+        <div
+          onMouseEnter={() => window.clearTimeout(tipTimer.current)}
+          onMouseLeave={hideQuoteTip}
+          style={{
+            position: 'fixed', left: tipAt.left, top: tipAt.top, zIndex: 500,
+            width: tipAt.width, maxHeight: '60vh', overflowY: 'auto', boxSizing: 'border-box',
+            background: colors.overlayBg, border: '1px solid ' + colors.border,
+            borderRadius: 4, boxShadow: 'var(--niq-popup-shadow)',
+            padding: '10px 12px', pointerEvents: tipVisible ? 'auto' : 'none',
+            opacity: tipVisible ? 1 : 0, transition: 'opacity 0.15s ease',
+            fontSize: fontSizes.sm, lineHeight: 1.55, color: colors.text,
+            whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word',
+            fontStyle: 'normal', textAlign: 'left',
+          }}
+        >
+          {quotedWorker && (
+            <div style={{ color: colors.accent, fontWeight: 'bold', marginBottom: 4 }}>@{quotedWorker}</div>
+          )}
+          {quoteFull}
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

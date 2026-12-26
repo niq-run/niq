@@ -450,6 +450,22 @@ button.btn-round { border-radius: 50% !important; }
   animation: niq-fade-in 0.18s ease-out;
 }
 
+/* Image lightbox: backdrop fades in/out while the picture FLIPs from/to its
+   thumbnail on the Web Animations API. */
+@keyframes niq-lightbox-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes niq-lightbox-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.niq-lightbox-fade-in { animation: niq-lightbox-in 0.2s ease-out both; }
+.niq-lightbox-fade-out { animation: niq-lightbox-out 0.16s ease-in both; }
+@media (prefers-reduced-motion: reduce) {
+  .niq-lightbox-fade-in, .niq-lightbox-fade-out { animation: none; }
+}
+
 /* The detail dialog's tab strip scrolls sideways; its scrollbar would cut a
    second line under the tabs, so it is hidden (the content still scrolls). */
 .tab-scroll { scrollbar-width: none; }
