@@ -445,6 +445,9 @@ func toolBlockState(ev contract.Event, ans *contract.Event, width int, expanded 
 	case "request":
 		return requestBlock(ev, ans, width, expanded[expandKey(id, "p")], expanded[expandKey(id, "r")])
 	}
+	if r, ok := workspaceToolBlock(ev, ans, width, expanded, id); ok {
+		return r
+	}
 	return genericToolBlock(ev, ans, width, expanded[expandKey(id, "p")], expanded[expandKey(id, "r")])
 }
 
@@ -532,6 +535,91 @@ func dedentParams(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// moreLinesHint is the collapsed-content hint: "... 2 more lines · click to
+// expand", with a singular unit for one hidden row.
+func moreLinesHint(n int) string {
+	unit := "lines"
+	if n == 1 {
+		unit = "line"
+	}
+	return fmt.Sprintf("... %d more %s · click to expand", n, unit)
+}
+
+// Brief-mode digest limits: keep the folded summary line scannable by naming
+// only the first few distinct entries and counting the rest.
+const (
+	briefMaxEvents  = 4
+	briefMaxTargets = 2
+)
+
+// briefEventLabel is the compact name a process block contributes to the brief
+// summary: the event/tool type, with reasoning shortened.
+func briefEventLabel(ev contract.Event) string {
+	if ev.Type == "reason.thinking" || ev.Type == "reason.thinking_delta" {
+		return "thinking"
+	}
+	return ev.Type
+}
+
+// briefTarget is the worker a process event addressed — only the target side is
+// summarised, never the sender. The message tool addresses its payload target.
+func briefTarget(ev contract.Event) string {
+	if ev.Type == "message" {
+		return messageTarget(ev)
+	}
+	return toolTarget(ev)
+}
+
+// briefList dedupes items in order, keeps the first max, and appends "+N" when
+// more distinct entries were omitted.
+func briefList(items []string, max int) string {
+	seen := make(map[string]bool, len(items))
+	uniq := make([]string, 0, len(items))
+	for _, it := range items {
+		it = strings.TrimSpace(it)
+		if it == "" || seen[it] {
+			continue
+		}
+		seen[it] = true
+		uniq = append(uniq, it)
+	}
+	if len(uniq) == 0 {
+		return ""
+	}
+	extra := 0
+	if max > 0 && len(uniq) > max {
+		extra = len(uniq) - max
+		uniq = uniq[:max]
+	}
+	s := strings.Join(uniq, ", ")
+	if extra > 0 {
+		s += fmt.Sprintf(" +%d", extra)
+	}
+	return s
+}
+
+// briefSummaryLine is the folded brief-mode block's single line: the process
+// count followed by the event/tool names and target workers involved (capped),
+// fitted to the card's inner width.
+func briefSummaryLine(run int, labels, targets []string, width int) string {
+	count := plural(run, "process event", "process events")
+	var parts []string
+	if s := briefList(labels, briefMaxEvents); s != "" {
+		parts = append(parts, s)
+	}
+	if s := briefList(targets, briefMaxTargets); s != "" {
+		parts = append(parts, s)
+	}
+	if len(parts) == 0 {
+		return toolOut(fitOneLine(count, width))
+	}
+	plain := fitOneLine(count+" · "+strings.Join(parts, " · "), width)
+	if strings.HasPrefix(plain, count) {
+		return toolCall(count) + toolOut(plain[len(count):])
+	}
+	return toolOut(plain)
+}
+
 // collapseRows appends rows to body under a cap, adding a click-to-expand hint (or
 // a collapse hint when expanded) and recording the hint's row in toggles under kind.
 func collapseRows(body *[]string, rows []string, max int, kind string, expanded bool, style func(string) string, toggles map[int]string) map[int]string {
@@ -541,7 +629,7 @@ func collapseRows(body *[]string, rows []string, max int, kind string, expanded 
 			*body = append(*body, style(r))
 		}
 		toggles = setToggle(toggles, len(*body), kind)
-		*body = append(*body, dim(fmt.Sprintf("... %d more lines · click to expand", len(rows)-max)))
+		*body = append(*body, dim(moreLinesHint(len(rows)-max)))
 	case len(rows) > max && expanded:
 		for _, r := range rows {
 			*body = append(*body, style(r))
@@ -870,6 +958,8 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 		user    bool
 		toggles map[int]string // body-line index -> expand kind ("s" / "r")
 		key     string         // event id the toggle hints belong to
+		labels  []string       // event/tool names for the brief summary
+		targets []string       // target workers for the brief summary
 	}
 	var blocks []block
 	for _, ev := range events {
@@ -882,7 +972,12 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 				ans = &a
 			}
 			r := toolBlockState(ev, ans, width, expanded)
-			blocks = append(blocks, block{lines: r.body, band: r.band, solo: true, toggles: r.toggles, key: eventKey(ev)})
+			blk := block{lines: r.body, band: r.band, solo: true, toggles: r.toggles, key: eventKey(ev),
+				labels: []string{briefEventLabel(ev)}}
+			if t := briefTarget(ev); t != "" {
+				blk.targets = []string{t}
+			}
+			blocks = append(blocks, blk)
 			continue
 		}
 		if terminalAnswer(ev.Type) && ev.RequestID != "" {
@@ -901,38 +996,52 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 			blocks = append(blocks, block{lines: body, band: r.band, chat: true, user: r.band == bandUser})
 			continue
 		}
+		blk := block{lines: body, band: r.band, labels: []string{briefEventLabel(ev)}}
+		if t := briefTarget(ev); t != "" {
+			blk.targets = []string{t}
+		}
 		// Consecutive plain event rows on the same surface form one panel, so a
 		// thinking trace is one block rather than a stripe per line.
 		if n := len(blocks); n > 0 && !blocks[n-1].chat && !blocks[n-1].solo && blocks[n-1].band == r.band {
 			blocks[n-1].lines = append(blocks[n-1].lines, body...)
+			blocks[n-1].labels = append(blocks[n-1].labels, blk.labels...)
+			blocks[n-1].targets = append(blocks[n-1].targets, blk.targets...)
 			continue
 		}
-		blocks = append(blocks, block{lines: body, band: r.band})
+		blocks = append(blocks, blk)
 	}
 
 	if liveThinking != "" && (filter == "" || filter == liveWorker) {
 		r := thinkingBlock(liveThinking, width)
-		blocks = append(blocks, block{lines: r.body, band: r.band})
+		blocks = append(blocks, block{lines: r.body, band: r.band, labels: []string{"thinking"}})
 	}
 
 	// Brief mode folds every run of process blocks (everything that is not the
-	// conversation itself) into one summary row. While a run is still in flight
-	// -- nothing has answered it yet -- the last block stays visible so the
-	// reader keeps the shape of what is happening; once the final reply lands,
-	// the last block is folded away too and only the count remains.
+	// conversation itself) into one summary block on the tool surface, so it
+	// reads as a collapsed stack of the cards it replaced rather than a bare
+	// line. Its one line is the event count plus a short digest of the event/tool
+	// names and target workers involved. While a run is still in flight --
+	// nothing has answered it yet -- the last block stays visible so the reader
+	// keeps the shape of what is happening; once the final reply lands, the last
+	// block is folded away too and only the summary remains.
 	if brief {
 		var folded []block
 		run := 0
 		var last block
+		var runLabels, runTargets []string
 		flush := func(keepLast bool) {
 			if run == 0 {
 				return
 			}
-			folded = append(folded, block{lines: []string{dim(fmt.Sprintf("⋯ %d process events", run))}})
+			folded = append(folded, block{
+				lines: []string{briefSummaryLine(run, runLabels, runTargets, bandInner(width))},
+				band:  bandTool,
+			})
 			if keepLast {
 				folded = append(folded, last)
 			}
 			run = 0
+			runLabels, runTargets = nil, nil
 		}
 		for _, b := range blocks {
 			if b.chat || b.user {
@@ -944,6 +1053,8 @@ func renderTranscriptState(events []contract.Event, filter string, width int, li
 			}
 			run++
 			last = b
+			runLabels = append(runLabels, b.labels...)
+			runTargets = append(runTargets, b.targets...)
 		}
 		// A trailing run has not been replied to yet: keep its last block.
 		flush(true)

@@ -148,9 +148,10 @@ type chat struct {
 	// cmdAt records that the open command list is the composer's '@' reference
 	// list (workers + experience) rather than the ':' command line.
 	cmdAt bool
-	// brief folds every process run into one summary row (count, plus the last
-	// block only while the run has not been answered yet); detail is the full
-	// transcript.
+	// brief folds every process run into one summary block on the tool surface
+	// (count plus a short digest of event/tool names and target workers, and the
+	// last block only while the run has not been answered yet); detail is the
+	// full transcript. The /style submenu toggles the two.
 	brief bool
 	// cmdCur is the highlighted row of the live command menu (the list shown while
 	// the draft is a /command), an index into the filtered command list. cmdPath is

@@ -521,20 +521,20 @@ type palette struct {
 }
 
 var darkPalette = palette{
-	user: shade{46, 58, 76, 237},
-	// pi's own tokens: toolSuccessBg okhsl(158 46% 25%) and toolErrorBg
-	// okhsl(19 54% 25%), converted to sRGB.
-	tool: shade{37, 65, 49, 22},
+	// The human's card is a neutral grey; the tool/event cards take the blue
+	// that used to be the human's surface so events stand out from the prose.
+	user: shade{70, 70, 76, 238},
+	tool: shade{46, 58, 76, 237}, // former user blue
 	code: shade{26, 29, 35, 234},
-	err:  shade{91, 40, 42, 52},
+	err:  shade{91, 40, 42, 52}, // toolErrorBg okhsl(19 54% 25%)
 	warn: shade{62, 49, 26, 58},
 	// script is the yellow surface a run card sits on.
 	script: shade{70, 62, 26, 58},
 }
 
 var lightPalette = palette{
-	user:   shade{226, 234, 246, 254},
-	tool:   shade{222, 233, 225, 194}, // okhsl(156 21% 91%)
+	user:   shade{238, 238, 240, 255}, // neutral grey
+	tool:   shade{226, 234, 246, 254}, // former user blue
 	code:   shade{242, 244, 248, 255},
 	err:    shade{238, 226, 225, 224}, // okhsl(24 23% 91%)
 	warn:   shade{239, 231, 219, 230},

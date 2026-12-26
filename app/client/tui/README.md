@@ -36,6 +36,7 @@ The conversation view itself, grouped by responsibility:
 | `keys_shim.go` | thin aliases/readers onto `keys`, so keymap keeps naming presses `press` / `pressXxx` |
 | `blocks.go` | text → lines: wrapping, inline/answer shapes, section rules |
 | `render.go` | event → block (what each event means, tool cards, filters) and the transcript (blocks → lines, gaps, surfaces) |
+| `workspace_render.go` | dedicated cards for the built-in workspace worker's tools (write, edit, read, bash, ls, grep, find, readImg, skills, mount/mode) |
 | `usage.go` | the context-usage numbers a reason.response carries, formatted, and their detail panel |
 | `selection.go` | the mouse text selection over the transcript, mapping cell ranges back to clipboard text (the scroll window is `layout.Viewport`) |
 | `keymap.go` | what a decoded key means in each mode (insert / normal / help) |
@@ -168,9 +169,17 @@ picker, `⌃C`/`⌃Q` quit the conversation.
   scheme (`CSI ? 997 n`), subscribes to changes (mode 2031), and falls back to
   `COLORFGBG` then dark. Surfaces carry a matching ink so text stays legible
   whatever the terminal's default foreground is.
-- **The transcript is layered like pi's**: a tinted card for the human, one green
-  card per tool call (call line, spacer, reply in a lighter tone), a code surface
-  for fenced blocks, an amber surface for warnings and a red one for failures.
+- **The transcript is layered like pi's**: a grey-tinted card for the human and
+  one blue card per tool/event call in the default palette (green in the terminal
+  theme), each with a call line, spacer and reply in a lighter tone; a code
+  surface for fenced blocks, an amber surface for warnings and a red one for
+  failures.
+  The built-in workspace worker's tools get dedicated cards instead of the
+  generic JSON-parameter one: `write` leads with its path and a content preview,
+  `edit` draws a red/green `-`/`+` diff, `read` shows numbered lines, `bash` puts
+  the command, cwd and exit code on the header with stdout/stderr below, `ls`
+  colours its tags, `readImg` summarizes MIME type and size rather than dumping
+  base64, and `skills`/`mount.*` render their structured replies as lists.
   A worker's answer is unbanded: a dotted rule with its name at the left edge, a
   blank row, then prose inset by one cell so it lines up with the cards' text.
   Thinking is grey with no surface, up to ten lines: it streams from

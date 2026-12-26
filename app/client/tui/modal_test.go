@@ -360,7 +360,7 @@ func TestSliceStyledKeepsTheColourAtTheCut(t *testing.T) {
 
 	line := bandLine("abcdef", 6, 0, bandTool.Bg())
 	got := sliceStyled(line, 2, 4)
-	if !strings.Contains(got, "48;2;37;65;49") {
+	if !strings.Contains(got, "48;2;46;58;76") {
 		t.Fatalf("the sliced span lost its background: %q", got)
 	}
 	if plain := stripANSI(got); plain != "cd" {
