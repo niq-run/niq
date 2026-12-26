@@ -3,7 +3,7 @@ import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SL
 import { useI18n } from '../i18n'
 import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
-import AsyncTasksLabel from '../components/worker/AsyncTasksLabel'
+import ActivityStatusLabel from '../components/worker/ActivityStatusLabel'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
@@ -717,9 +717,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     const label = (w.label || '').trim()
     const status = workerActivityLabel(w)
-    const asyncTools = asyncTrackedTools(w)
-    const statusNode = status && !isWorkerWorking(w) && asyncTools.length > 0
-      ? <AsyncTasksLabel workerId={w.id} label={status} tools={asyncTools} onOpenEvent={onOpenEvent} />
+    const statusNode = status && w.activity
+      ? <ActivityStatusLabel workerId={w.id} workerName={label || w.id} workerType={w.type} label={status} activity={w.activity} tools={w.activity.tracked_tools ?? []} onOpenEvent={onOpenEvent} />
       : undefined
     return (
       <WorkerRowHead
