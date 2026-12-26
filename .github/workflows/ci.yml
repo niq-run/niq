@@ -189,33 +189,20 @@ jobs:
   # sidecar) have no other place to break. It stays path-gated, so a PR that does
   # not touch the shell pays nothing for it.
   #
-  # macOS runs out of matrix on pull requests. The hosted macOS arm64 pool
-  # regularly never hands out a runner (job cancelled after 15 minutes, zero
-  # steps, "The job was not acquired by Runner of type hosted even after
-  # multiple attempts"), and a job whose runner never arrives cannot be made
-  # non-red from the workflow: `continue-on-error: true` keeps the run green
-  # but still leaves that job's own check red. So the PR gate covers Windows
-  # and Linux, and macOS is verified on the `main` push (and via
-  # `workflow_dispatch` on any branch before merging).
+  # Windows and Linux are the PR gate. macOS is its own job below (`desktop-macos`),
+  # outside the PR gate: a job-level `if` cannot read `matrix.*`, and the PR
+  # gate must leave macOS out rather than risk a red check when its hosted
+  # runner pool is short.
   desktop:
     name: desktop build (${{ matrix.platform }})
     needs: changes
-    if: >-
-      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true') &&
-      (github.event_name != 'pull_request' || matrix.platform != 'macos')
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos
-            # Standard x86_64 image. The universal bundle builds both slices
-            # from either host (rustup adds aarch64-apple-darwin, the Go
-            # sidecars cross-compile, lipo merges them), and the Intel pool is
-            # not the capacity-bound one macOS arm64 is.
-            os: macos-26-intel
-            args: --universal
           - platform: windows
             os: windows-latest
             args: ''
@@ -265,10 +252,68 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: ./app/publish/desktop/release.sh ${{ matrix.args }} --out "$RUNNER_TEMP/dist"
 
+      # release.sh already fails when it cannot stage anything; this states what
+      # it staged, so a green run shows the installer it produced.
+      - name: The installer was staged
+        shell: bash
+        run: |
+          ls -l "$RUNNER_TEMP"/dist
+          test -n "$(ls -1 "$RUNNER_TEMP"/dist/niq-desktop_* 2>/dev/null)"
+
+  # macOS, the third desktop platform: a separate job because a job-level `if`
+  # cannot read `matrix.*`, and the PR gate must leave macOS out without leaving
+  # a red check. The hosted macOS arm64 pool regularly never hands out a runner
+  # (job cancelled after 15 minutes, zero steps, "The job was not acquired by
+  # Runner of type hosted even after multiple attempts"), and a job whose runner
+  # never arrives cannot be made non-red from the workflow:
+  # `continue-on-error: true` keeps the run green but its own check stays
+  # failed. So macOS builds on a push to `main` (the release branch gate) and
+  # on `workflow_dispatch` (run the whole matrix on a branch before merging):
+  #
+  #     gh workflow run CI --ref <branch>
+  #
+  # It runs on the standard x86_64 image: the universal bundle builds both
+  # slices from either host (rustup adds aarch64-apple-darwin, the Go sidecars
+  # cross-compile, lipo merges them), and the Intel pool is not the
+  # capacity-bound one arm64 is.
+  desktop-macos:
+    name: desktop build (macos)
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true')
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/client/desktop/src-tauri
+
+      - run: npm install -g @tauri-apps/cli
+
+      - name: Build the bundle
+        shell: bash
+        env:
+          # Pinned empty on purpose: see the `desktop` job above. Never a real
+          # identity here either — this runner has no certificate installed.
+          APPLE_SIGNING_IDENTITY: ''
+        run: ./app/publish/desktop/release.sh --universal --out "$RUNNER_TEMP/dist"
+
       # The bundle is the product, so the assertions are about the bundle: it
       # verifies, both binaries are universal, and the sidecar is inside it.
       - name: The bundle verifies and carries its sidecar
-        if: matrix.platform == 'macos'
         shell: bash
         run: |
           app=$(ls -d app/client/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
