@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
@@ -117,6 +118,50 @@ func missingRequiredArgs(params map[string]any, args map[string]any) []string {
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+// missingRequiredKeys is the stricter schema-required check used before
+// dispatch: JSON Schema required means the key must be present, while an empty
+// string remains a valid string value (e.g. write with empty content).
+func missingRequiredKeys(params map[string]any, args map[string]any) []string {
+	if len(params) == 0 {
+		return nil
+	}
+	var names []string
+	switch raw := params["required"].(type) {
+	case []string:
+		names = raw
+	case []any:
+		for _, v := range raw {
+			if name, ok := v.(string); ok {
+				names = append(names, name)
+			}
+		}
+	}
+	var missing []string
+	for _, name := range names {
+		if _, ok := args[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// rawToolArgsForResult renders the model's raw argument text for an error
+// tool_result. The assistant transcript stores the wire-safe normalized copy
+// (often "{}"), so the result is where the model/user can still see exactly
+// what was emitted; keep it quoted and bounded to stay token-safe.
+func rawToolArgsForResult(raw string) string {
+	const limit = 2000
+	if raw == "" {
+		return `"" (empty)`
+	}
+	if len(raw) <= limit {
+		return quoteRunes(raw)
+	}
+	keep, _ := helper.TruncateRunes(raw, limit)
+	return quoteRunes(keep) + "… (truncated, " + strconv.Itoa(len(raw)) + " bytes total)"
 }
 
 func emptyRequiredValue(v any) bool {

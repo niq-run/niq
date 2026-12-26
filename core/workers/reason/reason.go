@@ -1046,7 +1046,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if err != nil {
 				log.Printf("[reason %s] request call %s has invalid arguments - not dispatched: %v (raw=%s)",
 					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request: bad arguments: "+err.Error())
+				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			target, _ := reqArgs["target"].(string)
@@ -1063,7 +1063,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if target == "" || eventType == "" {
 				log.Printf("[reason %s] request: missing target or event (call=%s raw=%s)",
 					w.ID(), tc.ToolCallID, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request needs a non-empty target and event.")
+				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			if !w.MayAddress(target) {
@@ -1127,7 +1127,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if err != nil {
 				log.Printf("[reason %s] run call %s has invalid arguments - not dispatched: %v (raw=%s)",
 					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "run: bad arguments: "+err.Error())
+				w.failToolCall(tc, "run: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			logDispatchToolArgs(w, traceID, tc, string(programRunTool), provider, args, cap.Parameters)
@@ -1142,10 +1142,14 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		if err != nil {
 			log.Printf("[reason %s] tool %s call %s has invalid arguments - not dispatched: %v (raw=%s)",
 				w.ID(), tc.ToolName, tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
-			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error())
+			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 			continue
 		}
 		logDispatchToolArgs(w, traceID, tc, string(cap.Event), w.ID(), argsMap, cap.Parameters)
+		if missing := missingRequiredKeys(cap.Parameters, argsMap); len(missing) > 0 {
+			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': missing required argument(s) "+strings.Join(missing, ", ")+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+			continue
+		}
 		w.requestTracker.AddEvent(w.ID(), string(cap.Event), []llm.ContentBlock{tc})
 		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)
 		dispatched++

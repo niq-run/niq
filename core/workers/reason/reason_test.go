@@ -864,10 +864,67 @@ func TestHandleToolCallsFailsInvalidArguments(t *testing.T) {
 	if !strings.Contains(result.Content[0].Text, "Invalid arguments for tool 'bash'") {
 		t.Fatalf("error tool_result does not explain the bad arguments: %q", result.Content[0].Text)
 	}
+	if !strings.Contains(result.Content[0].Text, "Raw arguments:") || !strings.Contains(result.Content[0].Text, "cmd") {
+		t.Fatalf("error tool_result does not include raw model arguments: %q", result.Content[0].Text)
+	}
 
 	// Let the follow-up round (queued by failToolCall) finish before the test
 	// ends; it is driven by a static provider and does not affect the result.
 	waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+}
+
+// TestHandleToolCallsFailsMissingRequiredArgumentWithRaw verifies a direct
+// capability missing a schema-required key fails locally with the model's raw
+// argument text in the tool_result (instead of dispatching an empty payload),
+// while preserving the raw preview even when the assistant entry stores "{}".
+func TestHandleToolCallsFailsMissingRequiredArgumentWithRaw(t *testing.T) {
+	for _, raw := range []string{"", "{}"} {
+		t.Run("raw="+raw, func(t *testing.T) {
+			ch := newTestChannel()
+			prov := &staticProvider{msg: llm.Message{
+				Role: llm.RoleAssistant, StopReason: "stop",
+				Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}},
+			}}
+			w := newTestWorker(prov, ch)
+			w.Register(baseworker.Extension{
+				Event: "bash", Internal: true, Description: "Run a command",
+				Parameters: map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"command": map[string]any{"type": "string"}},
+					"required":   []any{"command"},
+				},
+			}, func(event.Event) {})
+
+			call := llm.ContentBlock{Type: llm.ContentToolCall, ToolCallID: "c1", ToolName: "bash", ToolArguments: raw}
+			w.transcript.Apply(transcript.ToolPlaceholdersPatch{Calls: []llm.ContentBlock{call}})
+			w.mu.Lock()
+			w.handleToolCalls(context.Background(), []llm.ContentBlock{call}, "trace1")
+
+			if n := len(ch.eventsOf("bash")); n != 0 {
+				t.Fatalf("call missing required argument was dispatched: %d event(s)", n)
+			}
+			var result llm.Message
+			for _, m := range w.transcript.Render() {
+				if m.Role == llm.RoleToolResult && m.ToolCallID == "c1" {
+					result = m
+				}
+			}
+			if !result.IsError || !strings.Contains(result.Content[0].Text, "missing required argument(s) command") {
+				t.Fatalf("result does not name missing required argument: %+v", result)
+			}
+			if !strings.Contains(result.Content[0].Text, "Raw arguments:") {
+				t.Fatalf("result does not include raw arguments: %q", result.Content[0].Text)
+			}
+			if raw == "" && !strings.Contains(result.Content[0].Text, `Raw arguments: "" (empty)`) {
+				t.Fatalf("empty raw arguments not rendered clearly: %q", result.Content[0].Text)
+			}
+			if raw == "{}" && !strings.Contains(result.Content[0].Text, `Raw arguments: "{}"`) {
+				t.Fatalf("empty-object raw arguments not rendered clearly: %q", result.Content[0].Text)
+			}
+
+			waitCond(t, 2*time.Second, func() bool { return len(ch.eventsOf(TypeReasonEnd)) > 0 }, "follow-up round")
+		})
+	}
 }
 
 // TestFinishReasoningRepairsArgumentsAndFailsCall exercises the full round
@@ -900,8 +957,9 @@ func TestFinishReasoningRepairsArgumentsAndFailsCall(t *testing.T) {
 	if got := msgs[0].Content[0].ToolArguments; got != "{}" {
 		t.Fatalf("stored tool arguments = %q, want {}", got)
 	}
-	if !msgs[1].IsError || !strings.Contains(msgs[1].Content[0].Text, "Invalid arguments for tool 'bash'") {
-		t.Fatalf("invalid call did not produce an explanatory error tool_result: %+v", msgs[1])
+	if !msgs[1].IsError || !strings.Contains(msgs[1].Content[0].Text, "Invalid arguments for tool 'bash'") ||
+		!strings.Contains(msgs[1].Content[0].Text, "Raw arguments:") {
+		t.Fatalf("invalid call did not produce an explanatory + raw error tool_result: %+v", msgs[1])
 	}
 
 	waitCond(t, 2*time.Second, func() bool {
