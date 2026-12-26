@@ -132,7 +132,7 @@ Three suites, split by the layer they observe:
 
 | suite | what it drives | what it asserts |
 |---|---|---|
-| `cli` | the binary, as a user does | exit codes, output, `shell.json`, the port |
+| `cli` | the binary, as a user does | exit codes, output, `gateway/host/runtime.json`, the port |
 | `bus` | a dial-in worker over the real HTTP transport | directed delivery, broadcast, ACL edits on a live connection, request/reply, transient vs durable |
 | `worker` | the bundled worker types | timer fires, workspace mounts, directory roster, program store, host lifecycle, one reason turn against a stub model |
 

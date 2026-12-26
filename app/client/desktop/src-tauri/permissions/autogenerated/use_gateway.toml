@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-use-gateway"
+description = "Enables the use_gateway command without any pre-configured scope."
+commands.allow = ["use_gateway"]
+
+[[permission]]
+identifier = "deny-use-gateway"
+description = "Denies the use_gateway command without any pre-configured scope."
+commands.deny = ["use_gateway"]

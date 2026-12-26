@@ -38,8 +38,8 @@ func TestReadStreamSynthesizesMissingToolCallID(t *testing.T) {
 			got = b.ToolCallID
 		}
 	}
-	if got != "call_0" {
-		t.Fatalf("expected synthesized ToolCallID call_0, got %q", got)
+	if got != "niq_fallback_0" {
+		t.Fatalf("expected synthesized ToolCallID niq_fallback_0, got %q", got)
 	}
 }
 
@@ -66,7 +66,38 @@ func TestToCompletionResponseSynthesizesMissingToolCallID(t *testing.T) {
 			got = b.ToolCallID
 		}
 	}
-	if got != "call_0" {
-		t.Fatalf("expected synthesized ToolCallID call_0, got %q", got)
+	if got != "niq_fallback_0" {
+		t.Fatalf("expected synthesized ToolCallID niq_fallback_0, got %q", got)
+	}
+}
+
+// TestReadStreamNonContiguousToolCallIndices verifies tool-call indices need
+// not be contiguous: every present index is emitted, in index order, instead
+// of stopping at the first gap.
+func TestReadStreamNonContiguousToolCallIndices(t *testing.T) {
+	body := strings.Join([]string{
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"a","arguments":"{}"}}]},"finish_reason":null}]}`,
+		``,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"c2","function":{"name":"b","arguments":"{}"}}]},"finish_reason":null}]}`,
+		``,
+		`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+	es := llm.NewEventStream()
+	New(Config{}).readStream(io.NopCloser(strings.NewReader(body)), es)
+	msg, err := es.Result(context.Background())
+	if err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	var ids []string
+	for _, b := range msg.Content {
+		if b.Type == llm.ContentToolCall {
+			ids = append(ids, b.ToolCallID)
+		}
+	}
+	if len(ids) != 2 || ids[0] != "c0" || ids[1] != "c2" {
+		t.Fatalf("tool call ids = %v, want [c0 c2]", ids)
 	}
 }

@@ -132,9 +132,9 @@ func workerInRecipients(e event.Event, id string) bool {
 }
 
 // workerMatchesAny reports whether the event involves any of the given worker
-// IDs on at least one of the requested roles. Roles are event.RoleSent
-// (the event's source) / event.RoleReceived (target or recipient); empty
-// means both.
+// IDs on at least one of the requested roles (sent = source/delegator,
+// received = target/recipient, origin = indirect producer; empty roles means
+// all).
 // hiddenType reports whether an event type is hidden by the blacklist:
 // excluded by exact or prefix match, unless explicitly kept. Kept mirrors the
 // eventbus api package's rule so memory and SQLite stores filter identically.
@@ -156,11 +156,15 @@ func hiddenType(t string, exclude, prefixes, keep []string) bool {
 func workerMatchesAny(e event.Event, ids, roles []string) bool {
 	sent := len(roles) == 0 || slices.Contains(roles, event.RoleSent)
 	received := len(roles) == 0 || slices.Contains(roles, event.RoleReceived)
+	origin := len(roles) == 0 || slices.Contains(roles, event.RoleOrigin)
 	for _, id := range ids {
 		if sent && (e.WorkerId == id || e.DelegatorID == id) {
 			return true
 		}
 		if received && (e.TargetWorkerID == id || workerInRecipients(e, id)) {
+			return true
+		}
+		if origin && e.OriginWorkerID == id {
 			return true
 		}
 	}

@@ -1,8 +1,8 @@
 // useChatScroll owns the scroll container and everything that drives it: the
-// follow-to-bottom switch, the mount pin, the follow loop, pagination (short
-// auto-fill + nearTop prefetch) with its prepend anchor, and the jump-to-bottom
-// / jump-to-event helpers. Extracted from TalkView so the main component is
-// about rendering.
+// follow-to-bottom switch, the mount pin, the follow loop, pagination (one
+// page per deliberate gesture + nearTop prefetch) with its prepend anchor, and
+// the jump-to-bottom / jump-to-event helpers. Extracted from TalkView so the
+// main component is about rendering.
 //
 // The switch is purely geometric: the reader is either within AT_BOTTOM_PX of
 // the end (follow new content, no jump button) or above it (reading history,
@@ -10,18 +10,8 @@
 // answers both questions the old gesture bookkeeping tried to infer.
 import { useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react'
 import type { EventPayload } from '../../types'
-import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './scrollAnchor'
-
-// MAX_TALK_BACKFILL caps the automatic short-timeline backfill: ten pages,
-// roughly 1000 events at the store's page size. Past it the reader gets an
-// explicit "load earlier" control, so a folded timeline (one row for a long
-// run) cannot pull the whole store in the background.
-const MAX_TALK_BACKFILL = 10
-
-// MIN_VISIBLE_BLOCKS is the short-timeline target: a folded run is one block
-// regardless of how many events it holds, so height is the wrong measure. Load
-// until the list has at least this many visible blocks (or the page cap hits).
-const MIN_VISIBLE_BLOCKS = 8
+import { applyScrollRestore, captureScrollAnchor, settleScrollAnchor, type ScrollAnchor, type ScrollRestore } from './scrollAnchor'
+import { STREAM_LAYOUT_EVENT } from '../../services/streamSweep'
 
 // NEAR_TOP_PX caps the prefetch distance. It is scaled down to a third of the
 // viewport: a flat 480px is most of a phone's height, so the smallest flick
@@ -42,17 +32,25 @@ export const AT_BOTTOM_PX = 48
 // (they anchor a folded row against it). One definition, no string drift.
 export const TALK_SCROLL_CLASS = 'talk-scroll'
 
-export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, onFollowChange, scopeSeq = 0 }: {
+export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = true, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq = 0, restoreScroll }: {
   relevantEvents: EventPayload[]
   events: EventPayload[]
   onLoadMore?: () => void | Promise<boolean>
   hasOlder?: boolean
   scrollToBottomSignal?: number
+  // A forced "show the newest content" request from a split action (unlike
+  // scrollToBottomSignal, this re-pins even a reader who was scrolled up).
+  pinToLatestSignal?: number
   onFollowChange?: (following: boolean) => void
   scopeSeq?: number
+  // Initial reading position for a remounted pane (single -> split); applied
+  // before paint and starts in a scrolled-up, non-following state.
+  restoreScroll?: ScrollRestore | null
 }) {
+  const initialRestoreRef = useRef<ScrollRestore | null>(restoreScroll ?? null)
+  const restoringInitially = !!initialRestoreRef.current
   const scrollRef = useRef<HTMLDivElement>(null)
-  const atBottomRef = useRef(true)
+  const atBottomRef = useRef(!restoringInitially)
   // App caps the live window (a big top-trim) on an append while the reader is
   // following. Refilling that history immediately would undo the trim and push
   // the list straight back over the same threshold, so the automatic backfill
@@ -76,14 +74,26 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const programmaticUntilRef = useRef(0)
   const manualRef = useRef(false)
   const manualTimerRef = useRef(0)
+  // History paging is one page per deliberate gesture. Once a page is pulled
+  // (auto near-top or manual button), paging holds until a NEW upward gesture
+  // starts after the request has settled: momentum/scroll events caused by
+  // the prepend or by the gesture that started the load cannot chain another
+  // page, and the view stays anchored while the page is on its way. The
+  // gesture counter is absorbed when a request settles, so gestures that began
+  // while loading never re-arm paging.
+  const autoPagingHeldRef = useRef(false)
+  const manualSeqRef = useRef(0)
+  const holdManualSeqRef = useRef(0)
+  const loadingRef = useRef(false)
   const markManual = useCallback(() => {
     manualRef.current = true
+    manualSeqRef.current++
     window.clearTimeout(manualTimerRef.current)
     manualTimerRef.current = window.setTimeout(() => { manualRef.current = false }, 400)
   }, [])
   const onFollowChangeRef = useRef(onFollowChange)
   onFollowChangeRef.current = onFollowChange
-  const [atBottom, setAtBottom] = useState(true)
+  const [atBottom, setAtBottom] = useState(!restoringInitially)
   // Unread marker for the jump-to-bottom button: set when a new timeline tail
   // lands while the reader is scrolled up, cleared the moment they return to
   // the bottom (following again). A boolean is enough — the button only needs
@@ -100,24 +110,40 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     setAtBottom(v)
   }, [])
   const isAtEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX
-  // The one place that moves the view to the tail: adopted by the pre-paint
-  // layout effect and the follow loop alike, so both agree on "following" and
-  // neither can pin while a gesture is in flight.
+  const snapToBottomNow = () => {
+    const sc = scrollRef.current
+    if (!sc) return
+    prependAnchorRef.current = null
+    sc.scrollTop = sc.scrollHeight
+    lastScrollTopRef.current = sc.scrollTop
+  }
+  // The one place that moves the view to the tail while following. The scroll
+  // position is ALWAYS pinned directly to the real bottom; smooth streaming
+  // movement comes from StreamingText easing the new content's height, not
+  // from delaying scrollTop. Any layout jump (scope rebuild, history, resize)
+  // therefore lands at the true bottom immediately.
   const pinIfFollowing = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
-    if (atBottomRef.current && !manualRef.current) el.scrollTop = el.scrollHeight
-    setFollow(isAtEnd(el))
+    if (!atBottomRef.current || manualRef.current) {
+      setFollow(isAtEnd(el))
+      return
+    }
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+    setFollow(true)
   }, [setFollow])
 
   // Instant tail jump: the send signal and the mount pin both want "be at the
   // newest row now", without an animation to read scroll events from.
   const jumpToBottom = useCallback(() => {
     setFollow(true)
+    userMovedRef.current = false
     prependAnchorRef.current = null
     const el = scrollRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
   }, [setFollow])
 
   const lastScrollSignal = useRef(scrollToBottomSignal)
@@ -140,8 +166,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     jumpToBottom()
   }, [scrollToBottomSignal, jumpToBottom])
 
-  // Mount pin: land at the newest row before the first paint.
+  // Mount pin: land at the newest row before the first paint, unless this
+  // pane was remounted to preserve a scrolled-up reading position (split open).
   useLayoutEffect(() => {
+    const restore = initialRestoreRef.current
+    const el = scrollRef.current
+    if (restore && el) {
+      applyScrollRestore(el, restore)
+      lastScrollTopRef.current = el.scrollTop
+      userMovedRef.current = true
+      return
+    }
     jumpToBottom()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -149,9 +184,8 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // Pre-paint pin: a commit that APPENDS to the timeline is pinned before the
   // browser paints, so the tail never shows a one-frame "kick then settle".
   //
-  // A prepend (a history page, or the short-timeline backfill another pane is
-  // driving) must not pin: the reader is not being shown new content, the list
-  // just grew above them, and pinning would drag anyone within the at-bottom
+  // A prepend (a history page another pane is driving) must not pin: the
+  // reader is not being shown new content, the list just grew above them, and pinning would drag anyone within the at-bottom
   // window back down on every page -- the list that "scrolls itself" while you
   // try to read. The anchor keeps a prepend in place; the tail id tells the two
   // apart.
@@ -160,16 +194,50 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // change while the reader is scrolled up is a new activity/message below.
   const prevRelevantTailRef = useRef<string | undefined>(undefined)
   const scrollScopeRef = useRef(scopeSeq)
+  // A rebuilt timeline (scope/filter switch, initial history, any empty →
+  // populated transition) is a replacement, not streaming growth: the next
+  // non-empty snapshot must land at the bottom in one pre-paint step. Gliding
+  // from the old/zero scrollTop across a rebuilt list is what made a switch
+  // look like it jumped to the top and then crawled down forever.
+  const scopeSnapRef = useRef(!restoringInitially)
+  // On a restored mount the first snapshot is the existing timeline, not an
+  // empty -> populated rebuild; initializing the count avoids re-marking it as
+  // a scope snap and overriding the restored reading position.
+  const prevRelevantCountRef = useRef(restoringInitially ? relevantEvents.length : 0)
   // Switching conversations resets the unread marker and forgets the old tail,
   // so the first event of the newly scoped timeline is never read as unread.
   useLayoutEffect(() => {
     if (scrollScopeRef.current === scopeSeq) return
     scrollScopeRef.current = scopeSeq
     prevRelevantTailRef.current = undefined
+    pinnedTailRef.current = undefined
+    prevRelevantCountRef.current = 0
+    scopeSnapRef.current = true
+    userMovedRef.current = false
+    manualRef.current = false
+    autoPagingHeldRef.current = false
+    holdManualSeqRef.current = manualSeqRef.current
+    prependAnchorRef.current = null
+    setManualLoad(false)
+    setFollow(true)
     setUnread(false)
-  }, [scopeSeq])
+  }, [scopeSeq, setFollow])
   useLayoutEffect(() => {
     const tail = relevantEvents[relevantEvents.length - 1]?.id
+    // Empty → non-empty is a fresh timeline render, even without a scope bump
+    // (a response-only / fold toggle clears and refills the same subscription).
+    if (tail !== undefined && prevRelevantCountRef.current === 0) scopeSnapRef.current = true
+    prevRelevantCountRef.current = relevantEvents.length
+    if (scopeSnapRef.current) {
+      // Land instantly at the real bottom, before the browser paints. While
+      // the new timeline is still empty keep the flag pending so its first
+      // history/live snapshot snaps too.
+      snapToBottomNow()
+      prevRelevantTailRef.current = tail
+      pinnedTailRef.current = tail
+      if (tail !== undefined) scopeSnapRef.current = false
+      return
+    }
     const prevTail = prevRelevantTailRef.current
     prevRelevantTailRef.current = tail
     const appended = tail !== pinnedTailRef.current
@@ -230,8 +298,6 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // the live appends that race it). See scrollAnchor.ts for why the anchor is a
   // row rather than a scrollHeight snapshot.
   const prependAnchorRef = useRef<ScrollAnchor | null>(null)
-  const loadingRef = useRef(false)
-  const fillCountRef = useRef(0)
   const captureTopAnchor = (force = false) => {
     // A manual page can start from a short (fitted) timeline where the follow
     // switch says "at bottom" even though the reader clicked/wheeled at the
@@ -242,7 +308,7 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
 
   // User-initiated paging: a folded timeline can be one row tall, leaving no
   // scrollbar to trigger the over-scroll path. The button/wheel calls this
-  // directly and bypasses the automatic short-timeline page cap.
+  // directly and bypasses the one-page-per-gesture automatic latch.
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [manualLoad, setManualLoad] = useState(false)
   // Whether the rendered timeline holds any visible block at all. "No blocks"
@@ -253,9 +319,15 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   // conversation. Measured after each commit in a layout effect, so the view
   // learns it before paint instead of flashing an empty state.
   const [hasBlocks, setHasBlocks] = useState(false)
+  // Remember the first block element: while it stays connected the timeline
+  // still has blocks, so a commit only needs to query the DOM when that block
+  // was removed (or none has been seen yet).
+  const firstBlockRef = useRef<Element | null>(null)
   const loadEarlier = useCallback(async (): Promise<boolean> => {
     if (loadingRef.current || !loadMoreRef.current || !hasOlderRef.current) return false
     loadingRef.current = true
+    autoPagingHeldRef.current = true
+    holdManualSeqRef.current = manualSeqRef.current
     setLoadingEarlier(true)
     captureTopAnchor(true)
     try {
@@ -265,15 +337,17 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       return (await loadMoreRef.current()) === true
     } finally {
       loadingRef.current = false
+      holdManualSeqRef.current = manualSeqRef.current
       setLoadingEarlier(false)
     }
   }, [])
 
-  // One rule for paging history: pull the next page whenever the top of the
+  // One rule for paging history: pull the next page when the top of the
   // timeline is within nearTopPx() of the viewport. A timeline shorter than the
-  // screen has scrollTop 0, so the same condition covers it — there is no
-  // separate "fill the screen" pass. Re-evaluated on scroll and after every
-  // commit; one in-flight latch stops re-entry while a page is on its way.
+  // screen has scrollTop 0, so the same condition covers it. One page per
+  // deliberate gesture: once a load starts, automatic paging is held until the
+  // request settles and the reader makes a fresh gesture, so slow responses
+  // cannot chain pages or drag the viewport around.
   const maybeLoadMore = () => {
     const sc = scrollRef.current
     if (!sc || !loadMoreRef.current || loadingRef.current || !hasOlderRef.current) return
@@ -282,43 +356,32 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     // run that folds to one chip): leaving it that way would show blank space
     // and offer no scrollbar to page history back in.
     if (trimSuppressRef.current && sc.scrollHeight > sc.clientHeight + 1) return
-    // Count the visible blocks, not raw events or pixels: a folded run is one
-    // block even when it contains thousands of events.
-    const blocks = sc.querySelectorAll('[data-block-key]').length
-    const short = blocks < MIN_VISIBLE_BLOCKS
-    if (!short) {
-      // The cap is NOT reset here: the block count fluctuates around the target
-      // (a run folds or unfolds), and resetting on every momentary fit let the
-      // backfill pull ten more pages, forever. Only a deliberate scroll up (in
-      // handleScroll) opens a new budget.
-      setManualLoad(false)
+    const fits = sc.scrollHeight <= sc.clientHeight + 1
+    const nearTop = sc.scrollTop <= nearTopPx(sc)
+    if (autoPagingHeldRef.current) {
+      // The previous page is done (or this is after a manual load): keep the
+      // viewport frozen. A timeline that fits the screen has no scrollbar to
+      // make another gesture, so offer the explicit control instead.
+      const blocks = sc.querySelector('[data-block-key]') !== null
+      setManualLoad(fits && blocks)
+      return
     }
-    if (sc.scrollTop > nearTopPx(sc)) return
-    // A timeline that never fills up (every recent event filtered out of the
-    // conversation) is topped up a bounded number of pages, never forever.
-    if (short) {
-      // Automatic backfill is bounded. Once the cap is hit the view asks the
-      // reader to pull more explicitly; this is what keeps a folded timeline
-      // (which may stay one row tall for thousands of events) from hammering
-      // the store forever.
-      if (fillCountRef.current >= MAX_TALK_BACKFILL) {
-        // Only ask the reader to pull a page explicitly when there is a
-        // timeline to pull from. A blank list shows the empty state instead of
-        // a "load earlier" control floating over nothing.
-        setManualLoad(blocks > 0)
-        return
-      }
-      fillCountRef.current++
-    }
+    if (!fits) setManualLoad(false)
+    if (!nearTop) return
     loadingRef.current = true
+    autoPagingHeldRef.current = true
+    holdManualSeqRef.current = manualSeqRef.current
+    setLoadingEarlier(true)
     captureTopAnchor()
     const result = loadMoreRef.current()
-    // Re-evaluate after the page's DOM has landed, not on a fixed timer: while
-    // the list is still below the block target, this chains the next page; once
-    // it is full (or the page cap is hit) the next call returns immediately.
+    // Do NOT auto-chain another page here: the hold stays latched until a
+    // fresh reader gesture, and the loading indicator is cleared as soon as
+    // the request settles (the loadingEarlier state update re-runs this layout
+    // effect, where the hold branch can offer the manual control if needed).
     void Promise.resolve(result).finally(() => {
       loadingRef.current = false
-      requestAnimationFrame(() => requestAnimationFrame(() => maybeLoadMoreRef.current?.()))
+      holdManualSeqRef.current = manualSeqRef.current
+      setLoadingEarlier(false)
     })
   }
   const maybeLoadMoreRef = useRef(maybeLoadMore)
@@ -327,21 +390,32 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
+    const curTop = el.scrollTop
+    const prevTop = lastScrollTopRef.current
+    const movedUp = curTop < prevTop - 1
+    const atEnd = isAtEnd(el)
     // A genuine upward movement is the reader asking for history, so the
     // backfill may resume; the cap's own clamp/pin lands at the bottom and is
     // not such a gesture.
     // A real gesture upward (the wheel/pointer marks) counts as moving away;
     // a clamp or a programmatic jump does not. Back at the bottom, the reader
     // is following again and history may pin them.
-    if (el.scrollTop < lastScrollTopRef.current - 1 && manualRef.current) userMovedRef.current = true
-    if (isAtEnd(el)) userMovedRef.current = false
-    if (el.scrollTop < lastScrollTopRef.current - 1 && !isAtEnd(el)) {
-      // A genuine upward gesture is also the reader asking for history: it
-      // re-opens the bounded backfill.
-      trimSuppressRef.current = false
-      fillCountRef.current = 0
+    if (movedUp && manualRef.current) {
+      userMovedRef.current = true
+      // Only a fresh upward gesture (started after the previous page settled)
+      // re-arms automatic paging; momentum and taps leave the hold latched.
+      if (autoPagingHeldRef.current && manualSeqRef.current > holdManualSeqRef.current) {
+        autoPagingHeldRef.current = false
+      }
     }
-    lastScrollTopRef.current = el.scrollTop
+    if (atEnd) userMovedRef.current = false
+    if (movedUp && !atEnd) {
+      // A genuine upward gesture re-opens paging after a trim suppressed it.
+      // The per-gesture hold is cleared in markManual (only for a NEW gesture
+      // after loading settled).
+      trimSuppressRef.current = false
+    }
+    lastScrollTopRef.current = curTop
     // Absorb the reader's own movement into the anchor as it happens, so a
     // page that lands mid-gesture (touch momentum especially) is still measured
     // against the position they just came to.
@@ -349,17 +423,50 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
     if (anchor && !settleScrollAnchor(el, anchor)) prependAnchorRef.current = null
     // A self-driven smooth scroll (button, quote jump) fires scroll events too;
     // the flag is already set for it, so ignore them until it lands.
-    if (Date.now() >= programmaticUntilRef.current) setFollow(isAtEnd(el))
+    if (Date.now() >= programmaticUntilRef.current) {
+      if (atEnd) {
+        setFollow(true)
+      } else if (movedUp || manualRef.current) {
+        // Reader-driven upward/downward movement away from the bottom.
+        setFollow(false)
+      } else if (atBottomRef.current) {
+        // We were still following, but the scroll event from our own pin (or
+        // a layout reflow such as opening split view / a late font swap) can
+        // arrive after the content grew past the written scrollTop. That is
+        // not the reader leaving the bottom: re-pin instead of silently
+        // dropping follow and leaving a permanent gap.
+        el.scrollTop = el.scrollHeight
+        lastScrollTopRef.current = el.scrollTop
+        setFollow(true)
+      } else {
+        setFollow(false)
+      }
+    }
     maybeLoadMoreRef.current?.()
   }, [])
 
   const scrollToBottom = useCallback(() => {
     setFollow(true)
+    // Re-following clears the history-reading latch so an in-flight prepend
+    // keeps the view at the tail instead of leaving it hanging above the new
+    // bottom once the smooth scroll lands.
+    userMovedRef.current = false
     prependAnchorRef.current = null
     programmaticUntilRef.current = Date.now() + 600
     const el = scrollRef.current
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [setFollow])
+
+  // Explicit "open this pane at the latest" pulse (split action on the
+  // jump-to-bottom button): force the tail even if this pane was scrolled up.
+  const lastPinSignal = useRef(pinToLatestSignal)
+  useEffect(() => {
+    if (pinToLatestSignal === undefined) return
+    if (lastPinSignal.current === undefined) { lastPinSignal.current = pinToLatestSignal; return }
+    if (pinToLatestSignal === lastPinSignal.current) return
+    lastPinSignal.current = pinToLatestSignal
+    scrollToBottom()
+  }, [pinToLatestSignal, scrollToBottom])
 
   // deactivateFollow turns follow-to-bottom off, so a reader who toggles a block
   // (which changes the timeline height under them) is not yanked to the bottom by
@@ -419,9 +526,34 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useLayoutEffect(() => {
     const sc = scrollRef.current
     if (!sc) return
-    const any = sc.querySelectorAll('[data-block-key]').length > 0
+    let any: boolean
+    if (firstBlockRef.current && firstBlockRef.current.isConnected && sc.contains(firstBlockRef.current)) {
+      any = true
+    } else {
+      firstBlockRef.current = sc.querySelector('[data-block-key]')
+      any = firstBlockRef.current !== null
+    }
     setHasBlocks((prev) => (prev === any ? prev : any))
   })
+
+  // StreamingText eases new content height and fires this event in the same
+  // task as each height write. Pinning here (before paint) keeps the bottom
+  // edge locked while the content grows smoothly; a reader who scrolled up is
+  // left untouched and just re-evaluates the follow state.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onStreamLayout = () => {
+      if (atBottomRef.current && !manualRef.current) {
+        el.scrollTop = el.scrollHeight
+        lastScrollTopRef.current = el.scrollTop
+      } else {
+        setFollow(isAtEnd(el))
+      }
+    }
+    el.addEventListener(STREAM_LAYOUT_EVENT, onStreamLayout)
+    return () => el.removeEventListener(STREAM_LAYOUT_EVENT, onStreamLayout)
+  }, [setFollow])
 
   return { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad }
 }

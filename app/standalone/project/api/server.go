@@ -1434,6 +1434,12 @@ type providerSelection struct {
 	// Effort is the desired thinking intensity (canonical string); empty when
 	// unset.
 	Effort string `json:"effort,omitempty"`
+	// ContextWindow is the effective window (min of model maximum and worker
+	// cap; 0 = unknown). ContextWindowCap is the worker's selected cap (0 =
+	// use model maximum); ModelContextWindow is the model's own maximum.
+	ContextWindow      int `json:"context_window"`
+	ContextWindowCap   int `json:"context_window_cap"`
+	ModelContextWindow int `json:"model_context_window"`
 	// ModelDetail is the selected model's capability record, when known.
 	ModelDetail *llm.ModelInfo `json:"model_detail,omitempty"`
 }
@@ -1521,14 +1527,16 @@ func (s *Server) handleWorkerContext(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWorkerSetProvider asks a reason worker to switch its active
-// provider/model. Both are required — the worker rejects an empty model rather
-// than silently falling back to a default.
+// provider/model, thinking effort, and/or context-window cap. Provider+model
+// are required together; effort and context_window are independent. A
+// context_window of 0 clears the cap back to the model maximum.
 func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-		Effort   string `json:"effort"`
+		Provider      string `json:"provider"`
+		Model         string `json:"model"`
+		Effort        string `json:"effort"`
+		ContextWindow *int   `json:"context_window"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
@@ -1539,8 +1547,9 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "provider and model are required together", http.StatusBadRequest)
 		return
 	}
-	if !switching && body.Effort == "" {
-		http.Error(w, "nothing to set: pass provider+model or effort", http.StatusBadRequest)
+	hasContextWindow := body.ContextWindow != nil
+	if !switching && body.Effort == "" && !hasContextWindow {
+		http.Error(w, "nothing to set: pass provider+model, effort, or context_window", http.StatusBadRequest)
 		return
 	}
 
@@ -1567,6 +1576,9 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 	if body.Effort != "" {
 		payload["effort"] = body.Effort
 	}
+	if hasContextWindow {
+		payload["context_window"] = *body.ContextWindow
+	}
 	req := event.New(reason.TypeProviderSwitch, projbuiltin.DefaultUserWorkerID, payload)
 	req.Transient = true
 	reply, err := s.ask(r.Context(), id, req,
@@ -1583,6 +1595,9 @@ func (s *Server) handleWorkerSetProvider(w http.ResponseWriter, r *http.Request)
 	}
 	if body.Effort != "" {
 		out["effort"] = body.Effort
+	}
+	if hasContextWindow {
+		out["context_window"] = *body.ContextWindow
 	}
 	if msg, _ := reply.Payload["error"].(string); msg != "" && msg != "<nil>" {
 		out["error"] = msg
@@ -2281,12 +2296,12 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 const noWorkerTypeMatch = "\x00niq-no-worker-of-requested-type"
 
 // parseWorkerRoles reads the ?role= multi values into worker-traffic roles
-// (event.RoleSent / event.RoleReceived). Unknown values are dropped; an empty
-// result means both roles match.
+// (event.RoleSent / event.RoleReceived / event.RoleOrigin). Unknown values are
+// dropped; an empty result means all roles match.
 func parseWorkerRoles(q url.Values) []string {
 	var roles []string
 	for _, r := range q["role"] {
-		if (r == event.RoleSent || r == event.RoleReceived) && !slices.Contains(roles, r) {
+		if (r == event.RoleSent || r == event.RoleReceived || r == event.RoleOrigin) && !slices.Contains(roles, r) {
 			roles = append(roles, r)
 		}
 	}

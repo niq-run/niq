@@ -118,6 +118,14 @@ func (w *Worker) registerExtensions() {
 				"type":        "string",
 				"description": "Natural language description of what to do when this timer fires.",
 			},
+			"deliver_event": map[string]any{
+				"type":        "string",
+				"description": "Optional event type to deliver to the caller when the timer fires, instead of a worker.input reminder. Used by machine wakeups such as a rate-limit retry.",
+			},
+			"payload": map[string]any{
+				"type":        "object",
+				"description": "Optional structured payload for the delivered event (timer_id is added automatically).",
+			},
 		}),
 	}, func(evt event.Event) {
 		tc := baseworker.ParseToolCall(evt)
@@ -397,9 +405,15 @@ func (w *Worker) handleTickAfter(callID, toolName, callerID string, args map[str
 	durationMS := baseworker.ArgInt(args, "duration_ms", 0)
 	purpose := baseworker.ArgString(args, "purpose")
 	tickType := baseworker.ArgString(args, "tick_type")
+	deliverEvent := baseworker.ArgString(args, "deliver_event")
+	var payload map[string]any
+	if p, ok := args["payload"].(map[string]any); ok {
+		payload = p
+	}
 
 	w.scheduleRelative(timerSpec{
 		ID: callID, CallerID: callerID, TickType: tickType, Purpose: purpose, TraceID: traceID,
+		DeliverEvent: deliverEvent, Payload: payload,
 	}, time.Duration(durationMS)*time.Millisecond)
 
 	w.ReplyCompleted(callerID, callID, map[string]any{

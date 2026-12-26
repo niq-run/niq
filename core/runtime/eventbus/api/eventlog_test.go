@@ -8,6 +8,30 @@ import (
 	"github.com/niq-run/niq/core/runtime/eventbus"
 )
 
+// TestMatchesFilterOriginRole verifies the live-stream worker filter matches
+// indirect attribution through origin_worker_id, and only when the origin role
+// is part of the selected roles.
+func TestMatchesFilterOriginRole(t *testing.T) {
+	evt := event.Event{
+		Type:           event.TypeElicitationRequest,
+		WorkerId:       "ws",
+		TargetWorkerID: "user",
+		OriginWorkerID: "reason",
+	}
+	if !matchesFilter(evt, Filter{WorkerIDs: []string{"reason"}}) {
+		t.Fatal("default filter must include origin_worker_id matches")
+	}
+	if !matchesFilter(evt, Filter{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleOrigin}}) {
+		t.Fatal("origin role filter must match origin_worker_id")
+	}
+	if matchesFilter(evt, Filter{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleSent}}) {
+		t.Fatal("sent role must not match origin_worker_id")
+	}
+	if matchesFilter(evt, Filter{WorkerIDs: []string{"reason"}, WorkerRoles: []string{event.RoleReceived}}) {
+		t.Fatal("received role must not match origin_worker_id")
+	}
+}
+
 // TestMatchesFilterTypeBlacklist verifies the live-stream filter applies the
 // exact + prefix type blacklist with a keep override — the same "invisible
 // event" rule the stores apply to history, so stream and pages stay in sync.

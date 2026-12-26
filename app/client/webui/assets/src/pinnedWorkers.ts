@@ -2,12 +2,11 @@ import { getProjectStorage, setProjectStorage } from './services/projectStorage'
 
 // Shared project-scoped localStorage preferences for the worker pickers
 // (sidebar selector and the expanded worker modal), plus ordering helpers.
-// Pinning sticks a worker to the top of the picker list; sleeping hides it from
-// the sidebar's quick inline list (it still surfaces in the modal's slept group
-// so it stays reversible). Both persist as ordered id arrays under their own
-// storage keys, scoped to the current project.
+// Pinning sticks a worker to the top of the picker list; both it and the drag
+// order persist as ordered id arrays under their own storage keys, scoped to
+// the current project. Sleeping is not a client preference: it suspends the
+// worker over the bus, so it is read from the worker's lifecycle state.
 const PINNED_KEY = 'niq.pinned-workers'
-const SLEPT_KEY = 'niq.slept-workers'
 // The user's display order for worker rows (a flat id list, drag-reorderable).
 // Pinning decides GROUP membership (pinned rows render first); this decides the
 // order WITHIN each group.
@@ -39,13 +38,6 @@ export function setPinnedWorker(id: string, pinned: boolean): string[] {
   return toggleInSet(PINNED_KEY, id, pinned)
 }
 export function isPinned(id: string): boolean { return readSet(PINNED_KEY).includes(id) }
-
-// ── Sleep ──
-export function getSleptWorkers(): string[] { return readSet(SLEPT_KEY) }
-export function setSleptWorker(id: string, slept: boolean): string[] {
-  return toggleInSet(SLEPT_KEY, id, slept)
-}
-export function isSlept(id: string): boolean { return readSet(SLEPT_KEY).includes(id) }
 
 // The persisted display order of worker rows (ids the user has positioned).
 export function getWorkerOrder(): string[] { return readSet(ORDER_KEY) }

@@ -32,6 +32,7 @@ type elicitMeta struct {
 	Server string
 	Tool   string
 	Origin string
+	CallID string
 	Trace  string
 }
 
@@ -45,6 +46,9 @@ func withElicitMeta(ctx context.Context, meta elicitMeta) context.Context {
 		}
 		if meta.Origin == "" {
 			meta.Origin = old.Origin
+		}
+		if meta.CallID == "" {
+			meta.CallID = old.CallID
 		}
 		if meta.Trace == "" {
 			meta.Trace = old.Trace
@@ -174,6 +178,8 @@ func (w *Worker) handleElicit(ctx context.Context, req *mcp.ElicitRequest) (*mcp
 	evt := event.New(event.TypeElicitationRequest, w.ID(), map[string]any{})
 	evt.RequestId = evt.ID
 	evt.TraceID = meta.Trace
+	evt.ParentRequestID = meta.CallID
+	evt.OriginWorkerID = meta.Origin
 	ereq := elicitation.Request{
 		Mode:    mode,
 		Purpose: elicitation.PurposeMCPElicitation,

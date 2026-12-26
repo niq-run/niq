@@ -1,18 +1,43 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the niq shell window: it may run the bundled CLI sidecar and post system notifications on behalf of the WebUI.",
-  "windows": ["main"],
+  "description": "Capability for the niq shell windows: bundled splash/manager commands, the sidecar CLI, and system notifications. Extra windows (main-*) inherit the same local-only grants.",
+  "windows": [
+    "main",
+    "main-*"
+  ],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "notification:default",
     {
       "identifier": "shell:allow-execute",
-      "allow": [{ "name": "binaries/niq", "sidecar": true, "args": true }]
+      "allow": [
+        {
+          "name": "binaries/niq",
+          "sidecar": true,
+          "args": true
+        }
+      ]
     },
     {
       "identifier": "shell:allow-spawn",
-      "allow": [{ "name": "binaries/niq", "sidecar": true, "args": true }]
-    }
+      "allow": [
+        {
+          "name": "binaries/niq",
+          "sidecar": true,
+          "args": true
+        }
+      ]
+    },
+    "allow-ui-ready",
+    "allow-retry-gateway",
+    "allow-set-language",
+    "allow-list-gateways",
+    "allow-save-gateway",
+    "allow-remove-gateway",
+    "allow-use-gateway",
+    "allow-close-gateway-manager",
+    "allow-read-clipboard-paste"
   ]
 }

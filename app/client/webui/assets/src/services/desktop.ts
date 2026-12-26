@@ -1,3 +1,5 @@
+import { isMacOS } from '../shortcuts'
+
 // The desktop shell's clipboard bridge.
 //
 // The WebUI is one build shared by the browser and the Tauri shell, and the
@@ -30,6 +32,11 @@ function tauri(): TauriInternals | null {
 /** Whether the page is running inside the desktop shell (Tauri). */
 export function isDesktopShell(): boolean {
   return tauri() !== null
+}
+
+/** Whether the page runs inside the macOS desktop shell (Tauri). */
+export function isMacDesktopApp(): boolean {
+  return isDesktopShell() && isMacOS()
 }
 
 interface ClipboardFilePayload {
@@ -69,6 +76,19 @@ export async function readDesktopPaste(): Promise<{ text: string; files: File[] 
   } catch {
     // An older shell without the command, or a pasteboard that refused the
     // read: the caller simply gets no attachment.
+    return null
+  }
+}
+
+/** Text-only clipboard read for the window-focus JSON check: never pulls files
+ *  or images off the pasteboard, and runs on the shell's main thread. */
+export async function readDesktopClipboardText(): Promise<string | null> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return null
+  try {
+    const res = (await bridge.invoke('read_clipboard_paste', { textOnly: true })) as ClipboardPastePayload | null
+    return res?.text ?? null
+  } catch {
     return null
   }
 }

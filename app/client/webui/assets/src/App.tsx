@@ -13,7 +13,7 @@ import VaultView from './views/VaultView'
 import ProgramsView from './views/ProgramsView'
 import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
-import { SidebarRevealContext } from './components/shell/SidebarReveal'
+import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
@@ -21,27 +21,29 @@ import Onboarding from './components/shell/Onboarding'
 import CommandPalette from './components/shell/CommandPalette'
 import ExCommandPalette, { type ExItem } from './components/shell/ExCommandPalette'
 import ShortcutHelp from './components/shell/ShortcutHelp'
-import { isEditableTarget, isMacPlatform } from './shortcuts'
+import { isEditableTarget, isMacPlatform, isMacOS } from './shortcuts'
 import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_USAGE_EVENT_TYPES } from './components/talk/talk-utils'
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
+import { PaneIndexContext } from './components/talk/fullscreen'
 import ResizablePanel from './components/ui/ResizablePanel'
-import { useTheme, fontSizes, withAlphaColor, POPUP_RADIUS } from './theme'
+import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
 import { usePolling } from './hooks/usePolling'
 import { useApprovalNotifications } from './hooks/useApprovalNotifications'
 import { useIsMobile } from './hooks/useIsMobile'
+import { useVisualViewport } from './hooks/useVisualViewport'
 import { FocusProvider, type FocusContextValue, type FocusOwner } from './keyboard/focus'
 import { useWindowCommands } from './keyboard/useWindowCommands'
 import { useGlobalKeys } from './keyboard/useGlobalKeys'
 import { windowPermutation, type WindowMove } from './keyboard/windowLayout'
 import { CONTROL } from './services/api'
-import { captureScrollAnchor, settleScrollAnchor, type ScrollAnchor } from './views/talk/scrollAnchor'
+import { captureScrollAnchor, captureScrollRestore, settleScrollAnchor, type ScrollAnchor, type ScrollRestore } from './views/talk/scrollAnchor'
 import ScrollToBottomButton from './views/talk/ScrollToBottomButton'
 import { nearTopPx } from './views/talk/useChatScroll'
 import { talkColumnMax, normalizeTalkWidth, TALK_WIDTH_FULL, TALK_WIDTH_STANDARD } from './views/talk/column'
 import { loadWorkerSelectMode, saveWorkerSelectMode, type WorkerSelectMode } from './workerSelectorPrefs'
-import { isDesktopShell, readDesktopPaste } from './services/desktop'
+import { isDesktopShell, isMacDesktopApp, readDesktopClipboardText } from './services/desktop'
 import { useTimelineStream } from './views/talk/useTimelineStream'
 import { getProjectStorage, notifyProjectScopeChanged, setProjectStorage } from './services/projectStorage'
 import { sendInput, abortWorker, loadEventsBefore, fetchEventsByRequest, fetchContext, getApiBase, fetchArchived, setArchived as apiSetArchived, fetchElicitations, respondElicitation, submitCredentialPrompt, cancelCredentialPrompt, putVault, startProject, sendWorkerEvent, fetchProviders, fetchOnboarding, updateOnboarding, providersUsable, projectPath } from './services/api'
@@ -102,7 +104,7 @@ const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.pro
 // How long the desktop sidebar takes to slide shut. Matches the width
 // transition on its root (see Sidebar's rootStyle); the panel stays mounted for
 // this long and is then dropped.
-const SIDEBAR_COLLAPSE_MS = 240
+const SIDEBAR_COLLAPSE_MS = SIDEBAR_SLIDE_MS
 
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
@@ -438,6 +440,9 @@ export default function App() {
   const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
+  // Keep the fixed shell (and the composer at its bottom edge) above the
+  // on-screen keyboard: the keyboard shrinks the visual viewport only.
+  useVisualViewport()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   // The current project's API base ('' on the control surface), derived from
   // the pathname at render time so an in-SPA project switch is seen at once.
@@ -449,6 +454,16 @@ export default function App() {
     document.body.style.background = colors.bg
     const root = document.getElementById('root')
     if (root) root.style.background = colors.bg
+    // System chrome around the page (Android status bar / installed app,
+    // Safari's tab bar) follows the active palette, so the immersive bar reads
+    // as part of the app instead of the static default in index.html.
+    let meta = document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (!meta) {
+      meta = document.createElement('meta')
+      meta.name = 'theme-color'
+      document.head.appendChild(meta)
+    }
+    meta.content = colors.bg
   }, [colors.bg])
 
   // Mirror the theme onto <html> as well: styles.css keys off [data-theme],
@@ -456,6 +471,10 @@ export default function App() {
   // attribute has to live on the root for those subtree rules to apply.
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    // Native controls and the browser's own surfaces (scrollbars, the
+    // standalone status bar text where the OS picks by scheme) follow the
+    // palette's polarity, not the OS preference the scheme was derived from.
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
   }, [dark])
 
   // ── State ──
@@ -550,11 +569,6 @@ export default function App() {
   // Input mode is remembered per reason worker (the @ target the message is
   // aimed at), defaulting to append; see INPUT_MODES_KEY / DEFAULT_INPUT_MODE.
   const [inputModes, setInputModes] = useState<Record<string, string>>(loadInputModes)
-  // Set while the live event stream is down / auto-reconnecting, so we can
-  // surface a visible "grab the logs" banner instead of silently missing new
-  // messages.
-  // A dropped live stream, per pane (each pane has its own subscription).
-  const [streamDroppedPanes, setStreamDroppedPanes] = useState<[boolean, boolean]>([false, false])
   // Bumped on each send; TalkView watches it to re-pin and scroll to the bottom
   // even if the user had scrolled up before sending.
   const [sendPulse, setSendPulse] = useState(0)
@@ -608,6 +622,11 @@ export default function App() {
   const [rightWorkers, setRightWorkers] = useState<Set<string>>(() => new Set(initialSplit.right))
   const [split, setSplit] = useState(() => initialSplit.split)
   const [activePane, setActivePane] = useState<0 | 1>(() => initialSplit.activePane)
+  // The reading position the single left pane hands to the remounted left
+  // pane when a split opens from the jump-to-bottom button's split action.
+  const [leftScrollRestore, setLeftScrollRestore] = useState<ScrollRestore | null>(null)
+  // Per-pane force-pin pulses (split action when already split).
+  const [pinToLatestSignals, setPinToLatestSignals] = useState<[number, number]>([0, 0])
   // The single owner of normal-mode keyboard input: the sidebar selector or
   // one pane. Ctrl+W moves it; every key handler checks it. activePane stays
   // the last focused pane while the sidebar owns keys, so sidebar o/Enter
@@ -792,6 +811,8 @@ export default function App() {
   // left button restores it). Persisted like the other UI prefs.
   const loadSidebarHidden = (): boolean => getProjectStorage('niq-sidebar-hidden') === '1'
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(loadSidebarHidden)
+  const [sidebarWidthPx, setSidebarWidthPx] = useState(258)
+  const [sidebarResizing, setSidebarResizing] = useState(false)
   // Collapsing and revealing are slides, not mounts: the panel is pulled out of
   // the flex row by its own width (negative margin) and dropped once it is
   // off-screen. Revealing mounts it displaced, then releases it on the next
@@ -1026,11 +1047,6 @@ export default function App() {
     // updatePaneViewSettings is a stable closure over the state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // The talk input's default panel height, reported by the sidebar from its
-  // fixed bottom band. The composer sizes itself to this line; the sidebar
-  // never stretches to the composer, so a memory of a manually resized box
-  // cannot drag the sidebar's divider with it.
-  const [composerDefaultHeight, setComposerDefaultHeight] = useState<number | undefined>(undefined)
   	const [traceFilter, setTraceFilter] = useState('')
   // The event currently shown in the detail panel. In the normal case it is
   // the row selected in the events list (selectedEventId); a one-shot
@@ -1344,13 +1360,6 @@ export default function App() {
     terminalAnnouncedRef.current.add(evt.id)
     announceResponseRef.current(evt, () => notificationOpenRef.current(evt.worker_id))
   }, [])
-  const setPaneDropped = useCallback((pi: 0 | 1, v: boolean) => {
-    setStreamDroppedPanes((prev) => {
-      if (prev[pi] === v) return prev
-      const next: [boolean, boolean] = pi === 0 ? [v, prev[1]] : [prev[0], v]
-      return next
-    })
-  }, [])
   const onTimelineRebuilt = useCallback(() => {
     setSelectedEventId(null)
     setDetailEvt(null)
@@ -1402,7 +1411,6 @@ export default function App() {
       ? { workers: [...filterWorkers], roles: [...filterRoles], trace: traceFilter, types: [], exclude: [] }
       : talkHistoryOpts(leftScope, leftVS.responseOnly, leftTalkTypes),
     key: view === 'events' ? eventsStreamKey : 'talk-' + leftScope.join(',') + leftTalkSuffix + leftRosterSuffix,
-    onDropped: (v) => setPaneDropped(0, v),
     keepSuffix: leftTalkSuffix,
     keepAcrossScope: view === 'talk' && (split || KEEP_TALK_VIEWS),
   })
@@ -1417,7 +1425,6 @@ export default function App() {
     exclude: rightTalkExclude,
     history: talkHistoryOpts(rightScope, rightVS.responseOnly, rightTalkTypes),
     key: 'talk-' + rightScope.join(',') + rightTalkSuffix + rightRosterSuffix,
-    onDropped: (v) => setPaneDropped(1, v),
     keepSuffix: rightTalkSuffix,
     keepAcrossScope: splitShown,
   })
@@ -1458,6 +1465,9 @@ export default function App() {
   // notifications; legacy ApprovalEntry projections feed the talk quick-approve
   // pill and the existing notification hook.
   const [elicitations, setElicitations] = useState<ElicitationListResult>(EMPTY_ELICITATIONS)
+  // The poll runs every 2 s; remember the last payload so an unchanged inbox
+  // does not replace state (and re-render the whole App) on every tick.
+  const elicitationsSigRef = useRef('')
   const approvals = useMemo(
     () => approvalsFromElicitations(elicitations.pending, elicitations.decided),
     [elicitations],
@@ -1470,17 +1480,24 @@ export default function App() {
     permission: notifyPermission,
     on: notifyOn,
     toggle: toggleNotify,
+    sound: notifySound,
+    setSound: setNotifySound,
+    tone: notifyTone,
+    setTone: setNotifyTone,
     announce: announceApprovals,
     announceResponse,
   } = useApprovalNotifications(notifyScope, view, openAllApprovals)
   announceResponseRef.current = announceResponse
   const applyElicitations = useCallback((r: ElicitationListResult) => {
     const next: ElicitationListResult = { pending: r.pending ?? [], decided: r.decided ?? [] }
+    const sig = JSON.stringify(next)
+    if (sig === elicitationsSigRef.current) return
+    elicitationsSigRef.current = sig
     setElicitations(next)
     announceApprovals(approvalsFromElicitations(next.pending, next.decided))
   }, [announceApprovals])
   useEffect(() => {
-    if (mode !== 'project') { setElicitations(EMPTY_ELICITATIONS); return }
+    if (mode !== 'project') { elicitationsSigRef.current = ''; setElicitations(EMPTY_ELICITATIONS); return }
     let alive = true
     const load = () => fetchElicitations()
       .then(r => { if (alive) applyElicitations(r) })
@@ -1850,8 +1867,7 @@ export default function App() {
       let text = ''
       try {
         if (isDesktopShell()) {
-          const pasted = await readDesktopPaste()
-          text = pasted?.text ?? ''
+          text = (await readDesktopClipboardText()) ?? ''
         } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
           text = await navigator.clipboard.readText()
         }
@@ -2190,13 +2206,17 @@ export default function App() {
   // transient request.completed) would never reach this page; while a detail is
   // open, a second stream scoped to that worker listens for it alone.
   const [detailReplies, setDetailReplies] = useState<EventPayload[]>([])
+  // A detail is active only while its overlay is open or the workers view is
+  // showing. Leaving that view stops the extra stream and discover polling.
+  const detailId = detailOverlayId || (view === 'workers' ? selectedWorkerId : null)
   useEffect(() => {
-    const id = detailOverlayId || selectedWorkerId
+    const id = detailId
+    const clearReplies = () => setDetailReplies((prev) => (prev.length === 0 ? prev : []))
     if (!id || mode !== 'project' || !projectName || projRunning === false || panel) {
-      setDetailReplies([])
+      clearReplies()
       return
     }
-    setDetailReplies([])
+    clearReplies()
     const params = new URLSearchParams({ worker: id, type: 'request.completed' })
     const src = new EventSource(projectBase + '/api/stream?' + params.toString())
     src.onmessage = (m) => {
@@ -2207,7 +2227,7 @@ export default function App() {
       } catch { /* keepalives and non-JSON frames */ }
     }
     return () => src.close()
-  }, [detailOverlayId, selectedWorkerId, mode, projectName, projRunning, panel, projectBase])
+  }, [detailId, mode, projectName, projRunning, panel, projectBase])
 
   const workerWatch = useMemo(() => {
     const map: Record<string, { entries: WatchEntry[]; detailed: boolean }> = {}
@@ -2245,7 +2265,7 @@ export default function App() {
   const workersRef = useRef(workers)
   workersRef.current = workers
   useEffect(() => {
-    const id = detailOverlayId || selectedWorkerId
+    const id = detailId
     if (!id) return
     let cancelled = false
     let timer: number | undefined
@@ -2280,7 +2300,7 @@ export default function App() {
     askIndex()
     timer = window.setTimeout(tick, 300)
     return () => { cancelled = true; if (timer) window.clearTimeout(timer) }
-  }, [detailOverlayId, selectedWorkerId])
+  }, [detailId])
 
   // Worker currently shown in the right-hand detail panel (workers view only).
   const selectedWorker = view === 'workers' ? workers.find(w => w.id === selectedWorkerId) : undefined
@@ -2372,6 +2392,40 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerInSplit, focusPane, selectView])
+  // Right-click / Cmd+click on the jump-to-bottom arrow: open the current
+  // pane's worker view in split (or the other pane when already split) at the
+  // newest messages, while keeping a single view's scrolled-up reading place
+  // in the left pane.
+  const openViewInSplit = useCallback((from: 0 | 1) => {
+    const source = from === 1 ? rightWorkers : leftWorkers
+    const copy = new Set(source)
+    if (!splitShown) {
+      const scroller = document.querySelector('[data-pane-shell="0"] .talk-scroll') as HTMLElement | null
+      const restore = captureScrollRestore(scroller)
+      if (restore) setLeftScrollRestore(restore)
+      enterSplit()
+      setRightWorkers(copy)
+      focusPane(1)
+    } else {
+      const target: 0 | 1 = from === 0 ? 1 : 0
+      if (target === 1) setRightWorkers(copy)
+      else setLeftWorkers(copy)
+      setPinToLatestSignals(prev => target === 1
+        ? [prev[0], prev[1] + 1]
+        : [prev[0] + 1, prev[1]])
+      focusPane(target)
+    }
+    selectView('talk')
+  }, [splitShown, leftWorkers, rightWorkers, enterSplit, focusPane, selectView])
+
+  // The restored pane already took its initial position in a child layout
+  // effect; drop the request so a later remount (leaving the split) starts at
+  // the live tail instead of replaying the old reading place.
+  useEffect(() => {
+    if (!leftScrollRestore || !splitShown) return
+    setLeftScrollRestore(null)
+  }, [leftScrollRestore, splitShown])
+
   // Closing a split window keeps the other pane and promotes it to the single
   // full-width view (Vim's :close / :only). Closing the left pane moves the
   // right pane's conversation, composer and view settings into the single view.
@@ -2432,7 +2486,6 @@ export default function App() {
       saveViewSettings(1, next[1])
       return next
     })
-    setStreamDroppedPanes((prev) => permutePair(prev, perm))
     setTargetPromptPane((prev) => (prev == null ? prev : (perm[prev] as 0 | 1)))
     const nextActive = perm[current] as 0 | 1
     setActivePane(nextActive)
@@ -2673,7 +2726,8 @@ export default function App() {
         ref={ratioMenuRef}
         onContextMenu={(e) => e.preventDefault()}
         style={{
-          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 300,
+          // Above the split divider (800) and pane-level full screen layers.
+          position: 'fixed', left: x, top: y, width: MENU_W, zIndex: 810,
           transform: ratioMenu.above ? 'translateY(-100%)' : undefined,
           background: colors.overlayBg, border: '1px solid ' + colors.border,
           borderRadius: 6, boxShadow: 'var(--niq-popup-shadow)', padding: 4,
@@ -2752,9 +2806,9 @@ export default function App() {
       onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
       onFocus={() => focusPane(pi)}
       contentWidth={talkColumnMax(paneViewSettings[pi])}
-      defaultPanelHeight={composerDefaultHeight}
       onOpenDetail={openWorkerDetail}
       roundUsages={pi === 1 ? rightRoundUsages : leftRoundUsages}
+      onRefreshWorkers={refreshWorkers}
     />
   )
 
@@ -2780,6 +2834,7 @@ export default function App() {
         pointerEvents: visible ? 'auto' : 'none',
       }}
     >
+      <PaneIndexContext.Provider value={pi}>
       <FreezeWhenHidden active={visible}>
       <TalkView
         events={stream.events}
@@ -2815,6 +2870,9 @@ export default function App() {
         onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
+        onOpenInSplit={isMobile ? undefined : () => openViewInSplit(pi)}
+        restoreScroll={pi === 0 ? leftScrollRestore : undefined}
+        pinToLatestSignal={pinToLatestSignals[pi]}
         // A pane that is not the active one must not steer the other: only the
         // active conversation reports follow state or takes the pulse.
         scrollToBottomSignal={active ? sendPulse : undefined}
@@ -2826,11 +2884,13 @@ export default function App() {
         onQuickSend={pi === 1 ? quickSendRight : quickSendLeft}
         hideSidebarReveal={pi === 1}
         active={active}
+        visible={visible}
         paneIndex={pi}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
       </FreezeWhenHidden>
+      </PaneIndexContext.Provider>
     </div>
   )
   }
@@ -2855,10 +2915,15 @@ export default function App() {
       title: t('nav.backToTalk'),
     }
   }, [backToTalk, mode, panel, view, selectView, t])
+  const sidebarReveal = useMemo(() => ({
+    hidden: !isMobile && sidebarHidden,
+    folded: !isMobile && (sidebarHidden || sidebarClosing || sidebarEntering),
+    show: () => setSidebarHidden(false),
+  }), [isMobile, sidebarHidden, sidebarClosing, sidebarEntering])
   return (
     <ViewBackContext.Provider value={viewBack}>
     <FocusProvider value={focusContext}>
-    <SidebarRevealContext.Provider value={{ hidden: !isMobile && sidebarHidden, show: () => setSidebarHidden(false) }}>
+    <SidebarRevealContext.Provider value={sidebarReveal}>
     {appBackground && (
       <div
         data-niq-app-background=""
@@ -2910,6 +2975,10 @@ export default function App() {
         notifyPermission={notifyPermission}
         notifyOn={notifyOn}
         onToggleNotify={toggleNotify}
+        notifySound={notifySound}
+        onSetNotifySound={setNotifySound}
+        notifyTone={notifyTone}
+        onSetNotifyTone={setNotifyTone}
         isMobile={isMobile}
         open={sidebarOpen}
         onMention={handleMention}
@@ -2919,8 +2988,9 @@ export default function App() {
         splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
         onNavigate={() => setSidebarOpen(false)}
-        onDefaultHeightChange={setComposerDefaultHeight}
         onHideSidebar={() => setSidebarHidden(true)}
+        onWidthChange={setSidebarWidthPx}
+        onResizingChange={setSidebarResizing}
         collapsed={sidebarClosing || sidebarEntering}
         onKeyboardFocusWorker={handleSidebarFocusWorker}
       />
@@ -2995,21 +3065,6 @@ export default function App() {
             </span>
           </div>
         )}
-        {mode === 'project' && !panel && streamDroppedPanes[view === 'talk' && splitShown && activePane === 1 ? 1 : 0] && projRunning !== false && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
-            <span style={{ color: colors.toolFailed, fontSize: fontSizes.sm }}>●</span>
-            <span style={{ flex: 1, color: colors.text, fontSize: fontSizes.sm }}>
-              {t('stream.dropped')}
-            </span>
-            <span
-              onClick={() => window.location.reload()}
-              className="btn-hover"
-              style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', border: '1px solid ' + colors.accent, borderRadius: 4, padding: '3px 12px', color: colors.accent, fontSize: fontSizes.sm, userSelect: 'none' }}
-            >
-              {t('stream.reload')}
-            </span>
-          </div>
-        )}
         {mode !== 'project' && panel !== 'providers' && providerReady === false && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 24px', borderBottom: '1px solid ' + colors.border, background: colors.bgLight, flexShrink: 0 }}>
             <span style={{ color: colors.accent, fontSize: fontSizes.sm }}>●</span>
@@ -3057,7 +3112,7 @@ export default function App() {
         // Multi mode keeps the one combined view, re-keyed on the stream scope
         // as before.
         ) : view === 'talk' ? (
-          <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'}  style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div key={splitShown ? 'talk-split' : workerSelectMode === 'single' ? 'talk-single' : 'talk'} data-pane-shell={splitShown ? undefined : 0} style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {splitShown ? (
               // Two independent conversations, one composer each. The divider
               // between them drags the width share.
@@ -3088,7 +3143,11 @@ export default function App() {
                           setRatioMenu({ x: r.left + r.width / 2, y: e.clientY })
                         }}
                         title={t('talk.split.resize')}
-                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 5 }}
+                        // Keep the divider and its handle above pane-level full
+                        // screen layers (response 600, diagram 700), which live
+                        // inside the neighbouring pane shells. App-level layers
+                        // portal to <body>, so they still cover the divider.
+                        style={{ position: 'relative', width: 1, flexShrink: 0, background: colors.border, cursor: 'col-resize', zIndex: 800 }}
                       >
                         <div style={{ position: 'absolute', left: -4, right: -4, top: 0, bottom: 0, cursor: 'col-resize' }} />
                         {/* The divider's handle: the same pill as the sidebar's
@@ -3143,7 +3202,9 @@ export default function App() {
                       // its composer drive; capture so it wins over the pane's own
                       // handlers (a link, a selection, a menu).
                       onMouseDownCapture={() => focusPane(pi)}
+                      data-pane-shell={pi}
                       style={{
+                        position: 'relative',
                         flexGrow: pi === 0 ? splitRatio : 1 - splitRatio, flexShrink: 1, flexBasis: 0,
                         minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
                       }}
@@ -3422,6 +3483,32 @@ export default function App() {
               {t('workers.clipboard.create')}
             </span>
           </div>
+        </div>
+      )}
+      {isMacOS() && !isMobile && (
+        <div
+          data-sidebar-toggle-layer=""
+          style={{
+            position: 'absolute', top: 0,
+            // Match the sidebar's own visible state: while it is entering
+            // (the two-frame mount delay) the toggle stays put and starts
+            // its move on the same frame as the sidebar's margin transition.
+            // In the macOS desktop shell the native traffic lights sit at the
+            // window's top-left, so the folded toggle starts after them.
+            left: (sidebarHidden || sidebarClosing || sidebarEntering)
+              ? (isMacDesktopApp() ? 90 : 10)
+              : Math.max(0, sidebarWidthPx - 47),
+            height: viewHeaderHeight(),
+            display: 'flex', alignItems: 'center', zIndex: 40,
+            transition: sidebarResizing
+              ? 'none'
+              : `left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`,
+          }}
+        >
+          <SidebarRevealButton
+            onClick={() => setSidebarHidden(!sidebarHidden)}
+            label={sidebarHidden ? t('sidebar.show') : t('sidebar.hide')}
+          />
         </div>
       )}
     </div>

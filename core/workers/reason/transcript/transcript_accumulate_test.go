@@ -440,7 +440,7 @@ func TestForkIsPureRead(t *testing.T) {
 	}
 }
 
-func TestSanitizeDanglingToolCalls(t *testing.T) {
+func TestValidateRepairsDanglingToolCalls(t *testing.T) {
 	// Dangling meta tool call (no following tool result): the tool_calls block
 	// is dropped, thinking/text kept.
 	msgs := []llm.Message{{
@@ -451,30 +451,34 @@ func TestSanitizeDanglingToolCalls(t *testing.T) {
 			{Type: llm.ContentText, Text: "text"},
 		},
 	}}
-	sanitizeDanglingToolCalls(msgs)
-	if len(msgs[0].Content) != 2 {
-		t.Fatalf("want 2 blocks (thinking+text), got %d", len(msgs[0].Content))
+	out, rep := ValidateAndRepair(msgs)
+	if len(out) != 1 || len(out[0].Content) != 2 {
+		t.Fatalf("want 1 assistant with 2 blocks (thinking+text), got %+v (report %s)", out, rep.Summary())
 	}
-	for _, b := range msgs[0].Content {
+	for _, b := range out[0].Content {
 		if b.Type == llm.ContentToolCall {
 			t.Fatal("dangling tool_call not stripped")
 		}
 	}
+	if !strings.Contains(rep.Summary(), string(RepairMissingToolResult)) {
+		t.Fatalf("report = %s, want missing tool result", rep.Summary())
+	}
 
-	// Paired tool call (followed by a tool result): kept.
+	// Paired tool call (followed by its tool result): kept.
 	msgs = []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{toolCall("c2", "bash")}},
 		{Role: llm.RoleToolResult, ToolCallID: "c2", Content: []llm.ContentBlock{{Type: llm.ContentText, Text: "ok"}}},
 	}
-	sanitizeDanglingToolCalls(msgs)
-	if len(msgs[0].Content) != 1 || msgs[0].Content[0].Type != llm.ContentToolCall {
-		t.Fatal("paired tool_call must be kept")
+	out, _ = ValidateAndRepair(msgs)
+	if len(out) != 2 || out[0].Content[0].Type != llm.ContentToolCall || out[0].Content[0].ToolCallID != "c2" {
+		t.Fatalf("paired tool_call must be kept, got %+v", out)
 	}
 }
 
 // TestFoldStripsDanglingMetaToolCall verifies a compaction that keeps a
 // meta tool call (which never produces a result) in its tail yields a valid
-// transcript: the tool_calls block is stripped after the fold.
+// transcript: the dangling tool_calls block is stripped after the fold and the
+// now-empty assistant message is dropped by the structural repairer.
 func TestFoldStripsDanglingMetaToolCall(t *testing.T) {
 	b := NewAccumulateTranscript()
 	b.Apply(InputPatch{Messages: []llm.Message{userMsg("hi")}})
@@ -485,15 +489,11 @@ func TestFoldStripsDanglingMetaToolCall(t *testing.T) {
 
 	foldAs(b, digestHead("digest"), 1)
 	msgs := b.Render()
-	if len(msgs) != 2 {
-		t.Fatalf("got %d messages, want 2 (digest + assistant)", len(msgs))
+	if len(msgs) != 1 {
+		t.Fatalf("got %d messages, want 1 (digest; empty assistant dropped)", len(msgs))
 	}
-	last := msgs[len(msgs)-1]
-	if last.Role != llm.RoleAssistant {
-		t.Fatalf("last message role = %q, want assistant", last.Role)
-	}
-	if len(last.Content) != 0 {
-		t.Fatalf("dangling meta tool_call survived the fold: %+v", last.Content)
+	if msgs[0].Role != llm.RoleUser || len(msgs[0].Content) == 0 {
+		t.Fatalf("remaining message = %+v, want the digest", msgs[0])
 	}
 }
 
@@ -858,6 +858,58 @@ func TestStabilityClassification(t *testing.T) {
 			if f.Safe() != 2 {
 				t.Errorf("%s: the fence must stop at the pending placeholder (got %d, want 2)",
 					c.name, f.Safe())
+			}
+		}
+	}
+}
+
+// TestRestoreRepairsStructuralDamage verifies Restore runs the structural
+// validator: duplicate call ids are renamed together with their paired
+// results, and a blob with an uninterpretable role fails the restore.
+func TestRestoreRepairsStructuralDamage(t *testing.T) {
+	raw := []byte(`{"messages":[
+		{"role":"assistant","content":[{"type":"tool_call","tool_call_id":"dup","tool_name":"bash","tool_arguments":"{}"}]},
+		{"role":"tool","tool_call_id":"dup","content":[{"type":"text","text":"one"}]},
+		{"role":"assistant","content":[{"type":"tool_call","tool_call_id":"dup","tool_name":"bash","tool_arguments":"{}"}]},
+		{"role":"tool","tool_call_id":"dup","content":[{"type":"text","text":"two"}]}
+	]}`)
+	b := NewAccumulateTranscript()
+	if err := b.Restore(raw); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	msgs := b.Render()
+	if len(msgs) != 4 {
+		t.Fatalf("restored %d messages, want 4: %+v", len(msgs), msgs)
+	}
+	id0 := msgs[0].Content[0].ToolCallID
+	id2 := msgs[2].Content[0].ToolCallID
+	if id0 == "" || id2 == "" || id0 == id2 {
+		t.Fatalf("duplicate call ids not repaired: %q / %q", id0, id2)
+	}
+	if msgs[1].ToolCallID != id0 || msgs[3].ToolCallID != id2 {
+		t.Fatalf("result pairing not realigned: calls %q/%q results %q/%q", id0, id2, msgs[1].ToolCallID, msgs[3].ToolCallID)
+	}
+
+	bad := []byte(`{"messages":[{"role":"bogus","content":[{"type":"text","text":"?"}]}]}`)
+	if err := NewAccumulateTranscript().Restore(bad); err == nil {
+		t.Fatal("restore of an unknown role must fail instead of trusting the blob")
+	}
+}
+
+// TestFoldRepairsAcrossTheSeam verifies the fold validates the joined view: a
+// dangling tool_call in the digest head is stripped instead of persisted.
+func TestFoldRepairsAcrossTheSeam(t *testing.T) {
+	b := NewAccumulateTranscript()
+	b.Apply(InputPatch{Messages: []llm.Message{userMsg("hi")}})
+	head := []llm.Message{{
+		Role:    llm.RoleAssistant,
+		Content: []llm.ContentBlock{toolCall("h1", "bash")},
+	}}
+	foldAs(b, head, 0)
+	for _, m := range b.Render() {
+		for _, blk := range m.Content {
+			if blk.Type == llm.ContentToolCall {
+				t.Fatalf("dangling digest-head call survived fold: %+v", b.Render())
 			}
 		}
 	}

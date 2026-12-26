@@ -1,4 +1,4 @@
-// `niq gateway` manages the shared gateway list in common/gateways.json —
+// `niq gateway` manages the shared gateway list in gateway/client/gateways.json —
 // the connections ACP, the TUI and the desktop shell choose from. Entries can
 // carry credentials, so `list` never prints them and the file is owner-only.
 package cli

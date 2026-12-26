@@ -54,7 +54,9 @@ func (w *BaseReasonWorker) registerContextStatus() {
 	w.Register(baseworker.Extension{
 		Event: TypeContextStatus,
 		Response: baseworker.ObjectSchema(map[string]any{
-			"context_window":        map[string]any{"type": "number", "description": "the active model's context window (0 = unknown)"},
+			"context_window":        map[string]any{"type": "number", "description": "the effective context window of the selected model (min(model max, worker cap); 0 = unknown)"},
+			"model_context_window":  map[string]any{"type": "number", "description": "the selected model's own declared maximum context window (0 = unknown)"},
+			"context_window_cap":    map[string]any{"type": "number", "description": "the worker's selected context-window cap (0 = model maximum)"},
 			"occupancy_percent":     map[string]any{"type": "number", "description": "used_tokens / context_window, when the window is known"},
 			"used_tokens":           map[string]any{"type": "number", "description": "prompt + generated tokens of the last completed round"},
 			"input_tokens":          map[string]any{"type": "number", "description": "prompt tokens of the last round (cached tokens included)"},
@@ -123,11 +125,13 @@ func (w *BaseReasonWorker) handleContextStatus(evt event.Event) {
 // still meaningful.
 func (w *BaseReasonWorker) contextStatusSnapshot() map[string]any {
 	snapshot := map[string]any{
-		"context_window":    w.contextWindow,
-		"transcript_tokens": w.transcript.EstimatedTokens(),
-		"messages":          len(w.transcript.Render()),
-		"budget_soft":       w.budgetSoft,
-		"budget_hard":       w.budgetHard,
+		"context_window":       w.contextWindow,
+		"model_context_window": w.modelContextWindow,
+		"context_window_cap":   w.contextWindowCap,
+		"transcript_tokens":    w.transcript.EstimatedTokens(),
+		"messages":             len(w.transcript.Render()),
+		"budget_soft":          w.budgetSoft,
+		"budget_hard":          w.budgetHard,
 	}
 	cu := w.contextUsage
 	if cu == nil {

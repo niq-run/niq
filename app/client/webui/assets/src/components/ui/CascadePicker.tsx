@@ -637,7 +637,9 @@ export default function CascadePicker({
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
-        zIndex: 100,
+        // Above the split divider (zIndex 800) so the divider line never cuts
+        // across the @-mention reference picker in a split view.
+        zIndex: 900,
         left: Math.max(8, Math.min(anchor.left, (window.innerWidth || 320) - (isMobile ? 300 : 300))),
         ...(anchor.above
           ? { bottom: Math.max(8, window.innerHeight - anchor.top + 4) }

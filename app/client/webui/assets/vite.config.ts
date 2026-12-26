@@ -12,6 +12,24 @@ export default defineConfig({
   // as a text/plain module. "./assets/…" keeps each page loading the bundle
   // shipped by the process that served it.
   base: './',
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep the entry at assets/ but fold dynamic chunks into folders by
+        // domain (diagrams from pele, syntax highlighting from Prism/refractor,
+        // math from KaTeX) instead of dropping ~50 hashed files side by side.
+        chunkFileNames(chunkInfo) {
+          const ids = chunkInfo.moduleIds
+          const has = (part: string) => ids.some((id) => id.includes(part))
+          const dir = has('/node_modules/pele/') ? 'assets/diagram'
+            : has('/node_modules/react-syntax-highlighter/') || has('/node_modules/refractor/') || has('/node_modules/prismjs/') ? 'assets/syntax'
+            : has('/node_modules/katex/') ? 'assets/math'
+            : 'assets'
+          return `${dir}/[name]-[hash].js`
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

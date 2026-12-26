@@ -390,6 +390,7 @@ func (w *Worker) RespondElicitation(ctx context.Context, id string, resp elicita
 	evt := event.New(event.TypeElicitationResponse, w.ID(), resp.Payload())
 	evt.RequestId = entry.ID
 	evt.TraceID = entry.TraceID
+	evt.OriginWorkerID = entry.OriginWorkerID
 	if err := w.Send(ctx, evt, entry.Requester); err != nil {
 		w.elicitations.restoreAt(entry, idx)
 		return fmt.Errorf("send elicitation.response to %s: %w", entry.Requester, err)

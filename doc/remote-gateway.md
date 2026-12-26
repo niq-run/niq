@@ -20,7 +20,7 @@ niq token new laptop
 ```
 
 The plaintext (`niq_…`) is printed once; the gateway stores only its SHA-256
-digest in `~/.niq/common/tokens.json`. Name it after the machine or person that
+digest in `~/.niq/gateway/host/tokens.json`. Name it after the machine or person that
 will use it, so it can be revoked independently:
 
 ```sh
@@ -95,7 +95,7 @@ Copy the file over a channel you trust; it contains the token in plaintext.
 The shell probes `/api/projects` with the token first, then hands the token to
 the WebView as the HttpOnly `niq_token` cookie before loading the WebUI. Page
 loads, assets and live updates (SSE) authenticate automatically; there is no
-second login screen. The entry is written to `~/.niq/common/gateways.json`
+second login screen. The entry is written to `~/.niq/gateway/client/gateways.json`
 (0600), and the 网关 menu lists it from then on. **编辑** replaces the URL or
 token; **删除** removes the entry; **连接** (or **重新连接**) switches to it.
 
@@ -127,7 +127,7 @@ From then on bare `niq` and `niq i` talk to that gateway. To return to the
 built-in local gateway, run `niq g` and choose local, or remove the `active` key
 from `gateways.json`.
 
-ACP uses the same list: set `"gateway": "laptop"` in `~/.niq/common/acp.json`
+ACP uses the same list: set `"gateway": "laptop"` in `~/.niq/gateway/client/acp.json`
 instead of a URL. See [doc/install-and-cli.md §6](install-and-cli.md#6-where-it-writes).
 
 ### Manual `gateways.json`
@@ -158,7 +158,7 @@ Basic auth is the human-password alternative. It protects the same surface:
 niq --auth alice:s3cret --remote
 ```
 
-`--auth` persists the pair to `~/.niq/common/auth.json`; the next start can use
+`--auth` persists the pair to `~/.niq/gateway/host/auth.json`; the next start can use
 it without the flag. Basic auth also works alongside tokens.
 
 On the desktop, add the gateway with **认证 → 用户名 / 密码**. The WebUI shows
@@ -243,7 +243,7 @@ or bind loopback again. Check with `niq status` and `niq token list`.
 ## Security checklist
 
 - One token per client; revoke a lost machine with `niq token revoke <name>`.
-- Keep `~/.niq/common/gateways.json` and `~/.niq/common/tokens.json` at `0600`.
+- Keep `~/.niq/gateway/client/gateways.json` and `~/.niq/gateway/host/tokens.json` at `0600`.
 - Prefer a private network or TLS over the open internet.
 - Do not paste tokens into shell history, screenshots or issue reports.
 - Treat `niq gateway export` output like the token itself.

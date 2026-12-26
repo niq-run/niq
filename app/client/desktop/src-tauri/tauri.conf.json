@@ -10,7 +10,19 @@
     "withGlobalTauri": true,
     "security": {
       "csp": null
-    }
+    },
+    "windows": [
+      {
+        "label": "shell",
+        "create": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 20.0,
+          "y": 25.0
+        }
+      }
+    ]
   },
   "bundle": {
     "active": true,
@@ -23,7 +35,9 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "externalBin": ["binaries/niq"],
+    "externalBin": [
+      "binaries/niq"
+    ],
     "category": "DeveloperTool",
     "resources": {
       "../../../../LICENSE": "LICENSE"

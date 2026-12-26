@@ -11,21 +11,24 @@ import { useChatScroll, TALK_SCROLL_CLASS } from './talk/useChatScroll'
 import { isEditableTarget } from '../shortcuts'
 import { useFocusOwner } from '../keyboard/focus'
 import TalkRows from './talk/TalkRows'
-import StreamingTail from './talk/StreamingTail'
 import ScrollToBottomButton from './talk/ScrollToBottomButton'
 import { FullscreenLiveContext } from '../components/talk/fullscreenLive'
 import LoadingDots from '../components/ui/LoadingDots'
+import PopupMenu from '../components/ui/PopupMenu'
 import { computeStreamingTraces, computeToolPartials, type StreamTrace } from './talk/streaming'
 import { useTurnBackfill } from './talk/useTurnBackfill'
 import { useQuoteBackfill } from './talk/useQuoteBackfill'
+import { resolveLiveQuotes, resolveQuotes, type QuotedTrigger } from './talk/quotes'
 import { talkColumnMax } from './talk/column'
 import type { RowCtx } from './talk/RowCtx'
+import type { ScrollRestore } from './talk/scrollAnchor'
 
 // Lifecycle presence: kept on the wire (the worker detail derives its watch
 // contract from worker.ready) but never rendered as conversation rows. This is
 // a blacklist, not "worker.* except …", so a new capability event shows up by
 // default.
 const TALK_HIDDEN = new Set(['worker.ready', 'worker.gone', 'worker.health'])
+const EMPTY_QUOTES: Map<string, QuotedTrigger> = new Map()
 
 interface TalkViewProps {
   events: EventPayload[]
@@ -96,9 +99,21 @@ interface TalkViewProps {
   // "return to the live bottom" signal: even if the user had scrolled up to
   // read, we re-engage the follow and scroll to the newest content.
   scrollToBottomSignal?: number
-  // False while this view is cached but hidden (single mode): local state
-  // stays, but overlays must not show over the visible conversation.
+  // Force-pin this pane to the latest message (used when a split action opens
+  // this pane's worker view to watch new activity).
+  pinToLatestSignal?: number
+  // Initial scrolled-up reading position after a pane remount (single -> split).
+  restoreScroll?: ScrollRestore | null
+  // Right-click / Cmd+click on the jump-to-bottom button: open this pane's
+  // worker view in a split while keeping the current pane where it is.
+  onOpenInSplit?: () => void
+  // The pane currently receiving keyboard/control focus (in split view);
+  // false for a cached but hidden view in single mode.
   active?: boolean
+  // Whether this view is actually on screen. Both split panes are visible
+  // even though only one is active, so overlays follow visibility rather than
+  // focus and a pane's full-screen reader must survive focusing the other pane.
+  visible?: boolean
   // Which pane this view is (0 | 1), for the global keyboard-focus owner.
   paneIndex?: 0 | 1
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
@@ -126,8 +141,8 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
-  const { dark, colors } = useTheme()
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, loading = false, scopeSeq = 0 }: TalkViewProps) {
+  const { dark, colors, contentBg, contentInputBg } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
   // The conversation column's cap, shared with the header and the composer.
@@ -286,7 +301,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         const ctx = evt.type === 'elicitation.request' && evt.payload?.context && typeof evt.payload.context === 'object'
           ? evt.payload.context
           : undefined
-        const caller = ctx?.origin ?? evt.payload?.origin ?? ctx?.worker_id ?? evt.payload?.worker_id
+        const caller = evt.origin_worker_id ?? ctx?.origin ?? evt.payload?.origin ?? ctx?.worker_id ?? evt.payload?.worker_id
         return typeof caller === 'string' && inReasonScope(caller)
       }
       if (talkWorkers.size === 0 && !workerTypesLoaded) return true
@@ -297,6 +312,9 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         // delegator it was issued for, so it joins that worker's conversation
         // even though the envelope's sender is the executor.
         inReasonScope(evt.delegator_id) ||
+        // Indirect work (approvals, delegated calls) is attributed to the
+        // conversation that caused it without treating its sender as speaker.
+        inReasonScope(evt.origin_worker_id) ||
         (recipients || []).some(inReasonScope)
     })
   }, [events, talkWorkers, deliveries, workerTypes, humanId, uiQueryIds])
@@ -304,9 +322,12 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // Turn totals for a window that starts mid-turn: the missing trigger is paged
   // in on the side, without adding those events to the timeline.
   const turnUsageExtra = useTurnBackfill(relevantEvents, fetchOlder)
+  // Trigger quotes resolved once per event list and shared by the committed
+  // rows and the backfill lookup, so each page is scanned once not twice.
+  const resolvedQuotes = useMemo(() => resolveQuotes(events), [events])
   // Trigger quotes for replies whose input sits above the loaded window: looked
   // up by trace so the row shows its quote without the reader scrolling up.
-  const quoteExtra = useQuoteBackfill(relevantEvents, events, fetchTrigger)
+  const quoteExtra = useQuoteBackfill(relevantEvents, resolvedQuotes, fetchTrigger)
 
   // One pass over the events builds both request-pairing lookups: request_id →
   // the terminal result event (so a card can show its answer), and
@@ -334,9 +355,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   const toolPartials = useMemo<Record<string, string>>(() => (
     streamingMode ? computeToolPartials(events, talkWorkers, deliveries) : {}
   ), [events, talkWorkers, deliveries, streamingMode])
+  // Live trigger quotes are only rendered for the streaming tail, so skip the
+  // full-list scan whenever no tail is on screen.
+  const liveQuotes = useMemo(() => (
+    !responseOnly && streamingTraces.length > 0 ? resolveLiveQuotes(events) : EMPTY_QUOTES
+  ), [events, responseOnly, streamingTraces])
 
   const { scrollRef, atBottom, unread, hasBlocks, handleScroll, markManual, scrollToBottom, deactivateFollow, scrollToEvent, loadEarlier, loadingEarlier, manualLoad } = useChatScroll({
-    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, onFollowChange, scopeSeq,
+    relevantEvents, events, onLoadMore, hasOlder, scrollToBottomSignal, pinToLatestSignal, onFollowChange, scopeSeq, restoreScroll,
   })
 
   // Live activity for this pane: same "工作中" predicate as the sidebar, scoped
@@ -432,22 +458,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   // decision/partial/allEvents) are deliberately NOT in ctx — they're resolved
   // per-row in TalkRows so each row re-renders only when its own data changes.
   const ctx = useMemo<RowCtx>(() => ({
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellings: mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, onQuickSend, viewShown: active,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    scrollToEvent, deactivateFollow, onQuickSend, viewShown: visible,
   }), [
-    dark, colors, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
+    dark, colors, contentBg, contentInputBg, t, isMobile, collapseEvents, thinkingExpanded, columnMax,
     tPad, tFontSize, fontScale, centered, itemSep, humanId, displayName, mentionSpellingList, isReason, isPartner, isVisible, directionOf, addressee,
-    expandedContent, toggleExpanded, openToolId, toggleTool, onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
-    scrollToEvent, deactivateFollow, onQuickSend, active,
+    onMention, onOpenDetail, onAddFilter, onFocusWorker, onTraceClick, onDecide, onShowEvent,
+    scrollToEvent, deactivateFollow, onQuickSend, visible,
   ])
 
   // Approval pill, rendered in the header right after the title (no shadow —
   // the header row is flat like the rest of the chrome). It opens a compact
   // approve/reject list in place; the full view is one more click away.
   const approvalPill = pendingApprovals.length > 0 && onOpenApprovals ? (
-    <ApprovalPopover approvals={pendingApprovals} onOpenApproval={onOpenApproval} onOpenApprovals={onOpenApprovals} />
+    <ApprovalPopover approvals={pendingApprovals} onDecide={onDecide} onOpenApproval={onOpenApproval} onOpenApprovals={onOpenApprovals} />
   ) : null
 
   // The gap left above a row the arrows land on. Back-to-top uses 0 instead
@@ -615,6 +641,32 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
     return () => window.removeEventListener('keydown', onKey)
   }, [active, focusOwner, paneIndex, markManual, scrollRef, scrollToBottom, jumpToInput])
 
+  const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
+  // Hides only the conversation stream (messages), never the header or the
+  // composer, so the wallpaper shows behind where the messages were. Works in
+  // both single and split panes; click or Escape restores the stream.
+  const [contentHidden, setContentHidden] = useState(false)
+  useEffect(() => {
+    if (!contentHidden) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContentHidden(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [contentHidden])
+  const hideContent = () => {
+    setBlankMenu(null)
+    setContentHidden(true)
+  }
+  const isBlankConversationTarget = (target: EventTarget | null): boolean => {
+    const el = target instanceof Element ? target : null
+    // Only truly empty space counts: messages, cards, controls, text and
+    // selections keep their own click/double-click/context-menu behaviour.
+    if (el?.closest?.('[data-block], [data-response-card], .md-content, button, a, input, textarea, select, [role="button"], .btn-hover, span, p, strong, em, code, pre, table, img, svg, li, h1, h2, h3, h4, blockquote')) return false
+    if (window.getSelection()?.toString().trim()) return false
+    return true
+  }
+
   // Header: always visible, not in scroll area — shown even when empty. On
   // mobile the app-level top bar (hamburger + view label) already heads the
   // page, so this in-view header is skipped to avoid a double header.
@@ -690,13 +742,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               onClick={onToggleSplit}
               title={split ? t('talk.unsplit') : t('talk.split')}
               // The close mark sits beside the jump arrows, so it takes a
-              // smaller glyph and a tighter frame: an X reads heavier than a
-              // chevron at the same size.
-              style={split ? { ...arrowBtn, padding: '0 6px' } : arrowBtn}
+              // smaller glyph: an X reads heavier than a chevron at the same
+              // size. The padding keeps the button's hover band the same 30px
+              // as the arrows despite the smaller icon.
+              style={split ? { ...arrowBtn, padding: '0 10px' } : arrowBtn}
             >
               {split ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M1.75 1.75l8.5 8.5M10.25 1.75l-8.5 8.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                  <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               ) : (
                 <svg width="14" height="12" viewBox="0 0 14 12" fill="none" aria-hidden="true">
@@ -706,7 +759,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               )}
             </span>
           )}
-          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} />
+          <ViewSettingsControl settings={viewSettings} onToggle={onToggleViewSetting} onFontScale={onFontScale} onWidth={onTalkWidth} flushRight />
         </div>
       }
     />
@@ -763,7 +816,24 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             setExpandedContent(new Set())
             setOpenToolId(null)
           }}
-          style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: isMobile ? '0 12px 60px' : '0 24px 60px', overflowAnchor: 'none' }}
+          onDoubleClick={(e) => {
+            if (!isBlankConversationTarget(e.target)) return
+            e.preventDefault()
+            hideContent()
+          }}
+          onContextMenu={(e) => {
+            if (!isBlankConversationTarget(e.target)) return
+            e.preventDefault()
+            e.stopPropagation()
+            setBlankMenu({ x: e.clientX, y: e.clientY })
+          }}
+          aria-hidden={contentHidden || undefined}
+          style={{
+            flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden',
+            padding: isMobile ? '0 12px 60px' : '0 24px 32px', overflowAnchor: 'none',
+            visibility: contentHidden ? 'hidden' : 'visible',
+            pointerEvents: contentHidden ? 'none' : undefined,
+          }}
         >
           {/* A little top inset so the first message and the very top of the
               conversation aren't jammed against the header rule. A spacer
@@ -772,11 +842,7 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               gap when it sticks), while a spacer just scrolls away above it.
               On mobile there is no in-view header to carry the older-history
               dots, so the fixed-height inset doubles as their slot. */}
-          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {isMobile && loadingEarlier && (
-              <LoadingDots label={t('talk.loadEarlier.loading')} />
-            )}
-          </div>
+          <div style={{ height: isMobile ? 10 : 12, flexShrink: 0 }} />
           {manualLoad && hasBlocks && hasOlder && onLoadMore && (
             // Automatic short-list backfill stopped at its cap. A folded
             // timeline can still fit in one chip, so the explicit control is
@@ -808,7 +874,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             <FullscreenWidthProvider width={fullscreenWidth} onChange={onFullscreenWidth}>
             <TalkRows
               relevantEvents={relevantEvents}
-              allEvents={events}
+              resolvedQuotes={resolvedQuotes}
+              liveQuotes={liveQuotes}
               responseOnly={responseOnly}
               talkWorkers={talkWorkers}
               resultByRequestId={resultByRequestId}
@@ -817,9 +884,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
               turnUsageExtra={turnUsageExtra}
               quoteExtra={quoteExtra}
               mayHaveOlder={hasOlder}
+              streamingTraces={streamingTraces}
+              revealNewProcess={atBottom && visible}
+              expandedContent={expandedContent}
+              toggleExpanded={toggleExpanded}
+              openToolId={openToolId}
+              toggleTool={toggleTool}
               ctx={ctx}
             />
-            <StreamingTail traces={streamingTraces} responseOnly={responseOnly} ctx={ctx} />
             </FullscreenWidthProvider>
             </FullscreenFontScaleProvider>
           </FontScaleProvider>
@@ -830,11 +902,22 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             it, so the moment the first row lands the overlay simply goes away.
             This is what keeps the "no messages yet" line from flashing on a
             conversation switch. */}
-        {showEmpty && (
+        {showEmpty && !contentHidden && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: colors.textDimmed, pointerEvents: 'none' }}>
             {loading
               ? <LoadingDots label={t('app.loading')} style={{ transform: 'scale(1.25)' }} />
               : <p style={{ fontSize: fontSizes.md }}>{t('talk.empty', { label: emptyLabel })}</p>}
+          </div>
+        )}
+        {/* Mobile has no in-pane header for the loading dots, and while a
+            near-top page is loading the very top of the list can already be
+            just above the viewport. A non-layout overlay pill keeps the
+            progress visible without shifting the list. */}
+        {isMobile && loadingEarlier && !contentHidden && (
+          <div style={{ position: 'absolute', top: 8, left: 0, right: 0, display: 'flex', justifyContent: 'center', pointerEvents: 'none', zIndex: 4 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 10px', borderRadius: 4, background: colors.bgLight, border: '1px solid ' + colors.border }}>
+              <LoadingDots label={t('talk.loadEarlier.loading')} />
+            </div>
           </div>
         )}
         {/* Floating jump-to-bottom: shown while the conversation isn't pinned
@@ -842,16 +925,43 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
         {/* Following at the bottom means neither cue applies: the button is
             hidden, and even if this list is reused for another pane the
             breathing glow and unread dot stay gated on being scrolled away. */}
-        {!atBottom && (
-          <ScrollToBottomButton
-            onClick={scrollToBottom}
-            title={unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')}
-            colors={colors}
-            active={paneWorking}
-            unread={unread}
+        {!atBottom && !contentHidden && (() => {
+          const baseTitle = unread ? t('app.scrollToBottom.unread') : paneWorking ? t('app.scrollToBottom.active') : t('app.scrollToBottom')
+          return (
+            <ScrollToBottomButton
+              onClick={scrollToBottom}
+              onSplitOpen={onOpenInSplit}
+              splitOpenLabel={t('app.scrollToBottom.split')}
+              title={onOpenInSplit ? baseTitle + ' · ' + t('app.scrollToBottom.splitHint') : baseTitle}
+              colors={colors}
+              active={paneWorking}
+              unread={unread}
+            />
+          )
+        })()}
+        {contentHidden && (
+          <div
+            data-conversation-peek=""
+            role="button"
+            aria-label={t('talk.peek.restore')}
+            title={t('talk.peek.restore')}
+            onClick={() => setContentHidden(false)}
+            onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); setContentHidden(false) }}
+            style={{ position: 'absolute', inset: 0, zIndex: 10, cursor: 'default' }}
           />
         )}
       </div>
+      {blankMenu && (
+        <PopupMenu
+          x={blankMenu.x}
+          y={blankMenu.y}
+          align="left"
+          radius={0}
+          zIndex={810}
+          items={[{ label: t('talk.blankMenu.hide'), onSelect: hideContent }]}
+          onClose={() => setBlankMenu(null)}
+        />
+      )}
     </>
   )
 }

@@ -174,7 +174,7 @@ func TestWriteRemoteGatewayConfig(t *testing.T) {
 	t.Setenv("NIQ_HOME", home)
 	t.Setenv("NIQ_GATEWAYS_CONFIG", "")
 	t.Setenv("NIQ_AUTH_CONFIG", "")
-	common := filepath.Join(home, "common")
+	common := filepath.Join(home, "gateway", "host")
 	if err := os.MkdirAll(common, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -263,8 +263,8 @@ func TestGatewayIDForHost(t *testing.T) {
 func TestClientCredentialHelpers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("NIQ_HOME", home)
-	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(home, "common", "tokens.json"))
-	tokens, err := gateway.LoadTokenStore(filepath.Join(home, "common", "tokens.json"))
+	t.Setenv("NIQ_TOKENS_CONFIG", filepath.Join(home, "gateway", "host", "tokens.json"))
+	tokens, err := gateway.LoadTokenStore(filepath.Join(home, "gateway", "host", "tokens.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

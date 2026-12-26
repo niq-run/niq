@@ -1,26 +1,28 @@
-import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
+import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerWorking, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
 import CheckBox from '../components/CheckBox'
-import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
+import { GRIP_LENGTH, GRIP_THICKNESS } from '../components/ui/ChevronButton'
 import ChoicePills from '../components/ui/ChoicePills'
 import PopupMenu from '../components/ui/PopupMenu'
 import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { isEditableTarget } from '../shortcuts'
+import { isEditableTarget, isMacOS, isMacPlatform } from '../shortcuts'
+import { isMacDesktopApp } from '../services/desktop'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
 import { pushEscape } from '../components/ui/escapeStack'
-import { updateWorkerMeta } from '../services/api'
+import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
-import { getSleptWorkers, setSleptWorker, orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
+import { NOTIFICATION_TONE_GROUPS, type NotificationTone } from '../services/notificationSound'
+import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
 import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
@@ -105,6 +107,12 @@ interface SidebarProps {
   // flips it to the project name, and a drag that reaches the right divider
   // flips it too.
   onHideSidebar?: () => void
+  // Reports the current desktop sidebar width so App can position the shared
+  // collapse/expand toggle in the header row.
+  onWidthChange?: (width: number) => void
+  // Reports an in-progress width drag so the shared toggle can follow it
+  // without the collapse transition lag.
+  onResizingChange?: (resizing: boolean) => void
   // True while the panel is slid out of the layout (margin pulled left by its
   // own width). The caller keeps it mounted for the slide and drops it once it
   // is off-screen.
@@ -117,6 +125,10 @@ interface SidebarProps {
   notifyPermission?: NotifyPermission
   notifyOn?: boolean
   onToggleNotify?: () => void
+  notifySound?: boolean
+  onSetNotifySound?: (on: boolean) => void
+  notifyTone?: NotificationTone
+  onSetNotifyTone?: (tone: NotificationTone) => void
   // Right-click "mention" action for a talk-partner worker: prefixes the
   // talk input with an @mention for that worker (let handleMention do it).
   onMention?: (id: string) => void
@@ -133,11 +145,6 @@ interface SidebarProps {
   // Reload the worker list after a display-metadata edit (the row menu's
   // rename), so the new label shows without waiting for the next poll.
   onRefreshWorkers?: () => void
-  // Reports the composer height whose top border would land on the swapped
-  // project-nav divider. The sidebar's own geometry is fixed (the band no
-  // longer stretches to the composer); TalkInput uses this as its default
-  // size so the two panes break on one line.
-  onDefaultHeightChange?: (height: number | undefined) => void
   // Reports which worker row the sidebar keyboard cursor is on (for Ctrl+W v).
   onKeyboardFocusWorker?: (id: string | null) => void
 }
@@ -233,10 +240,11 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onDefaultHeightChange, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
+    setBackground, textureEnabled, setTextureEnabled,
   } = useTheme()
   const { lang, setLang, t } = useI18n()
   const projectScope = useProjectScope()
@@ -246,6 +254,21 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // row highlight. Excludes the view-setting switches and the worker-selector
   // checkbox rows.
   const [hoverId, setHoverId] = useState<string | null>(null)
+  // The non-talk "back to Talk view" prompt fades out before the view changes,
+  // so its text does not vanish in one frame.
+  const [leavingTalkLink, setLeavingTalkLink] = useState(false)
+  const leaveTalkTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(leaveTalkTimerRef.current), [])
+  const leaveForTalk = () => {
+    if (leavingTalkLink) return
+    setLeavingTalkLink(true)
+    // Start the view switch / worker list load right away; the fading prompt
+    // stays as a ghost overlay for 300ms, masking the load instead of delaying it.
+    setView('talk')
+    onNavigate()
+    const reduce = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    leaveTalkTimerRef.current = window.setTimeout(() => setLeavingTalkLink(false), reduce ? 0 : 150)
+  }
   // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
   // elsewhere — the same pair the badges' click handler accepts). On a hovered
   // selector row it swaps the trailing controls for a 查看详情 hint, and the
@@ -254,8 +277,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
     // is the right-click gesture, so it must not arm the hint there.
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-    const modKey = mac ? 'Meta' : 'Control'
+    const modKey = isMacPlatform() ? 'Meta' : 'Control'
     const set = (down: boolean) => (e: KeyboardEvent) => {
       if (e.key === modKey) setModDown(down)
     }
@@ -271,10 +293,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       window.removeEventListener('blur', onBlur)
     }
   }, [])
-  // Per-worker preferences (slept) persisted to localStorage via
-  // ../pinnedWorkers. The tick forces a re-render when the sets change.
+  // Driver for the localStorage-backed picker preferences (order), whose
+  // writes live outside React. The tick forces a re-render after one changes.
+  // Sleeping is not a preference: it suspends the worker over the bus, so the
+  // row list reads the worker's own lifecycle state (isWorkerAsleep).
   const [prefTick, setPrefTick] = useState(0)
-  const sleptIds = getSleptWorkers()
   // The flat list's filing comes from the workers' own tags (RESIDENT_TAG /
   // TEMPORARY_TAG). Without either tag the defaults keep the first reason
   // worker at hand (normally it is the only worker when a project is first
@@ -293,7 +316,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const [pendingFold, setPendingFold] = useState<Record<string, boolean>>({})
   // The server's tags are the source of truth: once the refreshed list lands,
   // the optimistic entries are no longer needed.
-  useEffect(() => { setPendingFold({}) }, [workers])
+  useEffect(() => {
+    setPendingFold((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+  }, [workers])
   const isResident = (id: string) => {
     if (id in pendingFold) return pendingFold[id]
     const tags = workers.find((w) => w.id === id)?.tags ?? []
@@ -326,9 +351,20 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     moveWorkerOrder(id, visible[0], true, visible)
     setPrefTick(x => x + 1)
   }
-  const toggleSlept = (id: string) => {
-    setSleptWorker(id, !sleptIds.includes(id))
-    setPrefTick(x => x + 1)
+  // 休眠 / 唤醒 is a real lifecycle action: ask the host worker (over the bus)
+  // to suspend the worker (snapshot, stop, disconnect) or resume it from its
+  // persisted snapshot, then refresh so the list shows the worker's own state.
+  const toggleSleep = async (id: string) => {
+    const w = workers.find(x => x.id === id)
+    if (!w || !canToggleWorkerSleep(w)) return
+    try {
+      if (isWorkerAsleep(w)) await resumeWorker(id)
+      else await suspendWorker(id)
+    } catch (e) {
+      console.error(`[sidebar] worker ${id}: sleep toggle failed`, e)
+    } finally {
+      onRefreshWorkers?.()
+    }
   }
   // Right-click menu position for the worker under the cursor, or null.
   const [rowMenu, setRowMenu] = useState<{ id: string; rowKey: string; x: number; y: number; viaDots?: boolean } | null>(null)
@@ -343,6 +379,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // reorders live under the pointer, the dragged row tracks the cursor and the
   // rows that make room animate with FLIP.
   const [dragPinId, setDragPinId] = useState<string | null>(null)
+  // The dragged row's occurrence key (scope|id), separate from the worker id:
+  // a worker bound to several workspaces renders once per group, and only the
+  // grabbed occurrence may follow the pointer or animate as the dragged row.
+  const [dragRowKey, setDragRowKey] = useState<string | null>(null)
   const workerFlipRef = useRef<Map<string, number> | null>(null)
   const workerGrabRef = useRef<{ offsetY: number } | null>(null)
   const workerPointerYRef = useRef(0)
@@ -378,7 +418,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     autoScrollRef.current = { raf: requestAnimationFrame(step), dy, sc }
   }
   useEffect(() => () => stopAutoScroll(), [])
-  const workerRowEl = (id: string) => document.querySelector(`[data-worker-list] [data-worker-row="${CSS.escape(id)}"]`) as HTMLElement | null
+  const workerRowEl = (rowKey: string) => document.querySelector(`[data-worker-list] [data-row-key="${CSS.escape(rowKey)}"]`) as HTMLElement | null
   // Viewport top of a row's LAYOUT position (our FLIP/drag transforms
   // ignored). offsetTop cannot be used for this: the scroll container is not
   // the offsetParent, so it reports the position as if the list were not
@@ -397,8 +437,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // whenever a row changes fold, and animating them is what keeps the crossing
   // continuous instead of a header jump.
   const flipSelector = '[data-worker-list] [data-worker-row], [data-worker-list] [data-resident-header]'
-  const flipKeyOf = (el: Element) =>
-    el.getAttribute('data-worker-row') ?? 'hdr:' + (el.getAttribute('data-resident-header') ?? '')
+  const flipKeyOf = (el: Element) => {
+    const rowKey = el.getAttribute('data-row-key')
+    if (rowKey) return 'row:' + rowKey
+    const headerId = el.getAttribute('data-resident-header')
+    return headerId ? 'hdr:' + headerId : ''
+  }
   // Positions are kept in the scroller's content coordinates (viewport top +
   // scrollTop): the browser can adjust the scroll offset mid-drag (native drag
   // auto-scroll), and a raw viewport comparison would then animate every row by
@@ -414,8 +458,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerFlipRef.current = tops
   }
   const followDraggedWorker = (pointerY: number) => {
-    if (!dragPinId) return
-    const row = workerRowEl(dragPinId)
+    if (!dragPinId || !dragRowKey) return
+    const row = workerRowEl(dragRowKey)
     const grab = workerGrabRef.current
     if (!row || !grab) return
     if (!workerSavedStyleRef.current || workerSavedStyleRef.current.el !== row) {
@@ -463,6 +507,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerGrabRef.current = null
     stopAutoScroll()
     setDragPinId(null)
+    setDragRowKey(null)
   }
   // Reconcile the FLIP after the reorder render (prefTick). Runs every render
   // and no-ops unless a capture is pending.
@@ -472,15 +517,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     workerFlipRef.current = null
     const sc = document.querySelector('[data-worker-list]')
     const st = sc?.scrollTop ?? 0
+    const draggedKey = dragRowKey ? 'row:' + dragRowKey : null
     document.querySelectorAll(flipSelector).forEach((el) => {
-      const id = flipKeyOf(el)
+      const key = flipKeyOf(el)
       const row = el as HTMLElement
-      if (!id) return
-      if (id === dragPinId) {
+      if (!key) return
+      if (draggedKey && key === draggedKey) {
         followDraggedWorker(workerPointerYRef.current)
         return
       }
-      const before = prev.get(id)
+      const before = prev.get(key)
       if (before === undefined) return
       const dy = before - (row.getBoundingClientRect().top + st)
       if (Math.abs(dy) < 1) return
@@ -497,11 +543,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
     })
   })
-  const dragPropsFor = (id: string) => {
+  const dragPropsFor = (id: string, rowKey: string) => {
     return {
       draggable: true,
       onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
         setDragPinId(id)
+        setDragRowKey(rowKey)
         const r = e.currentTarget.getBoundingClientRect()
         workerGrabRef.current = { offsetY: e.clientY - r.top }
         workerPointerYRef.current = e.clientY
@@ -535,6 +582,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const w = workers.find(x => x.id === rowMenu.id)
     return !!w && isReasonFamilyType(w.type)
   })()
+  // The sleep/wake entry follows the worker's real lifecycle state: the host
+  // can suspend/resume only the workers it owns (canToggleWorkerSleep), and the
+  // label reads 唤醒 while the worker is parked (isWorkerAsleep).
+  const rowMenuWorker = rowMenu ? workers.find(x => x.id === rowMenu.id) : undefined
+  const rowMenuAsleep = !!rowMenuWorker && isWorkerAsleep(rowMenuWorker)
+  const rowMenuCanSleep = !!rowMenuWorker && canToggleWorkerSleep(rowMenuWorker)
   // Inline rename: the row label turns into an input. The edit is display
   // metadata only (the id stays the identity), so it is saved to the worker's
   // declaration and the list is refreshed — nothing touches the running worker.
@@ -649,7 +702,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             marginRight: workerSelectMode === 'single' ? 0 : checkSize + 6,
             outline: 'none',
             background: colors.inputBg, color: colors.text, fontSize: optSize, lineHeight: optLine,
-            border: '1px solid ' + (renaming.error ? colors.toolFailed : colors.accentBorder),
+            border: '1px solid ' + (renaming.error ? colors.toolFailed : withAlphaColor(colors.sidebarAccent, dark ? 0.25 : 0.20)),
             borderRadius: 4, padding: '0 4px',
           }}
         />
@@ -686,6 +739,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Hover-open submenu for the footer's 配色 row, and the right-side drawer
   // (palette editor or background image settings) it can launch.
   const [schemeMenuOpen, setSchemeMenuOpen] = useState(false)
+  // Second-level flyout for the notification tone row, same shape as the
+  // color-scheme submenu next to it.
+  const [toneMenuOpen, setToneMenuOpen] = useState(false)
   const [schemeQuery, setSchemeQuery] = useState('')
   const schemeSearchRef = useRef<HTMLInputElement>(null)
   const [themeDrawer, setThemeDrawer] = useState<null | { kind: 'scheme' } | { kind: 'background' } | { kind: 'manage' } | { kind: 'edit'; schemeId: string }>(null)
@@ -729,9 +785,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // pair, so a row drag can never be mistaken for a group drag. The list
   // reorders LIVE while dragging (below), so there is no separate drop target.
   const [dragGroupId, setDragGroupId] = useState<string | null>(null)
-  // A group drag folds every group for the duration (a compact list is what
-  // makes the live reorder legible), then puts the reader's own fold state back.
-  const dragFoldRef = useRef<Set<string> | null>(null)
+  // A group drag carries the whole group (header + rows) without folding it:
+  // the wrapper itself translates under the pointer and swaps slots live.
   const endGroupDrag = () => {
     if (dragGroupId) {
       const wrap = document.querySelector(`[data-group-id="${CSS.escape(dragGroupId)}"]`)?.parentElement as HTMLElement | null
@@ -743,11 +798,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     }
     dragGrabRef.current = null
     setDragGroupId(null)
-    const prev = dragFoldRef.current
-    if (prev) {
-      dragFoldRef.current = null
-      setCollapsedWorkspaceGroups(prev)
-    }
   }
   // While one of our own reorders is in flight, pin the drag operation to
   // "move" for the whole window. WebKit (the Tauri webview) falls back to the
@@ -1006,6 +1056,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   useEffect(() => {
     if (footerMenuOpen || themeDrawer) return
     setSchemeMenuOpen(false)
+    setToneMenuOpen(false)
     setSchemeQuery('')
     setPreviewScheme(null)
   }, [footerMenuOpen, themeDrawer, setPreviewScheme])
@@ -1055,12 +1106,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // header after a divider sits flush, so it passes 0); marginBottom is the gap
   // to the rows under the title, which the block that opens the sidebar widens
   // so it matches its own top inset.
-  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean }) => (
+  const sectionHeader = (id: string, label: string, marginTop = 16, right?: React.ReactNode, marginBottom = 8, overrides?: { collapsed?: boolean; onToggle?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; onLongPress?: () => void }) => (
     <SectionHeader
       label={label}
       sectionId={id}
       collapsed={overrides?.collapsed ?? !sectionOpen(id)}
       onToggle={overrides?.onToggle ?? (() => toggleSection(id))}
+      onLongPress={overrides?.onLongPress}
       disabled={overrides?.disabled}
       keepMargin={overrides?.keepMargin}
       highlighted={overrides?.highlighted}
@@ -1102,7 +1154,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // must read at the same weight, so the resources group no longer looks paler
   // than a project's nav. The active row still takes the accent; the muted tone
   // stays for secondary text (ids, counts, hints).
-  const navColor = (active: boolean) => (active ? colors.accent : colors.text)
+  const navColor = (active: boolean) => (active ? colors.sidebarAccent : colors.text)
 
   // View labels must be computed inside the component (not module-level) so
   // they re-render when the language changes.
@@ -1151,7 +1203,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     >
       <span style={{ flex: 1 }}>{VIEW_LABELS[v]}{view === v ? ' \u25C9' : ''}</span>
       {v === 'approvals' && pendingApprovals > 0 && (
-        <span style={{ border: '1px solid ' + colors.accent, color: colors.accent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
+        <span style={{ border: '1px solid ' + colors.sidebarAccent, color: colors.sidebarAccent, borderRadius: 4, minWidth: 14, textAlign: 'center', padding: '0 3px', fontSize: 10, lineHeight: '13px', userSelect: 'none' }}>{pendingApprovals}</span>
       )}
     </div>
   )
@@ -1172,6 +1224,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // persists across reloads; double-clicking the handle resets it. Mobile
   // keeps the 80% drawer.
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth)
+  useLayoutEffect(() => { onWidthChange?.(sidebarWidth) }, [sidebarWidth, onWidthChange])
   // Section order (worker selector above the project nav, or below it — the
   // divider between them swaps them) and the hover state of its grip.
   const [workersFirst, setWorkersFirst] = useState<boolean>(loadWorkersFirst)
@@ -1184,6 +1237,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const sidebarWidthRef = useRef(sidebarWidth)
   const handleResizeStart = (e: ReactMouseEvent) => {
     e.preventDefault()
+    onResizingChange?.(true)
     const startX = e.clientX
     const startW = sidebarWidthRef.current
     const onMove = (ev: MouseEvent) => {
@@ -1197,6 +1251,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       document.body.style.cursor = ''
+      onResizingChange?.(false)
     }
     document.body.style.cursor = 'col-resize'
     window.addEventListener('mousemove', onMove)
@@ -1329,6 +1384,12 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     playFullCycle()
   }
 
+  const macChrome = isMacOS() && !isMobile
+  const headerHeight = macChrome ? sidebarHeaderHeight() : VIEW_HEADER_HEIGHT
+  // In the browser WebUI the compact top-left keeps the small wordmark; in the
+  // macOS desktop shell the native window controls overlay that spot instead.
+  const showCompactLogo = macChrome && !isMacDesktopApp()
+
   const pickWorker = (id: string, navigate: boolean) => {
     onClearWorkerUnread?.(id)
     const single = workerSelectMode === 'single'
@@ -1396,16 +1457,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         (w.description || '').toLowerCase().includes(filterQuery) ||
         (w.tags || []).some(tag => tag.toLowerCase().includes(filterQuery)))
   const filterOn = workerFilterActive(workerFilter)
-  // Pinned workers sort to the top; slept workers are hidden from the inline
-  // quick list (the modal still surfaces them so they can be woken). The
-  // currently selected (watched / filtered) workers then pin ABOVE everything
-  // else — the whole point of the toggle is to say "show me this conversation",
-  // so its members must be visible at a glance without scrolling. A stable sort
-  // keeps the pinned order within each group.
+  // Pinned workers sort to the top; the currently selected (watched / filtered)
+  // workers then pin ABOVE everything else — the whole point of the toggle is to
+  // say "show me this conversation", so its members must be visible at a glance
+  // without scrolling. A stable sort keeps the pinned order within each group.
+  // Nothing here filters by sleep state: a hibernated worker is simply offline,
+  // so whether it lists is the online filter's (the reader's) call.
   const sortBy = workerFilter.sortBy === 'active' ? 'active' : 'manual'
   const canDragRows = sortBy === 'manual'
   const selectorList = (() => {
-    const visible = shownSelectorWorkers.filter(w => !sleptIds.includes(w.id))
+    const visible = shownSelectorWorkers
     if (sortBy === 'active') {
       // Most recently used first, directly from the server's stamp. Workers
       // without a stamp sink to the bottom; ties fall back to the saved manual
@@ -1521,6 +1582,52 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       })
       .map((x) => x.g)
   })()
+  // Group reorder listens on the window, not only the worker list: starting a
+  // drag folds every group for a compact list, which can shrink the list above
+  // the pointer so a lower group's drag would otherwise leave the list and
+  // stop receiving dragover events. The window listener keeps following the
+  // pointer anywhere and commits swaps against the group header midpoints.
+  useEffect(() => {
+    if (!dragGroupId || !selectorGroups) return
+    const onOver = (e: DragEvent) => {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      dragPointerYRef.current = e.clientY
+      followDragged(e.clientY)
+      const visible = selectorGroups.map((x) => x.id)
+      const idx = visible.indexOf(dragGroupId)
+      if (idx < 0) return
+      const y = e.clientY
+      let next: string[] | null = null
+      if (idx < visible.length - 1) {
+        const mid = groupHeaderMid(visible[idx + 1])
+        if (mid !== null && y > mid) {
+          next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
+        }
+      }
+      if (!next && idx > 0) {
+        const mid = groupHeaderMid(visible[idx - 1])
+        if (mid !== null && y < mid) {
+          next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
+        }
+      }
+      if (!next) return
+      captureGroupTops()
+      setGroupOrder(next)
+      saveGroupOrder(next)
+    }
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault()
+      endGroupDrag()
+    }
+    window.addEventListener('dragover', onOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', onOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [dragGroupId, selectorGroups, groupOrder])
+
   // The section is the reason-worker picker in the conversation view, and the
   // other views keep the same title around their "back to Talk" link. Only the
   // events view swaps in the project's full unit list, so only it is "workers".
@@ -1539,7 +1646,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // Both folds are always shown in resident mode (once there is a list to
   // file), even empty: a fold that only appears mid-drag would be
   // undiscoverable.
-  const residentShown = residentMode && (selectorList.length > 0 || !!dragPinId)
+  const residentShown = residentMode && (selectorList.length > 0 || !!dragPinId || !!dragRowKey)
   const residentCollapsed = collapsedWorkspaceGroups.has(RESIDENT_GROUP_ID) && !searchActive
   const temporaryCollapsed = collapsedWorkspaceGroups.has(TEMPORARY_GROUP_ID) && !searchActive
   // A drag does NOT unfold anything: a collapsed fold is a wall, so a row can
@@ -1555,8 +1662,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // translated off-screen when closed) that overlays the main area.
   // The right divider turns accent-colored and glows while the logo is dragged
   // against it, then fades when the logo leaves.
-  const accent = colors.accent
-  const accentDim = colors.accentDim
+  const accent = colors.sidebarAccent
+  const accentDim = withAlphaColor(accent, 0.6)
   const dividerColor = hittingEdge ? accent : colors.border
   const dividerGlow = hittingEdge ? 'inset -2px 0 8px ' + accentDim : 'none'
   const glowTransition = 'border-color 0.2s ease, box-shadow 0.2s ease'
@@ -1573,7 +1680,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     ? withAlphaColor(colors.inputBg, background.sidebarOpacity)
     : colors.inputBg
 
-  const rootStyle: React.CSSProperties = isMobile ? {
+  const rootStyle = {
+    ...(isMobile ? {
     position: 'fixed',
     top: 0,
     left: 0,
@@ -1589,7 +1697,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : dividerGlow,
     background: sidebarBg,
     borderRight: '1px solid ' + dividerColor,
-    padding: '0 24px 16px',
+    // Immersive status bar / home indicator: the drawer runs edge to edge, so
+    // its content pads itself clear of the notch and the gesture bar.
+    padding: 'env(safe-area-inset-top, 0px) 24px calc(16px + env(safe-area-inset-bottom, 0px))',
     display: 'flex',
     flexDirection: 'column',
     gap: 0,
@@ -1607,13 +1717,17 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // exactly. Width itself is never animated — a width drag stays 1:1 with the
     // pointer.
     marginLeft: collapsed ? -sidebarWidth : 0,
-    transition: 'margin-left 220ms cubic-bezier(0.4, 0, 0.2, 1), ' + glowTransition,
+    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
     pointerEvents: collapsed ? 'none' : undefined,
     padding: '0 16px 16px',
     display: 'flex',
     flexDirection: 'column',
     gap: 0,
-  }
+    }),
+    // Sidebar text actions (row hints, footer links) hover in the rail's own
+    // highlight colour even when it differs from the content accent.
+    ['--niq-accent' as string]: colors.sidebarAccent,
+  } as React.CSSProperties
 
   // Mobile touch: bigger text and taller hit areas so the options are easy to
   // tap on a phone. Desktop keeps the compact sizes, nudged up one pixel from
@@ -1915,78 +2029,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     padding: '6px 12px', fontSize: fontSizes.sm, color: colors.text, lineHeight: 1.4,
   }
 
-  // Line the project nav's block up with the composer when the block sits BELOW
-  // the worker selector (see the bottom band in the render below). The block's
-  // own content decides its height: when its two sections are collapsed the
-  // block is shorter than the composer's band, so it is stretched to exactly
-  // reach the composer's top border — the divider that closes the worker
-  // selector then coincides with the input box's top edge, one line across the
-  // window. Expanded, the content is taller than the target and the minimum has
-  // no effect.
-  //
-  // Geometry, bottom-up: the footer's border sits 16px (its margin) above the
-  // options area's bottom and `footerH` tall; the window keeps 16px below the
-  // sidebar (the root's padding). The divider's 1px line is the top edge of a
-  // 1px child centred in its 17px hit area, so it starts 8px (its margin) plus
-  // 8px below the band's top — its top edge then coincides with the composer's
-  // top border, which is also 1px. The window height cancels out, so the
-  // composer's measured height is all we need from outside.
-  const footerRef = useRef<HTMLDivElement>(null)
-  const bandRef = useRef<HTMLDivElement>(null)
-  // The sidebar is the fixed reference: measure its bottom band and footer and
-  // report the composer height that would put the composer's top border on the
-  // band's divider (the inverse of the old band-min-height formula). A
-  // ResizeObserver keeps this right when sections collapse or the language
-  // changes; the composer may then follow without ever moving this line.
-  const defaultHeightRef = useRef(onDefaultHeightChange)
-  defaultHeightRef.current = onDefaultHeightChange
-  useLayoutEffect(() => {
-    const band = bandRef.current
-    const footer = footerRef.current
-    if (!swapped || isMobile || !band || !footer) {
-      defaultHeightRef.current?.(undefined)
-      return
-    }
-    const divider = band.querySelector<HTMLElement>('[data-swap-divider]')
-    const views = band.querySelector<HTMLElement>('[data-section="projectViews"]')
-    const resources = band.querySelector<HTMLElement>('[data-section="projectResources"]')
-    if (!divider || !views || !resources) {
-      defaultHeightRef.current?.(undefined)
-      return
-    }
-    const outer = (el: HTMLElement, marginTop: boolean) => {
-      const cs = getComputedStyle(el)
-      return el.offsetHeight + (marginTop ? parseFloat(cs.marginTop) || 0 : 0)
-    }
-    const report = () => {
-      // The input is pinned to the COLLAPSED project nav: expanding the two
-      // sections moves the sidebar's divider up, but the composer keeps the
-      // height it has when both sections are closed (that line is its minimum
-      // and its default). Ignore each header's open-state bottom margin; the
-      // divider keeps both margins.
-      const stats = getComputedStyle(divider)
-      const collapsedBand =
-        divider.offsetHeight + (parseFloat(stats.marginTop) || 0) + (parseFloat(stats.marginBottom) || 0) +
-        outer(views, true) +
-        outer(resources, true)
-      // A zero (or missing) box is a mid-layout frame, not a real geometry: an
-      // element being remounted, or a sidebar animation. Reporting it would
-      // drop the composer to its MIN height and pin it there, which is the
-      // "sometimes shorter than the collapsed line" bug. Keep the last good
-      // value instead.
-      if (collapsedBand <= 0 || footer.offsetHeight <= 0) return
-      defaultHeightRef.current?.(
-        Math.round(collapsedBand + footer.offsetHeight + 16),
-      )
-    }
-    report()
-    const ro = new ResizeObserver(report)
-    ro.observe(divider)
-    ro.observe(views)
-    ro.observe(resources)
-    ro.observe(footer)
-    return () => ro.disconnect()
-  }, [swapped, lang, isMobile])
+  // The swapped project nav is bottom-anchored above the footer. Its collapsed
+  // geometry is intentionally fixed: swap divider 17 + 8/8 margins, section
+  // headers 20 (views, marginTop 0) and 20 + 16 marginTop (resources), footer
+  // 41 + 16 top margin and root padding 16 place its divider line 146px above
+  // the window bottom. TalkInput's desktop default/min panel height is the
+  // matching constant in layoutMetrics.ts (146px = 103px editor + 43px chrome),
+  // so the collapsed sidebar line and the composer's top border align without
+  // measuring the sidebar at runtime. Keep these metrics in sync if either
+  // the band/footer spacing or the composer chrome changes.
 
   // The project nav (views + resources) as one block: it is rendered either
   // above or below the worker selector, and it carries the collapse-all control
@@ -2001,7 +2052,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         'projectViews',
         t('sidebar.projectViews'),
         swapped ? 0 : 16,
-        projectHover ? (
+        projectHover && !isMobile ? (
           <span
             onClick={(e) => { e.stopPropagation(); toggleAllProjectSections() }}
             title={projectNavAnyOpen ? t('sidebar.section.collapseAll') : t('sidebar.section.expandAll')}
@@ -2023,9 +2074,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             {projectNavAnyOpen ? t('sidebar.section.collapseShort') : t('sidebar.section.expandShort')}
           </span>
         ) : undefined,
+        8,
+        isMobile ? { onLongPress: toggleAllProjectSections } : undefined,
       )}
       {sectionOpen('projectViews') && PROJECT_VIEW_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
-      {sectionHeader('projectResources', t('sidebar.projectResources'), 16)}
+      {sectionHeader('projectResources', t('sidebar.projectResources'), 16, undefined, 8, isMobile ? { onLongPress: toggleAllProjectSections } : undefined)}
       {sectionOpen('projectResources') && PROJECT_RESOURCE_MODES.map((v, i, all) => navRow(v, i === all.length - 1))}
     </div>
   )
@@ -2045,7 +2098,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // A row stays "live" while its own menu is open: the pointer has left the row
   // for the panel, but the row (and the dots that opened it) must keep looking
   // active until the menu closes.
-  const rowLive = (rowKey: string) => hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey
+  const dragActive = !!(dragGroupId || dragPinId || dragRowKey)
+  const rowLive = (rowKey: string) => !dragActive && (hoverId === 'row:' + rowKey || rowMenu?.rowKey === rowKey)
 
   const workerRowStyle = (rowKey: string, last = false, active = false): CSSProperties => {
     const kbFocused = keyboardFocused && keyboardRowKey === rowKey
@@ -2057,7 +2111,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : active && workerSelectMode === 'single'
         ? colors.bg
         : rowLive(rowKey) ? colors.bgLight : 'transparent',
-    boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.accent : undefined,
+    boxShadow: kbFocused ? 'inset 2px 0 0 ' + colors.sidebarAccent : undefined,
     // Rows sit flush: a gap between them would show as a dark seam between a
     // hovered row and its selected neighbour, since their backgrounds are
     // painted per row. The padding above/below is what spaces them.
@@ -2151,6 +2205,13 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const splitHint = modHint && !splitShown && !!onOpenInSplit
     const showDetailHint = modHint && !sidesHint && !splitHint && !!onOpenDetail
     const hintKind: RowHint = sidesHint ? 'sides' : splitHint ? 'split' : showDetailHint ? 'detail' : null
+    // Match the row's own active/hover fill so the hint's fade-out backdrop
+    // blends into the row rather than painting a different shade behind it.
+    const hintBg = keyboardFocused && keyboardRowKey === rowKey
+      ? colors.bgLight
+      : isActive && workerSelectMode === 'single'
+        ? colors.bg
+        : colors.bgLight
     return (
       <ContextMenuSurface
         key={rowKey}
@@ -2163,18 +2224,18 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         onMouseEnter={() => setHoverId('row:' + rowKey)}
         onMouseLeave={() => setHoverId(null)}
         onOpenMenu={(pos) => openRowMenu(pos, w.id, rowKey)}
-        {...(allowDrag ? dragPropsFor(w.id) : {})}
+        {...(allowDrag ? dragPropsFor(w.id, rowKey) : {})}
         rowId={w.id}
         rowKey={rowKey}
         style={workerRowStyle(rowKey, last, isActive)}
       >
         {workerSelectMode !== 'single' && (
-          <CheckBox active={isActive} accent={colors.accent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
+          <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
         )}
         {view === 'talk' ? (
           <>
             {nameNode(w, isActive, hintKind !== null, rowKey)}
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
           </>
         ) : (
           <>
@@ -2195,7 +2256,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 </span>
               ) : null}
             </span>
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey)}
+            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
           </>
         )}
       </ContextMenuSurface>
@@ -2210,7 +2271,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // unclipped while the slot animates.
   const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    const live = rowLive(rowKey)
+    // Phones have no hover, so keep the row's menu dots visible/tappable there.
+    const live = rowLive(rowKey) || isMobile
     const hasMeta = !!(workerActivityLabel(w) || workerAuxText(w))
     const unread = !!unreadWorkers?.has(id)
     return (
@@ -2251,8 +2313,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // The row's right end in both modes: the hover dots (rowTrailing) and the
   // Cmd/Ctrl-held hint layered in the same slot. Switching between them
   // crossfades instead of snapping: the dots fade out while the hint fades in,
-  // with no sideways movement.
-  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string) => (
+  // with no sideways movement. A gradient backdrop fades the underlying row
+  // text out before the actions begin, so a long worker name never shows
+  // through between or behind the hint labels.
+  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string) => (
     <span
       style={{
         position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
@@ -2273,39 +2337,111 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         aria-hidden={!hint}
         style={{
           position: 'absolute', right: 0, top: 0, height: 18,
-          display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
+          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
           color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
           opacity: hint ? 1 : 0,
           transition: 'opacity 0.16s ease',
-          // The hint is the row's own action (detail / split) or its own two
+          // The hint is the row's own action (detail / split) or its own
           // actions (sides): let it take the pointer while shown so it can
           // accent on hover; hidden, it must not sit over the dots.
           pointerEvents: hint ? 'auto' : 'none',
         }}
       >
+        {hint && (
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
+              background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+              pointerEvents: 'none', zIndex: 0,
+            }}
+          />
+        )}
+        <span style={{
+          position: 'relative', zIndex: 1,
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+        }}>
         {hint === 'sides' ? (
-          // Two short text actions rather than the full sentences: the hint
-          // floats over the row's right end, and "在左侧打开 / 在右侧打开"
-          // would cover the whole name. The titles carry the full wording.
-          // Plain text (no frame), accenting on hover so they read as separate
-          // clickable things rather than as part of the row's own click.
-          ([0, 1] as const).map((pi) => (
+          // Short text actions rather than full sentences: the hint floats over
+          // the row's right end, and long labels would cover the whole name.
+          // View details sits to the left of the split-side choices. Plain text
+          // (no frame), accenting on hover so each reads as its own click.
+          <>
+            {onOpenDetail && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('badge.menu.detail')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClearWorkerUnread?.(w.id)
+                  onOpenDetail(w.id)
+                }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('badge.menu.detail')}
+              </span>
+            )}
+            {([0, 1] as const).map((pi) => (
+              <span
+                key={pi}
+                role="button"
+                className="text-action"
+                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+                onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+              </span>
+            ))}
+          </>
+        ) : hint === 'split' ? (
+          <>
+            {onOpenDetail && (
+              <span
+                role="button"
+                className="text-action"
+                title={t('badge.menu.detail')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClearWorkerUnread?.(w.id)
+                  onOpenDetail(w.id)
+                }}
+                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+              >
+                {t('badge.menu.detail')}
+              </span>
+            )}
             <span
-              key={pi}
               role="button"
               className="text-action"
-              title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
-              onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+              title={t('sidebar.openSplitHint')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenInSplit?.(w.id)
+              }}
               style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
             >
-              {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+              {t('sidebar.openSplitHint')}
             </span>
-          ))
-        ) : hint === 'split' ? (
-          <span className="text-action">{t('sidebar.openSplitHint')}</span>
+          </>
         ) : hint === 'detail' ? (
-          <span className="text-action">{t('badge.menu.detail')}</span>
+          <span
+            role="button"
+            className="text-action"
+            title={t('badge.menu.detail')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClearWorkerUnread?.(w.id)
+              onOpenDetail?.(w.id)
+            }}
+            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+          >
+            {t('badge.menu.detail')}
+          </span>
         ) : null}
+        </span>
       </span>
     </span>
   )
@@ -2320,7 +2456,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   const workspaceGroupHeader = (g: { id: string; label: string; rows: WorkerInfo[]; detail: boolean }) => {
     // The menu can outlive the pointer leaving the row: keep the row looking
     // active (band + dots) while the group's own menu is open.
-    const hovered = hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id
+    const hovered = !dragActive && (hoverId === 'ws:' + g.id || unitMenu?.workspace === g.id)
     const collapsed = collapsedWorkspaceGroups.has(g.id) && !searchActive
     // Alt held over the hovered header: its plus and dots step aside for the
     // 查看详情 hint, and a click opens the workspace's detail dialog instead of
@@ -2342,11 +2478,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           const r = e.currentTarget.parentElement?.getBoundingClientRect()
           dragGrabRef.current = { offsetY: r ? e.clientY - r.top : 0 }
           dragPointerYRef.current = e.clientY
-          // Fold everything for the drag: with the groups compact the insertion
-          // order is readable at a glance, and the pointer is never chasing a
-          // 4000px group. Restored on drag end.
-          dragFoldRef.current = collapsedWorkspaceGroups
-          if (selectorGroups) setCollapsedWorkspaceGroups(new Set(selectorGroups.map((x) => x.id)))
+          // Keep every group as-is: the whole wrapper (header + its rows)
+          // travels with the pointer, and the reader's fold state is untouched.
           e.dataTransfer.effectAllowed = 'move'
           // Name the operation before the first dragover answers (see the pin
           // listener above): otherwise WebKit paints the copy badge first.
@@ -2389,7 +2522,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           style={{
             width: 16, height: 16, flexShrink: 0,
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || collapsed ? 1 : 0,
+            opacity: hovered || collapsed || isMobile ? 1 : 0,
             transition: 'opacity 0.12s',
           }}
         >
@@ -2421,8 +2554,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             style={{
               flexShrink: 0, cursor: 'pointer', userSelect: 'none', position: 'relative',
               display: 'inline-block', width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-              opacity: hovered ? 1 : 0,
-              pointerEvents: hovered ? 'auto' : 'none',
+              opacity: hovered || isMobile ? 1 : 0,
+              pointerEvents: hovered || isMobile ? 'auto' : 'none',
               transition: 'opacity 0.12s',
             }}
           >
@@ -2445,9 +2578,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
               color: colors.textDimmed,
               // Revealed by hovering the row; it keeps its slot either way, so
-              // the title does not shift when it appears.
-              opacity: hovered ? 1 : 0,
-              pointerEvents: hovered ? 'auto' : 'none',
+              // the title does not shift when it appears. Phones have no hover,
+              // so keep it visible there for direct tapping.
+              opacity: hovered || isMobile ? 1 : 0,
+              pointerEvents: hovered || isMobile ? 'auto' : 'none',
               transition: 'opacity 0.12s',
             }}
           >
@@ -2461,7 +2595,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // One fold header of the flat list: same row metrics as every other selector
   // row, with the workspace headers' chevron and hover band.
   const residentGroupHeader = (groupId: string, label: string, open: boolean) => {
-    const hovered = hoverId === groupId
+    const hovered = !dragActive && hoverId === groupId
     return (
       <div
         data-resident-header={groupId}
@@ -2493,7 +2627,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           style={{
             width: 16, height: 16, flexShrink: 0,
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            opacity: hovered || !open ? 1 : 0,
+            opacity: hovered || !open || isMobile ? 1 : 0,
             transition: 'opacity 0.12s',
           }}
         >
@@ -2522,11 +2656,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // stopping at a header. Other group boundaries (workspaces, tags) stay
   // uncrossable, as a move there would mean something else.
   const rowDragAt = (sc: HTMLElement, y: number) => {
-    if (!dragPinId || !canDragRows) return
+    if (!dragPinId || !dragRowKey || !canDragRows) return
     workerPointerYRef.current = y
     followDraggedWorker(y)
     const rows = [...sc.querySelectorAll('[data-worker-row]')] as HTMLElement[]
-    const row = rows.find((r) => r.getAttribute('data-worker-row') === dragPinId)
+    const row = rows.find((r) => r.getAttribute('data-row-key') === dragRowKey)
     if (!row) return
     const mid = (el: HTMLElement) => layoutTopOf(el) + el.offsetHeight / 2
     const groupOf = (el: HTMLElement) => el.closest('[data-group-wrapper]')?.getAttribute('data-group-wrapper') ?? ''
@@ -2576,6 +2710,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (fold !== sourceFold) {
       captureWorkerTops()
       setTemporary(dragPinId, fold === TEMPORARY_GROUP_ID)
+      // The fold id is part of the occurrence key; follow the row into its
+      // new fold so it stays the dragged row after the re-render.
+      setDragRowKey(rowKeyOf(fold, dragPinId))
       if (target) moveWorkerOrder(dragPinId, target, before, visible)
       setPrefTick((x) => x + 1)
       return
@@ -2597,48 +2734,52 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       )}
       <div data-sidebar-root="" style={rootStyle}>
       {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
-          is invisible). At its vertical centre sits the collapse control: a
-          solid rect with a left arrow, centred on the divider line, which hides
-          the sidebar (its colour mirrors the old grip's hover). */}
+          is invisible). Hiding the sidebar lives in the header toggle. */}
       {!isMobile && (
-        <>
-          <div
-            onMouseDown={handleResizeStart}
-            onDoubleClick={handleResizeReset}
-            title={t('sidebar.resize.tooltip')}
-            style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
-          />
-          {onHideSidebar && (
-            // Centred on the divider line: half the control rides over the
-            // conversation, which is what makes it read as the edge's handle
-            // rather than a box parked at the end of the sidebar.
-            <div
-              onMouseDown={(e) => e.stopPropagation()}
-              style={{ position: 'absolute', top: '50%', right: -(GRIP_THICKNESS / 2), transform: 'translateY(-50%)', zIndex: 7 }}
-            >
-              <ChevronButton direction="left" onClick={onHideSidebar} title={t('sidebar.hide')} width={GRIP_THICKNESS} height={GRIP_LENGTH} />
-            </div>
-          )}
-        </>
+        <div
+          onMouseDown={handleResizeStart}
+          onDoubleClick={handleResizeReset}
+          title={t('sidebar.resize.tooltip')}
+          style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 12, cursor: 'col-resize', zIndex: 5, userSelect: 'none' }}
+        />
       )}
       {/* Fixed header (close + logo + project) — never scrolls.
           Bleeds to the sidebar's edges (negating the root padding) so its
           overflow clips the logo exactly at the right divider instead of
           letting it paint over the main content area. */}
       <div
+        {...(isMacDesktopApp() ? { 'data-tauri-drag-region': '' } : {})}
         style={{
-          flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`, padding: `0 ${contentPadX}px`,
-          borderBottom: '1px solid ' + colors.border,
-          height: VIEW_HEADER_HEIGHT,
+          flexShrink: 0, overflow: 'hidden', position: 'relative', margin: `0 -${edgePadX}px`,
+          padding: macChrome ? `0 ${Math.max(0, contentPadX - 10)}px 0 ${contentPadX}px` : `0 ${contentPadX}px`,
+          borderBottom: macChrome ? 'none' : '1px solid ' + colors.border,
+          height: headerHeight,
           display: 'flex', alignItems: 'center',
           ...contextMenuElementStyle,
         }}
       >
+      {macChrome ? (
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {showCompactLogo && (
+            <span
+              style={{
+                display: 'inline-flex', alignItems: 'center', flexShrink: 0,
+                marginLeft: 0, color: colors.sidebarAccent,
+                fontSize: 20, lineHeight: 1,
+                fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold',
+                userSelect: 'none', WebkitUserSelect: 'none',
+              }}
+            >
+              <LogoWordmark />
+            </span>
+          )}
+        </div>
+      ) : (<>
       {/* Logo band — the wordmark alone is a control: clicking it (or dragging
           it to the divider) plays its flip. The band's empty space is inert, so
           a stray click in the header no longer hides the sidebar. */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.accent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
+        <h2 ref={logoWrapRef} style={{ position: 'relative', margin: '0 0 0 -3px', lineHeight: 1, color: colors.sidebarAccent, fontSize: 36, fontFamily: "'SomeType Mono', 'Fira Mono', 'PT Mono', monospace", fontWeight: 'bold', transition: 'color 0.2s ease' }}>
           <span
             ref={logoRef}
             onClick={onLogoClick}
@@ -2688,7 +2829,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           // the icon just needs a short fade/grow, not a full-duration match.
           transition: dragging ? 'none' : 'opacity 0.12s ease, transform 0.12s ease, fill 0.2s ease',
           width: 28, height: 28, display: 'block', cursor: 'pointer',
-          userSelect: 'none', WebkitUserSelect: 'none', color: colors.accent, fill: colors.accent,
+          userSelect: 'none', WebkitUserSelect: 'none', color: colors.sidebarAccent, fill: colors.sidebarAccent,
         }}
       >
         <title>{t('sidebar.logo.pattern.tooltip')}</title>
@@ -2698,6 +2839,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <rect x="2000" y="2000" width="1000" height="1000" />
         <rect x="500" y="2000" width="1000" height="1000" />
       </svg>
+      </>)}
       </div>
 
       {/* Options between the fixed header and footer. NOT scrollable: the
@@ -2730,7 +2872,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           flexDirection: 'column',
         }}>
           {!swapped && swapDivider}
-          {sectionHeader('workerSelector', selectorTitle, swapped ? 16 : 0, (
+          {sectionHeader('workerSelector', selectorTitle, swapped ? (macChrome ? 6 : 16) : 0, (
             <span
               onClick={e => e.stopPropagation()}
               style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 400 }}
@@ -2754,7 +2896,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                   flexShrink: 0, cursor: 'pointer', userSelect: 'none',
                   display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                   width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4,
-                  color: (searchOpen || workerFilter.query !== '') ? colors.accent : colors.textDim,
+                  color: (searchOpen || workerFilter.query !== '') ? colors.sidebarAccent : colors.textDim,
                 }}
               >
                 {/* A drawn magnifier: a ring plus a handle, crisp at this size. */}
@@ -2847,7 +2989,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               />
             </div>
           )}
-          {selectorIsPicker ? (<>
+          <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          {selectorIsPicker && (<>
           {/* Worker list, height-capped to ~10 rows; the rest scrolls so a long
               list doesn't sprawl down the sidebar. overflowY:auto makes the
               flex automatic min-height 0, so it must not shrink (flexShrink:0)
@@ -2870,37 +3013,6 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // other side of the pointer by the dragged height, so the same
             // midpoint cannot ask for the swap back: no oscillation.
             onDragOver={(e) => {
-              if (dragGroupId) {
-                if (!selectorGroups) return
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-                dragPointerYRef.current = e.clientY
-                // The dragged group tracks the pointer between reorders too,
-                // not only when a threshold is crossed.
-                followDragged(e.clientY)
-                const visible = selectorGroups.map((x) => x.id)
-                const idx = visible.indexOf(dragGroupId)
-                if (idx < 0) return
-                const y = e.clientY
-                let next: string[] | null = null
-                if (idx < visible.length - 1) {
-                  const mid = groupHeaderMid(visible[idx + 1])
-                  if (mid !== null && y > mid) {
-                    next = [...visible.slice(0, idx), visible[idx + 1], visible[idx], ...visible.slice(idx + 2)]
-                  }
-                }
-                if (!next && idx > 0) {
-                  const mid = groupHeaderMid(visible[idx - 1])
-                  if (mid !== null && y < mid) {
-                    next = [...visible.slice(0, idx - 1), visible[idx], visible[idx - 1], ...visible.slice(idx + 1)]
-                  }
-                }
-                if (!next) return
-                captureGroupTops()
-                setGroupOrder(next)
-                saveGroupOrder(next)
-                return
-              }
               if (!dragPinId) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
@@ -2915,10 +3027,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               else stopAutoScroll()
             }}
             onDrop={(e) => {
-              if (dragGroupId) {
-                e.preventDefault()
-                endGroupDrag()
-              } else if (dragPinId) {
+              if (dragPinId) {
                 e.preventDefault()
                 endWorkerDrag()
               }
@@ -2961,19 +3070,15 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               </div>
             ))}
           {/* Nothing to show: every worker is offline, nothing matches the
-              search, all the online/matching ones are hibernated (they are
-              still reachable via the expanded picker), or workspace grouping
-              found no linked units. Say which instead of leaving a blank
-              stretch under the header. */}
+              search, or workspace grouping found no linked units. Say which
+              instead of leaving a blank stretch under the header. */}
           {selectorRowCount === 0 && (
             <div style={{ color: colors.textDimmed, fontSize: fontSizes.sm, padding: '2px ' + contentPadX + 'px' }}>
               {filterOn
                 ? t('sidebar.workerSelector.noMatch')
                 : selectorGroups !== null
                   ? t('sidebar.workerSelector.groupBy.empty')
-                  : shownSelectorWorkers.length > 0
-                    ? t('sidebar.workerSelector.allSlept')
-                    : t('sidebar.workerSelector.noOnline')}
+                  : t('sidebar.workerSelector.noOnline')}
             </div>
           )}
           </div>
@@ -2994,7 +3099,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               <div>{t('sidebar.keyboard.hint.menu')}</div>
             </div>
           )}
-          </>) : (
+          </>)}
+          {(!selectorIsPicker || leavingTalkLink) && (
             // No worker list here — just a plain text link, styled like the
             // footer's resource link: no hover background, only a tint to the
             // accent. Clicking it does exactly what clicking the talk view does.
@@ -3002,14 +3108,23 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             // just the words: with nothing else to click there, a dead region
             // around the only control only makes it harder to hit.
             <div
-              className="back-to-talk-link"
-              style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', '--link-idle': colors.textDimmed, '--link-hover': colors.accent, fontSize: optSize, lineHeight: optLine } as CSSProperties}
-              onClick={() => { setView('talk'); onNavigate() }}
+              className={'back-to-talk-link' + (leavingTalkLink ? ' is-leaving' : '')}
+              aria-hidden={selectorIsPicker || undefined}
+              style={{
+                ...(leavingTalkLink
+                  ? { position: 'absolute', inset: 0, zIndex: 2, background: sidebarBg }
+                  : { flex: '1 1 auto', minHeight: 0 }),
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                '--link-idle': colors.textDimmed, '--link-hover': colors.sidebarAccent,
+                fontSize: optSize, lineHeight: optLine,
+              } as unknown as CSSProperties}
+              onClick={selectorIsPicker ? undefined : leaveForTalk}
               title={t('sidebar.backToTalk')}
             >
               {t('sidebar.backToTalk')}
             </div>
           )}
+          </div>
 
         </div>
       )}
@@ -3017,11 +3132,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       {/* Swapped order: the project nav sits below the worker selector, and the
           divider between them closes the worker block (flush, like it opens the
           nav otherwise). The band is pinned to the bottom of the options area
-          at its natural height; its measured height is the reference the
-          composer's default size is derived from, so this line never follows a
-          manually resized input. */}
+          at its natural height; its collapsed metrics match TALK_COMPOSER_PANEL_H
+          in layoutMetrics.ts, so its divider aligns with the composer's minimum
+          without reacting to the composer's dragged height. */}
       {swapped && (
-        <div ref={bandRef} style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flexShrink: 0, marginTop: 'auto', display: 'flex', flexDirection: 'column' }}>
           {swapDivider}
           {projectNav}
         </div>
@@ -3054,7 +3169,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           back to the project we came from) and one "⋯" menu holding the theme /
           language / notification controls. Its top border is the line that
           splits the sidebar's two regions (see footerStyle). */}
-      <div ref={footerRef} style={footerStyle}>
+      <div style={footerStyle}>
         {mode === 'project' && project ? (
           // The link is only as wide as its text: the hover band of the
           // sidebar's other controls, with no colour change and no fill across
@@ -3115,8 +3230,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
               }}
             >
               {/* Theme is a three-way choice, not a switch: 自动 follows the OS,
-                  the other two pin a palette. Keeping the menu open lets the
-                  user compare the two themes without reopening it. */}
+                  the other two pin a palette. Picking a mode closes the menu. */}
               <div style={{ ...footerMenuRow, cursor: 'default' }}>
                 <span style={footerMenuLabel}>{t('theme.label')}</span>
                 <ChoicePills
@@ -3126,18 +3240,24 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                     { value: 'dark', label: t('theme.state.dark') },
                     { value: 'light', label: t('theme.state.light') },
                   ]}
-                  onChange={setThemeMode}
+                  onChange={(v) => {
+                    setThemeMode(v)
+                    setPreviewScheme(null)
+                    setSchemeQuery('')
+                    setSchemeMenuOpen(false)
+                    setFooterMenuOpen(false)
+                  }}
                 />
               </div>
-              {/* Color scheme row: one line, click toggles the grouped schemes
-                  submenu (it stays open while the pointer moves away);
-                  hovering a scheme previews it globally, clicking confirms it. */}
+              {/* Color scheme row: hover previews a scheme globally, clicking
+                  confirms it and closes the footer flyout (and its submenu). */}
               <div style={{ position: 'relative' }}>
                 <div
                   style={{ ...footerMenuRow, cursor: 'pointer' }}
                   aria-expanded={schemeMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation()
+                    setToneMenuOpen(false)
                     if (schemeMenuOpen) { setPreviewScheme(null); setSchemeQuery('') }
                     setSchemeMenuOpen(v => !v)
                   }}
@@ -3196,7 +3316,14 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                   className={previewing ? 'btn-hover is-active' : 'btn-hover'}
                                   onMouseDown={(e) => e.preventDefault()}
                                   onMouseEnter={() => setPreviewScheme(sc)}
-                                  onClick={(e) => { e.stopPropagation(); confirmScheme(sc.id) }}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    confirmScheme(sc.id)
+                                    setPreviewScheme(null)
+                                    setSchemeQuery('')
+                                    setSchemeMenuOpen(false)
+                                    setFooterMenuOpen(false)
+                                  }}
                                   style={{ ...schemeSubmenuRow }}
                                 >
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
@@ -3205,7 +3332,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                                     <span style={{ width: 10, height: 10, borderRadius: 3, background: sc.colors.inputBg, border: '1px solid ' + colors.border }} />
                                   </span>
                                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{schemeLabel(sc)}</span>
-                                  {selected && <span style={{ color: colors.accent, flexShrink: 0 }}>{'✓'}</span>}
+                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
                                 </div>
                               )
                             })}
@@ -3240,14 +3367,20 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.manage')}</span>
-                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          {visibleSchemeCount < schemes.length && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0 }} />}
                         </div>
+                        {/* Background image row: clicking it opens the
+                            per-scheme background drawer; the switch turns
+                            this scheme's image on/off without leaving the
+                            menu. Hover-previewing another scheme edits that
+                            hovered scheme, and opening the drawer confirms
+                            it first so the drawer and switch agree. */}
                         <div
                           className="btn-hover"
-                          style={{ ...schemeSubmenuRow }}
+                          style={{ ...schemeSubmenuRow, paddingRight: 10 }}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setPreviewScheme(null)
+                            if (previewScheme) confirmScheme(previewScheme.id)
                             setSchemeQuery('')
                             setSchemeMenuOpen(false)
                             setFooterMenuOpen(false)
@@ -3255,7 +3388,79 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                           }}
                         >
                           <span style={{ flex: 1 }}>{t('theme.scheme.background')}</span>
-                          {background.enabled !== false && background.image && <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.accent, flexShrink: 0 }} />}
+                          <span
+                            role="switch"
+                            aria-checked={!!background.image && background.enabled !== false}
+                            aria-disabled={!background.image || undefined}
+                            aria-label={t('theme.background.title')}
+                            title={background.image ? undefined : t('theme.background.unavailable')}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!background.image) {
+                                if (previewScheme) confirmScheme(previewScheme.id)
+                                setSchemeQuery('')
+                                setSchemeMenuOpen(false)
+                                setFooterMenuOpen(false)
+                                setThemeDrawer({ kind: 'background' })
+                                return
+                              }
+                              setBackground({ enabled: background.enabled === false })
+                            }}
+                            style={{
+                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                              cursor: background.image ? 'pointer' : 'default',
+                              background: background.image && background.enabled !== false ? colors.sidebarAccent : colors.border,
+                              transition: 'background 0.15s ease',
+                              opacity: background.image ? 1 : 0.45,
+                            }}
+                          >
+                            <span style={{
+                              position: 'absolute', top: 3, left: background.image && background.enabled !== false ? 17 : 3,
+                              width: 14, height: 14, borderRadius: '50%',
+                              background: background.image && background.enabled !== false ? colors.onAccent : colors.bg,
+                              transition: 'left 0.15s ease',
+                            }} />
+                          </span>
+                        </div>
+                        {/* Surface texture toggle lives alongside the per-scheme
+                            background image row. It always renders so toggling
+                            or previewing a scheme never changes the submenu
+                            height; schemes without a texture dim the switch
+                            and ignore clicks. */}
+                        <div
+                          className="btn-hover"
+                          role="switch"
+                          aria-checked={!!activeScheme.textureCss && textureEnabled}
+                          aria-disabled={!activeScheme.textureCss || undefined}
+                          aria-label={t('theme.texture.label')}
+                          title={activeScheme.textureCss ? undefined : t('theme.texture.unavailable')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (!activeScheme.textureCss) return
+                            setTextureEnabled(!textureEnabled)
+                          }}
+                          style={{
+                            ...schemeSubmenuRow,
+                            opacity: activeScheme.textureCss ? 1 : 0.45,
+                          }}
+                        >
+                          <span style={{ flex: 1 }}>{t('theme.texture.label')}</span>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              position: 'relative', width: 34, height: 20, borderRadius: 10, flexShrink: 0,
+                              cursor: activeScheme.textureCss ? 'pointer' : 'default',
+                              background: activeScheme.textureCss && textureEnabled ? colors.sidebarAccent : colors.border,
+                              transition: 'background 0.15s ease',
+                            }}
+                          >
+                            <span style={{
+                              position: 'absolute', top: 3, left: activeScheme.textureCss && textureEnabled ? 17 : 3,
+                              width: 14, height: 14, borderRadius: '50%',
+                              background: activeScheme.textureCss && textureEnabled ? colors.onAccent : colors.bg,
+                              transition: 'left 0.15s ease',
+                            }} />
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -3285,11 +3490,92 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                       onChange={(v) => {
                         // Blocked: the value cannot move, but the click still
                         // re-checks the permission (the hook re-reads it).
+                        if (v === 'off') setToneMenuOpen(false)
                         if (notifyPermission === 'denied') { onToggleNotify?.(); return }
                         if ((v === 'on') !== notifyOn) onToggleNotify?.()
                       }}
                     />
                   </span>
+                </div>
+              )}
+              {notifyPermission !== 'unsupported' && notifyOn && (
+                <div
+                  style={{ ...footerMenuRow, cursor: 'default' }}
+                  title={t('sidebar.notify.sound.hint')}
+                >
+                  <span style={footerMenuLabel}>{t('sidebar.notify.sound.label')}</span>
+                  <ChoicePills
+                    value={notifySound ? 'on' : 'off'}
+                    options={[
+                      { value: 'off', label: t('sidebar.notify.switch.off') },
+                      { value: 'on', label: t('sidebar.notify.switch.on') },
+                    ]}
+                    onChange={(v) => {
+                      if (v === 'off') setToneMenuOpen(false)
+                      onSetNotifySound?.(v === 'on')
+                    }}
+                  />
+                </div>
+              )}
+              {notifyPermission !== 'unsupported' && notifyOn && notifySound && (
+                <div style={{ position: 'relative' }}>
+                  <div
+                    style={{ ...footerMenuRow, cursor: 'pointer' }}
+                    aria-expanded={toneMenuOpen}
+                    title={t('sidebar.notify.tone.hint')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSchemeMenuOpen(false)
+                      setPreviewScheme(null)
+                      setSchemeQuery('')
+                      setToneMenuOpen(v => !v)
+                    }}
+                  >
+                    <span style={footerMenuLabel}>{t('sidebar.notify.tone.label')}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, color: colors.text }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(`sidebar.notify.tone.${notifyTone}`)}</span>
+                      <span style={{ color: colors.textDimmed, flexShrink: 0 }}>{'›'}</span>
+                    </span>
+                  </div>
+                  {toneMenuOpen && (
+                    <div
+                      className="notify-tone-submenu"
+                      style={{ position: 'absolute', left: '100%', bottom: 0, paddingLeft: 6, zIndex: 70 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{
+                        width: 172, background: colors.overlayBg, border: '1px solid ' + colors.border,
+                        borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
+                        padding: '4px 0',
+                        maxHeight: 'min(520px, calc(100vh - 140px))', overflowY: 'auto',
+                      }}>
+                        {NOTIFICATION_TONE_GROUPS.map((group, gi) => (
+                          <div key={group.key} style={gi ? { borderTop: '1px solid ' + colors.border, marginTop: 4, paddingTop: 4 } : undefined}>
+                            <div style={{ padding: '4px 12px 2px', fontSize: fontSizes.xs, color: colors.textDimmed }}>
+                              {t(`sidebar.notify.tone.group.${group.key}`)}
+                            </div>
+                            {group.tones.map((id) => {
+                              const selected = id === notifyTone
+                              return (
+                                <div
+                                  key={id}
+                                  className={selected ? 'btn-hover is-active' : 'btn-hover'}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onSetNotifyTone?.(id)
+                                  }}
+                                  style={{ ...schemeSubmenuRow }}
+                                >
+                                  <span style={{ flex: 1 }}>{t(`sidebar.notify.tone.${id}`)}</span>
+                                  {selected && <span style={{ color: colors.sidebarAccent, flexShrink: 0 }}>{'✓'}</span>}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               <div style={{ ...footerMenuRow, cursor: 'default' }}>
@@ -3403,8 +3689,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         <WorkerRowMenu
           x={rowMenu.x}
           y={rowMenu.y}
+          title={(() => { const w = workers.find(x => x.id === rowMenu.id); return w?.label || w?.id || rowMenu.id })()}
           anchor={rowMenu.viaDots ? 'center' : 'point'}
-          slept={sleptIds.includes(rowMenu.id)}
+          asleep={rowMenuAsleep}
           mentionable={rowMenuMentionable}
           onMention={() => onMention?.(rowMenu.id)}
           onDetail={onOpenDetail ? () => onOpenDetail(rowMenu.id) : undefined}
@@ -3419,7 +3706,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             onToggleTemporary: () => setTemporary(rowMenu.id, isResident(rowMenu.id)),
           } : {})}
           {...(canDragRows ? { onMoveTop: () => moveWorkerToTop(rowMenu.id) } : {})}
-          onToggleSleep={() => toggleSlept(rowMenu.id)}
+          {...(rowMenuCanSleep ? { onToggleSleep: () => { void toggleSleep(rowMenu.id) } } : {})}
           onClose={() => setRowMenu(null)}
         />
       )}
@@ -3474,31 +3761,69 @@ function LogoWordmark() {
 // margin (so the title does not jump when folded) and drops its bottom one:
 // the 16px divider that closes every section supplies the other half, which
 // leaves the lone title centred in its strip.
-function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highlighted, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
+function SectionHeader({ label, collapsed, onToggle, onLongPress, disabled, keepMargin, highlighted, colors, size, marginTop, marginBottom = 8, right, sectionId }: { label: string; collapsed: boolean; onToggle: () => void; onLongPress?: () => void; disabled?: boolean; keepMargin?: boolean; highlighted?: boolean; colors: Palette; size: number; marginTop: number; marginBottom?: number; right?: React.ReactNode; sectionId?: string }) {
   const { t } = useI18n()
+  const lpTimer = useRef<number | null>(null)
+  const lpStart = useRef<{ x: number; y: number } | null>(null)
+  const lpHit = useRef(false)
+  const clearLp = () => {
+    if (lpTimer.current != null) {
+      window.clearTimeout(lpTimer.current)
+      lpTimer.current = null
+    }
+    lpStart.current = null
+  }
+  useEffect(() => () => clearLp(), [])
   return (
     <strong
       role={disabled ? undefined : 'button'}
       data-section={sectionId}
       aria-expanded={disabled ? undefined : !collapsed}
       title={disabled ? undefined : collapsed ? t('sidebar.section.expand') : t('sidebar.section.collapse')}
-      onClick={disabled ? undefined : onToggle}
+      onClick={disabled ? undefined : () => {
+        // A long-press on the project section header toggles both project
+        // sections (the desktop hover button's action); suppress the tap that
+        // ends the same gesture.
+        if (lpHit.current) { lpHit.current = false; return }
+        onToggle()
+      }}
+      onTouchStart={onLongPress ? (e) => {
+        if (disabled || e.touches.length !== 1) return
+        const t0 = e.touches[0]
+        lpHit.current = false
+        clearLp()
+        lpStart.current = { x: t0.clientX, y: t0.clientY }
+        lpTimer.current = window.setTimeout(() => {
+          lpTimer.current = null
+          lpHit.current = true
+          onLongPress()
+        }, 500)
+      } : undefined}
+      onTouchMove={onLongPress ? (e) => {
+        const t0 = e.touches[0]
+        const st = lpStart.current
+        if (!t0 || !st) return
+        if (Math.hypot(t0.clientX - st.x, t0.clientY - st.y) > 12) clearLp()
+      } : undefined}
+      onTouchEnd={onLongPress ? clearLp : undefined}
+      onTouchCancel={onLongPress ? clearLp : undefined}
       className="section-header"
       style={{
         '--section-arrow': colors.textDim,
-        '--section-arrow-hover': colors.accent,
+        '--section-arrow-hover': colors.sidebarAccent,
         display: 'flex', alignItems: 'center', gap: 8,
         marginTop,
         // A collapsed section has no body, so its bottom margin would read as
         // dead space. A header that folds something else (the worker title's
         // groups) keeps its margin: only the content inside folds.
         marginBottom: collapsed && !keepMargin ? 0 : marginBottom,
-        color: highlighted ? colors.accent : colors.textDim, fontSize: size, fontWeight: 400,
+        color: highlighted ? colors.sidebarAccent : colors.textDim, fontSize: size, fontWeight: 400,
         // A fixed line box: CJK and Latin faces set their own default leading,
         // so an unpinned line height makes every section a few pixels taller in
         // one language than the other (and the sidebar's bottom line move).
         lineHeight: '20px',
         cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
+        WebkitTouchCallout: 'none',
       } as CSSProperties}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
@@ -3524,11 +3849,15 @@ function SectionHeader({ label, collapsed, onToggle, disabled, keepMargin, highl
 // block (label or id) on the left and the meta block (id + activity wording)
 // on the right. The hovered block takes priority and keeps its whole natural
 // width; the other takes the remaining room and fades at its clipped edge with
-// a gradient mask. With no hover the name block wins by default.
-function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
+// a gradient mask. With no hover the name block wins by default, except when
+// there is an activity status pill (e.g. 工作中): then the meta block wins so
+// the pill stays whole and the left-hand text gives way. Once the pointer is
+// on the row, priority follows the pointer instead.
+const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
   name: string
   // The row under the pointer. Leaving it returns the blocks to the default
-  // (name) priority; moving between them does not.
+  // priority (meta when a status pill is present, name otherwise); moving
+  // between them keeps the pointer's choice.
   rowHovered?: boolean
   // Cmd/Ctrl-held detail mode shows only the leftmost remark/ID (the caller
   // adds the 查看详情 hint on the right): the meta block fades out in place.
@@ -3545,8 +3874,11 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   lineHeight: number | string
   idFontSize: number
 }) {
-  const [preferMeta, setPreferMeta] = useState(false)
-  useEffect(() => { if (!rowHovered) setPreferMeta(false) }, [rowHovered])
+  // null = the pointer has not chosen (or the row is not hovered): fall back
+  // to the status-pill default below. While hovered, the pointer position
+  // sets an explicit preference.
+  const [preferMeta, setPreferMeta] = useState<boolean | null>(null)
+  useEffect(() => { if (!rowHovered) setPreferMeta(null) }, [rowHovered])
   // Priority follows the POINTER, measured against the blocks' natural widths
   // and the row's box -- not against their current (animated) widths. Deciding
   // from the rendered layout fed back into itself: changing a width moved the
@@ -3577,7 +3909,9 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   const metaInnerRef = useRef<HTMLSpanElement>(null)
   const hasMetaContent = !!aux || !!status
   const hasMeta = !hideMeta && hasMetaContent
-  const metaWins = preferMeta && !hideMeta
+  // An activity pill (工作中 / 限流重试中 / 压缩中) outranks the left text by
+  // default; without one the name keeps its normal default priority.
+  const metaWins = !hideMeta && (preferMeta ?? !!status)
 
   const measure = () => {
     const nb = nameBlockRef.current
@@ -3603,15 +3937,38 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
   }, [name, aux, status, preferMeta])
 
   // Explicit widths: the preferred block keeps its natural width (capped at
-  // the row), the other takes the remainder. Both animate, so moving the
-  // pointer between the two blocks glides instead of jumping.
+  // the row), the other takes the remainder. Hover priority, the trailing
+  // dots slot and text changes glide via a width transition; the one exception
+  // is an activity pill appearing/changing (工作中 / 压缩中 / 限流重试中): those
+  // switches land in one commit so the labels do not slide left and right,
+  // while the pill itself still fades quietly via CSS.
   const GAP = 6
   const avail = Math.max(0, dims.row - (hasMeta ? GAP : 0))
   const prefW = dims.row > 0 ? Math.min(metaWins ? dims.meta : dims.name, avail) : undefined
   const otherW = prefW !== undefined ? Math.max(0, avail - prefW) : undefined
   const nameW = metaWins ? otherW : prefW
   const metaW = metaWins ? prefW : otherW
-  const widthTransition = 'width 0.18s ease'
+  // Suppress the width transition for the status-change commit and its
+  // follow-up measure commit (new pill width arrives via setDims), then restore
+  // it for ordinary hover/row-width transitions.
+  const suppressWidthRef = useRef(false)
+  const prevStatusRef = useRef(status)
+  if (prevStatusRef.current !== status) {
+    prevStatusRef.current = status
+    suppressWidthRef.current = true
+  }
+  const widthTransition = suppressWidthRef.current ? 'none' : 'width 0.18s ease'
+  useLayoutEffect(() => {
+    if (!suppressWidthRef.current) return
+    let inner = 0
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => { suppressWidthRef.current = false })
+    })
+    return () => {
+      cancelAnimationFrame(outer)
+      cancelAnimationFrame(inner)
+    }
+  }, [status, dims])
 
   // The preferred block may take the full row minus the 6px gap to the other
   // block; the other block shrinks to whatever is left.
@@ -3635,7 +3992,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
       onMouseMove={(e) => decideFromPointer(e.clientX)}
       style={{
         display: 'flex', alignItems: 'center', gap: GAP,
-        color: active ? colors.accent : colors.textMuted, fontSize, lineHeight,
+        color: active ? colors.sidebarAccent : colors.textMuted, fontSize, lineHeight,
         flex: '1 1 auto', minWidth: 0, transition: 'color 0.12s',
       }}
     >
@@ -3682,7 +4039,7 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
                 style={{
                   // Marker pill: the active theme colour is its background,
                   // with the theme's on-accent ink for contrast.
-                  background: colors.accent,
+                  background: colors.sidebarAccent,
                   color: colors.onAccent,
                   padding: '0 6px',
                   borderRadius: 4,
@@ -3697,4 +4054,4 @@ function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status,
       )}
     </span>
   )
-}
+})

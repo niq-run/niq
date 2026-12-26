@@ -352,6 +352,9 @@ func TestHandleRunStampsDelegation(t *testing.T) {
 	if rel.ParentRequestID != "c1" {
 		t.Fatalf("ParentRequestID = %q, want c1", rel.ParentRequestID)
 	}
+	if rel.OriginWorkerID != "caller" {
+		t.Fatalf("OriginWorkerID = %q, want caller", rel.OriginWorkerID)
+	}
 	if rel.TraceID != "t" {
 		t.Fatalf("TraceID = %q, want t", rel.TraceID)
 	}

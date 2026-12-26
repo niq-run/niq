@@ -41,7 +41,7 @@ Where to listen is resolved **before** the daemon is spawned, in
 1. an explicit switch — `--addr`, or the per-run `--remote` / `--local`
    (`startRequest`; `runShell` uses `fs.Visit` so "not set" stays
    distinguishable from "set to the default");
-2. the remembered preference in `<root>/common/config.json`
+2. the remembered preference in `<root>/gateway/host/config.json`
    (`{"default_addr": ":9527"}`);
 3. `defaultAddr` (loopback).
 
@@ -60,7 +60,7 @@ already a `--addr` argument.
 
 **Auth is a precondition for a remote bind.** `--remote` fails outright without
 credentials. A remembered or prompted non-loopback address is ignored instead
-(loopback is used, with an explanation) when `common/auth.json` has no
+(loopback is used, with an explanation) when `gateway/host/auth.json` has no
 credentials — credentials can be deleted after the fact, and a silent
 unauthenticated exposure is worse than a local-only start the operator can see.
 An explicit `--addr` still binds regardless, which is what the docs promise;
@@ -70,8 +70,8 @@ The status report prints the exposure (`loopback only` / `all interfaces` /
 `on <host>`) plus, when remote-reachable, the URL another machine would open
 (`helper.LanAddr` provides a concrete address for a wildcard bind).
 
-`config.json` is deliberately **not** `shell.json`: the latter is the live
-pid/bound record, cleared on stop, and a stale one reads as "not running". The
+`gateway/host/config.json` is deliberately **not** the live runtime
+record `gateway/host/runtime.json`, which is cleared on stop and reads as "not running" when stale. The
 preference must outlive any single run.
 
 ## Port conflicts
@@ -83,7 +83,7 @@ do about it is a lifecycle decision that needs a terminal, so it lives here in
 Every start path (bare `niq`, `niq w`, `niq restart`) goes through
 `ensureGateway`/`resolvePortConflict`:
 
-1. **Our own gateway first.** If `shell.json` names a live gateway, the request
+1. **Our own gateway first.** If `gateway/host/runtime.json` names a live gateway, the request
    is reported (same address) or rejected (different address) — never offered as
    a process to kill. `niq w -f` keeps the same check before resolving.
 2. **Pre-flight.** `helper.ProbeListen` binds and immediately closes the exact
@@ -103,7 +103,7 @@ Every start path (bare `niq`, `niq w`, `niq restart`) goes through
    (`w --foreground`, null stdio) never blocks on a prompt.
 4. **Spawn.** The resolved address is handed to `startBackground`, so the child
    (`w --foreground --addr <resolved>`) binds what was chosen and records it in
-   `shell.json` through `OnReady`.
+   `gateway/host/runtime.json` through `OnReady`.
 
 Port-holder discovery and signalling, address probing and bind shaping all
 come from `app/standalone/helper` — the stdlib-only package underneath the
@@ -117,9 +117,9 @@ through injected `portOps` (no real socket or process).
 | File | Responsibility |
 |---|---|
 | `main.go` | Entry point (`Main`), verb dispatch (bare `niq`, `w`, `s`/`status`, `-p`/`--project`, `stop`, `restart`, `update`, `completion`), `--help` text, and the browser-shell start path. |
-| `daemon.go` | Background lifecycle: the `shell.json` record, `startBackground`/`runShellForeground`, liveness probing, stop/restart, and the status report (gateway + project table). |
+| `daemon.go` | Background lifecycle: the `gateway/host/runtime.json` record, `startBackground`/`runShellForeground`, liveness probing, stop/restart, and the status report (gateway + project table). |
 | `ensure.go` | Port-conflict resolution before starting the daemon: pre-flight probe, the injected asker, and the non-interactive actionable error. |
-| `startpref.go` | Where to listen: the remembered bind preference (`common/config.json`), its resolution order, and the one-time terminal question (with the auth precondition for a remote bind). |
+| `startpref.go` | Where to listen: the remembered bind preference (`gateway/host/config.json`), its resolution order, and the one-time terminal question (with the auth precondition for a remote bind). |
 | `project.go` | `niq -p <project>` / `niq --project <project>`: resolve the gateway, then enter that project's TUI directly rather than through the picker. |
 | `status_json.go` | `niq status --json`: the same snapshot as the human report, for clients that render their own UI (the macOS app). |
 | `ui.go` | Terminal presentation only: colour detection, the banner, rows, labels, path shortening. No lifecycle logic. |
@@ -130,7 +130,7 @@ through injected `portOps` (no real socket or process).
 | `detach_windows.go` | Windows equivalents: detached process creation flags, hard kill, `FindProcess` liveness. |
 | `ensure_test.go` | The conflict decision table, driven through fake `portOps` and askers (no sockets, no signals). |
 | `startpref_test.go` | Resolution precedence, the preference round-trip, and the prompt branch table (injected reader). |
-| `daemon_test.go` | The `shell.json` round-trip. |
+| `daemon_test.go` | The `gateway/host/runtime.json` round-trip. |
 | `update_test.go` | Version comparison and update-cache behaviour. |
 
 ## Invariants
@@ -138,7 +138,7 @@ through injected `portOps` (no real socket or process).
 - The daemon is always started detached (`startBackground`), so closing the
   terminal does not stop it; `niq stop`/`niq restart` operate on the recorded
   pid, never on a guessed one.
-- A stale `shell.json` never reads as "running": liveness needs both a live pid
+- A stale `gateway/host/runtime.json` never reads as "running": liveness needs both a live pid
   and an answering address.
 - Nothing in this package imports `app/client` except `main.go`/`daemon.go`
   reaching for the bare-`niq` picker; the reverse never happens.

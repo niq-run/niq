@@ -23,7 +23,7 @@ func TestOnboardingStatePersists(t *testing.T) {
 	if !got.Done || got.Skipped || got.Show() {
 		t.Fatalf("after done = %+v, want done and hidden", got)
 	}
-	path := filepath.Join(dir, "common", "onboarding.json")
+	path := filepath.Join(dir, "common", "webui", "onboarding.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

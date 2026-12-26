@@ -384,7 +384,7 @@ function formatBytes(n?: number): string {
 
 export interface ImageChipInfo {
   noun: string
-  n: number
+  n?: number
   raw?: string
   src?: string
   name?: string
@@ -396,10 +396,28 @@ export function imageHoverContent(info: ImageChipInfo, t: Translate): HoverCardC
   if (info.name) fields.push({ label: t('talk.chip.detail.file'), value: info.name })
   const size = formatBytes(info.size)
   if (size) fields.push({ label: t('talk.chip.detail.size'), value: size })
-  fields.push({ label: t('talk.chip.detail.sentence'), value: info.raw || `[${info.noun} #${info.n}]` })
+  const sentence = info.raw || (info.n ? `[${info.noun} #${info.n}]` : '')
+  if (sentence) fields.push({ label: t('talk.chip.detail.sentence'), value: sentence })
   return {
-    header: { kind: info.noun, name: `#${info.n}` },
+    header: { kind: info.noun, name: info.n ? `#${info.n}` : (info.name || info.noun) },
     fields,
     image: info.src ? { src: info.src, alt: info.name || '' } : undefined,
+  }
+}
+
+export interface FileChipInfo {
+  name: string
+  path: string
+  size?: number
+}
+
+export function fileHoverContent(info: FileChipInfo, t: Translate): HoverCardContent {
+  const fields: HoverField[] = []
+  if (info.path) fields.push({ label: t('talk.chip.detail.path'), value: info.path })
+  const size = formatBytes(info.size)
+  if (size) fields.push({ label: t('talk.chip.detail.size'), value: size })
+  return {
+    header: { kind: t('talk.file.kind'), name: info.name },
+    fields,
   }
 }

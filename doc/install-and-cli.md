@@ -225,7 +225,7 @@ Flags go anywhere a start goes — `niq --addr :8080`, `niq w --addr :8080`,
 | `--remote` | off | listen on **all interfaces for this run**; requires `--auth` or saved credentials |
 | `--local` | off | listen on **loopback only for this run**, ignoring a remembered remote address |
 | `--addr <host:port>` | remembered default, else `127.0.0.1:9527` | explicit listen address; an explicit non-loopback bind is what exposes niq |
-| `--auth <user:pass>` | from `~/.niq/common/auth.json` | Basic auth for non-loopback peers; persists to that file when set |
+| `--auth <user:pass>` | from `~/.niq/gateway/host/auth.json` | Basic auth for non-loopback peers; persists to that file when set |
 | `--foreground`, `-f` | off | run attached to this terminal (systemd, containers, `docker run`, or just watching it) |
 
 `niq -f` and `niq w -f` are the same thing: the foreground gateway. With no
@@ -245,7 +245,7 @@ precedence order:
 
 1. **Say it once, on the command line**: `niq --remote`, `niq --local`, or
    `niq --addr <host:port>`. Per-run, nothing is written.
-2. **Remembered preference** (`~/.niq/common/config.json`).
+2. **Remembered preference** (`~/.niq/gateway/host/config.json`).
 3. **Ask**, when neither of the above applies.
 
 So a bare `niq` with no `--addr`, no `--remote`/`--local` and no remembered
@@ -260,7 +260,7 @@ choice [1/2, Enter=1]:
 
 It then offers to remember the answer. Saying **no** is a deliberate "decide
 per run": the question comes back on the next start. Saying **yes** writes
-`~/.niq/common/config.json`:
+`~/.niq/gateway/host/config.json`:
 
 ```json
 { "default_addr": ":9527" }
@@ -328,7 +328,7 @@ holder and the two ways out, and exits non-zero.
 ```
 
 `niq status --ids` prints just the project ids, one per line. Both forms read the
-local snapshot (`~/.niq/shell.json` plus the project directories), so they work
+local snapshot (`~/.niq/gateway/host/runtime.json` plus the project directories), so they work
 with the gateway down — and they are what the macOS app and shell completion
 call.
 
@@ -544,13 +544,13 @@ niq --addr :9527 --auth alice:s3cret
 On a terminal you can skip the flags: a bare `niq` asks whether to bind loopback
 or all interfaces, and offers to remember the answer (see §3.4). The first start
 with no credentials still needs auth, so `--auth` (or a hand-written
-`~/.niq/common/auth.json`) is the one thing that cannot be skipped — the prompt
+`~/.niq/gateway/host/auth.json`) is the one thing that cannot be skipped — the prompt
 tells you so and stays on loopback until it exists.
 
 Auth is **opt-in**. With credentials configured, requests from any non-loopback
 address are answered with a 401 until they authenticate, while requests from the
 machine itself stay password-free. `--auth` persists to
-`~/.niq/common/auth.json`, so one pair of credentials covers the gateway and
+`~/.niq/gateway/host/auth.json`, so one pair of credentials covers the gateway and
 everything it proxies.
 
 With no credentials configured, the server enforces nothing: every caller that
@@ -574,7 +574,7 @@ niq w --foreground
 | Variable | Used by | Effect |
 |---|---|---|
 | `NIQ_HOME` | everything | relocate the root (default `~/.niq`); `~`/`~/` are expanded |
-| `NIQ_AUTH_CONFIG` | gateway | override `common/auth.json` wholesale |
+| `NIQ_AUTH_CONFIG` | gateway | override `gateway/host/auth.json` wholesale |
 | `NIQ_PROVIDER_CONFIG` | launcher, project, workers | override `common/providers/provider.json` wholesale |
 | `NIQ_NO_UPDATE_CHECK=1` | `niq` | disable the daily registry check |
 | `NIQ_NO_COMPLETION=1` | installers, `niq completion install` | skip completion |
@@ -589,19 +589,24 @@ Everything lives under `~/.niq` unless `NIQ_HOME` says otherwise:
 
 ```
 ~/.niq/
-  shell.json                   gateway snapshot (pid, address) that `niq status` reads
-  niq.log                      gateway log
-  update-check.json            cached "is there a newer release" answer
-  bin/niq                      install script / npm: the binary a GUI launch can find
-  common/auth.json             Basic auth credentials (gateway-owned)
-  common/gateways.json         gateway list: url + credentials per entry (0600)
-  common/acp.json              ACP session config: gateway id + project
+  gateway/host/runtime.json    local gateway runtime record (pid, address) that `niq status` reads
+  gateway/host/auth.json       basic auth credentials (gateway-owned)
+  gateway/host/tokens.json     gateway API token digests
+  gateway/host/config.json     remembered listen-address preference
+  gateway/client/gateways.json gateway list: url + client credentials per entry (0600)
+  gateway/client/acp.json      ACP session config: gateway id + project
+  common/webui/onboarding.json WebUI first-run guide state
+  common/providers/provider.json shared provider config (API keys via env expansion)
+  common/vault/                shared credential vault
   common/templates/            project templates
-  common/providers/provider.json   shared provider config (API keys via env expansion)
+  logs/niq.log                 gateway log
+  cache/update-check.json      cached "is there a newer release" answer
+  bin/niq                      install script / npm: the binary a GUI launch can find
+  workers/<program>/instances/<name>/  self-managed worker program instances
   projects/<id>/               one directory per project
 ```
 
-`niq gateway list|add|use|export|import` manages `common/gateways.json`, the
+`niq gateway list|add|use|export|import` manages `gateway/client/gateways.json`, the
 shared list of local and remote gateways. ACP's `acp.json` references an entry
 by id. The **active** entry is remembered: bare `niq` goes straight to the
 project picker. `niq g` opens the gateway manager: its client half switches the
@@ -620,6 +625,6 @@ WebUI knowing about the shell.
 `niq gateway export` prints a single-entry config (with plaintext credentials)
 for another machine — treat it like the token itself.
 
-`--auth` writes `common/auth.json`; the gateway never writes project files, and
+`--auth` writes `gateway/host/auth.json`; the gateway never writes project files, and
 a project only writes its own state, logs, and identity registry. The full
 runtime layout is documented in `design/project/README.zh-CN.md`.

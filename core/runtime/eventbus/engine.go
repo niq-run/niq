@@ -45,19 +45,21 @@ type Engine struct {
 	// request's transient nature to its response without touching workers.
 	trMu          sync.Mutex
 	transientReqs map[string]time.Time
-	// delegations maps a request_id → the delegation of a request issued on
+	// delegations maps a request_id → the attribution of a request issued on
 	// another worker's behalf, so the reply echoing it can inherit the same
-	// DelegatorID/ParentRequestID attribution (see noteDelegation /
+	// DelegatorID/ParentRequestID/OriginWorkerID (see noteDelegation /
 	// delegationFor). Replies stay ACL-exempt from that attribution.
 	dlMu        sync.Mutex
 	delegations map[string]delegationRecord
 }
 
-// delegationRecord is one remembered delegated request: who it was issued for
-// and its parent edge, plus an expiry so the map cannot grow without bound.
+// delegationRecord is one remembered attributed request: who it was issued for,
+// its parent edge, and its flat origin worker, plus an expiry so the map
+// cannot grow without bound.
 type delegationRecord struct {
 	delegator string
 	parent    string
+	origin    string
 	exp       time.Time
 }
 
@@ -204,17 +206,31 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 		// from the delegator's ACL (see publishSendAllowedDelegated): their grant is
 		// the responder's own, never tightened by the delegator — otherwise a
 		// narrowed delegator could block the very answer it awaits.
-		if isReplyType(evt.Type) && evt.RequestId != "" && evt.DelegatorID == "" {
-			if delegator, parent, ok := e.delegationFor(evt.RequestId); ok {
-				evt.DelegatorID = delegator
-				evt.ParentRequestID = parent
-			} else if delegator, parent, ok := e.delegationForPersisted(ctx, evt.RequestId); ok {
+		if isReplyType(evt.Type) && evt.RequestId != "" {
+			if delegator, parent, origin, ok := e.delegationFor(evt.RequestId); ok {
+				if evt.DelegatorID == "" {
+					evt.DelegatorID = delegator
+				}
+				if evt.ParentRequestID == "" {
+					evt.ParentRequestID = parent
+				}
+				if evt.OriginWorkerID == "" {
+					evt.OriginWorkerID = origin
+				}
+			} else if delegator, parent, origin, ok := e.delegationForPersisted(ctx, evt.RequestId); ok {
 				// Cache miss (a restart, or a cluster node other than the one that
 				// routed the request): read the request back from the store, stamp the
 				// reply, and backfill the cache so later replies for this id are cheap.
-				evt.DelegatorID = delegator
-				evt.ParentRequestID = parent
-				e.noteDelegation(evt.RequestId, delegator, parent)
+				if evt.DelegatorID == "" {
+					evt.DelegatorID = delegator
+				}
+				if evt.ParentRequestID == "" {
+					evt.ParentRequestID = parent
+				}
+				if evt.OriginWorkerID == "" {
+					evt.OriginWorkerID = origin
+				}
+				e.noteDelegation(evt.RequestId, delegator, parent, origin)
 			}
 		}
 		// Keep the audit snapshot before delivery: see auditCopy.
@@ -273,8 +289,8 @@ func (e *Engine) handleSend(ctx context.Context, req corebus.Request, from strin
 		// reply can inherit the same attribution (see the stamp at the top of this
 		// loop). Only actual requests, only when they were delivered (a denied one
 		// gets no reply).
-		if delivered > 0 && evt.RequestId != "" && evt.DelegatorID != "" && !isReplyType(evt.Type) {
-			e.noteDelegation(evt.RequestId, evt.DelegatorID, evt.ParentRequestID)
+		if delivered > 0 && evt.RequestId != "" && (evt.DelegatorID != "" || evt.OriginWorkerID != "") && !isReplyType(evt.Type) {
+			e.noteDelegation(evt.RequestId, evt.DelegatorID, evt.ParentRequestID, evt.OriginWorkerID)
 		}
 	}
 }
@@ -499,10 +515,10 @@ func (e *Engine) isTransientReq(id string) bool {
 // (program.run's default is 120s), so a generous window is safe and cheap.
 const delegatedReqTTL = 15 * time.Minute
 
-// noteDelegation records a delivered delegated request so its reply can inherit
-// the same DelegatorID/ParentRequestID. Prunes expired entries on each call so
-// the map stays bounded without a background sweeper.
-func (e *Engine) noteDelegation(reqID, delegator, parent string) {
+// noteDelegation records a delivered attributed request so its reply can
+// inherit the same DelegatorID/ParentRequestID/OriginWorkerID. Prunes expired
+// entries on each call so the map stays bounded without a background sweeper.
+func (e *Engine) noteDelegation(reqID, delegator, parent, origin string) {
 	e.dlMu.Lock()
 	defer e.dlMu.Unlock()
 	now := time.Now()
@@ -511,22 +527,22 @@ func (e *Engine) noteDelegation(reqID, delegator, parent string) {
 			delete(e.delegations, rid)
 		}
 	}
-	e.delegations[reqID] = delegationRecord{delegator: delegator, parent: parent, exp: now.Add(delegatedReqTTL)}
+	e.delegations[reqID] = delegationRecord{delegator: delegator, parent: parent, origin: origin, exp: now.Add(delegatedReqTTL)}
 }
 
-// delegationFor returns the delegation recorded for a request id, if still live.
-func (e *Engine) delegationFor(reqID string) (delegator, parent string, ok bool) {
+// delegationFor returns the attribution recorded for a request id, if still live.
+func (e *Engine) delegationFor(reqID string) (delegator, parent, origin string, ok bool) {
 	e.dlMu.Lock()
 	defer e.dlMu.Unlock()
 	rec, ok := e.delegations[reqID]
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	if time.Now().After(rec.exp) {
 		delete(e.delegations, reqID)
-		return "", "", false
+		return "", "", "", false
 	}
-	return rec.delegator, rec.parent, true
+	return rec.delegator, rec.parent, rec.origin, true
 }
 
 // delegatedLookupTimeout bounds the read-through fallback's store query so a
@@ -534,30 +550,30 @@ func (e *Engine) delegationFor(reqID string) (delegator, parent string, ok bool)
 const delegatedLookupTimeout = 2 * time.Second
 
 // delegationForPersisted is delegationFor's cache-miss fallback: it reads the
-// delegated request back from the event store by request_id (the request and its
-// reply share that id; the request row carries the DelegatorID). It covers the
-// gap the in-memory cache cannot — a process restart, or a cluster node other
-// than the one that routed the request. ok=false when the store is not
-// configured, the row is absent, or the lookup errors; the reply then simply
-// lacks the attribution (no ACL impact — replies are exempt from the delegator
-// ACL).
-func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent string, ok bool) {
+// attributed request back from the event store by request_id (the request and
+// its reply share that id; the request row carries DelegatorID/OriginWorkerID).
+// It covers the gap the in-memory cache cannot — a process restart, or a
+// cluster node other than the one that routed the request. ok=false when the
+// store is not configured, the row is absent, or the lookup errors; the reply
+// then simply lacks the attribution (no ACL impact — replies are exempt from
+// the delegator ACL).
+func (e *Engine) delegationForPersisted(ctx context.Context, reqID string) (delegator, parent, origin string, ok bool) {
 	if e.store == nil || reqID == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	ctx, cancel := context.WithTimeout(ctx, delegatedLookupTimeout)
 	defer cancel()
 	evs, err := e.store.List(ctx, "*", event.QueryOpts{RequestID: reqID, Limit: 10})
 	if err != nil {
 		log.Printf("[eventbus] delegation lookup for %s failed: %v", reqID, err)
-		return "", "", false
+		return "", "", "", false
 	}
 	for _, ev := range evs {
-		if ev.DelegatorID != "" && !isReplyType(ev.Type) {
-			return ev.DelegatorID, ev.ParentRequestID, true
+		if (ev.DelegatorID != "" || ev.OriginWorkerID != "") && !isReplyType(ev.Type) {
+			return ev.DelegatorID, ev.ParentRequestID, ev.OriginWorkerID, true
 		}
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 // isReplyType reports whether an event is a request.* reply (completed/failed/

@@ -8,12 +8,14 @@ import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import TextButton from '../ui/TextButton'
 
-export default function QuickSend({ onSend, status }: {
+export default function QuickSend({ onSend, status, position = 'fixed' }: {
   // Resolves true when the message went out: the box then clears and closes.
   // False keeps the text (no addressee, or the send failed).
   onSend: (text: string) => Promise<boolean>
   // Optional live cue (working / unread) rendered beside the send button.
   status?: ReactNode
+  // Pane-level fullscreen anchors inside the pane layer instead of the viewport.
+  position?: 'fixed' | 'absolute'
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -63,14 +65,16 @@ export default function QuickSend({ onSend, status }: {
 
   return (
     <div style={{
-      position: 'fixed', right: 18, bottom: 18, zIndex: 602,
+      position, right: 18, bottom: 18, zIndex: 602,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
+      width: open ? 'min(460px, calc(100% - 36px))' : undefined,
+      maxWidth: 'calc(100% - 36px)',
     }}>
       {open && (
         <div
           className="fade-in"
           style={{
-            width: 'min(460px, calc(100vw - 36px))',
+            width: '100%',
             background: colors.overlayBg,
             border: '1px solid ' + colors.border,
             borderRadius: POPUP_RADIUS,
@@ -129,7 +133,7 @@ export default function QuickSend({ onSend, status }: {
             // A word button rather than a bare icon dot: a frame big enough to
             // hit, sized like the other small controls (32px tall), with the
             // label saying what it does.
-            cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 6,
+            cursor: 'pointer', height: 32, padding: '0 12px', borderRadius: 0,
             display: 'inline-flex', alignItems: 'center',
             background: colors.bg, border: '1px solid ' + colors.border,
             color: open ? colors.accent : colors.textMuted,

@@ -8,6 +8,15 @@ export function isMacPlatform(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 }
 
+/** Whether this is desktop macOS (excludes iPhone/iPad, which share the Mac
+ *  user-agent token on some WebKit builds). */
+export function isMacOS(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  if (/iPhone|iPad|iPod/.test(ua)) return false
+  return /Mac/.test(navigator.platform || '') || /Macintosh/.test(ua)
+}
+
 /** The modifier as it reads in a hint: "⌘" on macOS, "Ctrl+" elsewhere. */
 export function modSymbol(): string {
   return isMacPlatform() ? '⌘' : 'Ctrl+'

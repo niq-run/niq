@@ -17,6 +17,9 @@ export interface EventPayload {
   // (the program.run request id), forming the parent edge of an invocation
   // tree. Absent = a top-level event.
   parent_request_id?: string
+  // origin_worker_id is the flat conversation attribution of indirect work
+  // (workspace approvals, delegated sub-calls). Absent = direct event.
+  origin_worker_id?: string
   recipients?: string[]
   // Live-only UI queries (read-only asks such as provider.list). Delivered on
   // the stream but never persisted; their replies carry the same request_id.
@@ -147,6 +150,28 @@ export function isTalkPartnerType(type: string): boolean {
   return (TALK_PARTNER_TYPES as readonly string[]).includes(type)
 }
 
+// isWorkerAsleep reports whether the host has parked the worker — the state
+// behind the WebUI's 休眠 (hibernate) action. An in-process worker is suspended
+// (snapshotted, stopped and disconnected by the host); a managed-process worker
+// is stopped by the process supervisor; a remote (unmanaged-process) worker
+// runs outside this host and never sleeps here.
+export function isWorkerAsleep(w: WorkerInfo): boolean {
+  if (w.managed) return w.state === 'suspended'
+  if (w.unmanaged && !w.remote) return w.unmanaged_state === 'stopped'
+  return false
+}
+
+// canToggleWorkerSleep reports whether the host can park or wake this worker
+// through its lifecycle (suspend / resume): in-process and managed-process
+// workers, unless they are protected infrastructure or code-owned builtins.
+// A declared-but-never-started in-process worker has no live instance to
+// snapshot, and an unmanaged-process (remote) worker runs outside the host.
+export function canToggleWorkerSleep(w: WorkerInfo): boolean {
+  if (w.builtin || w.protected) return false
+  if (w.managed) return w.state === 'running' || w.state === 'suspended'
+  return !!w.unmanaged && !w.remote && (w.unmanaged_state === 'running' || w.unmanaged_state === 'stopped')
+}
+
 // isWorkerWorking is the sidebar's "工作中" verdict: any activity fact that
 // says there is work in flight or queued. Offline or silent workers are idle.
 // Shared with the talk jump-to-bottom button's live-activity animation so both
@@ -181,10 +206,16 @@ export const RESPONSE_ONLY_TYPES = [
   'timer.timeout',
   'reason.response',
   // Included for its meta.usage (a round's accounting), not as a row: the view
-  // skips reason boundaries, so it renders nothing while the turn totals still
-  // cover every round — including tool-only ones, which publish no response.
+  // skips reason boundaries in response-only mode, so it renders nothing while
+  // the turn totals still cover every round — including tool-only ones, which
+  // publish no response.
   'reason.end',
   'approval.request',
+  'elicitation.request',
+  // Decisions are not rows of their own; they feed the inline approval state
+  // beside the request that is still shown in response-only mode.
+  'elicitation.response',
+  'approval.decision',
 ] as const
 
 // CreateWorkerResult is what POST /api/workers/create returns.
@@ -231,6 +262,12 @@ export interface ProviderSelection {
   provider: string
   model: string
   effort?: string
+  // context_window is the effective window (min of model maximum and worker
+  // cap; 0 = unknown); context_window_cap is the worker's selected cap (0 =
+  // use model maximum); model_context_window is the model's own maximum.
+  context_window?: number
+  context_window_cap?: number
+  model_context_window?: number
   model_detail?: ModelCapability
 }
 
@@ -245,6 +282,8 @@ export interface ProviderSwitchResult {
   done: boolean
   provider: string
   model: string
+  effort?: string
+  context_window?: number
   error?: string
 }
 
@@ -261,6 +300,8 @@ export interface ContextSection {
 // Usage fields are absent until the worker completes its first round.
 export interface WorkerContextStatus {
   context_window: number
+  model_context_window?: number
+  context_window_cap?: number
   transcript_tokens: number
   messages: number
   budget_soft: number

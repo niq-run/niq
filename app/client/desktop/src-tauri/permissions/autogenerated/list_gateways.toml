@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-gateways"
+description = "Enables the list_gateways command without any pre-configured scope."
+commands.allow = ["list_gateways"]
+
+[[permission]]
+identifier = "deny-list-gateways"
+description = "Denies the list_gateways command without any pre-configured scope."
+commands.deny = ["list_gateways"]

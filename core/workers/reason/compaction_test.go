@@ -37,7 +37,7 @@ type compactStub struct {
 
 func isSummaryRequest(req *llm.CompletionRequest) bool {
 	return req != nil && req.Context != nil &&
-		strings.HasPrefix(req.Context.SystemPrompt, "Summarize the following reasoning transcript")
+		strings.HasPrefix(req.Context.SystemPrompt, compactionSummarizerPreamble)
 }
 
 func (p *compactStub) Complete(ctx context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {

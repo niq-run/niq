@@ -91,13 +91,13 @@ still be stopped (it is identified by its ports).
 
 | thing | sole owner | everyone else |
 |---|---|---|
-| the configuration root and the paths derived from it (`NIQ_HOME`, `<root>/projects/<id>/`, the project log, `common/auth.json`, `common/providers/`, `common/templates/`) | `store/root.go` | calls `store.*`; never joins a path itself |
+| the configuration root and the paths derived from it (`NIQ_HOME`, `<root>/projects/<id>/`, the project log, `gateway/host/auth.json`, `common/providers/`, `common/templates/`) | `store/root.go` | calls `store.*`; never joins a path itself |
 | the one id→directory-name rule | `helper` (`SafeName`) | `store.SanitizeID` and `worker.SanitizeID` are aliases for it; nothing re-implements the mapping |
 | address primitives (port parsing, dial/probe, loopback and ephemeral bind shaping, port holders, liveness) | `helper` | calls `helper.*`; never re-implements a probe or a port lookup |
 | `project.json` (the stored shape) | `store/project.go` | maps it outward; never publishes it raw |
 | `/api/projects` (the wire shape) | `contract` (`View`) | gateway encodes what `launcher.ViewOf` built |
 | the child argv word (`__project-run`) | `launcher` | `cli` only asks `launcher.IsChild` |
-| Basic auth, the login page / session cookie, and `common/auth.json` | `gateway` | — |
+| Basic auth, the login page / session cookie, and `gateway/host/auth.json` | `gateway` | — |
 | human identity, approvals, uploads | `project/api` | the UIs post to it over HTTP |
 | provider JSON IO | `store/provider.go` | `provider` receives the parsed `*Config` |
 | manifest files (`workers.json`, `workers.archived.json`) | `store/manifest.go` | `worker` sees `ManifestStore` only |
@@ -106,7 +106,7 @@ still be stopped (it is identified by its ports).
 
 Files that sit *beside* a project rather than under a path `root.go` derives are
 named by the owner of the file: the assembly joins `<project>/identities.json`
-and `events/events.db`, the CLI joins `shell.json`, and the worker state root is
+and `events/events.db`, the CLI joins `gateway/host/runtime.json`, and the worker state root is
 handed to `store.NewState`. `store/README.md` has the layout table.
 
 Two project shapes exist on purpose. `store.Project` is the file, `contract.View`

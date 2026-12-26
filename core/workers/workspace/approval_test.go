@@ -115,6 +115,9 @@ func TestRequestApprovalParksCall(t *testing.T) {
 	if len(h.ch.targets[0]) != 1 || h.ch.targets[0][0] != "approver-w" {
 		t.Fatalf("targets = %v, want [approver-w]", h.ch.targets[0])
 	}
+	if req.WorkerId != "ws-approval" || req.ParentRequestID != "caller-1-read" || req.OriginWorkerID != "caller-1" {
+		t.Fatalf("approval attribution = worker %q parent %q origin %q, want ws-approval/caller-1-read/caller-1", req.WorkerId, req.ParentRequestID, req.OriginWorkerID)
+	}
 	if req.RequestId == "" || req.RequestId != req.ID {
 		t.Fatalf("RequestId must be the event's own id, got %q", req.RequestId)
 	}
@@ -272,7 +275,9 @@ func TestMountAddFromOtherWorkerWaitsForApproval(t *testing.T) {
 	extra := t.TempDir()
 
 	// A non-approver's request parks and asks the approver.
-	h.w.handleMountAdd(event.New(TypeMountAdd, "reason-1", map[string]any{"path": extra}))
+	mountCall := event.New(TypeMountAdd, "reason-1", map[string]any{"path": extra})
+	mountCall.RequestId = "mount-call-1"
+	h.w.handleMountAdd(mountCall)
 	if h.ch.lastTerminalReply() != "" {
 		t.Fatalf("parked request must not be answered yet, got %v", h.ch.lastTerminalReply())
 	}
@@ -286,6 +291,10 @@ func TestMountAddFromOtherWorkerWaitsForApproval(t *testing.T) {
 		t.Fatalf("payload = %+v", payload)
 	} else if ctx, _ := payload["context"].(map[string]any); ctx["action"] != "mount.add" || ctx["path"] != extra || ctx["origin"] != "reason-1" {
 		t.Fatalf("context = %+v", ctx)
+	}
+	mountReq := h.ch.sent[0]
+	if mountReq.OriginWorkerID != "reason-1" || mountReq.ParentRequestID != "mount-call-1" {
+		t.Fatalf("mount approval attribution = origin %q parent %q, want reason-1/mount-call-1", mountReq.OriginWorkerID, mountReq.ParentRequestID)
 	}
 	if len(h.w.parkedApprovals()) != 1 {
 		t.Fatalf("pending approvals = %d, want 1", len(h.w.parkedApprovals()))

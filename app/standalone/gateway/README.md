@@ -55,11 +55,11 @@ unbuffered. An unknown id is a 404; no assigned port is a 502.
 Auth is opt-in and gates only non-loopback peers: `127.0.0.0/8` and `::1`
 always pass, so a local browser never sees a prompt. `StartupAuth` persists an
 `Options.Auth` spec (`user:pass`, or a bare password with user `niq`) or loads
-it from `store.AuthConfigPath()` (`<niq root>/common/auth.json`, `0600`). A
+it from `store.AuthConfigPath()` (`<niq root>/gateway/host/auth.json`, `0600`). A
 non-loopback bind with no credentials starts anyway and logs a warning naming
 the file; `Run` repeats it on stderr. Comparison is constant-time.
 
-API tokens (`common/tokens.json`, digests only) are the programmatic
+API tokens (`gateway/host/tokens.json`, digests only) are the programmatic
 counterpart: a caller presents `Authorization: Bearer <token>`, or a browser
 that cannot attach headers to a navigation or an `EventSource` signs in at
 `/login` and carries the token as the HttpOnly `niq_token` cookie. Both paths

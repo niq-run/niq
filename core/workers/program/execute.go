@@ -48,6 +48,9 @@ type delegation struct {
 	// parentID is the ParentRequestID: the program.run request id that spawned
 	// this call ("" = a top-level event).
 	parentID string
+	// origin is the flat OriginWorkerID: the caller's conversation/branch owns
+	// the indirect work. "" = no indirect attribution.
+	origin string
 	// traceID is propagated onto the event so nested calls stay on the caller's
 	// trace ("" = no trace).
 	traceID string
@@ -55,11 +58,13 @@ type delegation struct {
 
 // stampDelegation writes the delegation onto an event about to be sent. It is
 // the single place a relayed event acquires DelegatorID / ParentRequestID /
-// TraceID, so a script cannot forge them (it never reaches this layer; the
-// handler derives the delegator from the bus-authenticated caller).
+// OriginWorkerID / TraceID, so a script cannot forge them (it never reaches
+// this layer; the handler derives the delegator from the bus-authenticated
+// caller).
 func stampDelegation(evt *event.Event, del delegation) {
 	evt.DelegatorID = del.delegator
 	evt.ParentRequestID = del.parentID
+	evt.OriginWorkerID = del.origin
 	evt.TraceID = del.traceID
 }
 
@@ -256,7 +261,7 @@ func (w *Worker) handleRun(ctx context.Context, tc baseworker.ToolCall) {
 		// the bus can shrink their rights to the delegator's and the WebUI can nest
 		// them under this run. tc.CallerID is the bus-authenticated sender — the
 		// script cannot influence it.
-		del := delegation{delegator: tc.CallerID, parentID: tc.CallID, traceID: tc.TraceID}
+		del := delegation{delegator: tc.CallerID, parentID: tc.CallID, origin: tc.CallerID, traceID: tc.TraceID}
 		sess, err := w.backend.Start(runCtx, src, args, w.callToolFor(del), w.sendMessageFor(del))
 		if errors.Is(err, program.ErrNoExecutor) {
 			// A store-only environment: the worker manages content but cannot run

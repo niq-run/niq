@@ -1,5 +1,7 @@
-import type { CSSProperties, ReactNode } from 'react'
-import { useTheme, fontSizes, VIEW_HEADER_HEIGHT, withAlphaColor } from '../../theme'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from '../../theme'
+import { isMacOS } from '../../shortcuts'
+import { isMacDesktopApp } from '../../services/desktop'
 import SidebarRevealButton, { useSidebarReveal } from './SidebarReveal'
 import ViewBackButton from './ViewBack'
 
@@ -37,6 +39,7 @@ export default function ViewHeader({ title, count, after, right, center, leading
   hideSidebarReveal?: boolean
 }) {
   const { colors, background } = useTheme()
+  const macChrome = isMacOS()
   // The header keeps its own original canvas background (not transparent over
   // a background image); when an app-wide background image is on, its alpha
   // follows the sidebar's independent background transparency so the two
@@ -49,38 +52,96 @@ export default function ViewHeader({ title, count, after, right, center, leading
   // whenever the desktop sidebar is hidden; a caller can still override the
   // leading slot explicitly.
   const reveal = useSidebarReveal()
-  const lead = leading ?? (reveal.hidden && !hideSidebarReveal ? <SidebarRevealButton onClick={reveal.show} /> : null)
+  // macOS compact chrome owns a single persistent toggle rendered by App; the
+  // old in-header reveal button remains for other platforms.
+  const autoLead = reveal.hidden && !hideSidebarReveal && !macChrome
+    ? <SidebarRevealButton onClick={reveal.show} />
+    : null
+  const lead = leading ?? autoLead
+  // Sidebar-folded layout for the compact macOS chrome: the traffic lights and
+  // persistent toggle occupy the left edge (only on the left/main header, never
+  // the right split pane), so reserve their space and let it transition with
+  // the sidebar slide.
+  const macCollapsed = macChrome && reveal.folded && !hideSidebarReveal
+  // The macOS desktop shell overlays native traffic lights on the window's
+  // top-left; when the sidebar is folded they sit over this header, so leave
+  // room for them before the persistent toggle and title.
+  const nativeMacControls = macCollapsed && isMacDesktopApp()
+  const leadLeft = nativeMacControls ? 90 : 10
+  // The button's 36px hover box (90..126) and the title's 6px left hover bleed
+  // meet at 126 without overlapping when the title text starts at 132.
+  const requiredPadLeft = nativeMacControls ? 132 : macCollapsed ? 48 : (lead ? 48 : 24)
+  const headerRef = useRef<HTMLDivElement>(null)
+  const [headerWidth, setHeaderWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = headerRef.current
+    if (!el) return
+    const measure = () => setHeaderWidth(prev => (prev === el.clientWidth ? prev : el.clientWidth))
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  // A centered fixed-width row has its own left margin. Only grow the header's
+  // left padding when the folded toggle would actually overlap that row; when
+  // there is enough room the title keeps its column alignment instead of being
+  // pushed right and leaving an extra blank gap next to the toggle.
+  let headerPadLeft = requiredPadLeft
+  if (macChrome && macCollapsed && headerWidth > 0 && contentWidth) {
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(contentWidth.trim())
+    if (px) {
+      const column = parseFloat(px[1])
+      const naturalLeft = Math.max(24, (headerWidth - column) / 2)
+      if (naturalLeft >= requiredPadLeft) {
+        headerPadLeft = 24
+      } else if (headerWidth - requiredPadLeft - 24 >= column) {
+        headerPadLeft = Math.max(24, 2 * requiredPadLeft - headerWidth + 24 + column)
+      }
+    }
+  }
   const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, height: '100%', minWidth: 0 }
   // The leading button comes and goes with the sidebar, so the title's left
   // inset and the button itself move on the sidebar's own slide instead of
   // jumping: the title glides over as the panel folds away (and back).
-  const SLIDE = '220ms cubic-bezier(0.4, 0, 0.2, 1)'
+  const SLIDE = `${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`
   return (
-    <div data-view-header="" style={{
+    <div
+      ref={headerRef}
+      data-view-header=""
+      {...(isMacDesktopApp() ? { 'data-tauri-drag-region': '' } : {})}
+      style={{
       position: 'relative',
-      height: VIEW_HEADER_HEIGHT, flexShrink: 0, boxSizing: 'border-box',
+      height: viewHeaderHeight(), flexShrink: 0, boxSizing: 'border-box',
       background: headerBg,
       borderBottom: '1px solid ' + (accent ? colors.accent : colors.border),
-      fontSize: fontSizes.xl + 2, color: colors.text,
+      fontSize: macChrome ? fontSizes.lg : fontSizes.xl + 2, color: colors.text,
       // The same gutters as the talk scroller and composer, plus room for the
-      // leading button so the title never sits under it.
-      padding: `0 24px 0 ${lead ? 48 : 24}px`,
+      // leading button (and the folded-sidebar traffic lights on macOS) so the
+      // title never sits under them.
+      padding: `0 24px 0 ${headerPadLeft}px`,
       transition: `padding-left ${SLIDE}`,
     }}>
       <div style={{
-        position: 'absolute', left: 10, top: 0, height: '100%',
+        position: 'absolute', left: leadLeft, top: 0, height: '100%',
         display: 'flex', alignItems: 'center', zIndex: 1,
         opacity: lead ? 1 : 0,
         transform: lead ? 'none' : 'translateX(-6px)',
-        transition: `opacity ${SLIDE}, transform ${SLIDE}`,
+        transition: `left ${SLIDE}, opacity ${SLIDE}, transform ${SLIDE}`,
         pointerEvents: lead ? undefined : 'none',
       }}>
         {lead}
       </div>
-      <div style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}>
+      <div
+        {...(isMacDesktopApp() ? { 'data-tauri-drag-region': '' } : {})}
+        style={contentWidth ? { ...row, width: '100%', maxWidth: contentWidth, margin: '0 auto' } : row}
+      >
         <ViewBackButton />
         <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
-        {count !== undefined && <span style={{ color: colors.textMuted, fontSize: fontSizes.md }}>({count})</span>}
+        {count !== undefined && <span style={{ color: colors.textMuted, fontSize: macChrome ? fontSizes.sm : fontSizes.md }}>({count})</span>}
         {after}
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>{right}</span>
       </div>

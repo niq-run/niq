@@ -22,6 +22,13 @@ type timerSpec struct {
 	FireAt     time.Time `json:"fire_at"` // the timer fires at this wall-clock time
 	DurationMs int64     `json:"duration_ms"`
 	IntervalMs int64     `json:"interval_ms,omitempty"`
+	// DeliverEvent, when set, replaces the default delivery: instead of a
+	// reminder worker.input (or timer.timeout), the timer fires an event of
+	// this type to the caller, carrying Payload plus timer_id. It lets a
+	// machine wakeup (e.g. reason's 429 retry) be a typed control event rather
+	// than conversational text. Persisted with the rest of the spec.
+	DeliverEvent string         `json:"deliver_event,omitempty"`
+	Payload      map[string]any `json:"payload,omitempty"`
 }
 
 // recurring reports whether this is an interval (self-rearming) timer.
@@ -92,6 +99,14 @@ func schedule(
 // carrying the purpose as text; a tool-call timeout is a preemptive signal,
 // delivered as timer.timeout with the timer id and the structured result.
 func fireEvent(workerID string, spec timerSpec) event.Event {
+	if spec.DeliverEvent != "" {
+		payload := make(map[string]any, len(spec.Payload)+1)
+		for k, v := range spec.Payload {
+			payload[k] = v
+		}
+		payload["timer_id"] = spec.ID
+		return event.New(event.EventType(spec.DeliverEvent), workerID, payload)
+	}
 	if spec.reminder() {
 		text := spec.Purpose
 		if text == "" {

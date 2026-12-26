@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/niq-run/niq/app/standalone/worker/builtin"
@@ -35,7 +36,10 @@ type reasonFamilyIn struct {
 	whoami           string
 	focus            string
 	// reasoningEffort is the declared thinking intensity (nil = default medium).
-	reasoningEffort  *llm.ReasoningEffort
+	reasoningEffort *llm.ReasoningEffort
+	// contextWindow is the optional worker-selected context-window cap
+	// (params.context_window); 0 means use the model maximum.
+	contextWindow    int
 	allowLabelUpdate bool
 	patchConfig      func(map[string]any) error
 	// collaborators is the reason-worker collaboration whitelist; nil means
@@ -77,6 +81,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 			event.NewPattern("worker.gone"),
 			event.NewPattern("worker.health"),
 			event.NewPattern("worker.abort"),
+			event.NewPattern("worker.retry"),
 			event.NewPattern("worker.input"),
 		})
 	programs := ParsePrograms(p, id)
@@ -99,6 +104,10 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		}
 		reasoningEffort = &e
 	}
+	contextWindow, err := parseContextWindowParam(p, typ)
+	if err != nil {
+		return nil, err
+	}
 	allowLabelUpdate, _ := p["allow_label_update"].(bool)
 	// collaborators: absent = unrestricted; present (even []) = whitelist.
 	collaborators := pStrings(p, "collaborators")
@@ -117,7 +126,7 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 				wp.Label = &label
 			}
 			params := map[string]any{}
-			for _, k := range []string{"provider", "model", "programs", "workspaces"} {
+			for _, k := range []string{"provider", "model", "context_window", "programs", "workspaces"} {
 				if v, ok := patch[k]; ok {
 					params[k] = v
 				}
@@ -156,10 +165,40 @@ func resolveReasonFamily(ctx builtin.BuildContext, cfg coreworker.WorkerConfig, 
 		whoami:           whoami,
 		focus:            focus,
 		reasoningEffort:  reasoningEffort,
+		contextWindow:    contextWindow,
 		allowLabelUpdate: allowLabelUpdate,
 		patchConfig:      patchConfig,
 		collaborators:    collaborators,
 	}, nil
+}
+
+// parseContextWindowParam reads the optional params.context_window cap. Absent
+// or null means the model maximum (0); a positive value must be an integer of
+// at least reason.MinContextWindow, matching provider.switch's guardrail, so a
+// declaration typo fails at spawn rather than producing a tiny window later.
+func parseContextWindowParam(p map[string]any, typ string) (int, error) {
+	raw, ok := p["context_window"]
+	if !ok || raw == nil {
+		return 0, nil
+	}
+	var n int
+	switch v := raw.(type) {
+	case int:
+		n = v
+	case int64:
+		n = int(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return 0, fmt.Errorf("%s: context_window must be an integer", typ)
+		}
+		n = int(v)
+	default:
+		return 0, fmt.Errorf("%s: context_window must be a number", typ)
+	}
+	if n < 0 || (n > 0 && n < reason.MinContextWindow) {
+		return 0, fmt.Errorf("%s: context_window must be 0 (model maximum) or at least %d (got %d)", typ, reason.MinContextWindow, n)
+	}
+	return n, nil
 }
 
 // ── lazy restore wiring ──

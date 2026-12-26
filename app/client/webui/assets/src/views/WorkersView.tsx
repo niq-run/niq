@@ -13,6 +13,8 @@ import WorkerJsonImportDialog from '../components/worker/WorkerJsonImportDialog'
 import PopupMenu from '../components/ui/PopupMenu'
 import ViewHeader from '../components/shell/ViewHeader'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
+import WorkerGraphView from './WorkerGraphView'
+import { buildWorkerGraph } from './workerGraph'
 
 // Type-filter values beyond a concrete worker type. NUL-prefixed so they can
 // never collide with a real type name.
@@ -22,6 +24,13 @@ const TYPE_NONE = '\u0000none'
 
 type GroupBy = 'none' | 'type' | 'tag' | 'status' | 'lifecycle' | 'hosting'
 const GROUP_BY_KEY = 'niq.workers.group-by'
+
+type WorkersViewMode = 'cards' | 'graph'
+const VIEW_MODE_KEY = 'niq.workers.view-mode'
+
+function readViewMode(project?: string): WorkersViewMode {
+  return getProjectStorage(VIEW_MODE_KEY, project) === 'graph' ? 'graph' : 'cards'
+}
 
 function readGroupBy(project?: string): GroupBy {
   const saved = getProjectStorage(GROUP_BY_KEY, project)
@@ -233,6 +242,14 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
   useEffect(() => {
     setProjectStorage(GROUP_BY_KEY, groupBy, projectScope)
   }, [groupBy])
+  const [viewMode, setViewMode] = useState<WorkersViewMode>(() => readViewMode(projectScope))
+  useEffect(() => {
+    setViewMode(readViewMode(projectScope))
+  }, [projectScope])
+  useEffect(() => {
+    setProjectStorage(VIEW_MODE_KEY, viewMode, projectScope)
+  }, [viewMode, projectScope])
+  const graphModel = useMemo(() => buildWorkerGraph(workers), [workers])
 
   const availableTypes = useMemo(() => {
     const set = new Set<string>()
@@ -415,6 +432,18 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
     </span>
   )
 
+  const viewSwitch = (
+    <SegmentedControl
+      value={viewMode}
+      ariaLabel={t('workers.view.switch')}
+      options={[
+        { value: 'cards', label: t('workers.view.cards') },
+        { value: 'graph', label: t('workers.view.graph') },
+      ]}
+      onChange={setViewMode}
+    />
+  )
+
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {!isMobile && (
@@ -422,6 +451,7 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           title={t('workers.title')}
           count={workers.length}
           right={<>
+            {viewSwitch}
             {createButton(false)}
             {onRefresh && (
               <span
@@ -440,13 +470,14 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           lives in a fixed bar above the scrollable card grid so it stays
           on-screen. */}
       {isMobile && (
-        <div style={{ display: 'flex', padding: '12px 24px 8px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', padding: '12px 24px 8px', flexShrink: 0, alignItems: 'center', gap: 12 }}>
           {createButton(true)}
+          {viewSwitch}
         </div>
       )}
       {/* Filter toolbar: search on the left of the same row, filters and
           grouping on the right. Stays put while the cards scroll. */}
-      {workers.length > 0 && (
+      {viewMode === 'cards' && workers.length > 0 && (
         <div style={{ flexShrink: 0, display: 'flex', gap: 16, padding: isMobile ? '4px 24px 12px' : '10px 24px 12px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input
             data-search-input=""
@@ -496,27 +527,39 @@ export default function WorkersView({ workers, selectedId, onSelect, archived, i
           </div>
         </div>
       )}
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
-        {sorted.length === 0 ? (
-          <div style={{ padding: '32px 16px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
-            {t('workerPicker.empty')}
-          </div>
-        ) : groupBy === 'none' ? (
-          renderGrid(sorted)
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {groups.map((g) => (
-              <section key={g.key} data-worker-group={g.key}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
-                  <span style={{ color: colors.textMuted, fontSize: fontSizes.sm, fontWeight: 600 }}>{g.label}</span>
-                  <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{g.workers.length}</span>
-                </div>
-                {renderGrid(g.workers)}
-              </section>
-            ))}
-          </div>
-        )}
-      </div>
+      {viewMode === 'graph' ? (
+        <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', padding: isMobile ? '4px 12px 12px' : '0 24px 16px' }}>
+          <WorkerGraphView
+            model={graphModel}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            archived={archived}
+            colors={colors}
+          />
+        </div>
+      ) : (
+        <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '0 24px 16px' }}>
+          {sorted.length === 0 ? (
+            <div style={{ padding: '32px 16px', textAlign: 'center', color: colors.textDimmed, fontSize: fontSizes.sm }}>
+              {t('workerPicker.empty')}
+            </div>
+          ) : groupBy === 'none' ? (
+            renderGrid(sorted)
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {groups.map((g) => (
+                <section key={g.key} data-worker-group={g.key}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
+                    <span style={{ color: colors.textMuted, fontSize: fontSizes.sm, fontWeight: 600 }}>{g.label}</span>
+                    <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs }}>{g.workers.length}</span>
+                  </div>
+                  {renderGrid(g.workers)}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {createMenu && (
         <PopupMenu

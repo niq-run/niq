@@ -1,6 +1,7 @@
 import { Children, isValidElement } from 'react'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import SyntaxHighlighter from '../ui/LazySyntaxHighlighter'
 import MermaidBlock from './MermaidBlock'
+import MarkdownTable from './MarkdownTable'
 import { syntaxTheme } from '../theme/syntaxTheme'
 
 // buildMdComponents creates the component-override set for one theme. Callers
@@ -12,6 +13,7 @@ import { syntaxTheme } from '../theme/syntaxTheme'
 function buildMdComponents(dark: boolean, colors: any) {
   const hlStyle = syntaxTheme(colors)
   return {
+    table: MarkdownTable,
     code({ className, children, ...props }: any) {
       const match = /language-(\w+)/.exec(className || '')
       if (match && match[1] === 'mermaid') {

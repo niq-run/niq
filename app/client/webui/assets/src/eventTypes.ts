@@ -8,6 +8,7 @@ export const BUILTIN_EVENT_TYPES = [
   'worker.discover',
   'worker.input',
   'worker.abort',
+  'worker.retry',
   'worker.readme',
   'request.completed',
   'request.failed',

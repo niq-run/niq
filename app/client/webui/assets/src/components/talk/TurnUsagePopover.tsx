@@ -9,7 +9,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {fontSizes, useTheme, POPUP_RADIUS } from '../../theme'
-import { MODAL_RADIUS } from '../ui/Modal'
+import Modal from '../ui/Modal'
 import { useI18n, type StringKey } from '../../i18n'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { formatCompact, formatElapsed, formatPercent, type TurnUsage } from './talk-utils'
@@ -36,6 +36,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (isMobile) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as Element | null
       // The chip that opened this toggles it itself; dismissing on its mousedown
@@ -50,39 +51,24 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, isMobile])
 
   const hit = turnUsage.input > 0 ? (turnUsage.cached / turnUsage.input) * 100 : 0
   const grid: React.CSSProperties = {
     display: 'grid',
-    gridTemplateColumns: '26px 56px 1fr 1fr 1fr 1fr',
-    columnGap: 8,
+    gridTemplateColumns: isMobile ? '30px 62px repeat(4, minmax(42px, 1fr))' : '26px 56px 1fr 1fr 1fr 1fr',
+    columnGap: isMobile ? 5 : 8,
     alignItems: 'baseline',
   }
+  const cellSize = isMobile ? fontSizes.sm : fontSizes.xs
 
-  const body = (
+  const content = (
     <div
       ref={ref}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      style={{ padding: isMobile ? '10px 14px 8px' : '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}
+      style={{ padding: isMobile ? '12px 16px 16px' : '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}
     >
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: fontSizes.base, color: colors.text }}>{t('turn.title')}</span>
-        <button
-          onClick={onClose}
-          aria-label={t('talk.usage.close')}
-          title={t('talk.usage.close')}
-          style={{
-            marginLeft: 'auto', background: 'transparent', border: 'none', cursor: 'pointer',
-            color: colors.textDim, fontSize: fontSizes.lg, lineHeight: 1, padding: '2px 4px', borderRadius: 4,
-          }}
-        >
-          {'\u00d7'}
-        </button>
-      </div>
-
       {/* Totals: token consumption and wall clock as two balanced stats — each
           a large value over a small caption — so neither label floats loose. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -102,7 +88,7 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
             <span style={{ fontSize: fontSizes.sm, color: colors.textDim }}>{t('turn.elapsed')}</span>
           </div>
         </div>
-        <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
+        <div style={{ fontSize: cellSize, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>
           {t('turn.totalsLine', {
             input: formatCompact(turnUsage.input),
             cached: formatCompact(turnUsage.cached),
@@ -113,10 +99,10 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
       </div>
 
       {/* Per-round list */}
-      <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 8, maxHeight: isMobile ? '48vh' : 320, overflowY: 'auto' }}>
+      <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 8, maxHeight: isMobile ? undefined : 320, overflowY: 'auto' }}>
         <div style={{ ...grid, paddingBottom: 4 }}>
           {(['turn.col.n', 'turn.col.time', 'turn.col.in', 'turn.col.cache', 'turn.col.out', 'turn.col.spent'] as StringKey[]).map(k => (
-            <span key={k} style={{ fontSize: fontSizes.xs, color: colors.detailLabel }}>{t(k)}</span>
+            <span key={k} style={{ fontSize: cellSize, color: colors.detailLabel }}>{t(k)}</span>
           ))}
         </div>
         {turnUsage.items.map((r, i) => (
@@ -125,20 +111,43 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
             title={r.model ? t('turn.row.model', { model: r.model }) : undefined}
             style={{ ...grid, padding: '3px 0', borderTop: '1px solid ' + colors.detailBorder }}
           >
-            <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>#{i + 1}</span>
-            <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>{hhmmss(r.at)}</span>
-            <span style={{ fontSize: fontSizes.xs, color: colors.textMuted, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.input)}</span>
+            <span style={{ fontSize: cellSize, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>#{i + 1}</span>
+            <span style={{ fontSize: cellSize, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}>{hhmmss(r.at)}</span>
+            <span style={{ fontSize: cellSize, color: colors.textMuted, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.input)}</span>
             <span
               title={t('turn.row.cachePct', { pct: formatPercent(r.cachePercent) })}
-              style={{ fontSize: fontSizes.xs, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}
+              style={{ fontSize: cellSize, color: colors.textDimmed, fontVariantNumeric: 'tabular-nums' }}
             >
               {formatCompact(r.cached)}
             </span>
-            <span style={{ fontSize: fontSizes.xs, color: colors.textMuted, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.output)}</span>
-            <span style={{ fontSize: fontSizes.xs, color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.spent)}</span>
+            <span style={{ fontSize: cellSize, color: colors.textMuted, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.output)}</span>
+            <span style={{ fontSize: cellSize, color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{formatCompact(r.spent)}</span>
           </div>
         ))}
       </div>
+    </div>
+  )
+
+  const header = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ fontSize: fontSizes.base, color: colors.text }}>{t('turn.title')}</span>
+      <button
+        onClick={onClose}
+        aria-label={t('talk.usage.close')}
+        title={t('talk.usage.close')}
+        style={{
+          marginLeft: 'auto', background: 'transparent', border: 'none', cursor: 'pointer',
+          color: colors.textDim, fontSize: fontSizes.lg, lineHeight: 1, padding: '2px 4px', borderRadius: 4,
+        }}
+      >
+        {'\u00d7'}
+      </button>
+    </div>
+  )
+  const body = (
+    <div ref={ref} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '14px 16px 0' }}>{header}</div>
+      {content}
     </div>
   )
 
@@ -150,21 +159,19 @@ export default function TurnUsagePopover({ turnUsage, anchor, onClose }: TurnUsa
   }
 
   if (isMobile) {
-    return createPortal(
-      <>
-        <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 400 }} />
-        <div
-          style={{
-            ...surface, position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 401,
-            borderRadius: `${MODAL_RADIUS}px ${MODAL_RADIUS}px 0 0`, maxHeight: '72vh', overflowY: 'auto',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
-        >
-          <div style={{ height: 4, width: 44, background: colors.border, borderRadius: 4, margin: '8px auto 0' }} />
-          {body}
-        </div>
-      </>,
-      document.body,
+    return (
+      <Modal
+        onClose={onClose}
+        title={t('turn.title')}
+        headerBorder
+        width={520}
+        maxHeight="82vh"
+        padded={false}
+        zIndex={400}
+        bodyStyle={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        {content}
+      </Modal>
     )
   }
 

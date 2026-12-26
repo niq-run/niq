@@ -16,6 +16,7 @@ import ChoicePills from '../ui/ChoicePills'
 
 const FIELDS: { key: SchemeEditKey; labelKey: string }[] = [
   { key: 'accent', labelKey: 'theme.color.accent' },
+  { key: 'sidebarAccent', labelKey: 'theme.color.sidebarAccent' },
   { key: 'bg', labelKey: 'theme.color.bg' },
   { key: 'bgLight', labelKey: 'theme.color.bgLight' },
   { key: 'bgLighter', labelKey: 'theme.color.bgLighter' },
@@ -39,8 +40,9 @@ const FIELDS: { key: SchemeEditKey; labelKey: string }[] = [
   { key: 'toolFailed', labelKey: 'theme.color.toolFailed' },
 ]
 
-// Four main colors are shown first: the accent and the three main backgrounds.
-const KEY_FIELDS: SchemeEditKey[] = ['accent', 'bg', 'inputBg', 'panelBg']
+// The accent pair and the three main backgrounds sit up front; the content
+// accent and the sidebar highlight can be set independently.
+const KEY_FIELDS: SchemeEditKey[] = ['accent', 'sidebarAccent', 'bg', 'inputBg', 'panelBg']
 
 const MORE_GROUPS: { labelKey: string; keys: SchemeEditKey[] }[] = [
   {
@@ -116,11 +118,20 @@ export default function ThemeSchemeDrawer({ initialDark: initialDarkProp, scheme
       colors: withAccentDerived(draft, dark),
       custom: true,
       ...(css.trim() ? { css } : null),
+      ...(editScheme?.textureCss ? { textureCss: editScheme.textureCss } : null),
     })
     return () => setPreviewScheme(null)
   }, [dark, draft, name, editName, isEdit, css, setPreviewScheme])
 
   const setColor = (key: SchemeEditKey, value: string) => {
+    // While the content and sidebar accents match (all shipped themes except
+    // Monokai), editing either keeps the pair together so other themes stay
+    // single-accent. A split pair like Monokai's is edited independently.
+    if ((key === 'accent' || key === 'sidebarAccent') && draft.accent === draft.sidebarAccent) {
+      setDraft((prev) => ({ ...prev, accent: value, sidebarAccent: value }))
+      setHexes((prev) => ({ ...prev, accent: colorToHex(value), sidebarAccent: colorToHex(value) }))
+      return
+    }
     setDraft((prev) => ({ ...prev, [key]: value }))
   }
 

@@ -20,6 +20,7 @@ import (
 	corebus "github.com/niq-run/niq/core/itfs/bus"
 	"github.com/niq-run/niq/core/itfs/event"
 	"github.com/niq-run/niq/core/kit/baseworker"
+	"github.com/niq-run/niq/core/kit/helper"
 )
 
 // Default tunables for the list tool. MaxListEvents caps how many events a
@@ -419,7 +420,8 @@ func (w *Worker) trim(e event.Event, capBytes int, includePayload bool) (listIte
 	// JSON text (a half object is parseable by nothing). The preview is for
 	// recognising the event; history.get returns the real thing.
 	item.PayloadOmitted = true
-	item.PayloadPreview = string(raw[:capBytes]) + " …"
+	keep, _ := helper.TruncateRunes(string(raw), capBytes)
+	item.PayloadPreview = keep + " …"
 	return item, true
 }
 

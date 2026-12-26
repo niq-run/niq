@@ -11,6 +11,10 @@ import type { MentionSpelling } from '../../components/talk/talk-utils'
 export interface RowCtx {
   dark: boolean
   colors: Palette
+  // Content-block surfaces (colors.bg / colors.inputBg with the active
+  // scheme's content transparency applied).
+  contentBg: string
+  contentInputBg: string
   t: (key: StringKey, vars?: Record<string, string | number>) => string
   isMobile: boolean
   // Folds consecutive process rows into one collapsed group (see TalkRows).
@@ -46,12 +50,6 @@ export interface RowCtx {
   addressee: (evt: EventPayload) => string
   // Opens the event in the detail drawer (the same panel the events list uses).
   onShowEvent?: (evt: EventPayload) => void
-  expandedContent: Set<string>
-  toggleExpanded: (key: string) => void
-  // Tool/request cards are an accordion: at most one is open (openToolId), so
-  // only one code body is rendered/highlighted at a time.
-  openToolId: string | null
-  toggleTool: (key: string) => void
   onMention?: (id: string) => void
   // False while this conversation view is cached but hidden (single mode).
   viewShown: boolean

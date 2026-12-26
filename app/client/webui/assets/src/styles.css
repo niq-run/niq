@@ -14,13 +14,22 @@ html, body {
   overscroll-behavior: none;
 }
 
-/* Fixed full-height app shell: 100vh fallback, 100dvh on iOS 16+. */
+/* Fixed full-height app shell: 100vh fallback, 100dvh on iOS 16+, then the
+   visual viewport when the hook has measured it. The on-screen keyboard shrinks
+   only the visual viewport on phones (iOS Safari overlays the keyboard on the
+   layout viewport; Android Chrome keeps the layout viewport by default too), so
+   a 100dvh shell would still reach behind it and hide the bottom composer.
+   --niq-vv-top keeps the shell inside the visible part when the browser scrolls
+   the visual viewport to reveal a focused field. */
 .app-shell {
   height: 100vh;
+  height: var(--niq-vv-height, 100vh);
+  top: var(--niq-vv-top, 0px);
 }
 @supports (height: 100dvh) {
   .app-shell {
     height: 100dvh;
+    height: var(--niq-vv-height, 100dvh);
   }
 }
 
@@ -37,7 +46,7 @@ html, body {
 
 .md-content code:not(pre code) {
   /* Same reasoning as tables: relative to the body, so it scales with it. */
-  padding: 1px 5px; border-radius: 4px; font-size: 0.86em;
+  padding: 1px 5px; border-radius: 0; font-size: 0.86em;
   background: var(--niq-md-inline-code-bg, #404040);
   color: var(--niq-md-inline-code-fg, #e6c7a0);
 }
@@ -48,7 +57,7 @@ html, body {
    tagged blocks keep their syntax colors (token spans), language-less ones
    render as plain <pre><code>. */
 .md-content pre {
-  padding: 10px; border-radius: 4px; overflow-x: auto; margin: 8px 0;
+  padding: 10px; border-radius: 0; overflow-x: auto; margin: 8px 0;
 }
 /* The page's own canvas, not a shade between it and the reply bubble: a code
    block reads as a cut-out back to the conversation surface. Driven by the
@@ -96,6 +105,22 @@ html, body {
    staying at a fixed 12px while the prose around it grows. 0.86em is that same
    12px at the default 14px body. */
 .md-content table { border-collapse: collapse; margin: 8px 0; font-size: 0.86em; }
+/* Tables carry a compact copy/full-screen toolbar, scroll sideways inside
+   their own strip when wider than the reply, and expose a right-edge drag
+   handle on their header cells for sizing columns. */
+.md-content .md-table-block { margin: 8px 0; }
+.md-content .md-table-wrap { max-width: 100%; overflow-x: auto; }
+.md-content .md-table-wrap > table { margin: 0; }
+.md-content .md-table-wrap th { position: relative; }
+/* A hovered header cell stacks above its neighbour so the handle centred on
+   the shared border is not painted over/clipped by the next cell's fill. */
+.md-content .md-table-wrap th:hover { z-index: 2; }
+.md-content .md-table-wrap th::after {
+  content: ''; position: absolute; top: 4px; bottom: 4px; right: -2px; width: 3px;
+  border-radius: 2px; background: transparent; pointer-events: none; z-index: 1;
+  transition: background 0.12s;
+}
+.md-content .md-table-wrap th:hover::after { background: var(--niq-md-border, #525252); }
 .md-content th, .md-content td {
   padding: 6px 10px; text-align: left;
   border: 1px solid var(--niq-md-border, #525252);
@@ -163,9 +188,18 @@ html, body {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: color 0.12s;
+  transition: color 0.12s, opacity 150ms ease, transform 150ms ease;
 }
 .back-to-talk-link:hover { color: var(--link-hover); }
+.back-to-talk-link.is-leaving {
+  opacity: 0;
+  transform: translateY(-18px);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .back-to-talk-link { transition: color 0.12s; }
+  .back-to-talk-link.is-leaving { transform: none; }
+}
 /* A section's expand caret brightens via :hover, not a React flag: a flag can
    outlive the pointer (the header re-renders when the section collapses, and
    no mouseleave fires for a node that was replaced), leaving the caret stuck
@@ -222,6 +256,9 @@ html, body {
    clickable rows and collapsible blocks, which are containers, not buttons. */
 input, textarea, select { border-radius: 4px !important; }
 button { border-radius: 4px !important; }
+/* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
+   use square corners, overriding the global button rounding. */
+.talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
 /* A control that is a circle by design (the floating jump-to-bottom arrows):
    the global button rule above must not square it off. */
 button.btn-round { border-radius: 50% !important; }
@@ -274,6 +311,14 @@ button.btn-round { border-radius: 50% !important; }
 .saved-view-row:hover .saved-view-row-actions {
   opacity: 1;
   pointer-events: auto;
+}
+/* Touch devices have no hover: keep the saved view's edit/delete actions
+   directly tappable instead of hiding them behind a hover reveal. */
+@media (hover: none) {
+  .saved-view-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* The entry animation when the conversation is rebuilt (another worker
@@ -337,6 +382,14 @@ button.btn-round { border-radius: 50% !important; }
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
+  animation: niq-worker-activity-in 160ms ease-out both;
+}
+@keyframes niq-worker-activity-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .worker-activity-label { animation: none; }
 }
 
 /* ── Event table row hover / selected ──
@@ -358,6 +411,37 @@ button.btn-round { border-radius: 50% !important; }
 
 /* ── Fade-in for view/list content transitions (e.g. switching event-view
    filters re-mounts the list with a new key and fades it in). ── */
+/* Live thinking/reply text: a wide soft CSS mask band sweeps diagonally
+   across the newly appended slice. The mask image is 5x the element in both
+   axes and slides from its bottom-right to top-left, so the element samples
+   the gradient's transparent-to-opaque transition exactly once from start to
+   end (independent of line count or aspect ratio). The 60% transition zone
+   gives a broad, gentle fade-in; opacity never decreases for any line. */
+.stream-text-content { display: flow-root; }
+.stream-text-chunk {
+  -webkit-mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);
+  mask-image: linear-gradient(var(--stream-sweep-angle, 170deg), #000 20%, transparent 80%);
+  -webkit-mask-size: 500% 500%;
+  mask-size: 500% 500%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: 100% 100%;
+  mask-position: 100% 100%;
+  animation: niq-stream-sweep var(--stream-sweep-ms, 600ms) linear both;
+}
+.stream-text-sweep { display: block; }
+@keyframes niq-stream-sweep {
+  from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
+  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-text-chunk {
+    animation: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
 @keyframes niq-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -420,6 +504,41 @@ button.btn-round { border-radius: 50% !important; }
 }
 .worker-id-cut {
   --name-cut: 18px;
+}
+
+/* ── Context-window slider ──
+   Drawn as an input-sized bar: the inline background gradient is the filled
+   (selected) portion, and the native range thumb stays invisible so the fill
+   edge alone marks the value. */
+input.context-window-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+input.context-window-slider::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+input.context-window-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1px;
+  height: 100%;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+input.context-window-slider::-moz-range-track {
+  height: 100%;
+  background: transparent;
+  border: none;
+}
+input.context-window-slider::-moz-range-thumb {
+  width: 1px;
+  height: 100%;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 /* ── Logo brand font ──
@@ -488,11 +607,24 @@ input[type='checkbox']:disabled {
   --cb-accent: rgb(60, 120, 180);
 }
 
-/* Mermaid diagrams: the SVG fills its wrapper's width, and the wrapper's width
-   is the zoom multiple — so scaling a diagram also grows its scroll area. The
-   !important rules override the inline max-width/width/height mermaid puts on
-   its own <svg>, which otherwise caps enlargement. */
-.niq-mermaid svg { width: 100% !important; height: auto !important; max-width: none !important; display: block; margin: 0 auto; }
+/* Pele diagrams: MermaidBlock sizes the SVG to a contain-fit canvas in JS and
+   zooms by changing its viewBox, so don't force width/height here. Centre
+   diagrams narrower than the canvas (tall fits are width-constrained), and
+   keep subgraph borders on the neutral divider like the old Mermaid theme
+   (node borders stay on the accent via --pele-border). */
+.niq-mermaid { width: 100%; }
+.niq-mermaid > svg.pele { display: block; margin: 0 auto; }
+.niq-mermaid .pele-cluster > rect { stroke: var(--niq-pele-cluster-border, var(--pele-border)); }
+
+/* Diagram zones own the pointer: dragging the canvas (Pele pan when zoomed,
+   scroll-pan at fit size) must never start a text selection. The old
+   drag-only user-select toggle let some browsers select a few characters
+   before React applied it; keep the whole canvas non-selectable instead. */
+.niq-mermaid-zone,
+.niq-mermaid-zone * {
+  -webkit-user-select: none;
+  user-select: none;
+}
 
 /* Interactive hover cards: bridge the gap between the trigger chip and the
    card so the pointer can travel onto the card without dismissing it. */
@@ -516,7 +648,9 @@ input[type='checkbox']:disabled {
    While active, a soft accent tint breathes inside the circle; the arrow
    itself stays still and nothing pulses or bounces. */
 .scroll-bottom-btn .scroll-bottom-arrow { display: block; position: relative; z-index: 1; }
-.scroll-bottom-btn.is-active::before {
+.scroll-bottom-primary,
+.scroll-bottom-split { border-radius: 0 !important; }
+.scroll-bottom-btn.is-active .scroll-bottom-primary::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -551,7 +685,7 @@ input[type='checkbox']:disabled {
   z-index: 2;
 }
 @media (prefers-reduced-motion: reduce) {
-  .scroll-bottom-btn.is-active::before { animation: none; opacity: 0.16; }
+  .scroll-bottom-btn.is-active .scroll-bottom-primary::before { animation: none; opacity: 0.16; }
 }
 
 /* Rectangular full-screen live button ("工作中"): the same soft accent

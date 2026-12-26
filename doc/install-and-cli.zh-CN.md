@@ -201,7 +201,7 @@ restart  niq restart
 | `--remote` | 关 | **本次**监听所有网口；需要 `--auth` 或已保存的凭据 |
 | `--local` | 关 | **本次**只监听回环，忽略已记住的远程地址 |
 | `--addr <host:port>` | 已记住的偏好，否则 `127.0.0.1:9527` | 显式监听地址；显式绑到非回环地址才是“对外” |
-| `--auth <user:pass>` | 读 `~/.niq/common/auth.json` | 对非回环来源的 Basic auth；设置后会持久化到该文件 |
+| `--auth <user:pass>` | 读 `~/.niq/gateway/host/auth.json` | 对非回环来源的 Basic auth；设置后会持久化到该文件 |
 | `--foreground`、`-f` | 关 | 附着在当前终端里运行（systemd、容器、`docker run`，或只是想盯着看） |
 
 `niq -f` 与 `niq w -f` 是同一件事：前台网关。在没有终端可脱离的场合，这就是 supervisor
@@ -218,7 +218,7 @@ restart  niq restart
 
 1. **在命令行直接说**：`niq --remote`、`niq --local` 或 `niq --addr <host:port>`。
    只对本次生效，不写任何文件。
-2. **已记住的偏好**（`~/.niq/common/config.json`）。
+2. **已记住的偏好**（`~/.niq/gateway/host/config.json`）。
 3. **询问**：上面两者都没有时，在终端里问一次。
 
 所以既没传 `--addr`、也没传 `--remote`/`--local`、也没有已记住的偏好时，终端里启动会问：
@@ -231,7 +231,7 @@ choice [1/2, Enter=1]:
 ```
 
 随后会问是否记住这次选择。回答**否**是明确的“每次单独决定”：下次启动还会再问。回答**是**会写入
-`~/.niq/common/config.json`：
+`~/.niq/gateway/host/config.json`：
 
 ```json
 { "default_addr": ":9527" }
@@ -283,7 +283,7 @@ remote   off — needs auth first: niq --auth user:pass
 }
 ```
 
-`niq status --ids` 只打印项目 id，一行一个。两种形式都读本地快照（`~/.niq/shell.json`
+`niq status --ids` 只打印项目 id，一行一个。两种形式都读本地快照（`~/.niq/gateway/host/runtime.json`
 加上各项目目录），所以网关没起来也能用 —— macOS app 与 shell 补全调用的正是它们。
 
 ### 3.6 Shell 补全
@@ -449,11 +449,11 @@ niq --addr :9527 --auth alice:s3cret
 ```
 
 在终端里也可以不写参数：裸 `niq` 会询问绑回环还是所有网口，并询问是否记住（见 §3.4）。
-但完全没有凭据时仍需要先配好认证，所以 `--auth`（或手写 `~/.niq/common/auth.json`）
+但完全没有凭据时仍需要先配好认证，所以 `--auth`（或手写 `~/.niq/gateway/host/auth.json`）
 是唯一不能省的一步 —— 否则提示会告诉你该配什么，并继续使用回环。
 
 认证是**可选**的。配置了凭据之后，来自任何非回环地址的请求在认证前都会收到 401，
-而来自本机的请求仍然免密码。`--auth` 会持久化到 `~/.niq/common/auth.json`，所以一对凭据
+而来自本机的请求仍然免密码。`--auth` 会持久化到 `~/.niq/gateway/host/auth.json`，所以一对凭据
 就覆盖网关以及它代理的一切。
 
 没有配置凭据时，服务端什么也不强制：任何能连上它的调用方都会被服务，网关也会在启动时说明
@@ -476,7 +476,7 @@ niq w --foreground
 | 变量 | 使用方 | 作用 |
 |---|---|---|
 | `NIQ_HOME` | 全部 | 迁移根目录（默认 `~/.niq`）；`~`/`~/` 会被展开 |
-| `NIQ_AUTH_CONFIG` | 网关 | 整体覆盖 `common/auth.json` |
+| `NIQ_AUTH_CONFIG` | 网关 | 整体覆盖 `gateway/host/auth.json` |
 | `NIQ_PROVIDER_CONFIG` | launcher、project、worker | 整体覆盖 `common/providers/provider.json` |
 | `NIQ_NO_UPDATE_CHECK=1` | `niq` | 关闭每日 registry 检查 |
 | `NIQ_NO_COMPLETION=1` | 安装器、`niq completion install` | 跳过补全 |
@@ -491,18 +491,24 @@ niq w --foreground
 
 ```
 ~/.niq/
-  shell.json                   网关快照（pid、地址），`niq status` 读它
-  niq.log                      网关日志
-  update-check.json            缓存的“是否有新版本”答案
-  bin/niq                      安装脚本 / npm：GUI 启动也能找到的二进制
-  common/auth.json             Basic auth 凭据（网关所有）
-  common/gateways.json         网关列表：url + 凭据（0600）
+  gateway/host/runtime.json    本地网关运行记录（pid、地址），`niq status` 读它
+  gateway/host/auth.json       Basic auth 凭据（网关所有）
+  gateway/host/tokens.json     网关 API token 摘要
+  gateway/host/config.json     记住的监听地址偏好
+  gateway/client/gateways.json 网关列表：url + client 凭据（0600）
+  gateway/client/acp.json      ACP 会话配置：gateway id + project
+  common/webui/onboarding.json WebUI 首次引导状态
+  common/providers/provider.json 共享 provider 配置（API key 走环境变量展开）
+  common/vault/                共享凭据保险库
   common/templates/            项目模板
-  common/providers/provider.json   共享 provider 配置（API key 走环境变量展开）
+  logs/niq.log                 网关日志
+  cache/update-check.json      缓存的“是否有新版本”答案
+  bin/niq                      安装脚本 / npm：GUI 启动也能找到的二进制
+  workers/<program>/instances/<name>/  自管理 worker 程序实例
   projects/<id>/               每个项目一个目录
 ```
 
-`niq gateway list|add|use|export|import` 管理 `common/gateways.json`，即本地与远程
+`niq gateway list|add|use|export|import` 管理 `gateway/client/gateways.json`，即本地与远程
 网关的共享列表。ACP 的 `acp.json` 用 ID 引用其中一个条目。**当前**条目会被记住：
 裸 `niq` 直接进入项目选择器。`niq g` 打开网关管理器：上半部分作为客户端切换当前
 网关；下半部分作为服务端列出本网关已签发的客户端 token，可以生成一份远程配置（本机
@@ -514,5 +520,5 @@ niq w --foreground
 token 作为 Cookie 交给 WebView，页面和实时更新无需感知桌面壳即可完成鉴权。
 `niq gateway export` 打印单条目配置（含明文凭据）给另一台机器 —— 按 token 本身对待。
 完整流程见 [remote-gateway.zh-CN.md](remote-gateway.zh-CN.md)。
-`--auth` 写 `common/auth.json`；网关从不写项目文件，项目只写自己的 state、日志与身份注册表。
+`--auth` 写 `gateway/host/auth.json`；网关从不写项目文件，项目只写自己的 state、日志与身份注册表。
 完整的运行时布局见 `design/project/README.zh-CN.md`。

@@ -20,7 +20,7 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
 }) {
   const {
     colors, schemes, activeScheme, hiddenSchemes, setSchemeHidden,
-    editedSchemes, resetSchemeEdit, moveSchemeTo,
+    editedSchemes, resetSchemeEdit, setSchemeOrder,
   } = useTheme()
   const { t } = useI18n()
   useEffect(() => pushEscape(onClose), [onClose])
@@ -29,6 +29,13 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
   // pointer with a transform, the rows it displaces animate out of the way with
   // FLIP, and the saved order is updated live.
   const [dragId, setDragId] = useState<string | null>(null)
+  // Live preview order kept local to the drawer while dragging: reordering the
+  // ThemeProvider on every dragover re-rendered the whole app and made fast
+  // drags stutter. The final order is committed once on drop.
+  const [previewIds, setPreviewIds] = useState<string[] | null>(null)
+  const previewIdsRef = useRef<string[] | null>(null)
+  const rafRef = useRef<number | null>(null)
+  const pendingYRef = useRef(0)
   const flipRef = useRef<Map<string, number> | null>(null)
   const grabRef = useRef<{ offsetY: number } | null>(null)
   const pointerYRef = useRef(0)
@@ -71,6 +78,10 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
     row.style.zIndex = '3'
   }
   const endDrag = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
     const saved = savedStyleRef.current
     if (saved) {
       saved.el.style.transition = saved.transition
@@ -81,7 +92,11 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
     savedStyleRef.current = null
     grabRef.current = null
     flipRef.current = null
+    const finalOrder = previewIdsRef.current
+    previewIdsRef.current = null
+    setPreviewIds(null)
     setDragId(null)
+    if (finalOrder) setSchemeOrder(finalOrder)
   }
   // FLIP: after a reorder render, put each displaced row back at its old spot
   // and play it home; the dragged row keeps tracking the pointer instead.
@@ -111,12 +126,11 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
       })
     })
   })
-  // One dragover step: follow the pointer, then swap the dragged row with the
-  // neighbour whose midpoint it passed (same group only).
+  // One dragover step: swap the dragged row with the neighbour whose midpoint
+  // it passed (same group only), updating only the drawer's preview order.
   const dragAt = (y: number) => {
     if (!dragId) return
     pointerYRef.current = y
-    followDragged(y)
     const source = rowEl(dragId)
     if (!source) return
     const rows = [...document.querySelectorAll('[data-scheme-id]')] as HTMLElement[]
@@ -129,19 +143,78 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
       target = n
       before = false
     }
-    if (!target) return
-    const targetId = target.getAttribute('data-scheme-id')
-    if (!targetId) return
-    captureTops()
-    moveSchemeTo(dragId, targetId, before)
+    if (target) {
+      const targetId = target.getAttribute('data-scheme-id')
+      if (targetId) {
+        const current = previewIdsRef.current ?? schemes.map((sc) => sc.id)
+        const next = current.filter((id) => id !== dragId)
+        let ti = next.indexOf(targetId)
+        if (ti >= 0) {
+          if (!before) ti += 1
+          next.splice(ti, 0, dragId)
+          if (next.some((id, i) => id !== current[i])) {
+            captureTops()
+            previewIdsRef.current = next
+            setPreviewIds(next)
+          }
+        }
+      }
+    }
+    followDragged(y)
   }
+  const scheduleDragAt = (y: number) => {
+    pointerYRef.current = y
+    pendingYRef.current = y
+    if (rafRef.current !== null) return
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null
+      dragAt(pendingYRef.current)
+    })
+  }
+  // Listen on the window while dragging so fast drags that leave the row (or
+  // the drawer) still keep following the pointer and can drop anywhere.
+  useEffect(() => {
+    if (!dragId) return
+    const onOver = (e: DragEvent) => {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      scheduleDragAt(e.clientY)
+    }
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault()
+      endDrag()
+    }
+    window.addEventListener('dragover', onOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', onOver)
+      window.removeEventListener('drop', onDrop)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragId])
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+  }, [])
   const hiddenSet = useMemo(() => new Set(hiddenSchemes), [hiddenSchemes])
   const editedSet = useMemo(() => new Set(editedSchemes), [editedSchemes])
   const schemeLabel = (sc: ColorScheme) => (sc.labelKey ? t(sc.labelKey as any) : sc.name)
+  const orderedSchemes = useMemo(() => {
+    if (!previewIds) return schemes
+    const byId = new Map(schemes.map((sc) => [sc.id, sc]))
+    const out: ColorScheme[] = []
+    for (const id of previewIds) {
+      const sc = byId.get(id)
+      if (sc) { out.push(sc); byId.delete(id) }
+    }
+    for (const sc of schemes) {
+      if (byId.has(sc.id)) out.push(sc)
+    }
+    return out
+  }, [schemes, previewIds])
   const groups = ([true, false] as const).map((groupDark) => ({
     groupDark,
     groupLabel: t(groupDark ? 'theme.scheme.darkGroup' : 'theme.scheme.lightGroup'),
-    items: schemes.filter((sc) => sc.dark === groupDark),
+    items: orderedSchemes.filter((sc) => sc.dark === groupDark),
   }))
   const shownCount = schemes.filter((sc) => !hiddenSet.has(sc.id)).length
   const allShown = shownCount === schemes.length
@@ -237,6 +310,7 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         const el = e.currentTarget as HTMLElement
                         grabRef.current = { offsetY: e.clientY - el.getBoundingClientRect().top }
                         pointerYRef.current = e.clientY
+                        previewIdsRef.current = schemes.map((s) => s.id)
                         setDragId(sc.id)
                         e.dataTransfer.effectAllowed = 'move'
                         e.dataTransfer.dropEffect = 'move'
@@ -244,13 +318,6 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         try { e.dataTransfer.setData('text/plain', sc.id) } catch { /* noop */ }
                       }}
                       onDragEnd={endDrag}
-                      onDragOver={(e) => {
-                        if (!dragId) return
-                        e.preventDefault()
-                        e.dataTransfer.dropEffect = 'move'
-                        dragAt(e.clientY)
-                      }}
-                      onDrop={(e) => { e.preventDefault(); endDrag() }}
                       className="theme-manager-row btn-hover"
                       style={{
                         display: 'flex', alignItems: 'center', gap: 6,

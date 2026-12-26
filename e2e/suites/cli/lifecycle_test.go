@@ -123,7 +123,7 @@ func TestE2EStatusWithoutAGateway(t *testing.T) {
 func TestE2EStaleRecordIsNotRunning(t *testing.T) {
 	t.Parallel()
 	s := harness.NewSandbox(t)
-	s.WriteFile("shell.json", `{"pid":999999,"addr":"127.0.0.1:1","bound":"127.0.0.1:1","started":"2020-01-01T00:00:00Z"}`)
+	s.WriteFile("gateway/host/runtime.json", `{"pid":999999,"addr":"127.0.0.1:1","bound":"127.0.0.1:1","started":"2020-01-01T00:00:00Z"}`)
 
 	snap := decodeStatus(t, s)
 	if snap.Gateway.Running {

@@ -431,17 +431,26 @@ export async function abortWorker(target: string): Promise<void> {
   })
 }
 
+// retryWorker asks a reason worker to re-run its last failed round with the
+// same transcript (the worker.retry control event). It writes no message.
+export async function retryWorker(id: string): Promise<void> {
+  await sendWorkerEvent(id, 'worker.retry', { retry_source: 'user' })
+}
+
 export async function fetchWorkers(): Promise<WorkerInfo[]> {
   const res = await fetch(p('/api/workers'))
   return res.json()
 }
 
+// suspendWorker / resumeWorker park a host-managed worker (the WebUI's 休眠)
+// and wake it again: the server forwards them to the host worker's suspend /
+// resume events over the bus (snapshot + stop + disconnect, and the reverse).
 export async function suspendWorker(id: string): Promise<void> {
-  await fetch(p(`/api/workers/${encodeURIComponent(id)}/suspend`), { method: 'POST' })
+  await workerLifecycleOp(id, 'suspend')
 }
 
 export async function resumeWorker(id: string): Promise<void> {
-  await fetch(p(`/api/workers/${encodeURIComponent(id)}/resume`), { method: 'POST' })
+  await workerLifecycleOp(id, 'resume')
 }
 
 // startWorker / stopWorker / restartWorker control an external (unmanaged)
@@ -452,7 +461,10 @@ export async function resumeWorker(id: string): Promise<void> {
 // caller always resolves and can report "requested, still in progress".
 const LIFECYCLE_TIMEOUT_MS = 30000
 
-async function workerLifecycleOp(id: string, op: 'start' | 'stop' | 'restart'): Promise<void> {
+// workerLifecycleOp posts one lifecycle verb. A refusal (a protected worker, a
+// remote one, a failed snapshot) answers non-2xx with the host's message, so
+// surface it instead of pretending the verb took.
+async function workerLifecycleOp(id: string, op: 'start' | 'stop' | 'restart' | 'suspend' | 'resume'): Promise<void> {
   let res: Response
   try {
     res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/${op}`), {
@@ -577,16 +589,19 @@ export async function fetchWorkerContext(id: string, signal?: AbortSignal): Prom
 }
 
 // switchWorkerProvider asks a reason worker to change its active provider and
-// model (and optionally its thinking effort). Provider+model are required
-// together; effort alone is a valid change too. The backend accepts either or
-// both under the single provider.switch event.
-export async function switchWorkerProvider(id: string, provider: string, model: string, effort?: string): Promise<ProviderSwitchResult> {
-  const body: Record<string, string> = {}
+// model, its thinking effort, and/or its context-window cap. Provider+model are
+// required together; effort and context_window alone are valid changes too. The
+// backend accepts any combination under the single provider.switch event.
+// contextWindow: >0 caps the window, 0 clears it back to the model maximum, and
+// undefined leaves it unchanged.
+export async function switchWorkerProvider(id: string, provider: string, model: string, effort?: string, contextWindow?: number): Promise<ProviderSwitchResult> {
+  const body: Record<string, string | number> = {}
   if (provider && model) {
     body.provider = provider
     body.model = model
   }
   if (effort) body.effort = effort
+  if (contextWindow !== undefined) body.context_window = contextWindow
   const res = await fetch(p(`/api/workers/${encodeURIComponent(id)}/provider`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -55,6 +55,11 @@ type Options struct {
 func Run(opts Options) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// Move legacy home-level files (common/auth.json, shell.json, ...) into the
+	// gateway/ layout before reading credentials or runtime state.
+	if err := store.EnsureHomeLayout(); err != nil {
+		log.Printf("[gateway] migrate home layout: %v", err)
+	}
 	// Make sure the built-in project templates are on disk so the new-project
 	// dropdown has something to offer on first run.
 	if err := template.Seed(template.TemplatesDir()); err != nil {

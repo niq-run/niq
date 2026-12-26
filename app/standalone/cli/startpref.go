@@ -30,10 +30,10 @@ import (
 	"github.com/niq-run/niq/app/standalone/store"
 )
 
-// startPref is the persisted start preference, <root>/common/config.json. An
+// startPref is the persisted start preference, <root>/gateway/host/config.json. An
 // empty DefaultAddr means "not decided": the next interactive start asks again.
 //
-// It is deliberately not shell.json — that record is the live pid/bound
+// It is deliberately not runtime.json — that record is the live pid/bound
 // address, cleared on stop, and a stale record is treated as "not running".
 // This file outlives any single run.
 type startPref struct {
@@ -54,7 +54,7 @@ func readStartPref() startPref {
 
 // writeStartPref replaces the preference file through a temp file and a
 // rename, so a reader never sees a half-written record (same discipline as
-// shell.json).
+// runtime.json).
 func writeStartPref(p startPref) error {
 	path := store.ConfigPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

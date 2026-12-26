@@ -17,7 +17,7 @@
 niq token new laptop
 ```
 
-明文（`niq_…`）只显示一次；网关只在 `~/.niq/common/tokens.json` 里保存它的
+明文（`niq_…`）只显示一次；网关只在 `~/.niq/gateway/host/tokens.json` 里保存它的
 SHA-256 摘要。按使用它的人或机器命名，方便单独撤销：
 
 ```sh
@@ -85,7 +85,7 @@ niq gateway generate --name laptop
 
 桌面端会先带 token 探测 `/api/projects`，然后把 token 作为 HttpOnly 的
 `niq_token` Cookie 交给 WebView，再加载 WebUI。页面、静态资源、实时更新（SSE）都会
-自动带上凭据，不会出现第二次登录页。条目写进 `~/.niq/common/gateways.json`（0600），
+自动带上凭据，不会出现第二次登录页。条目写进 `~/.niq/gateway/client/gateways.json`（0600），
 之后网关菜单里就能直接选。**编辑** 改地址或 token，**删除** 移除条目，**连接**（或
 **重新连接**）切换过去。
 
@@ -114,7 +114,7 @@ niq gateway list       # 只显示 URL 和认证方式，不显示密钥
 之后裸 `niq` 和 `niq i` 都会连到这台网关。要切回内置的本机网关，运行 `niq g`
 并选 local，或者从 `gateways.json` 里删掉 `active` 键。
 
-ACP 共用同一份列表：在 `~/.niq/common/acp.json` 里把 `"gateway"` 设成条目 ID
+ACP 共用同一份列表：在 `~/.niq/gateway/client/acp.json` 里把 `"gateway"` 设成条目 ID
 （例如 `"laptop"`），而不是直接写 URL。见
 [doc/install-and-cli.zh-CN.md §6](install-and-cli.zh-CN.md#6-它往哪里写)。
 
@@ -145,7 +145,7 @@ Basic auth 是给人用的密码方式，保护的是同一个面：
 niq --auth alice:s3cret --remote
 ```
 
-`--auth` 会把用户名密码持久化到 `~/.niq/common/auth.json`，下次启动不用再带参数。
+`--auth` 会把用户名密码持久化到 `~/.niq/gateway/host/auth.json`，下次启动不用再带参数。
 Basic auth 也可以和 token 同时存在。
 
 在桌面端添加网关时选 **认证 → 用户名 / 密码**。WebUI 会显示一次 `/login`，登录后的
@@ -218,7 +218,7 @@ auth，网关就没有任何凭据，会服务任何能连上它的人。至少�
 ## 安全检查清单
 
 - 每个客户端一个 token；机器丢失时用 `niq token revoke <name>` 撤销。
-- 保持 `~/.niq/common/gateways.json` 和 `~/.niq/common/tokens.json` 为 `0600`。
+- 保持 `~/.niq/gateway/client/gateways.json` 和 `~/.niq/gateway/host/tokens.json` 为 `0600`。
 - 公网优先走私有网络或 TLS。
 - 不要把 token 粘进 shell 历史、截图或 issue。
 - `niq gateway export` 的输出等同于 token 本身，按密钥对待。

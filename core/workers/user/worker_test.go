@@ -108,6 +108,7 @@ func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 	}.Payload())
 	req.RequestId = "approve-1"
 	req.TraceID = "trace-1"
+	req.OriginWorkerID = "niq"
 	ch.in <- req
 
 	waitFor(t, "the parked elicitation", func() bool { return len(w.PendingElicitations()) == 1 })
@@ -158,7 +159,7 @@ func TestElicitationInboxAcksAnswersPersistsAndSurvivesRestart(t *testing.T) {
 	if !ok {
 		t.Fatal("elicitation.response was not sent")
 	}
-	if len(targets) != 1 || targets[0] != "ws.0" || resp.Payload["action"] != elicitation.ActionAccept || resp.Payload["note"] != "ok" || resp.TraceID != "trace-1" {
+	if len(targets) != 1 || targets[0] != "ws.0" || resp.Payload["action"] != elicitation.ActionAccept || resp.Payload["note"] != "ok" || resp.TraceID != "trace-1" || resp.OriginWorkerID != "niq" {
 		t.Fatalf("response = %+v targets=%v", resp, targets)
 	}
 	if len(w.PendingElicitations()) != 1 || len(w.DecidedElicitations()) != 1 {

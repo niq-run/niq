@@ -6,6 +6,7 @@ import CascadePicker, { type CascadeOption, type CascadeSelectContext } from '..
 import { menuListKeyAction } from '../../keyboard/menuKeys'
 import SlashMenu, { handleSlashMenuKey, type SlashMenuAnchor, type SlashMenuPage } from './SlashMenu'
 import WorkerPickerModal from '../worker/WorkerPickerModal'
+import Modal from '../ui/Modal'
 import PopupMenu from '../ui/PopupMenu'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from '../ui/ChevronButton'
 import SelectDropdown from '../ui/SelectDropdown'
@@ -19,9 +20,11 @@ import { prefetchPrograms, programEntry, useProgramsVersion } from '../../servic
 import { registerReference, type ReferenceInfo } from '../../services/references'
 import { isDesktopShell, readDesktopPaste } from '../../services/desktop'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
+import { TALK_COMPOSER_EDITOR_H } from '../../layoutMetrics'
 import { isReasonFamilyType, isTalkPartnerType, REASONING_EFFORTS, type ProgramInfo, type ProviderListResult, type StagedAttachment, type WorkerContextStatus, type WorkerDetailTab, type WorkerInfo, type WorkerSkill } from '../../types'
 import type { RoundUsagePoint, UsageMeta } from './talk-utils'
 import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpellings } from './talk-utils'
+import { showChipHover, hideChipHover, imageHoverContent, fileHoverContent } from './placeholderChipStyle'
 
 // Attachment limits: images ride inline as base64, files go through
 // /api/upload and only their path enters the input.
@@ -59,16 +62,23 @@ const MIN_BOX_H = 56
 // panel's own chrome (grip strip, action row, padding) and a usable slice
 // of the conversation above.
 const RESERVED_H = 240
+// The viewport height the composer may use: the *visual* viewport when the
+// browser exposes it. A phone's on-screen keyboard shrinks only the visual
+// viewport (see hooks/useVisualViewport); the layout viewport
+// (window.innerHeight) stays full size, so measuring it would let the box grow
+// behind the keyboard.
+function visibleViewportHeight(): number {
+  if (typeof window === 'undefined') return 800
+  return window.visualViewport ? window.visualViewport.height : window.innerHeight
+}
 // The tallest the box may get, so the conversation never disappears.
 function maxBoxHeight(): number {
-  const h = typeof window !== 'undefined' ? window.innerHeight : 800
-  return Math.max(MIN_BOX_H, h - RESERVED_H)
+  return Math.max(MIN_BOX_H, visibleViewportHeight() - RESERVED_H)
 }
 // The expand preset: a fairly tall box, but never more than the room the
 // layout can spare.
 function expandedBoxHeight(): number {
-  const h = typeof window !== 'undefined' ? window.innerHeight : 800
-  return Math.round(Math.min(maxBoxHeight(), h * 0.45))
+  return Math.round(Math.min(maxBoxHeight(), visibleViewportHeight() * 0.45))
 }
 
 // skillMatches is the skill picker's case-insensitive filter: every
@@ -218,10 +228,6 @@ interface TalkInputProps {
   // The worker single-selection fixes on, when there is one. The chip shows it
   // even before the message has an explicit target.
   fixedWorker?: string
-  // The panel height that puts the composer's top border on the sidebar's
-  // divider, reported by the sidebar. Used as the default box height (and the
-  // height a double-click resets to); undefined when there is no such divider.
-  defaultPanelHeight?: number
   // Latest completed round's usage per worker, taken from the pane's timeline
   // (reason.end events). The composer's own context readout prefers this over
   // the one-shot context.status snapshot so every round — including tool-call
@@ -239,9 +245,12 @@ interface TalkInputProps {
   // When the prompt opens the target picker, narrow it to these workers (the
   // ones in the current view). Empty means the view is "all": keep everyone.
   promptChoices?: string[]
+  // Refresh the worker list after the picker's sleep/wake action (a suspend or
+  // resume over the bus), so the rows re-derive from the new lifecycle state.
+  onRefreshWorkers?: () => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, defaultPanelHeight, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices }: TalkInputProps) {
+export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -522,6 +531,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   const removeAttachment = (id: string) => {
     const gone = attachments.find(a => a.id === id)
+    hideChipHover(undefined, true)
     onAttachmentsChange(prev => prev.filter(a => a.id !== id))
     // Drop the draft's token with the chip, or the message would reference a
     // picture it no longer carries.
@@ -629,9 +639,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const [selProvider, setSelProvider] = useState('')
   const [selModel, setSelModel] = useState('')
   const [selEffort, setSelEffort] = useState('')
+  const [selContextWindow, setSelContextWindow] = useState(0)
   // Occupancy of the lone target's window, shown as a percentage at the chip's
   // right; clicking it opens the same context popover the reply's usage line uses.
   const [ctxStatus, setCtxStatus] = useState<WorkerContextStatus | null>(null)
+  // Wall-clock time of the last model/context-window switch: a round that
+  // finished before it carries the old window, so the refreshed context.status
+  // snapshot wins until a new round completes under the new window.
+  const [ctxWindowChangedAt, setCtxWindowChangedAt] = useState(0)
   const [ctxAnchor, setCtxAnchor] = useState<UsageAnchor | null>(null)
   const modelRef = useRef<HTMLDivElement>(null)
   const modelPopRef = useRef<HTMLDivElement>(null)
@@ -644,6 +659,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setSelProvider(provider)
     setSelModel(cur.model || opt?.default || opt?.models?.[0] || '')
     setSelEffort(cur.effort || 'medium')
+    setSelContextWindow(cur.context_window_cap ?? 0)
   }, [])
   useEffect(() => {
     if (!loneTarget) {
@@ -668,7 +684,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   }, [loneTarget, adoptModelList])
   // Outside click closes the model popover.
   useEffect(() => {
-    if (!modelOpen) return
+    if (!modelOpen || isMobile) return
     const onDown = (e: MouseEvent) => {
       const target = e.target as Element | null
       // The dropdown's option panel is portalled to the body, outside the
@@ -681,7 +697,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDown) }
-  }, [modelOpen])
+  }, [modelOpen, isMobile])
   // The live reason.end usage wins while it is at least as new as the fetched
   // snapshot: the fetch happens once when the target is picked, whereas the
   // timeline receives one reason.end per completed LLM call (tool-call rounds
@@ -689,7 +705,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // in the loaded history window) still wins.
   const liveRound = loneTarget && roundUsages ? roundUsages[loneTarget] : undefined
   const snapshotAt = ctxStatus?.last_round_at ?? 0
-  const liveUsage = liveRound && liveRound.at >= snapshotAt ? liveRound.usage : null
+  const liveUsage = liveRound && liveRound.at >= snapshotAt && liveRound.at > ctxWindowChangedAt ? liveRound.usage : null
   const rawPercent = liveUsage
     ? liveUsage.contextPercent
     : ctxStatus && ctxStatus.context_window > 0
@@ -725,25 +741,52 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     ? REASONING_EFFORTS.filter((e) => !selDetail?.reasoning_efforts?.length || selDetail.reasoning_efforts.includes(e))
     : []
   // Apply one change immediately: provider+model together (the backend needs the
-  // pair), or effort alone so an effort tweak does not rebuild the provider.
-  const commitModel = async (provider: string, model: string, effort?: string) => {
+  // pair), effort alone, or context window alone. An absent contextWindow leaves
+  // a stored cap unchanged; 0 clears it back to the model maximum.
+  const commitModel = async (provider: string, model: string, effort?: string, contextWindow?: number) => {
     if (!loneTarget) return
     const pairChanged = provider !== '' && model !== ''
     setModelBusy(true)
     setModelErr('')
     try {
-      const res = await switchWorkerProvider(loneTarget, pairChanged ? provider : '', pairChanged ? model : '', effort)
+      const res = await switchWorkerProvider(loneTarget, pairChanged ? provider : '', pairChanged ? model : '', effort, contextWindow)
       if (!res.done) {
         setModelErr(res.error || t('talk.target.refused'))
       } else {
-        setModelInfo((prev) => prev ? {
-          ...prev,
-          current: {
-            ...prev.current,
-            ...(pairChanged ? { provider: res.provider, model: res.model } : null),
-            ...(effort ? { effort } : null),
-          },
-        } : prev)
+        setModelInfo((prev) => {
+          if (!prev) return prev
+          const nextProvider = pairChanged ? res.provider : prev.current.provider
+          const nextModel = pairChanged ? res.model : prev.current.model
+          const opt = (prev.providers || []).find((x) => x.name === nextProvider)
+          const detail = pairChanged
+            ? opt?.model_details?.find((d) => d.id === nextModel)
+            : prev.current.model_detail
+          const modelMax = detail?.context_window
+            ?? (pairChanged ? 0 : (prev.current.model_context_window ?? 0))
+          const cap = contextWindow !== undefined
+            ? (res.context_window ?? contextWindow)
+            : (prev.current.context_window_cap ?? 0)
+          const effective = modelMax > 0 ? (cap > 0 ? Math.min(modelMax, cap) : modelMax) : 0
+          return {
+            ...prev,
+            current: {
+              ...prev.current,
+              ...(pairChanged ? { provider: res.provider, model: res.model, model_detail: detail } : null),
+              ...(effort ? { effort } : null),
+              context_window_cap: cap,
+              context_window: effective,
+              model_context_window: modelMax,
+            },
+          }
+        })
+        if (contextWindow !== undefined) setSelContextWindow(res.context_window ?? contextWindow)
+        // A model or cap change alters the effective window (and therefore the
+        // occupancy percentage), so refresh context.status after the switch and
+        // let that snapshot supersede the previous round's live usage.
+        if (pairChanged || contextWindow !== undefined) setCtxWindowChangedAt(Date.now())
+        fetchWorkerContext(loneTarget)
+          .then((st) => setCtxStatus(st))
+          .catch(() => { /* the readout is optional */ })
       }
     } catch (e) {
       setModelErr(String((e as Error)?.message || e))
@@ -1176,6 +1219,28 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return false
   }
 
+  // Leave insert mode the same way Escape does (also used after Enter sends):
+  // blur both the composer host and any contenteditable the engine kept
+  // focused, then re-check on the next frame for WKWebView restoring focus.
+  const editorStillFocused = () => {
+    const active = document.activeElement as HTMLElement | null
+    return !!active && (active.isContentEditable || !!active.closest?.('.cm-editor'))
+  }
+  const blurComposer = () => {
+    // composerRef.blur() parks focus on the composer's non-editable host;
+    // only re-blur if the engine actually left an editor node focused.
+    composerRef.current?.blur()
+    if (editorStillFocused()) {
+      const active = document.activeElement as HTMLElement | null
+      if (active && typeof active.blur === 'function') active.blur()
+      composerRef.current?.blur()
+    }
+  }
+  const blurComposerAndSettle = () => {
+    blurComposer()
+    requestAnimationFrame(() => { if (editorStillFocused()) blurComposer() })
+  }
+
   // Called by the composer before CodeMirror's own key handling. Returning
   // true means the composer consumes the key (and prevents the editor's
   // default), so Enter can send while Shift+Enter still reaches markdown's
@@ -1220,24 +1285,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       // dispatch. Also handle the legacy `Esc` key/keyCode spelling and an
       // active IME composition (desktop WKWebView can leave isComposing set),
       // so Escape always hands the keyboard back to normal mode.
-      const editorStillFocused = () => {
-        const active = document.activeElement as HTMLElement | null
-        return !!active && (active.isContentEditable || !!active.closest?.('.cm-editor'))
-      }
-      const blurComposer = () => {
-        // composerRef.blur() parks focus on the composer's non-editable host;
-        // only re-blur if the engine actually left an editor node focused.
-        composerRef.current?.blur()
-        if (editorStillFocused()) {
-          const active = document.activeElement as HTMLElement | null
-          if (active && typeof active.blur === 'function') active.blur()
-          composerRef.current?.blur()
-        }
-      }
-      blurComposer()
-      requestAnimationFrame(() => {
-        if (editorStillFocused()) blurComposer()
-      })
+      blurComposerAndSettle()
       return true
     }
     if (e.key === 'Enter' && !e.shiftKey && !composing) {
@@ -1249,7 +1297,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         else flashNoTarget()
         return true
       }
-      if (canSend) onSend()
+      if (canSend) {
+        onSend()
+        // Sending is a complete insert-mode action: drop focus like Escape so
+        // the reader lands back in normal mode and can type : / page commands.
+        blurComposerAndSettle()
+      }
       return true
     }
     return false
@@ -1368,18 +1421,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
 
   // The @ picker offers every worker (a resource); the recipient chip's
   // picker stays on the talk partners, the only workers a message can be
-  // addressed to. Archived or suspended ones are never pickable.
+  // addressed to. Archived workers are already out of the mentionable set.
+  // No sleep/state filter here: the list reflects the worker roster as it is
+  // (a suspended worker still lists; its offline state is what tells).
   const pickableWorkers = useMemo(() => {
     if (pickerFor === 'target') {
       // The prompt asks "who do you send this to?" inside the view you are
       // looking at, so it offers that view's workers; with no view selection
       // ("all") every partner stays available.
-      const base = targetPrompt && promptChoices && promptChoices.length > 0
+      return targetPrompt && promptChoices && promptChoices.length > 0
         ? partners.filter(w => promptChoices.includes(w.id))
         : partners
-      return base.filter(w => w.state !== 'suspended')
     }
-    return mentionableWorkers.filter(w => w.state !== 'suspended')
+    return mentionableWorkers
   }, [pickerFor, partners, mentionableWorkers, targetPrompt, promptChoices])
   // The picker's option list: one flat list, no tag groups. While searching the
   // best hit comes first — exact name, then prefix, then substring — so
@@ -1861,21 +1915,18 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   //
   // The draft matches the sidebar items (16px desktop, 19px on a phone).
   const editorFont = isMobile ? fontSizes.xl + 1 : fontSizes.lg
-  // Default box height. The sidebar reports the panel height whose top border
-  // lands on its divider; subtract the panel's non-editor chrome (action row
-  // 30 + bottom padding 12 + top border 1). Without a sidebar divider (mobile,
-  // or a non-swapped nav) fall back to the old 3-row box plus the resize band.
-  const COMPOSER_CHROME_H = 43
-  const editorDefaultH = defaultPanelHeight === undefined
-    ? 79 + (isMobile ? 30 : 26)
-    // Clamped to the window: an expanded sidebar can report a band taller than
-    // the screen, and the reset must still leave the conversation usable.
-    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), Math.round(defaultPanelHeight - COMPOSER_CHROME_H)))
-  // The sidebar line is also the drag floor: the box may grow above the
-  // default but never be pulled below it.
-  const minEditorH = defaultPanelHeight === undefined
-    ? MIN_BOX_H
-    : Math.max(MIN_BOX_H, editorDefaultH)
+  // Fixed desktop default: the editor plus its chrome (action row 30 +
+  // bottom padding 12 + top border 1 = 43) is 146px, the same height as the
+  // collapsed swapped-sidebar band + footer above the window bottom, so the
+  // composer's top border stays on the sidebar's divider without measuring the
+  // DOM at runtime. Mobile has no sidebar divider and keeps its own defaults.
+  // Clamped to the window so a very short window still leaves room to read.
+  const editorDefaultH = isMobile
+    ? 79 + 30
+    : Math.max(MIN_BOX_H, Math.min(maxBoxHeight(), TALK_COMPOSER_EDITOR_H))
+  // The default is also the drag floor: the box may grow above it but never
+  // be pulled below it on desktop.
+  const minEditorH = isMobile ? MIN_BOX_H : Math.max(MIN_BOX_H, editorDefaultH)
   // Content-driven growth stops at eight lines; the scroller takes over after
   // that. Never below the default, and the window's own cap still wins.
   const editorMaxH = Math.max(
@@ -1987,6 +2038,37 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     setModelOpen(true)
   }
+  const modelPickerBody = (
+    <>
+      <ModelPickerFields
+        providers={modelProviders}
+        provider={selProvider}
+        model={selModel}
+        effort={selEffort}
+        contextWindow={selContextWindow}
+        loading={modelBusy}
+        error={modelErr}
+        onContextWindowCommit={(v) => { void commitModel('', '', undefined, v) }}
+        onChange={(next, reason) => {
+          setSelProvider(next.provider)
+          setSelModel(next.model)
+          setSelEffort(next.effort)
+          setSelContextWindow(next.contextWindow)
+          if (reason === 'effort') void commitModel('', '', next.effort)
+          else if (reason === 'context') { /* commit on slider release */ }
+          else {
+            const capChanged = next.contextWindow !== (currentSel.context_window_cap ?? 0)
+            void commitModel(next.provider, next.model, next.effort, capChanged ? next.contextWindow : undefined)
+          }
+        }}
+      />
+      <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        {modelBusy && (
+          <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
+        )}
+      </div>
+    </>
+  )
   const modelChip = loneTarget ? (
     // The model name and the context percentage sit flush (each control brings
     // its own padding); only the worker name keeps a gap before the model.
@@ -2044,34 +2126,29 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         </TextButton>
       </span>
       )}
-        {modelOpen && (
+        {modelOpen && isMobile && (
+          <Modal
+            onClose={() => { setModelPop(null); setModelOpen(false) }}
+            title={t('talk.target.modelTooltip', { name: nameOf(loneTarget) })}
+            headerBorder
+            width={480}
+            maxHeight="82vh"
+            padded={false}
+            zIndex={400}
+            bodyStyle={{ padding: '12px 16px 16px', paddingBottom: 'calc(16px + env(safe-area-inset-bottom))' }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{modelPickerBody}</div>
+          </Modal>
+        )}
+        {modelOpen && !isMobile && (
           <div ref={modelPopRef} style={{
             // Centred on the model name, not on the whole chip.
             position: 'fixed', left: modelPop?.left, bottom: modelPop?.bottom, transform: 'translateX(-50%)', zIndex: 100,
-            width: isMobile ? 280 : 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            width: 320, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
             background: colors.overlayBg, border: '1px solid ' + colors.border, borderRadius: POPUP_RADIUS,
             boxShadow: 'var(--niq-popup-shadow)', cursor: 'default',
           }}>
-            <ModelPickerFields
-              providers={modelProviders}
-              provider={selProvider}
-              model={selModel}
-              effort={selEffort}
-              loading={modelBusy}
-              error={modelErr}
-              onChange={(next, reason) => {
-                setSelProvider(next.provider)
-                setSelModel(next.model)
-                setSelEffort(next.effort)
-                if (reason === 'effort') void commitModel('', '', next.effort)
-                else void commitModel(next.provider, next.model, next.effort)
-              }}
-            />
-            <div style={{ height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              {modelBusy && (
-                <span className="niq-spinner" style={{ width: 12, height: 12, borderWidth: 1.5, borderColor: colors.accent, borderTopColor: 'transparent' }} />
-              )}
-            </div>
+            {modelPickerBody}
           </div>
         )}
       {!hidePct && ctxPercent !== null && (
@@ -2257,7 +2334,19 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           {attachments.map(a => (
             <span
               key={a.id}
-              title={a.kind === 'file' ? a.path : `${a.name} (${Math.ceil(a.size / 1024)}KB)`}
+              onMouseEnter={(e) => {
+                const content = a.kind === 'image'
+                  ? imageHoverContent({
+                      noun: t('talk.image.kind'),
+                      n: a.n,
+                      src: a.data ? `data:${a.mime};base64,${a.data}` : undefined,
+                      name: a.name,
+                      size: a.size,
+                    }, t)
+                  : fileHoverContent({ name: a.name, path: a.path, size: a.size }, t)
+                showChipHover(e.currentTarget, content, colors)
+              }}
+              onMouseLeave={(e) => hideChipHover(e.currentTarget)}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px',
                 border: '1px solid ' + colors.border, borderRadius: 4, background: colors.bgLight,
@@ -2353,8 +2442,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           <div style={{
             // Anchored, not docked: above the recipient chip that opened it.
             // Clamped into the window; on mobile the panel centres itself.
+            // Above the split divider (zIndex 800) so the divider line never
+            // cuts across the mention picker in a split view.
             position: 'fixed',
-            zIndex: 100,
+            zIndex: 900,
             left: Math.max(8, Math.min(pickerAnchor?.left ?? 8, (window.innerWidth || 320) - 300)),
             ...(pickerAnchor?.above
               ? { bottom: Math.max(8, window.innerHeight - pickerAnchor.top + 4) }
@@ -2696,6 +2787,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onMention={(id) => { setTargetModalOpen(false); insertMention(id) }}
           onClose={() => setTargetModalOpen(false)}
           isMobile={isMobile}
+          onRefreshWorkers={onRefreshWorkers}
         />
       )}
     </div>

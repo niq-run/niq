@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-close-gateway-manager"
+description = "Enables the close_gateway_manager command without any pre-configured scope."
+commands.allow = ["close_gateway_manager"]
+
+[[permission]]
+identifier = "deny-close-gateway-manager"
+description = "Denies the close_gateway_manager command without any pre-configured scope."
+commands.deny = ["close_gateway_manager"]

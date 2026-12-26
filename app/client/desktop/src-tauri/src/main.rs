@@ -11,9 +11,10 @@
 
 mod gateway;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_shell::process::CommandEvent;
@@ -195,10 +196,10 @@ struct WindowState {
     /// Where the bundled splash lives for this window (`tauri://localhost/index.html`
     /// or wry's http scheme). Remembered so the manager can come back to it.
     base: Option<String>,
-    /// The main window restores the project saved at the last exit the first
-    /// time its gateway answers. Cleared when the reader picks another gateway
-    /// or after the restore has been applied.
-    restore_project: bool,
+    /// The project page this window should restore the first time its gateway
+    /// answers (set from the saved per-window entry at launch). Cleared when
+    /// the reader picks another gateway or after the restore has been applied.
+    restore_project: Option<SavedProject>,
 }
 
 #[derive(Default)]
@@ -212,6 +213,9 @@ struct Shell {
     granted: Arc<Mutex<Vec<(String, String)>>>,
     /// Labels handed out so far, so a new window never reuses a name.
     next_window: Mutex<usize>,
+    /// Last window that reported keyboard focus. Menus and tray actions use it
+    /// when AppKit reports no focused window while the menu is open.
+    focused: Mutex<Option<String>>,
     /// The shell's own UI language (the native menu bar).
     language: Mutex<Lang>,
 }
@@ -259,7 +263,14 @@ fn allow_gateway_origin(app: &AppHandle, label: &str, url: &str) {
         .local(false)
         .window(label)
         .remote(origin.clone())
-        .permission("notification:default");
+        .permission("notification:default")
+        // Custom command granted by the app manifest (ARIA): clipboard paste
+        // for the gateway-hosted WebUI.
+        .permission("allow-read-clipboard-paste")
+        // The WebUI header is the window's drag region; in the macOS desktop
+        // shell it also sits under the native traffic lights.
+        .permission("core:window:allow-start-dragging")
+        .permission("core:window:allow-internal-toggle-maximize");
     if let Err(error) = app.add_capability(capability) {
         gateway::log(&format!("grant gateway origin {origin}: {error}"));
     }
@@ -467,20 +478,16 @@ fn boot(app: AppHandle, label: String) {
                 };
                 match destination {
                     Ok(base_url) => {
-                        let restore = with_window(&app, &label, |st| {
-                            std::mem::take(&mut st.restore_project)
+                        let saved = with_window(&app, &label, |st| {
+                            st.restore_project.take()
                         });
-                        let url = if restore {
-                            match load_saved_project(&app) {
-                                Some(saved) => restored_project_url(
-                                    &base_url,
-                                    &gateway_url,
-                                    Some(&saved),
-                                ),
-                                None => base_url,
-                            }
-                        } else {
-                            base_url
+                        let url = match saved {
+                            Some(saved) => restored_project_url(
+                                &base_url,
+                                &gateway_url,
+                                Some(&saved),
+                            ),
+                            None => base_url,
                         };
                         allow_gateway_origin(&app, &label, &url);
                         with_window(&app, &label, |st| {
@@ -589,41 +596,80 @@ fn mime_for(path: &std::path::Path) -> &'static str {
 /// `clipboardData`, so the page cannot read what the user copied; the host can.
 /// This is the shape the WebUI's paste handler falls back to (see
 /// app/client/webui/assets/src/services/desktop.ts).
-fn clipboard_paste() -> Result<ClipboardPaste, String> {
-    use base64::Engine as _;
-    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+///
+/// Everything that touches the OS pasteboard (`arboard` / `NSPasteboard` /
+/// AppKit) MUST run on the main thread: calling it from a tokio worker thread
+/// crashes intermittently inside AppKit (`objc_msgSend` / `objc_retain`). The
+/// snapshot below therefore captures only cheap pasteboard handles/bytes on
+/// the main thread; file reads, PNG encoding and base64 happen later on a
+/// blocking worker.
+enum ClipboardSnapshot {
+    Text(Option<String>),
+    Files(Vec<std::path::PathBuf>),
+    Image { width: usize, height: usize, bytes: Vec<u8> },
+}
 
+fn clipboard_snapshot(text_only: bool) -> Result<ClipboardSnapshot, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
-    let mut files = Vec::new();
+
+    // The focus check only wants text (worker JSON on the clipboard). Do not
+    // read files or images there: a copied screenshot would be pulled off the
+    // pasteboard and encoded on every window focus.
+    if text_only {
+        return Ok(ClipboardSnapshot::Text(clipboard.get().text().ok()));
+    }
 
     // A copied file (Finder / Explorer / a file manager) comes first: it is what
     // the user meant, and its bytes are already in the file's own format.
     if let Ok(paths) = clipboard.get().file_list() {
-        for path in paths {
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "file".to_string());
-            files.push(ClipboardFile {
-                name,
-                mime: mime_for(&path).to_string(),
-                data: encode(bytes),
-            });
+        if !paths.is_empty() {
+            return Ok(ClipboardSnapshot::Files(paths));
         }
     }
 
     // Otherwise a picture on the pasteboard (a screenshot) arrives as raw
     // pixels; PNG is what the composer inlines.
-    if files.is_empty() {
-        if let Ok(image) = clipboard.get().image() {
-            if let Some(rgba) = image::RgbaImage::from_raw(
-                image.width as u32,
-                image.height as u32,
-                image.bytes.into_owned(),
-            ) {
+    if let Ok(image) = clipboard.get().image() {
+        if image.width.checked_mul(image.height).and_then(|n| n.checked_mul(4)) == Some(image.bytes.len()) {
+            return Ok(ClipboardSnapshot::Image {
+                width: image.width,
+                height: image.height,
+                bytes: image.bytes.into_owned(),
+            });
+        }
+    }
+
+    // Text only when there is nothing else: a paste that carries a file is not
+    // also a text paste.
+    Ok(ClipboardSnapshot::Text(clipboard.get().text().ok()))
+}
+
+fn encode_clipboard(snapshot: ClipboardSnapshot) -> Result<ClipboardPaste, String> {
+    use base64::Engine as _;
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    match snapshot {
+        ClipboardSnapshot::Text(text) => Ok(ClipboardPaste { text, files: Vec::new() }),
+        ClipboardSnapshot::Files(paths) => {
+            let mut files = Vec::new();
+            for path in paths {
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "file".to_string());
+                files.push(ClipboardFile {
+                    name,
+                    mime: mime_for(&path).to_string(),
+                    data: encode(bytes),
+                });
+            }
+            Ok(ClipboardPaste { text: None, files })
+        }
+        ClipboardSnapshot::Image { width, height, bytes } => {
+            let mut files = Vec::new();
+            if let Some(rgba) = image::RgbaImage::from_raw(width as u32, height as u32, bytes) {
                 let mut png = std::io::Cursor::new(Vec::new());
                 if rgba.write_to(&mut png, image::ImageFormat::Png).is_ok() {
                     files.push(ClipboardFile {
@@ -633,26 +679,29 @@ fn clipboard_paste() -> Result<ClipboardPaste, String> {
                     });
                 }
             }
+            Ok(ClipboardPaste { text: None, files })
         }
     }
-
-    // Text only when there is nothing else: a paste that carries a file is not
-    // also a text paste.
-    let text = if files.is_empty() {
-        clipboard.get().text().ok()
-    } else {
-        None
-    };
-    Ok(ClipboardPaste { text, files })
 }
 
 #[tauri::command]
-async fn read_clipboard_paste() -> Result<ClipboardPaste, String> {
+async fn read_clipboard_paste(app: AppHandle, text_only: Option<bool>) -> Result<ClipboardPaste, String> {
+    let text_only = text_only.unwrap_or(false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    // AppKit pasteboard access must stay on the main thread.
+    app.run_on_main_thread(move || {
+        let _ = tx.send(clipboard_snapshot(text_only));
+    })
+    .map_err(|error| error.to_string())?;
     // Decoding and re-encoding a full-screen screenshot takes hundreds of
-    // milliseconds; keep it off the UI thread.
-    tauri::async_runtime::spawn_blocking(clipboard_paste)
-        .await
-        .map_err(|error| error.to_string())?
+    // milliseconds; wait for the main-thread snapshot and do that work on a
+    // blocking worker instead of the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = rx.recv().map_err(|error| error.to_string())??;
+        encode_clipboard(snapshot)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 // MARK: - Commands used by the gateway manager page
@@ -693,7 +742,7 @@ fn save_gateway(
         // navigate once the selected gateway answers.
         with_window(&app, window.label(), |st| {
             st.ui_ready = true;
-            st.restore_project = false;
+            st.restore_project = None;
         });
         refresh_menu(&app);
         boot(app, window.label().to_string());
@@ -711,7 +760,7 @@ fn remove_gateway(app: AppHandle, window: WebviewWindow, id: String) -> Result<(
     if was_active {
         with_window(&app, window.label(), |st| {
             st.ui_ready = true;
-            st.restore_project = false;
+            st.restore_project = None;
         });
         boot(app, window.label().to_string());
     }
@@ -724,7 +773,7 @@ fn use_gateway(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), 
     gateway::set_active(&id)?;
     with_window(&app, window.label(), |st| {
         st.ui_ready = true;
-        st.restore_project = false;
+        st.restore_project = None;
     });
     refresh_menu(&app);
     boot(app, window.label().to_string());
@@ -871,14 +920,34 @@ fn build_menu(app: &impl tauri::Manager<tauri::Wry>) -> tauri::Result<Menu<tauri
     Menu::with_items(app, &[&app_menu, &edit, &view, &gateway_menu])
 }
 
+/// Label of the window native menu/tray actions should target. AppKit can
+/// report no focused webview while a menu is open, so fall back to the last
+/// window that reported focus rather than always picking "main".
+fn focused_window_label(app: &impl tauri::Manager<tauri::Wry>) -> Option<String> {
+    // Prefer the window that most recently reported focus. AppKit can report
+    // stale / multiple is_focused() values while a native menu is open, which
+    // made the dev-mode checkmark and toggle target a different window than
+    // the one the reader was looking at.
+    let tracked = app.state::<Shell>().focused.lock().unwrap().clone();
+    if let Some(label) = tracked {
+        if app.get_webview_window(&label).is_some() {
+            return Some(label);
+        }
+    }
+    app.webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .map(|w| w.label().to_string())
+}
+
 /// Whether the window the menu currently acts on is showing the Vite dev
 /// server. The checkmark follows the focused window; each window keeps its own
 /// choice.
 fn dev_mode_for(app: &impl tauri::Manager<tauri::Wry>) -> bool {
-    let window = app
-        .webview_windows()
-        .into_values()
-        .find(|w| w.is_focused().unwrap_or(false))
+    let label = focused_window_label(app);
+    let window = label
+        .as_deref()
+        .and_then(|l| app.get_webview_window(l))
         .or_else(|| app.get_webview_window("main"));
     let Some(window) = window else {
         return false;
@@ -907,37 +976,49 @@ fn sync_dev_menu(app: &AppHandle) {
     }
 }
 
-/// Flip one window between the gateway-served WebUI and the local Vite dev
-/// server without restarting anything. The gateway is already running; only
-/// the page origin changes, preserving the current project path.
+/// Flip every open window between the gateway-served WebUI and the local Vite
+/// dev server without restarting anything. Development mode is a single
+/// app-wide switch: toggling it from any focused window updates all windows
+/// together (including ones still booting), so the menu checkmark is unambiguous.
 fn toggle_dev_mode(app: &AppHandle, label: &str) {
     let (enabled, gateway_url) = with_window(app, label, |st| {
         st.dev_mode = !st.dev_mode;
         (st.dev_mode, st.gateway_url.clone())
     });
-    let Some(gateway_url) = gateway_url else {
-        // Still booting: boot() reads `dev_mode` when the gateway answers.
+    let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    for each in &labels {
+        with_window(app, each, |st| st.dev_mode = enabled);
+    }
+    if gateway_url.is_none() {
+        // Still booting: boot() reads the updated dev_mode when the gateway
+        // answers, and every other window has already had its flag updated.
         sync_dev_menu(app);
         return;
-    };
-    let current = app.get_webview_window(label).and_then(|w| w.url().ok());
-    if enabled {
-        match gateway::dev_webui_url(&gateway_url) {
-            Ok(dev_url) => {
-                let url = switched_webui_url(current.as_ref(), &gateway_url, &dev_url);
-                show_webui(app, label, url);
+    }
+    for each in labels {
+        let Some(gw) = with_window(app, &each, |st| st.gateway_url.clone()) else {
+            continue;
+        };
+        let current = app.get_webview_window(&each).and_then(|w| w.url().ok());
+        if enabled {
+            match gateway::dev_webui_url(&gw) {
+                Ok(dev_url) => {
+                    let url = switched_webui_url(current.as_ref(), &gw, &dev_url);
+                    show_webui(app, &each, url);
+                }
+                Err(error) => {
+                    // Keep the mode selected so 重试 (and the menu toggle) can
+                    // pick it up once the Vite server is running; show the
+                    // error on each window's splash instead of leaving an old
+                    // page behind.
+                    with_window(app, &each, |st| st.error = Some(error.clone()));
+                    flush(app, &each);
+                }
             }
-            Err(error) => {
-                // Keep the mode selected so 重试 (and the menu toggle) can
-                // pick it up once the Vite server is running; show the error
-                // on the splash rather than silently leaving the old page.
-                with_window(app, label, |st| st.error = Some(error));
-                flush(app, label);
-            }
+        } else {
+            let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gw);
+            show_webui(app, &each, url);
         }
-    } else {
-        let url = switched_webui_url(current.as_ref(), gateway::DEV_WEBUI_URL, &gateway_url);
-        show_webui(app, label, url);
     }
     sync_dev_menu(app);
 }
@@ -1017,9 +1098,8 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 /// The window a menu or tray action applies to: the focused one, else the main
 /// window.
 fn target_window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.webview_windows()
-        .into_values()
-        .find(|w| w.is_focused().unwrap_or(false))
+    focused_window_label(app)
+        .and_then(|label| app.get_webview_window(&label))
         .or_else(|| app.get_webview_window("main"))
 }
 
@@ -1080,7 +1160,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
             if let Some(window) = target_window(app) {
                 with_window(app, window.label(), |st| {
                     st.ui_ready = true;
-                    st.restore_project = false;
+                    st.restore_project = None;
                 });
                 boot(app.clone(), window.label().to_string());
             }
@@ -1173,16 +1253,50 @@ fn page_window_title(title: &str) -> &str {
 }
 
 fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
+    build_shell_window_with_saved(app, label, None)
+}
+
+fn build_shell_window_with_saved(
+    app: &AppHandle,
+    label: &str,
+    saved: Option<&SavedWindow>,
+) -> tauri::Result<WebviewWindow> {
     // The window is built here, not in tauri.conf.json, so it can carry the
     // notification-click script (see NOTIFICATION_CLICKS) and reopen at the
-    // size it was left at.
-    let (width, height) = load_window_size(app).unwrap_or((1280.0, 820.0));
+    // size/position it was left at.
+    let (width, height, position) = match saved {
+        Some(entry) => {
+            let (width, height) =
+                normalize_window_size(app, entry.width, entry.height).unwrap_or((1280.0, 820.0));
+            let position = entry
+                .x
+                .zip(entry.y)
+                .and_then(|(x, y)| visible_saved_position(app, x, y, width, height));
+            (width, height, position)
+        }
+        None => {
+            let (width, height) = load_window_size(app).unwrap_or((1280.0, 820.0));
+            (width, height, None)
+        }
+    };
     // The origins the navigation handler treats as "inside the app": the
     // gateway origins granted to this window (see allow_gateway_origin). The
     // shell's local pages are recognized by their tauri origin separately.
     let origin_state = app.state::<Shell>().granted.clone();
     let own_label = label.to_string();
-    let window = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+    // Build from the non-creating `shell` template window in tauri.conf.json:
+    // it carries the macOS Overlay title bar, hidden title and native
+    // trafficLightPosition, which Tauri applies through Tao's own title-bar
+    // inset (kept in sync by the framework instead of patching AppKit views).
+    let template = app.config().app.windows.iter().find(|w| w.label == "shell").cloned();
+    let window_builder = match template {
+        Some(mut config) => {
+            config.label = label.to_string();
+            tauri::WebviewWindowBuilder::from_config(app, &config)?
+        }
+        None => tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into())),
+    };
+    let window_builder = window_builder
         .title("niq")
         // Keep the native window title in sync with the page's document.title
         // (the WebUI sets it to the project name while a project is open and
@@ -1191,8 +1305,13 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
             let _ = window.set_title(page_window_title(&title));
         })
         .inner_size(width, height)
-        .min_inner_size(900.0, 600.0)
-        .center()
+        .min_inner_size(900.0, 600.0);
+    let window_builder = if let Some((x, y)) = position {
+        window_builder.position(x, y)
+    } else {
+        window_builder.center()
+    };
+    let mut window_builder = window_builder
         // A link in a reply must not turn the client into a browser: any
         // navigation outside the app's own pages is handed to the system
         // browser and the webview stays where it is. Same-origin links (the
@@ -1231,8 +1350,17 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
         // lost by turning the shell's handler off.
         .disable_drag_drop_handler()
         .initialization_script(NOTIFICATION_CLICKS)
-        .initialization_script(HISTORY_SHORTCUTS)
-        .build()?;
+        .initialization_script(HISTORY_SHORTCUTS);
+    // macOS: draw the WebUI's compact 45px header under the titlebar and let the
+    // native traffic lights sit in its left gutter. The WebUI supplies the drag
+    // region (data-tauri-drag-region) wherever the compact chrome is shown.
+    #[cfg(target_os = "macos")]
+    {
+        window_builder = window_builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+    let window = window_builder.build()?;
     // The manager page navigates back here later; remember the exact app origin
     // (tauri://localhost or wry's http variant).
     let base = window.url().ok().map(|url| url.to_string());
@@ -1244,6 +1372,12 @@ fn build_shell_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWind
 /// boots against the gateway the shell is pointed at; the manager lets it move
 /// to another one.
 fn open_new_window(app: &AppHandle) {
+    // A new window inherits the focused window's dev-mode choice: with the
+    // Vite server on, every window opened for development should load it too.
+    let inherit_dev = focused_window_label(app)
+        .or_else(|| Some("main".to_string()))
+        .map(|label| with_window(app, &label, |st| st.dev_mode))
+        .unwrap_or(false);
     let n = {
         let state = app.state::<Shell>();
         let mut next = state.next_window.lock().unwrap();
@@ -1253,7 +1387,10 @@ fn open_new_window(app: &AppHandle) {
     let label = format!("main-{n}");
     match build_shell_window(app, &label) {
         Ok(window) => {
+            with_window(app, &label, |st| st.dev_mode = inherit_dev);
+            *app.state::<Shell>().focused.lock().unwrap() = Some(label.clone());
             let _ = window.set_focus();
+            sync_dev_menu(app);
             boot(app.clone(), label);
         }
         Err(error) => gateway::log(&format!("new window: {error}")),
@@ -1276,14 +1413,11 @@ fn window_state_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// The size to open with: the last one saved, capped to the current display so
 /// a window sized on a large monitor does not open off a smaller one.
-fn load_window_size(app: &AppHandle) -> Option<(f64, f64)> {
-    let text = std::fs::read_to_string(window_state_path(app)?).ok()?;
-    let state: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let mut width = state.get("width")?.as_f64()?;
-    let mut height = state.get("height")?.as_f64()?;
+fn normalize_window_size(app: &AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     if !(width.is_finite() && height.is_finite()) || width < 200.0 || height < 150.0 {
         return None;
     }
+    let (mut width, mut height) = (width, height);
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let max_width = monitor.size().width as f64 / scale * 0.95;
@@ -1292,6 +1426,164 @@ fn load_window_size(app: &AppHandle) -> Option<(f64, f64)> {
         height = height.min(max_height);
     }
     Some((width.max(900.0), height.max(600.0)))
+}
+
+fn load_window_size(app: &AppHandle) -> Option<(f64, f64)> {
+    let text = std::fs::read_to_string(window_state_path(app)?).ok()?;
+    let state: serde_json::Value = serde_json::from_str(&text).ok()?;
+    normalize_window_size(
+        app,
+        state.get("width")?.as_f64()?,
+        state.get("height")?.as_f64()?,
+    )
+}
+
+/// One window to reopen after a quit. Geometry is logical (CSS pixels), so
+/// it survives Retina/scaling changes; positions let multiple restored
+/// windows reopen where they were instead of stacking at the screen centre.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SavedWindow {
+    #[serde(default = "default_window_label")]
+    label: String,
+    #[serde(default = "default_saved_width")]
+    width: f64,
+    #[serde(default = "default_saved_height")]
+    height: f64,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+    #[serde(default)]
+    gateway_url: Option<String>,
+    #[serde(default)]
+    project_path: Option<String>,
+    #[serde(default)]
+    dev_mode: bool,
+    #[serde(default)]
+    focused: bool,
+}
+
+fn default_window_label() -> String {
+    "main".to_string()
+}
+
+fn default_saved_width() -> f64 {
+    1280.0
+}
+
+fn default_saved_height() -> f64 {
+    820.0
+}
+
+impl SavedWindow {
+    fn fallback_main() -> Self {
+        Self {
+            label: "main".to_string(),
+            width: default_saved_width(),
+            height: default_saved_height(),
+            x: None,
+            y: None,
+            gateway_url: None,
+            project_path: None,
+            dev_mode: false,
+            focused: true,
+        }
+    }
+}
+
+fn normalize_saved_windows(mut windows: Vec<SavedWindow>) -> Vec<SavedWindow> {
+    let mut seen = HashSet::new();
+    for window in &mut windows {
+        window.label = window.label.trim().to_string();
+    }
+    windows.retain(|w| !w.label.is_empty() && seen.insert(w.label.clone()));
+    if !windows.iter().any(|w| w.label == "main") {
+        windows.push(SavedWindow::fallback_main());
+    }
+    windows.sort_by_key(|w| {
+        if w.label == "main" {
+            (0usize, 0usize)
+        } else if let Some(n) = w.label.strip_prefix("main-").and_then(|s| s.parse::<usize>().ok()) {
+            (1, n)
+        } else {
+            (2, 0)
+        }
+    });
+    windows
+}
+
+fn load_saved_windows(app: &AppHandle) -> Vec<SavedWindow> {
+    let Some(path) = window_state_path(app) else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(state) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    if let Some(list) = state.get("windows").and_then(serde_json::Value::as_array) {
+        let parsed: Vec<SavedWindow> = list
+            .iter()
+            .filter_map(|value| serde_json::from_value::<SavedWindow>(value.clone()).ok())
+            .filter(|w| w.width.is_finite() && w.height.is_finite() && w.width > 0.0 && w.height > 0.0)
+            .collect();
+        if !parsed.is_empty() {
+            return normalize_saved_windows(parsed);
+        }
+    }
+    // Older state files only had the single main window's size/project.
+    let width = state.get("width").and_then(serde_json::Value::as_f64);
+    let height = state.get("height").and_then(serde_json::Value::as_f64);
+    let gateway_url = state.get("gateway_url").and_then(serde_json::Value::as_str).map(str::to_string);
+    let project_path = state.get("project_path").and_then(serde_json::Value::as_str).map(str::to_string);
+    if width.is_none() && height.is_none() && gateway_url.is_none() && project_path.is_none() {
+        return Vec::new();
+    }
+    vec![SavedWindow {
+        label: "main".to_string(),
+        width: width.unwrap_or(default_saved_width()),
+        height: height.unwrap_or(default_saved_height()),
+        x: None,
+        y: None,
+        gateway_url,
+        project_path,
+        dev_mode: false,
+        focused: true,
+    }]
+}
+
+/// Only restore a remembered position if a meaningful part of the window is
+/// still on an attached monitor (e.g. not on a display that was unplugged).
+fn visible_saved_position(
+    app: &AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Option<(f64, f64)> {
+    if !(x.is_finite() && y.is_finite()) || x.abs() > 50_000.0 || y.abs() > 50_000.0 {
+        return None;
+    }
+    let Ok(monitors) = app.available_monitors() else {
+        return Some((x, y));
+    };
+    if monitors.is_empty() {
+        return Some((x, y));
+    }
+    for monitor in monitors {
+        let scale = monitor.scale_factor();
+        let mx = monitor.position().x as f64 / scale;
+        let my = monitor.position().y as f64 / scale;
+        let mw = monitor.size().width as f64 / scale;
+        let mh = monitor.size().height as f64 / scale;
+        let visible_w = (x + width).min(mx + mw) - x.max(mx);
+        let visible_h = (y + height).min(my + mh) - y.max(my);
+        if visible_w >= 120.0 && visible_h >= 60.0 {
+            return Some((x, y));
+        }
+    }
+    None
 }
 
 /// The project to reopen after a quit, scoped to the gateway that served it.
@@ -1336,17 +1628,6 @@ fn project_path_from_url(url: &tauri::Url) -> Option<String> {
 
 fn normalize_base(url: &str) -> &str {
     url.trim_end_matches('/')
-}
-
-fn load_saved_project(app: &AppHandle) -> Option<SavedProject> {
-    let text = std::fs::read_to_string(window_state_path(app)?).ok()?;
-    let state: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let gateway_url = state.get("gateway_url")?.as_str()?.trim().to_string();
-    let path = state.get("project_path")?.as_str()?.to_string();
-    if gateway_url.is_empty() || !is_project_path(&path) {
-        return None;
-    }
-    Some(SavedProject { gateway_url, path })
 }
 
 /// The URL a fresh main window should open on after relaunch: the saved
@@ -1428,28 +1709,90 @@ fn project_snapshot(
     }
 }
 
-/// Persist the main window's current logical size and project. Called when the
-/// window is put away and on exit: those are the moments the state is final.
+/// Persist every open window's logical geometry, project page and dev-mode at
+/// quit (and when the main window is put away), so a relaunch reopens all of
+/// them in their own places. Legacy top-level width/height/project fields for
+/// the main window are kept for compatibility with older state readers.
 fn save_window_state(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    // A maximized or fullscreen window's size says nothing about the size the
-    // reader chose; keep the last normal one.
-    let size = if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
-        None
-    } else {
-        window.inner_size().ok().and_then(|size| {
-            let scale = window.scale_factor().unwrap_or(1.0);
-            let width = size.width as f64 / scale;
-            let height = size.height as f64 / scale;
-            (width >= 200.0 && height >= 150.0).then_some((width, height))
-        })
-    };
-    let (gateway_url, dev_mode, base) = with_window(app, "main", |st| {
-        (st.gateway_url.clone(), st.dev_mode, st.base.clone())
+    let previous = load_saved_windows(app);
+    let previous_by_label: HashMap<String, SavedWindow> = previous
+        .into_iter()
+        .map(|w| (w.label.clone(), w))
+        .collect();
+
+    let mut labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    labels.sort_by_key(|label| {
+        if label == "main" {
+            (0usize, 0usize)
+        } else if let Some(n) = label.strip_prefix("main-").and_then(|s| s.parse::<usize>().ok()) {
+            (1, n)
+        } else {
+            (2, 0)
+        }
     });
-    let project = project_snapshot(&window, gateway_url.as_deref(), dev_mode, base.as_deref());
+
+    let mut entries: Vec<SavedWindow> = Vec::new();
+    for label in labels {
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        let prev = previous_by_label.get(&label);
+        let special = window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false);
+        let size = if special {
+            prev.map(|w| (w.width, w.height))
+                .or(Some((default_saved_width(), default_saved_height())))
+        } else {
+            window
+                .inner_size()
+                .ok()
+                .and_then(|size| {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let width = size.width as f64 / scale;
+                    let height = size.height as f64 / scale;
+                    (width >= 200.0 && height >= 150.0).then_some((width, height))
+                })
+                .or_else(|| prev.map(|w| (w.width, w.height)))
+                .or(Some((default_saved_width(), default_saved_height())))
+        };
+        let (width, height) = size.unwrap_or((default_saved_width(), default_saved_height()));
+        let position = if special {
+            prev.and_then(|w| w.x.zip(w.y))
+        } else {
+            window.outer_position().ok().and_then(|pos| {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let x = pos.x as f64 / scale;
+                let y = pos.y as f64 / scale;
+                (x.is_finite() && y.is_finite()).then_some((x, y))
+            }).or_else(|| prev.and_then(|w| w.x.zip(w.y)))
+        };
+        let (gateway_url, dev_mode, base) = with_window(app, &label, |st| {
+            (st.gateway_url.clone(), st.dev_mode, st.base.clone())
+        });
+        let project = project_snapshot(&window, gateway_url.as_deref(), dev_mode, base.as_deref());
+        let (saved_gateway, project_path) = match project {
+            ProjectSnapshot::Project { gateway_url, path } => (Some(gateway_url), Some(path)),
+            ProjectSnapshot::None => (None, None),
+            ProjectSnapshot::Unknown => prev
+                .map(|w| (w.gateway_url.clone(), w.project_path.clone()))
+                .unwrap_or((None, None)),
+        };
+        entries.push(SavedWindow {
+            label,
+            width,
+            height,
+            x: position.map(|p| p.0),
+            y: position.map(|p| p.1),
+            gateway_url: saved_gateway,
+            project_path,
+            dev_mode,
+            focused: window.is_focused().unwrap_or(false),
+        });
+    }
+    // On the final Exit notification the webview map can already be empty;
+    // never overwrite the last good state with an empty list.
+    if entries.is_empty() {
+        return;
+    }
     let Some(path) = window_state_path(app) else {
         return;
     };
@@ -1458,20 +1801,21 @@ fn save_window_state(app: &AppHandle) {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    if let Some((width, height)) = size {
-        state.insert("width".into(), serde_json::json!(width));
-        state.insert("height".into(), serde_json::json!(height));
-    }
-    match project {
-        ProjectSnapshot::Project { gateway_url, path } => {
+    let main = entries.iter().find(|w| w.label == "main").unwrap_or(&entries[0]);
+    state.insert("width".into(), serde_json::json!(main.width));
+    state.insert("height".into(), serde_json::json!(main.height));
+    match (&main.gateway_url, &main.project_path) {
+        (Some(gateway_url), Some(project_path)) => {
             state.insert("gateway_url".into(), serde_json::json!(gateway_url));
-            state.insert("project_path".into(), serde_json::json!(path));
+            state.insert("project_path".into(), serde_json::json!(project_path));
         }
-        ProjectSnapshot::None => {
+        _ => {
             state.remove("gateway_url");
             state.remove("project_path");
         }
-        ProjectSnapshot::Unknown => {}
+    }
+    if let Ok(windows) = serde_json::to_value(&entries) {
+        state.insert("windows".into(), windows);
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -1675,10 +2019,68 @@ fn main() {
                 std::thread::sleep(Duration::from_secs(2));
                 refresh_menu(&watch_app);
             });
-            build_shell_window(app.handle(), "main")?;
-            with_window(app.handle(), "main", |st| st.restore_project = true);
+            // Reopen every window that was open at the last quit, each with
+            // its own size, position, dev mode and project page. A missing or
+            // older single-window state file falls back to a fresh main window.
+            let saved = normalize_saved_windows(load_saved_windows(app.handle()));
+            let mut restored: Vec<String> = Vec::new();
+            let mut max_window_n = 0usize;
+            for entry in &saved {
+                match build_shell_window_with_saved(app.handle(), &entry.label, Some(entry)) {
+                    Ok(_) => {
+                        if let Some(n) = entry
+                            .label
+                            .strip_prefix("main-")
+                            .and_then(|s| s.parse::<usize>().ok())
+                        {
+                            max_window_n = max_window_n.max(n);
+                        }
+                        with_window(app.handle(), &entry.label, |st| {
+                            st.dev_mode = entry.dev_mode;
+                            st.restore_project = match (&entry.gateway_url, &entry.project_path) {
+                                (Some(gateway_url), Some(path))
+                                    if !gateway_url.is_empty() && is_project_path(path) =>
+                                {
+                                    Some(SavedProject {
+                                        gateway_url: gateway_url.clone(),
+                                        path: path.clone(),
+                                    })
+                                }
+                                _ => None,
+                            };
+                        });
+                        restored.push(entry.label.clone());
+                    }
+                    Err(error) => gateway::log(&format!("restore window {}: {error}", entry.label)),
+                }
+            }
+            if !restored.iter().any(|label| label == "main") {
+                build_shell_window(app.handle(), "main")?;
+                restored.insert(0, "main".to_string());
+            }
+            *app.state::<Shell>().next_window.lock().unwrap() = max_window_n;
+            let focus_label = saved
+                .iter()
+                .find(|entry| entry.focused && restored.contains(&entry.label))
+                .map(|entry| entry.label.clone())
+                .or_else(|| restored.first().cloned());
+            if let Some(label) = focus_label {
+                // Dev mode is app-wide: normalize restored windows to the
+                // focused window's saved choice before any of them boots.
+                let dev = with_window(app.handle(), &label, |st| st.dev_mode);
+                for restored_label in &restored {
+                    with_window(app.handle(), restored_label, |st| st.dev_mode = dev);
+                }
+                *app.state::<Shell>().focused.lock().unwrap() = Some(label.clone());
+                if let Some(window) = app.get_webview_window(&label) {
+                    let _ = window.set_focus();
+                }
+                sync_dev_menu(app.handle());
+            }
             install_tray(app)?;
-            boot(app.handle().clone(), "main".to_string());
+            for label in restored {
+                boot(app.handle().clone(), label);
+            }
             Ok(())
         })
         .on_menu_event(|app, event| handle_menu(app, event.id().0.as_str()))
@@ -1698,7 +2100,24 @@ fn main() {
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {}
-                tauri::WindowEvent::Focused(true) => sync_dev_menu(window.app_handle()),
+                tauri::WindowEvent::Focused(true) => {
+                    let app = window.app_handle();
+                    *app.state::<Shell>().focused.lock().unwrap() = Some(window.label().to_string());
+                    sync_dev_menu(app);
+                }
+                // AppKit resets the standard window buttons to their default
+                // corner during a live move/resize; Tao only re-applies its
+                // configured traffic-light inset on redraw/title/fullscreen
+                // changes. Re-setting the (hidden) title calls Tao's set_title,
+                // which re-applies the inset, keeping Tauri's own positioning
+                // in sync throughout the drag without touching AppKit frames
+                // ourselves.
+                #[cfg(target_os = "macos")]
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    if let Ok(title) = window.title() {
+                        let _ = window.set_title(&title);
+                    }
+                }
                 tauri::WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
                 _ => {}
             }

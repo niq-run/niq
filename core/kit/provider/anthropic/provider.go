@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/kit/provider/internal/reqheaders"
+	"github.com/niq-run/niq/core/kit/provider/internal/wireguard"
 )
 
 // Config holds the configuration for the Anthropic-compatible provider.
@@ -363,7 +365,12 @@ func buildSystem(ctx *llm.Context) string {
 
 func buildMessages(ctx *llm.Context) []anthropicMessage {
 	var msgs []anthropicMessage
-	for _, m := range ctx.Messages {
+	// Request guard: wire-safe copy of the messages (tool-call name/args
+	// normalization, empty messages dropped, empty tool_result filled) without
+	// mutating the caller's snapshot. Transcript pairing/ordering is owned by
+	// the worker validator before sending, not repaired here.
+	prepared := wireguard.PrepareRequestMessages(ctx.Messages)
+	for _, m := range prepared {
 		switch m.Role {
 		case llm.RoleSystem:
 			continue
@@ -554,6 +561,7 @@ func (p *Provider) toCompletionResponse(mr *messagesResponse) *llm.CompletionRes
 		}
 	}
 
+	wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 	resp := &llm.CompletionResponse{Message: msg}
 	if mr.Usage != nil {
 		resp.Usage = usageFromAnthropic(mr.Usage)
@@ -668,11 +676,15 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		if textStarted {
 			es.Push(llm.EventTextEnd{})
 		}
-		for idx := 0; ; idx++ {
-			pc, ok := calls[idx]
-			if !ok {
-				break
-			}
+		// Indices are not guaranteed contiguous; iterate the present ones in
+		// sorted order instead of stopping at the first gap.
+		idxs := make([]int, 0, len(calls))
+		for idx := range calls {
+			idxs = append(idxs, idx)
+		}
+		sort.Ints(idxs)
+		for _, idx := range idxs {
+			pc := calls[idx]
 			if !pc.argsDone {
 				es.Push(llm.EventToolCallEnd{Arguments: pc.args.String()})
 			}
@@ -693,11 +705,8 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		if textBuf.Len() > 0 {
 			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentText, Text: textBuf.String()})
 		}
-		for idx := 0; ; idx++ {
-			pc, ok := calls[idx]
-			if !ok {
-				break
-			}
+		for _, idx := range idxs {
+			pc := calls[idx]
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    pc.id,
@@ -705,6 +714,7 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				ToolArguments: pc.args.String(),
 			})
 		}
+		wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 		es.End(msg)
 	}
 

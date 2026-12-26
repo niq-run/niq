@@ -2,8 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <link rel="icon" type="image/svg+xml" href="/niq_logo.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- PWA / standalone shell. Paths are relative so the same bundle installs
+         from the control plane ("/") and from a project page ("/p/<id>/"): the
+         manifest resolves against whichever URL served it, and start_url/scope
+         keep the app pinned to that page. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- Theme/status bar colour: the theme-color (kept in sync with the active
+         palette by App) tints Android Chrome / the installed app's status bar.
+         On iOS do NOT set apple-mobile-web-app-status-bar-style to
+         black-translucent: that mode is deprecated and on iOS 26/27 Home Screen
+         web apps the layout viewport comes up one status-bar inset short,
+         leaving an unpainted strip at the bottom of the screen. Without the
+         tag the status bar takes the page colour and the page fills from below
+         it to the bottom edge. (Update the icon by re-adding it after deploy.) -->
+    <meta name="theme-color" content="#1f1f1f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="niq" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="niq" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <title>niq</title>
     <style>
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

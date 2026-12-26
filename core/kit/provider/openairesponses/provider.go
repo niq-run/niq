@@ -16,6 +16,7 @@ import (
 	"github.com/niq-run/niq/core/itfs/llm"
 	"github.com/niq-run/niq/core/kit/helper"
 	"github.com/niq-run/niq/core/kit/provider/internal/reqheaders"
+	"github.com/niq-run/niq/core/kit/provider/internal/wireguard"
 )
 
 // Config holds the configuration for the Responses API provider.
@@ -346,7 +347,12 @@ func buildInstructions(ctx *llm.Context) string {
 
 func buildInput(ctx *llm.Context) []responseInputItem {
 	var items []responseInputItem
-	for _, m := range ctx.Messages {
+	// Request guard: wire-safe copy of the messages (tool-call name/args
+	// normalization, empty messages dropped, empty tool_result filled) without
+	// mutating the caller's snapshot. Transcript pairing/ordering is owned by
+	// the worker validator before sending, not repaired here.
+	prepared := wireguard.PrepareRequestMessages(ctx.Messages)
+	for _, m := range prepared {
 		switch m.Role {
 		case llm.RoleSystem:
 			items = append(items, responseInputItem{
@@ -600,6 +606,7 @@ func (p *Provider) toCompletionResponse(rr *responsesResponse) *llm.CompletionRe
 		}
 	}
 
+	wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 	resp := &llm.CompletionResponse{Message: msg}
 	if rr.Usage != nil {
 		resp.Usage = usageFromResponses(rr.Usage)
@@ -685,6 +692,7 @@ type streamState struct {
 	textBuf            strings.Builder
 	thinkingBuf        strings.Builder
 	calls              map[string]*streamCall
+	order              []string // calls in first-seen order (deterministic output)
 	usage              *llm.Usage
 	stopReason         string
 	reasoningID        string
@@ -698,6 +706,7 @@ func (s *streamState) callFor(outputIndex int, itemID string) *streamCall {
 	}
 	pc := &streamCall{}
 	s.calls[key] = pc
+	s.order = append(s.order, key)
 	return pc
 }
 
@@ -723,7 +732,8 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		if state.textStarted {
 			es.Push(llm.EventTextEnd{})
 		}
-		for _, pc := range state.calls {
+		for _, key := range state.order {
+			pc := state.calls[key]
 			if !pc.argsDone {
 				es.Push(llm.EventToolCallEnd{Arguments: pc.args.String()})
 			}
@@ -745,7 +755,8 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		if state.textBuf.Len() > 0 {
 			msg.Content = append(msg.Content, llm.ContentBlock{Type: llm.ContentText, Text: state.textBuf.String()})
 		}
-		for _, pc := range state.calls {
+		for _, key := range state.order {
+			pc := state.calls[key]
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    pc.id,
@@ -753,6 +764,7 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				ToolArguments: pc.args.String(),
 			})
 		}
+		wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
 		es.End(msg)
 	}
 

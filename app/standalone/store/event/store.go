@@ -63,7 +63,8 @@ func (s *Store) migrate() error {
 		specversion     TEXT,
 		dataschema      TEXT,
 		delegator_id    TEXT DEFAULT '',
-		parent_request_id TEXT DEFAULT ''
+		parent_request_id TEXT DEFAULT '',
+		origin_worker_id TEXT DEFAULT ''
 	);
 	-- Chronological pagination of "all history" (no worker filter). The ORDER BY
 	-- is (timestamp, id) — id is the tiebreak that makes same-second events page
@@ -126,6 +127,7 @@ func (s *Store) migrate() error {
 		{"request_id", "request_id TEXT"},
 		{"delegator_id", "delegator_id TEXT DEFAULT ''"},
 		{"parent_request_id", "parent_request_id TEXT DEFAULT ''"},
+		{"origin_worker_id", "origin_worker_id TEXT DEFAULT ''"},
 	} {
 		if have[col.name] {
 			continue
@@ -212,6 +214,11 @@ func (s *Store) migrate() error {
 		CREATE INDEX IF NOT EXISTS idx_events_delegator_nonempty_time_id
 			ON events(delegator_id, timestamp DESC, id DESC)
 			WHERE delegator_id != '';
+		-- Origin attribution is rare (only indirect productions set it): keep
+		-- this index partial so it stores only those rows and stays cheap.
+		CREATE INDEX IF NOT EXISTS idx_events_origin_nonempty_time_id
+			ON events(origin_worker_id, timestamp DESC, id DESC)
+			WHERE origin_worker_id != '';
 		CREATE INDEX IF NOT EXISTS idx_event_recipients_worker_time
 			ON event_recipients(worker_id, timestamp DESC, event_id DESC, event_rowid)
 			WHERE timestamp IS NOT NULL;
@@ -241,10 +248,10 @@ func (s *Store) Append(ctx context.Context, events ...event.Event) error {
 		payload, _ := json.Marshal(evt.Payload)
 		recipients, _ := json.Marshal(evt.Recipients)
 		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO events
-			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema, delegator_id, parent_request_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, type, worker_id, payload, timestamp, target_worker_id, recipients, trace_id, request_id, specversion, dataschema, delegator_id, parent_request_id, origin_worker_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			evt.ID, evt.Type, evt.WorkerId, string(payload),
-			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema, evt.DelegatorID, evt.ParentRequestID,
+			evt.Timestamp, evt.TargetWorkerID, string(recipients), evt.TraceID, evt.RequestId, evt.SpecVersion, evt.DataSchema, evt.DelegatorID, evt.ParentRequestID, evt.OriginWorkerID,
 		)
 		if err != nil {
 			return fmt.Errorf("sqlite: append event %s: %w", evt.ID, err)
@@ -286,10 +293,10 @@ func insertRecipients(ctx context.Context, tx *sql.Tx, evt event.Event) error {
 const (
 	eventSelectColumns = `e.id, e.type, e.worker_id, e.payload, e.timestamp,
 		e.target_worker_id, e.recipients, e.trace_id, e.request_id,
-		e.specversion, e.dataschema, e.delegator_id, e.parent_request_id`
+		e.specversion, e.dataschema, e.delegator_id, e.parent_request_id, e.origin_worker_id`
 	eventOutputColumns = `id, type, worker_id, payload, timestamp,
 		target_worker_id, recipients, trace_id, request_id,
-		specversion, dataschema, delegator_id, parent_request_id`
+		specversion, dataschema, delegator_id, parent_request_id, origin_worker_id`
 )
 
 // List implements [event.EventStore]: the events matching the query, ordered by
@@ -297,10 +304,10 @@ const (
 // with AfterID/BeforeID paging on that same pair.
 //
 // Worker-scoped queries are evaluated per branch (sender, delegator, target,
-// recipient) with each branch ordered and limited through its own index, then
-// merged. This avoids collecting and sorting every event involving a busy
-// worker: the old rowid-IN shape was O(worker's whole history), while each
-// branch now stops after Limit rows.
+// recipient, origin) with each branch ordered and limited through its own
+// index, then merged. This avoids collecting and sorting every event involving
+// a busy worker: the old rowid-IN shape was O(worker's whole history), while
+// each branch now stops after Limit rows.
 func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts) ([]event.Event, error) {
 	workerIDs := opts.WorkerIDs
 	if len(workerIDs) == 0 && workerID != "*" && workerID != "" {
@@ -322,9 +329,10 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 		return s.query(ctx, query, args...)
 	}
 
-	// Which side of the worker's traffic the filter matches. Empty means both.
+	// Which side of the worker's traffic the filter matches. Empty means all.
 	sent := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleSent)
 	received := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleReceived)
+	origin := len(opts.WorkerRoles) == 0 || slices.Contains(opts.WorkerRoles, event.RoleOrigin)
 
 	// SQLite treats LIMIT -1 as unlimited, matching the old no-limit call.
 	limit := opts.Limit
@@ -357,18 +365,16 @@ func (s *Store) List(ctx context.Context, workerID string, opts event.QueryOpts)
 		branches = append(branches, branch{query: q, args: args})
 	}
 	for _, wid := range workerIDs {
-		switch {
-		case sent && received:
+		if sent {
 			addEvents("e.worker_id = ?", wid)
 			addEvents("e.delegator_id = ? AND e.delegator_id != ''", wid)
+		}
+		if received {
 			addEvents("e.target_worker_id = ?", wid)
 			addRecipients(wid)
-		case sent:
-			addEvents("e.worker_id = ?", wid)
-			addEvents("e.delegator_id = ? AND e.delegator_id != ''", wid)
-		default: // received only
-			addEvents("e.target_worker_id = ?", wid)
-			addRecipients(wid)
+		}
+		if origin {
+			addEvents("e.origin_worker_id = ? AND e.origin_worker_id != ''", wid)
 		}
 	}
 
@@ -473,7 +479,7 @@ func listFilterSQL(args *[]any, opts event.QueryOpts) string {
 func (s *Store) Get(ctx context.Context, id string) (event.Event, bool, error) {
 	rows, err := s.query(ctx, `SELECT id, type, worker_id, payload, timestamp, target_worker_id,
 			recipients, trace_id, request_id, specversion, dataschema,
-			delegator_id, parent_request_id
+			delegator_id, parent_request_id, origin_worker_id
 			FROM events WHERE id = ?`, id)
 	if err != nil {
 		return event.Event{}, false, err
@@ -502,11 +508,12 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 			recipientsRaw        string
 			delRaw               string
 			prRaw                string
+			originRaw            string
 			traceID, rid, sv, ds sql.NullString
 		)
 		if err := rows.Scan(&evt.ID, &evt.Type, &evt.WorkerId, &payloadRaw,
 			&evt.Timestamp, &evt.TargetWorkerID, &recipientsRaw, &traceID, &rid, &sv, &ds,
-			&delRaw, &prRaw); err != nil {
+			&delRaw, &prRaw, &originRaw); err != nil {
 			return nil, fmt.Errorf("sqlite: scan: %w", err)
 		}
 		if payloadRaw != "" {
@@ -521,6 +528,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]event.E
 		evt.DataSchema = ds.String
 		evt.DelegatorID = delRaw
 		evt.ParentRequestID = prRaw
+		evt.OriginWorkerID = originRaw
 		// Rows written before the bus moved to milliseconds still hold seconds.
 		// Lifting them here — the one place rows come back off disk — keeps the
 		// mixing inside the store: everything above this line, and every caller,

@@ -7,22 +7,38 @@ import type { ApprovalEntry } from '../../types'
 interface ApprovalPopoverProps {
   // Pending requests only (the caller filters decided history out).
   approvals: ApprovalEntry[]
+  // Quick decision from the header without leaving the current conversation.
+  onDecide?: (id: string, approved: boolean, note?: string) => void | Promise<void>
   // Opens the full approvals view focused on one request, where the complete
   // context/schema and note controls live.
   onOpenApproval?: (id: string) => void
   onOpenApprovals: () => void
 }
 
-// ApprovalPopover is the header's approval indicator: a pill that opens a
-// compact list right under it. Each item links into the full approvals page
-// focused on that request, where the whole elicitation can be handled.
-export default function ApprovalPopover({ approvals, onOpenApproval, onOpenApprovals }: ApprovalPopoverProps) {
+// ApprovalPopover is the header's approval indicator: a plain text pill that
+// opens a compact list right under it with inline approve/reject; clicking an
+// item opens the full approvals page focused on that request.
+export default function ApprovalPopover({ approvals, onDecide, onOpenApproval, onOpenApprovals }: ApprovalPopoverProps) {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [hoverBtn, setHoverBtn] = useState<string | null>(null)
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null)
   const trigRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+
+  const decide = async (id: string, approved: boolean) => {
+    if (!onDecide || busyId) return
+    setBusyId(id)
+    try {
+      await onDecide(id, approved)
+    } catch {
+      /* surfaced by the next inbox poll */
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   // Anchor the panel to the pill after it mounts, clamped into the viewport.
   useLayoutEffect(() => {
@@ -68,6 +84,7 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
     lineHeight: '18px',
     color: accent ? colors.accent : colors.textDim,
     background: 'transparent',
+    transition: 'background 0.12s',
     userSelect: 'none',
     whiteSpace: 'nowrap',
   })
@@ -77,7 +94,7 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
       <span
         ref={trigRef}
         onClick={() => setOpen(v => !v)}
-        className="btn-hover fade-in"
+        className={'btn-hover fade-in' + (open ? ' is-active' : '')}
         role="button"
         aria-expanded={open}
         style={{
@@ -86,11 +103,10 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
           position: 'absolute', left: '50%', transform: 'translateX(-50%)',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
-          padding: '2px 10px', borderRadius: 4, lineHeight: '22px',
-          // The ordinary accent, like the sidebar's pending badge: no tinted
-          // surface of its own, just the theme's highlight on the header.
-          background: 'transparent', border: '1px solid ' + colors.accent,
-          fontSize: fontSizes.sm, fontWeight: 400,
+          // Same 24px hover band as the header's text controls.
+          height: 24, boxSizing: 'border-box', padding: '0 8px', borderRadius: 4,
+          // Plain text button: no frame; the shared hover band supplies hover.
+          border: 'none', fontSize: fontSizes.sm, fontWeight: 400, color: colors.accent,
         }}
       >
         <span style={{ color: colors.accent }}>{t('talk.approvalBanner', { n: approvals.length })}</span>
@@ -116,7 +132,17 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
           {approvals.map((a) => {
             const origin = typeof a.payload?.origin === 'string' && a.payload.origin !== '' ? a.payload.origin : a.worker_id
             return (
-              <div key={a.id} style={{ padding: '10px 12px', borderBottom: '1px solid ' + colors.borderLight }}>
+              <div
+                key={a.id}
+                role="button"
+                onClick={() => {
+                  setOpen(false)
+                  if (onOpenApproval) onOpenApproval(a.id)
+                  else onOpenApprovals()
+                }}
+                className="btn-hover"
+                style={{ padding: '10px 12px', borderBottom: '1px solid ' + colors.borderLight, cursor: 'pointer', userSelect: 'none' }}
+              >
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
                   <strong style={{ color: colors.text, fontSize: fontSizes.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{origin}</strong>
                   {a.action && <span style={{ color: colors.textDimmed, fontSize: fontSizes.xs, flexShrink: 0 }}>{a.action}</span>}
@@ -126,20 +152,42 @@ export default function ApprovalPopover({ approvals, onOpenApproval, onOpenAppro
                     {a.path}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <span
-                    role="button"
-                    onClick={() => {
-                      setOpen(false)
-                      if (onOpenApproval) onOpenApproval(a.id)
-                      else onOpenApprovals()
-                    }}
-                    className="btn-hover"
-                    style={btn(true)}
-                  >
-                    {t('talk.approvalPopover.review')}
-                  </span>
-                </div>
+                {onDecide && (() => {
+                  const approveKey = a.id + ':approve'
+                  const rejectKey = a.id + ':reject'
+                  return (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                      <span
+                        role="button"
+                        onClick={(e) => { e.stopPropagation(); void decide(a.id, true) }}
+                        onMouseEnter={() => setHoverBtn(approveKey)}
+                        onMouseLeave={() => setHoverBtn(prev => prev === approveKey ? null : prev)}
+                        style={{
+                          ...btn(true),
+                          background: hoverBtn === approveKey ? 'rgba(128,128,128,0.24)' : 'transparent',
+                          opacity: busyId && busyId !== a.id ? 0.5 : 1,
+                          pointerEvents: busyId ? 'none' : undefined,
+                        }}
+                      >
+                        {t('talk.approval.approve')}
+                      </span>
+                      <span
+                        role="button"
+                        onClick={(e) => { e.stopPropagation(); void decide(a.id, false) }}
+                        onMouseEnter={() => setHoverBtn(rejectKey)}
+                        onMouseLeave={() => setHoverBtn(prev => prev === rejectKey ? null : prev)}
+                        style={{
+                          ...btn(false),
+                          background: hoverBtn === rejectKey ? 'rgba(128,128,128,0.24)' : 'transparent',
+                          opacity: busyId && busyId !== a.id ? 0.5 : 1,
+                          pointerEvents: busyId ? 'none' : undefined,
+                        }}
+                      >
+                        {t('talk.approval.reject')}
+                      </span>
+                    </div>
+                  )
+                })()}
               </div>
             )
           })}

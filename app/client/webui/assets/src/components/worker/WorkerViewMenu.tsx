@@ -265,6 +265,8 @@ export default function WorkerViewMenu({
         background: colors.overlayBg, border: '1px solid ' + colors.border,
         borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',
         padding: '12px 12px 10px',
+        // Sidebar-owned menu: its actions hover and selections take the rail highlight.
+        ['--niq-accent' as string]: colors.sidebarAccent,
       }}
     >
       {/* Every view, including the two pre-created defaults, is one row. The
@@ -294,13 +296,13 @@ export default function WorkerViewMenu({
                 cursor: 'pointer', userSelect: 'none',
                 '--saved-view-bg': selected ? colors.selectedBg : colors.trackBg,
                 '--saved-view-hover-bg': selected ? colors.selectedBg : colors.bgLight,
-                '--saved-view-border': selected ? colors.accent : colors.border,
+                '--saved-view-border': selected ? colors.sidebarAccent : colors.border,
               } as CSSProperties}
             >
               <div style={{ minWidth: 0 }}>
                 <div style={{
                   fontSize: fontSizes.sm, fontWeight: 600, lineHeight: '18px',
-                  color: selected ? colors.accent : colors.text,
+                  color: selected ? colors.sidebarAccent : colors.text,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 }}>
                   {v.name}
