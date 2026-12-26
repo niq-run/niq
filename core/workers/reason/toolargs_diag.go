@@ -1,0 +1,159 @@
+package reason
+
+import (
+	"encoding/json"
+	"log"
+	"sort"
+	"strings"
+
+	"github.com/niq-run/niq/core/itfs/llm"
+	"github.com/niq-run/niq/core/kit/helper"
+)
+
+// Tool-argument diagnostics: when a model calls a tool with empty or unusable
+// arguments the failure can originate at several layers (the model/provider
+// response, a provider adapter losing/emptying the field, the reason worker's
+// parse/normalization, or the target capability). These logs separate the
+// boundaries without logging normal argument payloads.
+
+const toolArgsPreviewLimit = 200
+
+// toolArgsKind classifies the raw argument string handed over by a provider:
+// empty/whitespace, malformed JSON, a non-object JSON value, an empty object,
+// or a normal object with at least one key.
+func toolArgsKind(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch {
+	case raw == "":
+		return "empty"
+	case trimmed == "":
+		return "whitespace"
+	case trimmed[0] != '{':
+		return "non-object"
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+		return "malformed-json"
+	}
+	if obj == nil {
+		return "null-object"
+	}
+	if len(obj) == 0 {
+		return "empty-object"
+	}
+	return "object"
+}
+
+// previewToolArgs returns a bounded, quoted preview for diagnostics. Normal
+// large arguments are never logged; this is only used for anomalies.
+func previewToolArgs(raw string) string {
+	if len(raw) == 0 {
+		return `""`
+	}
+	if len(raw) <= toolArgsPreviewLimit {
+		return quoteRunes(raw)
+	}
+	keep, _ := helper.TruncateRunes(raw, toolArgsPreviewLimit)
+	return quoteRunes(keep) + "…"
+}
+
+func quoteRunes(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return `<unquotable>`
+	}
+	return string(b)
+}
+
+func sortedArgKeys(args map[string]any) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// logRawToolArgs runs at model-response ingress (before transcript
+// normalization), so the raw provider output is preserved in logs even when
+// NormalizeToolCalls later rewrites it to "{}" for transcript replay.
+func logRawToolArgs(w *BaseReasonWorker, traceID string, tc llm.ContentBlock) {
+	kind := toolArgsKind(tc.ToolArguments)
+	// A valid empty object is only an anomaly when a capability requires an
+	// argument; the dispatch-time required-field check reports that case with
+	// the exact capability/target, so it is not logged again here.
+	if kind == "object" || kind == "empty-object" {
+		return
+	}
+	log.Printf("[reason %s] raw tool-call arguments anomaly: trace=%s call=%s tool=%s provider=%s model=%s kind=%s len=%d raw=%s transcript=%s",
+		w.ID(), traceID, tc.ToolCallID, tc.ToolName, w.providerName, w.activeModel(), kind, len(tc.ToolArguments),
+		previewToolArgs(tc.ToolArguments), previewToolArgs(helper.NormalizeToolArguments(tc.ToolArguments)))
+}
+
+func missingRequiredArgs(params map[string]any, args map[string]any) []string {
+	if len(params) == 0 {
+		return nil
+	}
+	var names []string
+	switch raw := params["required"].(type) {
+	case []string:
+		names = raw
+	case []any:
+		for _, v := range raw {
+			if name, ok := v.(string); ok {
+				names = append(names, name)
+			}
+		}
+	}
+	var missing []string
+	for _, name := range names {
+		v, ok := args[name]
+		if !ok || emptyRequiredValue(v) {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+func emptyRequiredValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(x) == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	default:
+		return false
+	}
+}
+
+// logDispatchToolArgs records calls that reach dispatch with zero parsed
+// arguments or with a missing/empty schema-required argument. It runs right
+// before the capability event is sent, so the log also states the exact
+// event/target the reason worker would invoke.
+func logDispatchToolArgs(w *BaseReasonWorker, traceID string, tc llm.ContentBlock, eventType, target string, args map[string]any, params map[string]any) {
+	missing := missingRequiredArgs(params, args)
+	if len(args) > 0 && len(missing) == 0 {
+		return
+	}
+	log.Printf("[reason %s] tool-call dispatch arguments anomaly: trace=%s call=%s tool=%s event=%s target=%s args=%d keys=%v missing_required=%v raw=%s",
+		w.ID(), traceID, tc.ToolCallID, tc.ToolName, eventType, target, len(args), sortedArgKeys(args), missing, previewToolArgs(tc.ToolArguments))
+}
+
+// logRequestNestedArgs records an empty nested arguments object on the generic
+// request tool: the outer request arguments are valid (target/event present),
+// but the capability being invoked receives no arguments at all.
+func logRequestNestedArgs(w *BaseReasonWorker, traceID, callID, target, eventType string, nested map[string]any, rawOuter string) {
+	if len(nested) > 0 {
+		return
+	}
+	log.Printf("[reason %s] request tool-call nested arguments empty: trace=%s call=%s target=%s event=%s raw=%s",
+		w.ID(), traceID, callID, target, eventType, previewToolArgs(rawOuter))
+}

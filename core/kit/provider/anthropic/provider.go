@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -552,11 +553,16 @@ func (p *Provider) toCompletionResponse(mr *messagesResponse) *llm.CompletionRes
 				Text: b.Text,
 			})
 		case "tool_use":
+			args := rawArguments(b.Input)
+			if strings.TrimSpace(args) == "" {
+				log.Printf("[anthropic] non-streaming tool call arguments empty: model=%s call=%s name=%s input=%s",
+					p.model, b.ID, b.Name, fmt.Sprintf("%.160q", string(b.Input)))
+			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    b.ID,
 				ToolName:      b.Name,
-				ToolArguments: rawArguments(b.Input),
+				ToolArguments: args,
 			})
 		}
 	}
@@ -646,10 +652,12 @@ type streamDelta struct {
 }
 
 type inProgressCall struct {
-	id       string
-	name     string
-	args     strings.Builder
-	argsDone bool
+	id         string
+	name       string
+	args       strings.Builder
+	startInput string
+	argDeltas  int
+	argsDone   bool
 }
 
 func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
@@ -707,11 +715,16 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		}
 		for _, idx := range idxs {
 			pc := calls[idx]
+			args := pc.args.String()
+			if strings.TrimSpace(args) == "" {
+				log.Printf("[anthropic] tool call arguments empty after stream: model=%s call=%s name=%s start_input=%s arg_deltas=%d",
+					p.model, pc.id, pc.name, fmt.Sprintf("%.160q", pc.startInput), pc.argDeltas)
+			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    pc.id,
 				ToolName:      pc.name,
-				ToolArguments: pc.args.String(),
+				ToolArguments: args,
 			})
 		}
 		wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
@@ -754,7 +767,8 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 					signatureBuf.WriteString(b.Signature)
 				}
 			case "tool_use":
-				calls[evt.Index] = &inProgressCall{id: b.ID, name: b.Name}
+				pc := &inProgressCall{id: b.ID, name: b.Name, startInput: string(b.Input)}
+				calls[evt.Index] = pc
 				es.Push(llm.EventToolCallStart{ToolName: b.Name})
 			}
 		case "content_block_delta":
@@ -791,6 +805,9 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 					calls[evt.Index] = pc
 				}
 				pc.args.WriteString(d.PartialJSON)
+				if d.PartialJSON != "" {
+					pc.argDeltas++
+				}
 				es.Push(llm.EventToolCallDelta{Delta: d.PartialJSON})
 			}
 		case "content_block_stop":

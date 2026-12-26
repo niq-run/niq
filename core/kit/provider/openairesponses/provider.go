@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -597,11 +598,17 @@ func (p *Provider) toCompletionResponse(rr *responsesResponse) *llm.CompletionRe
 			}
 			msg.Content = append(msg.Content, item)
 		case "function_call":
+			args := rawResponseArguments(out.Arguments)
+			callID := outputCallID(out)
+			if strings.TrimSpace(args) == "" {
+				log.Printf("[openai-responses] non-streaming tool call arguments empty: model=%s call=%s name=%s raw_arguments=%s",
+					p.model, callID, out.Name, fmt.Sprintf("%.160q", string(out.Arguments)))
+			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
-				ToolCallID:    outputCallID(out),
+				ToolCallID:    callID,
 				ToolName:      out.Name,
-				ToolArguments: rawResponseArguments(out.Arguments),
+				ToolArguments: args,
 			})
 		}
 	}
@@ -679,11 +686,13 @@ type responseError struct {
 }
 
 type streamCall struct {
-	id       string
-	name     string
-	nameDone bool
-	args     strings.Builder
-	argsDone bool
+	id        string
+	name      string
+	nameDone  bool
+	args      strings.Builder
+	argDeltas int
+	itemArgs  string
+	argsDone  bool
 }
 
 type streamState struct {
@@ -757,11 +766,16 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 		}
 		for _, key := range state.order {
 			pc := state.calls[key]
+			args := pc.args.String()
+			if strings.TrimSpace(args) == "" {
+				log.Printf("[openai-responses] tool call arguments empty after stream: model=%s call=%s name=%s arg_deltas=%d item_args=%s",
+					p.model, pc.id, pc.name, pc.argDeltas, fmt.Sprintf("%.160q", pc.itemArgs))
+			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    pc.id,
 				ToolName:      pc.name,
-				ToolArguments: pc.args.String(),
+				ToolArguments: args,
 			})
 		}
 		wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")
@@ -812,6 +826,9 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			}
 			if evt.Item != nil && evt.Item.Type == "function_call" {
 				pc := state.callFor(evt.OutputIndex, evt.ItemID)
+				if raw := rawResponseArguments(evt.Item.Arguments); strings.TrimSpace(raw) != "" {
+					pc.itemArgs = raw
+				}
 				if pc.id == "" {
 					pc.id = outputCallID(*evt.Item)
 				}
@@ -830,6 +847,12 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				}
 				state.reasoningEncrypted = evt.Item.EncryptedContent
 			}
+			if evt.Item != nil && evt.Item.Type == "function_call" {
+				pc := state.callFor(evt.OutputIndex, evt.ItemID)
+				if raw := rawResponseArguments(evt.Item.Arguments); strings.TrimSpace(raw) != "" {
+					pc.itemArgs = raw
+				}
+			}
 		case "response.function_call_arguments.delta":
 			pc := state.callFor(evt.OutputIndex, evt.ItemID)
 			if !pc.nameDone {
@@ -837,6 +860,9 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 				es.Push(llm.EventToolCallStart{ToolName: pc.name})
 			}
 			pc.args.WriteString(evt.Delta)
+			if evt.Delta != "" {
+				pc.argDeltas++
+			}
 			es.Push(llm.EventToolCallDelta{Delta: evt.Delta})
 		case "response.function_call_arguments.done":
 			pc := state.callFor(evt.OutputIndex, evt.ItemID)
