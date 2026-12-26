@@ -34,7 +34,7 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }:
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, cursor: 'pointer', userSelect: 'none', padding: '4px 0' }}
     >
       <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
         {action}
         <span
           style={{
