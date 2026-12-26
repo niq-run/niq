@@ -2983,6 +2983,10 @@ export default function App() {
         open={sidebarOpen}
         onMention={handleMention}
         onOpenDetail={openWorkerDetail}
+        onOpenEvent={(evt) => {
+          if (isMobile) setSidebarOpen(false)
+          openEventDetail(evt)
+        }}
         onOpenInSplit={isMobile ? undefined : openWorkerInSplit}
         onOpenInPane={isMobile ? undefined : openWorkerInPane}
         splitShown={splitShown}
@@ -3379,7 +3383,7 @@ export default function App() {
         {/* Detail panel anchored to the page-level column, so it spans the full
             height including the view title — the same drawer the events list
             uses, reachable from the talk timeline's tool cards. */}
-        {detailEvt && (view === 'events' || view === 'talk') && (
+        {detailEvt && (
           isMobile ? (
             <MobileDetailPanel>
               <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />

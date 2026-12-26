@@ -200,6 +200,12 @@ func TestRequestAsyncParksImmediately(t *testing.T) {
 	if !w.requestTracker.Resolved() {
 		t.Fatal("async call must be parked (not awaited)")
 	}
+	tracked := w.requestTracker.TrackedRequests()
+	if len(tracked) != 1 || tracked[0].CallID != "req-1" || tracked[0].Name != "request" ||
+		tracked[0].Event != "bash" || tracked[0].TargetID != "workspace" ||
+		tracked[0].Status != requesttracker.RequestParked || tracked[0].ParkCause != requesttracker.PreemptCauseAsync {
+		t.Fatalf("async tracked request = %+v, want parked req-1 request event=bash on workspace", tracked)
+	}
 
 	// Nothing is awaited, so a follow-up round must start (the model proceeds).
 	waitCond(t, testTimeout, func() bool {

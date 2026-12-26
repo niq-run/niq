@@ -51,6 +51,16 @@ export interface PublishPattern {
   target?: string
 }
 
+export interface TrackedTool {
+  call_id: string
+  name: string
+  event?: string
+  target_id?: string
+  status: string
+  park_cause?: string
+  issued_at?: number
+}
+
 // WorkerActivity is the reason worker's self-reported activity facts
 // (worker.activity.status / worker.activity.changed), merged onto its entry in
 // GET /api/workers. Raw facts only: the UI derives "working" itself.
@@ -59,6 +69,7 @@ export interface WorkerActivity {
   unhandled: number
   urgent: number
   pending_tools: number
+  tracked_tools?: TrackedTool[]
   compacting: boolean
   rate_limit_pending: boolean
   rate_limit_remaining: number
@@ -180,6 +191,14 @@ export function isWorkerWorking(w: WorkerInfo): boolean {
   const a = w.activity
   if (!a || w.online === false) return false
   return a.reasoning || a.unhandled > 0 || a.urgent > 0 || a.pending_tools > 0
+}
+
+// asyncTrackedTools lists the fire-and-forget tool calls still tracked by an
+// online worker. They are Parked in the tracker (park_cause=async) and are not
+// counted in pending_tools, so the sidebar shows them as a separate idle state.
+export function asyncTrackedTools(w: WorkerInfo): TrackedTool[] {
+  if (!w.activity || w.online === false) return []
+  return (w.activity.tracked_tools ?? []).filter(tool => tool.park_cause === 'async')
 }
 
 // isTalkVisibleType reports whether a worker can be selected in the talk view's

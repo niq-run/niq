@@ -1,0 +1,435 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useTheme, fontSizes } from '../../theme'
+import { useI18n } from '../../i18n'
+import { fetchEventsByRequest } from '../../services/api'
+import type { EventPayload, TrackedTool } from '../../types'
+import { formatDateTime, formatTime, getTypeColor, summaryText, toolContent } from '../talk/talk-utils'
+
+interface AsyncTasksLabelProps {
+  workerId: string
+  // Full status string shown on the pill (the async label, possibly joined
+  // with compacting / rate-limit signals).
+  label: string
+  tools: TrackedTool[]
+  onOpenEvent?: (evt: EventPayload) => void
+}
+
+interface Rect {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+interface PreviewState {
+  callID: string
+  tool: TrackedTool
+  anchor: Rect
+  loading: boolean
+  event?: EventPayload
+  eventCount?: number
+  error?: string
+}
+
+interface PanelPos {
+  left: number
+  width: number
+  top?: number
+  bottom?: number
+  maxHeight: number
+}
+
+function isReplyType(type: string): boolean {
+  return type === 'request.completed' || type === 'request.failed' || type === 'request.rejected'
+}
+
+// The invocation event is the primary row for a tracked async call. Prefer the
+// event type + target recorded by the tracker; fall back to the requesting
+// worker's non-reply event, then anything persisted for the call id.
+function pickPrimaryEvent(events: EventPayload[], tool: TrackedTool, workerId: string): EventPayload | undefined {
+  if (!events.length) return undefined
+  const nonReply = events.filter(e => !isReplyType(e.type))
+  return (
+    nonReply.find(e => !!tool.event && e.type === tool.event && (!tool.target_id || e.target_worker_id === tool.target_id)) ??
+    nonReply.find(e => !!tool.event && e.type === tool.event) ??
+    nonReply.find(e => e.worker_id === workerId) ??
+    nonReply[0] ??
+    events[0]
+  )
+}
+
+function briefEventText(evt: EventPayload): string {
+  const raw = (toolContent(evt, false) || summaryText(evt) || '').trim()
+  if (raw.length <= 320) return raw
+  return raw.slice(0, 320).trimEnd() + '…'
+}
+
+// EventPreviewCard is the lightweight hover card for one async task item: it
+// shows the matched invocation event's type, endpoints, time, request id and a
+// short content preview. The full payload lives in the event detail drawer.
+function EventPreviewCard({ preview }: { preview: PreviewState }) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const margin = 8
+    const gap = 8
+    const rect = el.getBoundingClientRect()
+    const a = preview.anchor
+    let left = a.right + gap
+    if (left + rect.width > window.innerWidth - margin) left = a.left - rect.width - gap
+    left = Math.max(margin, Math.min(left, window.innerWidth - rect.width - margin))
+    const top = Math.max(margin, Math.min(a.top - 4, window.innerHeight - rect.height - margin))
+    setPos({ left, top })
+  }, [preview])
+
+  const evt = preview.event
+  const typeName = evt?.type || preview.tool.event || preview.tool.name
+  const typeColor = getTypeColor(typeName, colors)
+  const tag: React.CSSProperties = {
+    display: 'inline-block', flexShrink: 0, padding: '0 6px', borderRadius: 4,
+    fontSize: fontSizes.xs, lineHeight: '16px', color: typeColor,
+    background: typeColor + '1f', border: '1px solid ' + typeColor + '55', whiteSpace: 'nowrap',
+  }
+  const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+
+  return (
+    <div
+      ref={ref}
+      data-popover="async-task-preview"
+      style={{
+        position: 'fixed',
+        left: pos?.left ?? preview.anchor.right + 8,
+        top: pos?.top ?? preview.anchor.top,
+        width: 320,
+        maxWidth: 'calc(100vw - 16px)',
+        zIndex: 340,
+        pointerEvents: 'none',
+        visibility: pos ? 'visible' : 'hidden',
+        background: colors.overlayBg,
+        border: '1px solid ' + colors.border,
+        borderRadius: 6,
+        boxShadow: 'var(--niq-popup-shadow)',
+        padding: '8px 10px',
+        fontSize: fontSizes.sm,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+        <span style={tag}>{typeName}</span>
+        {evt && (
+          <span style={{ color: colors.textDim, fontSize: fontSizes.xs, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {evt.worker_id}{evt.target_worker_id ? ' → ' + evt.target_worker_id : ''}
+          </span>
+        )}
+      </div>
+      {preview.loading ? (
+        <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.loading')}</div>
+      ) : preview.error ? (
+        <div style={{ marginTop: 6, color: colors.toolFailed }}>{t('worker.async.error')}</div>
+      ) : !evt ? (
+        <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.empty')}</div>
+      ) : (
+        <>
+          <div style={{ marginTop: 6, display: 'flex', gap: 8, color: colors.textDimmed, fontSize: fontSizes.xs, minWidth: 0 }}>
+            <span style={{ flexShrink: 0 }}>{formatDateTime(evt.timestamp)}</span>
+            {evt.request_id && (
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono }}>
+                id {evt.request_id}
+              </span>
+            )}
+          </div>
+          {briefEventText(evt) && (
+            <div style={{ marginTop: 6, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 110, overflow: 'hidden' }}>
+              {briefEventText(evt)}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+// AsyncTasksLabel is the sidebar's "后台任务执行中" pill for an idle worker
+// that still has parked async calls in its request tracker. Hovering/focusing
+// it opens the async task list; hovering an item fetches that call's persisted
+// events by call id and shows a brief preview; clicking opens the full event
+// detail drawer through onOpenEvent.
+export default function AsyncTasksLabel({ workerId, label, tools, onOpenEvent }: AsyncTasksLabelProps) {
+  const { colors } = useTheme()
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<PanelPos | null>(null)
+  const [preview, setPreview] = useState<PreviewState | null>(null)
+  const triggerRef = useRef<HTMLSpanElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<number | null>(null)
+  const cacheRef = useRef(new Map<string, EventPayload[]>())
+  const pendingRef = useRef(new Map<string, Promise<EventPayload[]>>())
+
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current != null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }, [])
+
+  const scheduleClose = useCallback(() => {
+    cancelClose()
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null
+      setOpen(false)
+      setPreview(null)
+    }, 180)
+  }, [cancelClose])
+
+  useEffect(() => () => cancelClose(), [cancelClose])
+
+  const loadEvents = useCallback((callID: string): Promise<EventPayload[]> => {
+    const cached = cacheRef.current.get(callID)
+    if (cached) return Promise.resolve(cached)
+    const pending = pendingRef.current.get(callID)
+    if (pending) return pending
+    const req = fetchEventsByRequest(callID).then(
+      events => {
+        cacheRef.current.set(callID, events)
+        pendingRef.current.delete(callID)
+        return events
+      },
+      err => {
+        pendingRef.current.delete(callID)
+        throw err
+      },
+    )
+    pendingRef.current.set(callID, req)
+    return req
+  }, [])
+
+  const place = useCallback(() => {
+    const el = triggerRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const margin = 8
+    const gap = 6
+    const width = Math.min(360, window.innerWidth - margin * 2)
+    const left = Math.max(margin, Math.min(r.left, window.innerWidth - width - margin))
+    const below = r.bottom + gap
+    const spaceBelow = window.innerHeight - below - margin
+    const spaceAbove = r.top - gap - margin
+    if (spaceBelow >= 140 || spaceBelow >= spaceAbove) {
+      setPos({ left, width, top: below, maxHeight: Math.max(120, spaceBelow) })
+    } else {
+      setPos({ left, width, bottom: window.innerHeight - r.top + gap, maxHeight: Math.max(120, spaceAbove) })
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (open) place()
+  }, [open, place, tools.length])
+
+  useEffect(() => {
+    if (!open) return
+    const reposition = () => place()
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [open, place])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const node = e.target as Node
+      if (triggerRef.current?.contains(node) || panelRef.current?.contains(node)) return
+      setOpen(false)
+      setPreview(null)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        setPreview(null)
+      }
+    }
+    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const showPreview = useCallback((tool: TrackedTool, rect: Rect) => {
+    const callID = tool.call_id
+    if (!callID) return
+    const anchor = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+    const cached = cacheRef.current.get(callID)
+    setPreview({
+      callID,
+      tool,
+      anchor,
+      loading: !cached,
+      event: cached ? pickPrimaryEvent(cached, tool, workerId) : undefined,
+      eventCount: cached?.length,
+    })
+    if (cached) return
+    void loadEvents(callID).then(
+      events => setPreview(cur => cur && cur.callID === callID
+        ? { ...cur, loading: false, event: pickPrimaryEvent(events, tool, workerId), eventCount: events.length }
+        : cur),
+      err => setPreview(cur => cur && cur.callID === callID
+        ? { ...cur, loading: false, error: err instanceof Error ? err.message : String(err) }
+        : cur),
+    )
+  }, [loadEvents, workerId])
+
+  const leavePreview = useCallback((callID: string) => {
+    setPreview(cur => (cur && cur.callID === callID ? null : cur))
+  }, [])
+
+  const openTool = useCallback(async (tool: TrackedTool) => {
+    if (!tool.call_id || !onOpenEvent) return
+    try {
+      const events = await loadEvents(tool.call_id)
+      const evt = pickPrimaryEvent(events, tool, workerId)
+      if (!evt) return
+      setOpen(false)
+      setPreview(null)
+      onOpenEvent(evt)
+    } catch {
+      /* hover preview surfaces the error */
+    }
+  }, [loadEvents, onOpenEvent, workerId])
+
+  const rectOf = (el: HTMLElement): Rect => {
+    const r = el.getBoundingClientRect()
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+  }
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        className="worker-activity-label"
+        data-worker-activity-label=""
+        role="button"
+        tabIndex={0}
+        aria-label={label}
+        aria-expanded={open}
+        onMouseEnter={() => { cancelClose(); setOpen(true) }}
+        onMouseLeave={scheduleClose}
+        onClick={(e) => { e.stopPropagation(); cancelClose(); setOpen(true) }}
+        onFocus={() => { cancelClose(); setOpen(true) }}
+        onBlur={scheduleClose}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            e.stopPropagation()
+            setOpen(true)
+          }
+        }}
+        style={{
+          background: colors.sidebarAccent,
+          color: colors.onAccent,
+          padding: '0 6px',
+          borderRadius: 4,
+          fontWeight: 500,
+          cursor: 'pointer',
+          userSelect: 'none',
+        }}
+      >
+        {label}
+      </span>
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          data-popover="async-tasks"
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+          onClick={(e) => e.stopPropagation()}
+          onScroll={() => setPreview(null)}
+          style={{
+            position: 'fixed',
+            left: pos.left,
+            width: pos.width,
+            top: pos.top,
+            bottom: pos.bottom,
+            maxHeight: pos.maxHeight,
+            overflowY: 'auto',
+            zIndex: 320,
+            background: colors.overlayBg,
+            border: '1px solid ' + colors.border,
+            borderRadius: 6,
+            boxShadow: 'var(--niq-popup-shadow)',
+          }}
+        >
+          <div style={{ padding: '7px 10px', borderBottom: '1px solid ' + colors.borderLight, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+            {t('worker.async.listTitle', { n: tools.length })}
+          </div>
+          {tools.map((tool, idx) => {
+            const evtName = tool.event || tool.name
+            const tagColor = getTypeColor(evtName, colors)
+            const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+            return (
+              <div
+                key={tool.call_id || idx}
+                role="button"
+                tabIndex={0}
+                className="btn-hover"
+                data-async-task={tool.call_id}
+                onMouseEnter={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
+                onMouseLeave={() => leavePreview(tool.call_id)}
+                onFocus={(e) => { cancelClose(); showPreview(tool, rectOf(e.currentTarget)) }}
+                onBlur={() => leavePreview(tool.call_id)}
+                onClick={(e) => { e.stopPropagation(); void openTool(tool) }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void openTool(tool)
+                  }
+                }}
+                style={{
+                  padding: '8px 10px',
+                  borderBottom: idx === tools.length - 1 ? undefined : '1px solid ' + colors.borderLight,
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+                  <span style={{
+                    display: 'inline-block', flexShrink: 0, padding: '0 5px', borderRadius: 4,
+                    fontSize: fontSizes.xs, lineHeight: '16px', color: tagColor,
+                    background: tagColor + '1f', border: '1px solid ' + tagColor + '55', whiteSpace: 'nowrap',
+                  }}>
+                    {evtName}
+                  </span>
+                  {tool.name && tool.name !== evtName && (
+                    <span style={{ color: colors.textDim, fontSize: fontSizes.xs, flexShrink: 0 }}>{tool.name}</span>
+                  )}
+                  {tool.issued_at ? (
+                    <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                      {formatTime(tool.issued_at)}
+                    </span>
+                  ) : null}
+                </div>
+                <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono }}>
+                    {tool.call_id}{tool.target_id ? ' → ' + tool.target_id : ''}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </div>,
+        document.body,
+      )}
+      {open && preview && createPortal(<EventPreviewCard preview={preview} />, document.body)}
+    </>
+  )
+}

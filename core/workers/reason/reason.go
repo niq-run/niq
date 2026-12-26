@@ -1071,7 +1071,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// dispatched: with nothing to wait on, an async-only round schedules a
 			// follow-up round and the model proceeds with other work.
 			if async, _ := reqArgs["async"].(bool); async {
-				w.requestTracker.Add(target, []llm.ContentBlock{{
+				w.requestTracker.AddEvent(target, eventType, []llm.ContentBlock{{
 					Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 				}})
 				w.requestTracker.Park(tc.ToolCallID, requesttracker.PreemptCauseAsync)
@@ -1089,7 +1089,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// Track the request call under its own id so the target's reply pairs
 			// with the model's request placeholder; the id is ALSO the RequestId
 			// we send, so no second placeholder is needed.
-			w.requestTracker.Add(target, []llm.ContentBlock{{
+			w.requestTracker.AddEvent(target, eventType, []llm.ContentBlock{{
 				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 			}})
 			// The timeout convention must not depend on whether the timer worker's
@@ -1119,7 +1119,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "run: bad arguments: "+err.Error())
 				continue
 			}
-			w.requestTracker.Add(provider, []llm.ContentBlock{{
+			w.requestTracker.AddEvent(provider, string(programRunTool), []llm.ContentBlock{{
 				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 			}})
 			w.invokeCapability(context.Background(), programRunTool, provider, args, tc.ToolCallID, traceID)
@@ -1132,7 +1132,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error())
 			continue
 		}
-		w.requestTracker.Add(w.ID(), []llm.ContentBlock{tc})
+		w.requestTracker.AddEvent(w.ID(), string(cap.Event), []llm.ContentBlock{tc})
 		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)
 		dispatched++
 	}

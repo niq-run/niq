@@ -1,8 +1,9 @@
-import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {useTheme, fontSizes, VIEW_HEADER_HEIGHT, sidebarHeaderHeight, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE, type Palette, type ColorScheme, POPUP_RADIUS, withAlphaColor } from '../theme'
 import { useI18n } from '../i18n'
-import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, canToggleWorkerSleep, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
+import { isTalkPartnerType, isTalkVisibleType, isReasonFamilyType, isWorkerAsleep, isWorkerWorking, asyncTrackedTools, canToggleWorkerSleep, type EventPayload, type WorkerInfo, type WorkerDetailTab, type ViewMode } from '../types'
 import WorkerViewMenu from '../components/worker/WorkerViewMenu'
+import AsyncTasksLabel from '../components/worker/AsyncTasksLabel'
 import { searchFieldStyle } from '../components/ui/MenuSearchInput'
 import WorkerRowMenu from '../components/worker/WorkerRowMenu'
 import ContextMenuSurface from '../components/ui/ContextMenuSurface'
@@ -136,6 +137,9 @@ interface SidebarProps {
   // Open a worker's detail panel, optionally landing on a tab (the row menu's
   // Readme entry deep links that way).
   onOpenDetail?: (id: string, tab?: WorkerDetailTab) => void
+  // Open one event in the page-level detail drawer (the async-task label's
+  // hover list). Same panel as the events list and the talk timeline.
+  onOpenEvent?: (evt: EventPayload) => void
   // Cmd/Ctrl+click → open this worker in a split: the right pane from the
   // single view; already split, the hint offers the left and right panes.
   onOpenInSplit?: (id: string) => void
@@ -240,7 +244,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -629,6 +633,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (a.rate_limit_pending) parts.push(t('worker.activity.label.rateLimit'))
     if (a.compacting) parts.push(t('worker.activity.label.compacting'))
     if (working) parts.push(t('worker.activity.label.working'))
+    else if (asyncTrackedTools(w).length > 0) parts.push(t('worker.activity.label.async'))
     return parts.join(' · ')
   }
   // While compacting / rate-limited the label says the whole state (and these
@@ -636,7 +641,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // aside as before.
   const workerActivityHidesId = (w: WorkerInfo) => {
     const a = w.activity
-    return !!a && w.online !== false && (a.compacting || a.rate_limit_pending)
+    return !!a && w.online !== false && (a.compacting || a.rate_limit_pending || (!isWorkerWorking(w) && asyncTrackedTools(w).length > 0))
   }
   // The trailing auxiliary slot (view menu → 辅助信息): nothing, the worker id,
   // or the last-active age as a coarse relative label (never seconds or an
@@ -672,6 +677,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (a.unhandled > 0) parts.push(t('worker.activity.unhandled', { n: a.unhandled }))
     if (a.compacting) parts.push(t('worker.activity.compacting'))
     if (a.rate_limit_pending) parts.push(t('worker.activity.rateLimit', { n: a.rate_limit_remaining }))
+    const asyncCount = asyncTrackedTools(w).length
+    if (asyncCount > 0) parts.push(t('worker.activity.async', { n: asyncCount }))
     return parts.join(' · ')
   }
   // One row's name slot: the display name, or the inline rename input while
@@ -709,14 +716,20 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       )
     }
     const label = (w.label || '').trim()
+    const status = workerActivityLabel(w)
+    const asyncTools = asyncTrackedTools(w)
+    const statusNode = status && !isWorkerWorking(w) && asyncTools.length > 0
+      ? <AsyncTasksLabel workerId={w.id} label={status} tools={asyncTools} onOpenEvent={onOpenEvent} />
+      : undefined
     return (
       <WorkerRowHead
         name={label || w.id}
         rowHovered={hoverId === 'row:' + rowKey}
         hideMeta={detailOnly}
         aux={workerAuxText(w)}
-        status={workerActivityLabel(w)}
+        status={status}
         statusTitle={workerActivityTooltip(w)}
+        statusNode={statusNode}
         title={label ? `${label} · ${w.id}` : w.id}
         active={isActive}
         colors={colors}
@@ -3853,7 +3866,7 @@ function SectionHeader({ label, collapsed, onToggle, onLongPress, disabled, keep
 // there is an activity status pill (e.g. 工作中): then the meta block wins so
 // the pill stays whole and the left-hand text gives way. Once the pointer is
 // on the row, priority follows the pointer instead.
-const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, title, active, colors, fontSize, lineHeight, idFontSize }: {
+const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hideMeta = false, aux, status, statusTitle, statusNode, title, active, colors, fontSize, lineHeight, idFontSize }: {
   name: string
   // The row under the pointer. Leaving it returns the blocks to the default
   // priority (meta when a status pill is present, name otherwise); moving
@@ -3867,6 +3880,9 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
   aux?: string
   status: string
   statusTitle: string
+  // Optional interactive status node (e.g. the async-task hover label). When
+  // absent the plain activity pill is rendered with status/statusTitle.
+  statusNode?: ReactNode
   title: string
   active: boolean
   colors: Palette
@@ -4031,7 +4047,7 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
             {aux && (
               <span style={{ color: colors.textDimmed, fontSize: idFontSize, whiteSpace: 'nowrap', flexShrink: 0 }}>{aux}</span>
             )}
-            {status && (
+            {status && (statusNode ?? (
               <span
                 className="worker-activity-label"
                 data-worker-activity-label=""
@@ -4048,7 +4064,7 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
               >
                 {status}
               </span>
-            )}
+            ))}
           </span>
         </span>
       )}
