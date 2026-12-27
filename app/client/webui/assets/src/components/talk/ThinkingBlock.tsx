@@ -8,7 +8,7 @@ import type { EventPayload } from '../../types'
 interface ThinkingBlockProps {
   evt: EventPayload
   defaultExpanded?: boolean
-  // True for the live StreamingTail block: a moving gradient highlight runs
+  // True for the live streaming thinking row: a moving gradient highlight runs
   // across the text while tokens are still arriving.
   streaming?: boolean
 }
@@ -62,7 +62,9 @@ export default function ThinkingBlock({ evt, defaultExpanded = true, streaming =
           top: collapsed ? undefined : 27,
           zIndex: collapsed ? undefined : 2,
           margin: collapsed ? undefined : '-6px -12px 0',
-          padding: collapsed ? undefined : '6px 12px 0',
+          // Symmetric padding: the old 6px top / 0 bottom made the sticky
+          // header's text sit high, with more space above than below.
+          padding: collapsed ? undefined : '6px 12px',
           background: collapsed ? undefined : contentBg,
         }}
       >

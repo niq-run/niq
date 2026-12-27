@@ -1,10 +1,11 @@
 // The speaker badge shown on rows and as the trailing run marker. Lives apart
-// from rows.tsx because both rows and TalkView/StreamingTail use it directly.
+// from rows.tsx because both rows and the conversation view use it directly.
 import { useEffect, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
+import { useMetaKey } from '../../hooks/useMetaKey'
 import type { WorkerDetailTab } from '../../types'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
@@ -37,25 +38,9 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   const { t } = useI18n()
   const [hover, setHover] = useState(false)
   // ⌘/Ctrl held down: while the pointer rests on the badge, reveal the "@"
-  // that marks the mention gesture. Tracked globally because the key usually
-  // goes down before the pointer arrives (or while it already hovers).
-  const [modDown, setModDown] = useState(false)
-  useEffect(() => {
-    const set = (down: boolean) => (e: KeyboardEvent) => {
-      if (e.key === 'Meta' || e.key === 'Control') setModDown(down)
-    }
-    const onDown = set(true)
-    const onUp = set(false)
-    const onBlur = () => setModDown(false)
-    window.addEventListener('keydown', onDown)
-    window.addEventListener('keyup', onUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onDown)
-      window.removeEventListener('keyup', onUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [])
+  // that marks the mention gesture. Shared keyboard/pointer-aware state so a
+  // missed keyup cannot leave the affordance stuck on.
+  const modDown = useMetaKey()
   // Context menu position (right-click / long-press), or null.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const hasMenu = !!(onOpenDetail || onAddFilter || onFocusWorker || onMention)

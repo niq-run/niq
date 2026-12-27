@@ -176,6 +176,11 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
   const wrapRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const displayHeightRef = useRef(initialHandoffRef.current ? Math.max(0, initialHandoffRef.current.height) : 0)
+  // Natural content height measured on commit (and refreshed by a
+  // ResizeObserver for async media/font changes). The per-frame tick reads this
+  // instead of calling getBoundingClientRect on the content after writing the
+  // wrapper height (which forced a layout read every frame).
+  const targetHeightRef = useRef(0)
   const heightRafRef = useRef<number | null>(null)
   const textRef = useRef(text)
   textRef.current = text
@@ -249,9 +254,18 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     // process-group key can change when the turn's response tree changes).
     const keep = streaming || !!initialHandoffRef.current
     if (!keep) return
+    const existing = streamHandoffs.get(streamKey)
+    if (existing && existing.owner === ownerRef.current) {
+      existing.height = displayHeightRef.current
+      existing.highlights = highlightsRef.current
+      existing.text = textRef.current
+      existing.at = streamNow()
+      existing.deadline = deadlineRef.current
+      return
+    }
     streamHandoffs.set(streamKey, {
       height: displayHeightRef.current,
-      highlights: highlightsRef.current.map(h => ({ ...h })),
+      highlights: highlightsRef.current,
       text: textRef.current,
       at: streamNow(),
       deadline: deadlineRef.current,
@@ -267,6 +281,7 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     const content = contentRef.current
     if (!wrap || !content) return
     const natural = content.getBoundingClientRect().height
+    targetHeightRef.current = natural
     const reduce = typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const replace = heightModeRef.current === 'replace'
@@ -282,8 +297,9 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
       stop()
       wrap.style.height = ''
       wrap.style.overflow = ''
-      displayHeightRef.current = content.getBoundingClientRect().height
-      if (shouldNotify) notifyStreamLayout(wrap)
+      const growth = Math.max(0, natural - displayHeightRef.current)
+      displayHeightRef.current = natural
+      if (shouldNotify) notifyStreamLayout(wrap, growth)
       recordHandoff()
     }
     if (replace || reduce || natural <= displayHeightRef.current + 0.5) {
@@ -298,12 +314,11 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
     let lastTs = 0
     const tick = () => {
       const w = wrapRef.current
-      const c = contentRef.current
-      if (!w || !c) { heightRafRef.current = null; return }
+      if (!w) { heightRafRef.current = null; return }
       const now = streamNow()
       const dtMs = lastTs > 0 ? Math.min(100, Math.max(0.5, now - lastTs)) : 16.6667
       lastTs = now
-      const target = c.getBoundingClientRect().height
+      const target = targetHeightRef.current
       const cur = displayHeightRef.current
       const diff = target - cur
       if (diff <= 0.5) {
@@ -319,22 +334,36 @@ export default function StreamingText({ text, streaming = false, dark, colors, c
         cur, target, dtMs, sweepRef.current.followSpeed, deadlineRef.current, now,
       )
       if (next >= target - 0.5) {
+        const growth = Math.max(0, target - cur)
         w.style.height = ''
         w.style.overflow = ''
         displayHeightRef.current = target
         heightRafRef.current = null
-        notifyStreamLayout(w)
+        notifyStreamLayout(w, growth)
         recordHandoff()
         return
       }
+      const growth = next - cur
       displayHeightRef.current = next
       w.style.height = next + 'px'
-      notifyStreamLayout(w)
+      notifyStreamLayout(w, growth)
       recordHandoff()
       heightRafRef.current = requestAnimationFrame(tick)
     }
     heightRafRef.current = requestAnimationFrame(tick)
   }, [text])
+
+  // Keep the animation target current if the rendered content changes height
+  // without a text commit (an image finishing decode, a font swap, a diagram).
+  useEffect(() => {
+    const content = contentRef.current
+    if (!content || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      targetHeightRef.current = content.getBoundingClientRect().height
+    })
+    ro.observe(content)
+    return () => ro.disconnect()
+  }, [])
 
   useEffect(() => () => {
     if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current)

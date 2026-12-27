@@ -516,16 +516,16 @@ function RateLimitedRow({ evt, showBadge, ctx, retryable }: { evt: EventPayload;
   )
 }
 
-function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx }) {
+function ThinkingRow({ evt, showBadge, ctx, streaming = false }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; streaming?: boolean }) {
   return (
     <div key={evt.id + '-thinking-' + ctx.thinkingExpanded} style={{ ...rowBox(ctx, false, true) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} extraPad />
-      <ThinkingBlock evt={evt} defaultExpanded={ctx.thinkingExpanded} />
+      <ThinkingBlock evt={evt} defaultExpanded={ctx.thinkingExpanded} streaming={streaming} />
     </div>
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; turnInputs?: TurnInput[]; turnInputCount?: number; turnStartId?: string; turnDefaultStartAt?: number; turnDefaultStartId?: string; turnDefaultStartType?: string; onPickTurnStart?: (responseId: string, startId: string) => void; fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>; retryable?: boolean }) {
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, retryable, streaming = false, showTimestamp = true, stickyTop = 0 }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; turnInputs?: TurnInput[]; turnInputCount?: number; turnStartId?: string; turnDefaultStartAt?: number; turnDefaultStartId?: string; turnDefaultStartType?: string; onPickTurnStart?: (responseId: string, startId: string) => void; fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>; retryable?: boolean; streaming?: boolean; showTimestamp?: boolean; stickyTop?: number }) {
   // The quote is resolved by TalkRows against the full list; it is absent while
   // the trigger sits outside the loaded window.
   const ref = quote
@@ -546,10 +546,10 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
       // is left alone -- on macOS it extends the previous click's selection.
       // Links and the footer's controls keep their clicks.
       onMouseDown={(e) => {
-        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) e.preventDefault()
+        if (e.altKey && e.button === 0 && !(e.target as Element | null)?.closest?.('a[href], [data-response-footer], [data-response-actions], button')) e.preventDefault()
       }}
       onClick={(e) => {
-        if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], button')) return
+        if (!e.altKey || (e.target as Element | null)?.closest?.('a[href], [data-response-footer], [data-response-actions], button')) return
         e.preventDefault()
         ctx.scrollToEvent(evt.id, 8, '[data-response-card]')
       }}
@@ -581,6 +581,9 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
         fetchOlderInputs={fetchOlderInputs}
         retryable={retryable}
         viewShown={ctx.viewShown}
+        streaming={streaming}
+        showTimestamp={showTimestamp}
+        stickyTop={stickyTop}
       />
     </div>
   )
@@ -612,6 +615,8 @@ function sameTurnInputsPrefix(a?: TurnInput[], b?: TurnInput[], count = 0): bool
 // every event. The quote is recomputed only when the row itself re-renders.
 const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.evt === next.evt && prev.showBadge === next.showBadge && prev.ctx === next.ctx &&
+  prev.streaming === next.streaming && prev.showTimestamp === next.showTimestamp &&
+  prev.stickyTop === next.stickyTop &&
   prev.quote?.evtId === next.quote?.evtId &&
   prev.quotePending === next.quotePending &&
   prev.retryable === next.retryable &&

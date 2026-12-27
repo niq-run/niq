@@ -38,6 +38,7 @@
     "allow-remove-gateway",
     "allow-use-gateway",
     "allow-close-gateway-manager",
-    "allow-read-clipboard-paste"
+    "allow-read-clipboard-paste",
+    "allow-play-notification-sound"
   ]
 }

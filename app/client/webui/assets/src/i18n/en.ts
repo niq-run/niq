@@ -564,8 +564,12 @@ export const en = {
   'theme.background.transparency.hint': 'Higher values fade the background image; text and message blocks stay opaque',
   'theme.background.contentTransparency': 'Content area transparency',
   'theme.background.contentTransparency.hint': 'Higher values make message, thinking and tool blocks more transparent so the background image shows through; text stays opaque',
+  'theme.background.inputTransparency': 'Input box transparency',
+  'theme.background.inputTransparency.hint': 'Higher values make the composer background more transparent so the background image shows through',
   'theme.background.sidebarTransparency': 'Sidebar background transparency',
   'theme.background.sidebarTransparency.hint': 'Higher values make the sidebar background more transparent so the image shows through',
+  'theme.background.fullscreenTransparency': 'Fullscreen message transparency',
+  'theme.background.fullscreenTransparency.hint': 'Higher values make the fullscreen reply background more transparent so the background image shows through; text stays opaque',
   'theme.background.done': 'Done',
   'theme.background.close': 'Close',
   'theme.background.uploadFailed': 'Failed to upload background image',
@@ -778,6 +782,7 @@ export const en = {
   'thinking.chars': '{n} chars',
 
   // ── Response block ──
+  'response.label': 'Reply',
   'response.jump.tooltip': 'jump to original message',
   'response.quote.loading': 'loading quoted input…',
   'response.retry': 'retry',

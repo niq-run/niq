@@ -34,6 +34,8 @@ export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void
   const imageTransparency = Math.round((1 - background.imageOpacity) * 100)
   const sidebarTransparency = Math.round((1 - background.sidebarOpacity) * 100)
   const contentTransparency = Math.round((1 - background.contentOpacity) * 100)
+  const inputTransparency = Math.round((1 - background.inputOpacity) * 100)
+  const fullscreenTransparency = Math.round((1 - background.fullscreenOpacity) * 100)
 
   return createPortal(
     <div
@@ -194,6 +196,40 @@ export default function ThemeBackgroundDrawer({ onClose }: { onClose: () => void
               style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
             />
             <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.contentTransparency.hint')}</div>
+          </div>
+
+          <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.fullscreenTransparency')}</span>
+              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{fullscreenTransparency}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={1}
+              value={fullscreenTransparency}
+              onChange={(e) => setBackground({ fullscreenOpacity: 1 - Number(e.target.value) / 100 })}
+              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
+            />
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.fullscreenTransparency.hint')}</div>
+          </div>
+
+          <div style={{ borderTop: '1px solid ' + colors.border, paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: fontSizes.sm }}>
+              <span style={{ color: colors.textMuted, flex: 1 }}>{t('theme.background.inputTransparency')}</span>
+              <span style={{ color: colors.text, fontVariantNumeric: 'tabular-nums' }}>{inputTransparency}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={1}
+              value={inputTransparency}
+              onChange={(e) => setBackground({ inputOpacity: 1 - Number(e.target.value) / 100 })}
+              style={{ width: '100%', accentColor: colors.accent, cursor: 'pointer' }}
+            />
+            <div style={{ fontSize: fontSizes.xs, color: colors.textDimmed }}>{t('theme.background.inputTransparency.hint')}</div>
           </div>
 
           {background.scope === 'app' && (

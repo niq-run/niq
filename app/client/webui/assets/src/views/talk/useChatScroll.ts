@@ -543,10 +543,21 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const onStreamLayout = () => {
+    const onStreamLayout = (e: Event) => {
       if (atBottomRef.current && !manualRef.current) {
-        el.scrollTop = el.scrollHeight
-        lastScrollTopRef.current = el.scrollTop
+        // A height-growth emitter tells us its delta: advancing scrollTop by
+        // that exact amount keeps the bottom pinned without a synchronous
+        // scrollHeight read after every per-frame height write. Events without
+        // a delta (a commit settling, a replacement) still pin to the real end.
+        const growth = (e as CustomEvent<number | undefined>).detail
+        if (typeof growth === 'number' && growth > 0) {
+          const next = lastScrollTopRef.current + growth
+          el.scrollTop = next
+          lastScrollTopRef.current = next
+        } else {
+          el.scrollTop = el.scrollHeight
+          lastScrollTopRef.current = el.scrollTop
+        }
       } else {
         setFollow(isAtEnd(el))
       }

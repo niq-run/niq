@@ -36,6 +36,9 @@ export interface MarkdownComposerHandle {
   getCaret: () => number
   setCaret: (pos: number) => void
   getHeight: () => number
+  // Live height update used by the composer's resize drag: writes the host
+  // style directly so dragging does not need a React render per pointermove.
+  setHeight: (height: number) => void
   // Viewport-space rect of the caret (or of an explicit document position),
   // used to anchor popups such as the slash command menu beside the text.
   getCaretRect: (pos?: number) => { left: number; right: number; top: number; bottom: number } | null
@@ -314,6 +317,10 @@ const MarkdownComposer = forwardRef<MarkdownComposerHandle, MarkdownComposerProp
         view.focus()
       },
       getHeight: () => hostRef.current?.offsetHeight ?? 0,
+      setHeight: (height) => {
+        const host = hostRef.current
+        if (host) host.style.height = `${height}px`
+      },
       getCaretRect: (pos?: number) => {
         const view = viewRef.current
         if (!view) return null

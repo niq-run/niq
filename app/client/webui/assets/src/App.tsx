@@ -16,6 +16,7 @@ import ViewHeader from './components/shell/ViewHeader'
 import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
+import { FONT_SCALE_MIN, FONT_SCALE_MAX } from './components/theme/FontSizeChoices'
 import ChevronButton, { GRIP_LENGTH, GRIP_THICKNESS } from './components/ui/ChevronButton'
 import Onboarding from './components/shell/Onboarding'
 import CommandPalette from './components/shell/CommandPalette'
@@ -26,6 +27,7 @@ import { mentionsIn, mentionPlaceholders, mergeTargets, latestRoundUsages, TURN_
 import ApprovalsView from './views/ApprovalsView'
 import TalkInput from './components/talk/TalkInput'
 import { PaneIndexContext } from './components/talk/fullscreen'
+import { QuickSendDraftContext } from './components/talk/QuickSend'
 import ResizablePanel from './components/ui/ResizablePanel'
 import { useTheme, fontSizes, viewHeaderHeight, withAlphaColor, POPUP_RADIUS, SIDEBAR_SLIDE_MS, SIDEBAR_SLIDE_EASE } from './theme'
 import { useI18n } from './i18n'
@@ -195,11 +197,6 @@ function loadRightViewSettings(left: ViewSettings): ViewSettings {
 function saveViewSettings(pi: 0 | 1, value: ViewSettings) {
   setProjectStorage(pi === 0 ? VIEW_SETTINGS_KEY : RIGHT_VIEW_SETTINGS_KEY, JSON.stringify(value))
 }
-
-// The range Cmd/Ctrl + wheel can reach. Wider than the popover's four presets
-// (which stay the quick choices) but small enough that every step still reads.
-const FONT_SCALE_MIN = 0.7
-const FONT_SCALE_MAX = 2
 
 // Right-hand event detail panel: default 40% of the viewport, resizable by
 // dragging its left edge, never narrower than this.
@@ -2907,6 +2904,7 @@ export default function App() {
       }}
     >
       <PaneIndexContext.Provider value={pi}>
+      <QuickSendDraftContext.Provider value={{ text: composers[pi].text, setText: (text) => setPaneInput(pi, text) }}>
       <FreezeWhenHidden active={visible}>
       <TalkView
         events={stream.events}
@@ -2962,6 +2960,7 @@ export default function App() {
         scopeSeq={stream.scopeSeq}
       />
       </FreezeWhenHidden>
+      </QuickSendDraftContext.Provider>
       </PaneIndexContext.Provider>
     </div>
   )

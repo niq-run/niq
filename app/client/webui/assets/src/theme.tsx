@@ -1186,6 +1186,12 @@ export interface ThemeBackground {
   // thinking/tool cards and message bubbles let the background image show
   // through as this goes down. Text stays fully opaque.
   contentOpacity: number
+  // Opacity of the message composer / input box background (0.05..1), so an
+  // app-wide or talk-area image can show through the bottom input panel too.
+  inputOpacity: number
+  // Opacity of the full-screen reply reader's canvas (0.05..1): lower values
+  // let the scheme's background image show behind the full-screen message.
+  fullscreenOpacity: number
 }
 
 export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
@@ -1195,6 +1201,8 @@ export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
   imageOpacity: 0.85,
   sidebarOpacity: 1,
   contentOpacity: 1,
+  inputOpacity: 1,
+  fullscreenOpacity: 1,
 }
 
 const clampOpacity = (n: unknown, fallback = 0.85): number => {
@@ -1229,6 +1237,9 @@ function normalizeBackground(bg: ThemeBackground): ThemeBackground {
   next.image = typeof next.image === 'string' ? normalizeBackgroundImageUrl(next.image) : ''
   next.imageOpacity = clampOpacity(next.imageOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity)
   next.sidebarOpacity = clampOpacity(next.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity)
+  next.contentOpacity = clampOpacity(next.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity)
+  next.inputOpacity = clampOpacity(next.inputOpacity, DEFAULT_THEME_BACKGROUND.inputOpacity)
+  next.fullscreenOpacity = clampOpacity(next.fullscreenOpacity, DEFAULT_THEME_BACKGROUND.fullscreenOpacity)
   return next
 }
 
@@ -1372,6 +1383,8 @@ function parseBackground(raw: any): ThemeBackground {
     imageOpacity: clampOpacity(src.image_opacity ?? src.imageOpacity ?? src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.imageOpacity),
     sidebarOpacity: clampOpacity(src.sidebar_opacity ?? src.sidebarOpacity, DEFAULT_THEME_BACKGROUND.sidebarOpacity),
     contentOpacity: clampOpacity(src.content_opacity ?? src.contentOpacity, DEFAULT_THEME_BACKGROUND.contentOpacity),
+    inputOpacity: clampOpacity(src.input_opacity ?? src.inputOpacity, DEFAULT_THEME_BACKGROUND.inputOpacity),
+    fullscreenOpacity: clampOpacity(src.fullscreen_opacity ?? src.fullscreenOpacity, DEFAULT_THEME_BACKGROUND.fullscreenOpacity),
   }
 }
 
@@ -1617,6 +1630,9 @@ interface ThemeCtx {
   // (same as colors.bg / colors.inputBg when no image is showing).
   contentBg: string
   contentInputBg: string
+  // Background for the composer / input panel, with the background image's
+  // input transparency applied.
+  inputBg: string
 }
 
 // Optional nested override: App wraps the content area (or the whole shell for
@@ -1653,6 +1669,7 @@ const ThemeContext = createContext<ThemeCtx>({
   uploadBackground: async () => '',
   contentBg: darkPalette.bg,
   contentInputBg: darkPalette.inputBg,
+  inputBg: darkPalette.inputBg,
 })
 
 function systemIsDark(): boolean {
@@ -1763,7 +1780,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           .filter(([, bg]) => bg.image || bg.enabled === false || bg.scope !== 'app'
             || bg.imageOpacity !== DEFAULT_THEME_BACKGROUND.imageOpacity
             || bg.sidebarOpacity !== DEFAULT_THEME_BACKGROUND.sidebarOpacity
-            || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity)
+            || bg.contentOpacity !== DEFAULT_THEME_BACKGROUND.contentOpacity
+            || bg.inputOpacity !== DEFAULT_THEME_BACKGROUND.inputOpacity
+            || bg.fullscreenOpacity !== DEFAULT_THEME_BACKGROUND.fullscreenOpacity)
           .map(([id, bg]) => [id, {
             enabled: bg.enabled !== false,
             image: bg.image,
@@ -1771,6 +1790,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
             image_opacity: bg.imageOpacity,
             sidebar_opacity: bg.sidebarOpacity,
             content_opacity: bg.contentOpacity,
+            input_opacity: bg.inputOpacity,
+            fullscreen_opacity: bg.fullscreenOpacity,
           }]),
       ),
     })
@@ -1827,6 +1848,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const contentImageOn = background.enabled !== false && !!background.image
   const contentBg = contentImageOn ? withAlphaColor(colors.bg, background.contentOpacity) : colors.bg
   const contentInputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.contentOpacity) : colors.inputBg
+  const inputBg = contentImageOn ? withAlphaColor(colors.inputBg, background.inputOpacity) : colors.inputBg
 
 
   const setPreviewScheme = useCallback((scheme: ColorScheme | null) => {
@@ -1950,6 +1972,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       next.imageOpacity = clampOpacity(next.imageOpacity, prev.imageOpacity)
       next.sidebarOpacity = clampOpacity(next.sidebarOpacity, prev.sidebarOpacity)
       next.contentOpacity = clampOpacity(next.contentOpacity, prev.contentOpacity)
+      next.inputOpacity = clampOpacity(next.inputOpacity, prev.inputOpacity)
+      next.fullscreenOpacity = clampOpacity(next.fullscreenOpacity, prev.fullscreenOpacity)
       return { ...prevMap, [id]: next }
     })
   }, [activeScheme.id])
@@ -1977,7 +2001,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       textureEnabled: schemeState.textureEnabled, setTextureEnabled,
       selectedByGroup, activeScheme, previewScheme,
       setPreviewScheme, confirmScheme, saveCustomScheme,
-      background, setBackground, uploadBackground, contentBg, contentInputBg,
+      background, setBackground, uploadBackground, contentBg, contentInputBg, inputBg,
     }}>
       {/* A scheme's own extra CSS and switchable texture, only while it is in
           force (a hover preview swaps it too). One style element, keyed by

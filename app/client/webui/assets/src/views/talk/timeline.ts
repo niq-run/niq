@@ -13,6 +13,11 @@ import { getRoundMeta, isAgentResponseType } from '../../components/talk/talk-ut
 export interface BlockRowFact {
   evt: EventPayload
   alignRight: boolean
+  // Provisional streaming row (see TalkRows). It participates in folding like
+  // its terminal row will, but must not end the preceding run's key: the run
+  // keeps its identity while an answer is only streaming and changes once,
+  // when the committed response row lands (matching the pre-unified behaviour).
+  live?: unknown
 }
 
 // Rows that stay visible and therefore close a folded run: the conversation's
@@ -160,7 +165,7 @@ export function buildBlocks(rowFacts: BlockRowFact[], isNested?: (i: number) => 
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i]
     if (block.kind === 'row') {
-      nextRowId = rowFacts[block.rowIndex].evt.id
+      if (!rowFacts[block.rowIndex].live) nextRowId = rowFacts[block.rowIndex].evt.id
       continue
     }
     const run = block.run

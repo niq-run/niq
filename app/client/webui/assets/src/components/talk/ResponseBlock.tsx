@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, POPUP_RADIUS } from '../../theme'
+import {useTheme, fontSizes, useFontScale, useFullscreenFontScale, useSetFullscreenFontScale, useFullscreenWidth, useSetFullscreenWidth, withAlphaColor, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import { formatCompact, formatDateTime, formatDuration, formatElapsed, formatPercent, formatTime, getContentText, getRoundMeta, oneLine, splitSystemReminder, type TurnUsage, type TurnInput } from './talk-utils'
@@ -65,6 +65,9 @@ interface ResponseBlockProps {
   // Live streaming reply text: fade in each newly arrived chunk instead of
   // re-rendering the whole markdown block abruptly.
   streaming?: boolean
+  // Offset of the sticky reply header in px: 0 as a standalone row, or below
+  // the process-run chip (27) when this reply sits inside an expanded run.
+  stickyTop?: number
 }
 
 // TurnChip is the turn's total, drawn on the quoted input (the message that set
@@ -248,6 +251,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
   // The reader's own size and measure, not the conversation's: the two are
   // independent, so Cmd+wheel or the corner control in one leaves the other
   // where it was.
+  const { background } = useTheme()
   const fontScale = useFullscreenFontScale()
   const width = useFullscreenWidth()
   const placement = useFullscreenPlacement(mode)
@@ -301,6 +305,22 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
           overflow: 'hidden',
         }}
       >
+        {background.enabled !== false && background.image && (
+          // The reader covers the whole app, so the conversation behind it is
+          // not visible through a translucent canvas. Re-paint the scheme's
+          // background image inside the reader and apply the fullscreen-
+          // message transparency as a bg-coloured scrim over it; at the default
+          // 100% opacity the scrim is opaque and the reader looks unchanged.
+          <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
+            <div style={{
+              position: 'absolute', inset: 0,
+              backgroundImage: `url("${background.image.replace(/"/g, '\\"')}")`,
+              backgroundSize: 'cover', backgroundPosition: 'center center', backgroundRepeat: 'no-repeat',
+              opacity: Math.min(1, Math.max(0.05, background.imageOpacity)),
+            }} />
+            <div style={{ position: 'absolute', inset: 0, background: withAlphaColor(colors.bg, background.fullscreenOpacity) }} />
+          </div>
+        )}
         {isMacDesktopApp() && (
           <div
             data-tauri-drag-region="deep"
@@ -308,7 +328,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
           />
         )}
         <div style={{
-          position: 'absolute', inset: 0, overflowY: 'auto',
+          position: 'absolute', inset: 0, zIndex: 1, overflowY: 'auto',
           WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
         }}>
           <div style={{ display: 'flex', justifyContent: 'center', padding: '56px 32px 96px' }}>
@@ -374,7 +394,7 @@ function FullscreenResponse({ text, dark, colors, t, mode, onClose, onQuickSend,
 // affordance at its bottom-left. Right-clicking (or long-pressing) the card
 // opens a menu with the same copy action, so the whole response can be taken
 // without hand-selecting the rendered text.
-function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false, streamKey }: {
+function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, viewShown = true, onScrollToTop, onQuickSend, retryWorkerId, failure = false, streaming = false, streamKey, stickyTop = 0 }: {
   text: string
   // A terminal failure block (stop_reason=error) omits the reading actions
   // (copy / back to top / full screen): it is an error notice, not a reply.
@@ -402,6 +422,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   streaming?: boolean
   // Shared handoff key between the live tail and committed response body.
   streamKey?: string
+  // Offset of the sticky reply header (see ResponseBlockProps.stickyTop).
+  stickyTop?: number
 }) {
   const { contentInputBg } = useTheme()
   const isMobile = useIsMobile()
@@ -431,11 +453,8 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   // Fullscreen is card state, not view state: the reader belongs to this one
   // reply, and closing it returns to the same scroll position behind it. The
   // mode is chosen when opening: app-level by default, pane-level from the
-  // hover-revealed action beside it or Cmd/Ctrl+Shift+click.
+  // explicit header option or Cmd/Ctrl+Shift+click.
   const [full, setFull] = useState<FullscreenMode | null>(null)
-  // Hovering the footer's 全屏查看 reveals the inline 分屏内全屏 action to its
-  // right (separated by a hairline), keeping the two choices on one row.
-  const [fullHover, setFullHover] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const fontScale = useFontScale()
   // Cmd+hover paints the answer card as a click target and Cmd+click opens it in
@@ -474,7 +493,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         setMenu({ x: e.clientX, y: e.clientY, link: anchor?.href || undefined, selection, anchor: anchor ?? undefined })
       }}
       onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => { setHovering(false); setHoverMermaid(false); setFullHover(false) }}
+      onMouseLeave={() => { setHovering(false); setHoverMermaid(false) }}
       onMouseOver={(e) => {
         const over = !!(e.target as Element | null)?.closest?.('.niq-mermaid')
         setHoverMermaid((prev) => (prev === over ? prev : over))
@@ -501,6 +520,106 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
         color: colors.replyText,
       }}
     >
+      {!failure && onScrollToTop && (
+        <div
+          data-response-sticky=""
+          style={{
+            position: 'sticky', top: stickyTop, zIndex: 2,
+            display: 'flex', alignItems: 'center', gap: 4,
+            margin: '-12px -16px 10px', padding: '4px 10px 4px 16px',
+            background: contentInputBg,
+            borderBottom: '1px solid ' + colors.borderLight,
+          }}
+        >
+          {/* The title area is the click target: while any of the reply is in
+              view this sticky strip stays at the top and clicking it jumps back
+              to the reply's start. The action buttons sit beside it so their
+              clicks never also trigger the jump. */}
+          <div
+            role="button"
+            tabIndex={0}
+            title={t('response.top.tooltip')}
+            onClick={onScrollToTop}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                e.stopPropagation()
+                onScrollToTop()
+              }
+            }}
+            className="btn-hover"
+            style={{
+              flex: 1, minWidth: 0,
+              display: 'flex', alignItems: 'center', gap: 8,
+              marginLeft: -6, padding: '2px 6px', borderRadius: 4,
+              cursor: 'pointer', userSelect: 'none', overflow: 'hidden', whiteSpace: 'nowrap',
+              fontSize: fontSizes.base, lineHeight: 1.5, color: colors.textDim,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 4, background: colors.accent, flexShrink: 0, opacity: 0.55 }} />
+              <span style={{ color: colors.textDim, fontSize: fontSizes.base }}>{t('response.label')}</span>
+            </span>
+            <span style={{ color: colors.textDimmed, opacity: 0.6, flexShrink: 0 }}>|</span>
+            <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0 }}>{t('thinking.chars', { n: text.length })}</span>
+            {durationMs ? (
+              <>
+                <span style={{ color: colors.textDimmed, opacity: 0.6, flexShrink: 0 }}>|</span>
+                <span style={{ color: colors.textDimmed, fontSize: fontSizes.sm, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {t('response.duration', { duration: formatDuration(durationMs) })}
+                </span>
+              </>
+            ) : null}
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, paddingLeft: 8, fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', flexShrink: 0 }}>
+              <span>{t('response.top')}</span>
+              <span aria-hidden="true">{'\u2191'}</span>
+            </span>
+          </div>
+          <span data-response-actions="" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+            <TextButton
+              size="xs"
+              tone="dim"
+              onClick={(e) => { e.stopPropagation(); void copy(text) }}
+              title={t('response.copy.tooltip')}
+            >
+              {copied ? t('response.copied') : t('response.copy')}
+            </TextButton>
+            {/* Both reading modes are always laid out: revealing the pane
+                option only on hover shifted the full-screen button out from
+                under the pointer right as the user was about to click it. */}
+            <span data-response-fullscreen-trigger="" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <span
+                aria-hidden="true"
+                style={{ width: 1, height: 12, flexShrink: 0, margin: '0 2px', background: colors.border }}
+              />
+              <TextButton
+                size="xs"
+                tone="dim"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setFull(fullscreenClickMode(e))
+                }}
+                title={t('response.fullscreen.tooltip')}
+              >
+                {t('response.fullscreen')}
+              </TextButton>
+              {!isMobile && (
+                <TextButton
+                  size="xs"
+                  tone="dim"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setFull('pane')
+                  }}
+                  title={t('fullscreen.pane')}
+                >
+                  {t('fullscreen.pane')}
+                </TextButton>
+              )}
+            </span>
+          </span>
+        </div>
+      )}
       <QuickSendContext.Provider value={onQuickSend}>
         <StreamingText
           text={text}
@@ -516,93 +635,10 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
           <RetryButton workerId={retryWorkerId} />
         </div>
       )}
-      {/* Footer: copy + back-to-top + fullscreen on the left, when the reply
-          landed on the right. Marked so the card's shift-click gesture leaves
-          these controls alone. */}
-      <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
-        {/* No gap of its own: the buttons' 6px side padding is the spacing. */}
-        {!failure && (
-        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-          <TextButton
-            size="xs"
-            tone="dim"
-            onClick={() => copy(text)}
-            title={t('response.copy.tooltip')}
-            // TextButton's 6px inline padding is the hover band; pull the box
-            // left by the same amount so its resting label aligns with the
-            // reply text's left edge (the band then bleeds into the card's
-            // padding as usual when hovered).
-            style={{ marginLeft: -6 }}
-          >
-            {copied ? t('response.copied') : t('response.copy')}
-          </TextButton>
-          {/* Reading actions fade in while the pointer is over the reply,
-              keeping the resting footer to the copy link; the right-click
-              menu still offers both without a hover target. */}
-          <span
-            data-response-hover-actions=""
-            aria-hidden={!(hovering || fullHover || isMobile)}
-            style={{
-              display: 'inline-flex', alignItems: 'center',
-              // Phones have no hover: keep copy/top/fullscreen actions visible
-              // and tappable so the reply can still be opened in the reader.
-              opacity: hovering || fullHover || isMobile ? 1 : 0,
-              visibility: hovering || fullHover || isMobile ? 'visible' : 'hidden',
-              pointerEvents: hovering || fullHover || isMobile ? 'auto' : 'none',
-              transition: 'opacity 0.16s ease, visibility 0.16s ease',
-            }}
-          >
-            {onScrollToTop && (
-              <TextButton
-                size={isMobile ? 'sm' : 'xs'}
-                tone="dim"
-                onClick={onScrollToTop}
-                title={t('response.top.tooltip')}
-              >
-                {t('response.top')}
-              </TextButton>
-            )}
-            <span
-              data-response-fullscreen-trigger=""
-              onMouseEnter={() => setFullHover(true)}
-              onMouseLeave={() => setFullHover(false)}
-              style={{ display: 'inline-flex', alignItems: 'center' }}
-            >
-              <TextButton
-                size={isMobile ? 'sm' : 'xs'}
-                tone="dim"
-                onClick={(e) => {
-                  setFullHover(false)
-                  setFull(fullscreenClickMode(e))
-                }}
-                title={t('response.fullscreen.tooltip')}
-              >
-                {t('response.fullscreen')}
-              </TextButton>
-              {fullHover && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    style={{ width: 1, height: 12, flexShrink: 0, margin: '0 2px', background: colors.border }}
-                  />
-                  <TextButton
-                    size="xs"
-                    tone="dim"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setFullHover(false)
-                      setFull('pane')
-                    }}
-                    title={t('fullscreen.pane')}
-                  >
-                    {t('fullscreen.pane')}
-                  </TextButton>
-                </>
-              )}
-            </span>
-          </span>
-        </span>
-        )}
+      {/* Footer: only the streaming / completion metadata remains; the reply's
+          reading actions live in the sticky header above. Marked so the card's
+          shift-click gesture leaves these controls alone. */}
+      <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
         {streaming ? (
           <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', fontStyle: 'italic' }}>
             {'\u25cf streaming'}
@@ -765,7 +801,7 @@ function CopyMenu({ x, y, copied, copyLabel, onCopy, onFullscreen, onScrollToTop
   )
 }
 
-export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend, retryable = false, streaming = false }: ResponseBlockProps) {
+export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvtId, quotePending = false, onQuoteClick, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, showTimestamp = true, viewShown = true, onScrollToTop, onQuickSend, retryable = false, streaming = false, stickyTop = 0 }: ResponseBlockProps) {
   const { dark, colors, contentInputBg } = useTheme()
   const { t } = useI18n()
   const isMobile = useIsMobile()
@@ -859,7 +895,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             <TurnChip turnUsage={turnUsage} colors={colors} t={t} />
           </div>
         )}
-        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} />
+        <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
       </div>
     )
   }
@@ -955,7 +991,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       />
 
       {/* Response card */}
-      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} />
+      <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
 
       {tipAt && quotedText && createPortal(
         <div

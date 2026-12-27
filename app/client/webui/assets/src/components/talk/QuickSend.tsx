@@ -2,11 +2,18 @@
 // a small message box over the page, so a reply can be sent without leaving
 // what you were reading. Sending hides the box again and the reader stays
 // where it was -- this is a quick aside, not a trip back to the conversation.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import TextButton from '../ui/TextButton'
+
+// The quick box shares the pane composer's draft: its text is the same value
+// the main input edits and the same one persisted by the app's draft cache, so
+// opening/closing fullscreen or reloading the page keeps both in step. Rows
+// only consume this inside the fullscreen overlay, so typing never re-renders
+// the conversation.
+export const QuickSendDraftContext = createContext<{ text: string; setText: (text: string) => void } | null>(null)
 
 export default function QuickSend({ onSend, status, position = 'fixed' }: {
   // Resolves true when the message went out: the box then clears and closes.
@@ -20,7 +27,10 @@ export default function QuickSend({ onSend, status, position = 'fixed' }: {
   const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
+  const sharedDraft = useContext(QuickSendDraftContext)
+  const [localText, setLocalText] = useState('')
+  const text = sharedDraft ? sharedDraft.text : localText
+  const setText = sharedDraft ? sharedDraft.setText : setLocalText
   const [sending, setSending] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const canSend = text.trim().length > 0 && !sending

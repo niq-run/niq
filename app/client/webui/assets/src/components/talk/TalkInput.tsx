@@ -251,7 +251,7 @@ interface TalkInputProps {
 }
 
 export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
-  const { colors } = useTheme()
+  const { colors, inputBg } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -1950,6 +1950,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       : boxState.h === null
         ? null
         : Math.max(minEditorH, Math.min(boxState.h, maxBoxHeight()))
+  // While a drag is in flight the host is painted directly; if an unrelated
+  // render lands mid-drag, keep the in-flight height instead of snapping back
+  // to the pre-drag state.
+  const liveHeight = resizeRef.current ? resizeRef.current.h : boxH
   // The expand button is pointless once the box is already at least as tall
   // as the preset — expanding would shrink it. It stays visible while the
   // preset is on, so the box can be collapsed back.
@@ -1958,49 +1962,85 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Drag the grip: the panel grows upward, so a pointer that moves up makes
   // the box taller. The start height is the textarea's measured height
   // (its natural 3-row size when no explicit height is set yet).
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    // Capture the pointer so the drag survives leaving the grip (or the
-    // window) and cannot be stolen by a scroll gesture.
-    ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  const startResize = (clientY: number) => {
+    // Pointer and mouse handlers can both fire for the same press; only one
+    // drag session may be active at a time.
+    if (resizeRef.current) return
+    // WKWebView's focused contenteditable makes live layout changes crawl in
+    // some conversations (seen in the desktop shell, not Safari); the same
+    // drag is smooth once the editor is blurred. Blur for the duration of the
+    // drag and put focus back when it ends.
+    const hadEditorFocus = editorStillFocused()
+    if (hadEditorFocus) blurComposer()
     const startH = composerRef.current?.getHeight() || MIN_BOX_H
-    resizeRef.current = { startY: e.clientY, startH, h: startH }
+    resizeRef.current = { startY: clientY, startH, h: startH }
     document.body.style.cursor = 'ns-resize'
     document.body.style.userSelect = 'none'
     // A plain click on the line must not count as a resize (or switch the box
     // out of auto/collapsed mode); only actual movement commits a height.
     let moved = false
-    const onMove = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientY - e.clientY) < 3) return
+    let raf = 0
+    // Apply the live height straight to the composer host once per frame. A
+    // React setState per pointermove re-rendered this whole composer while the
+    // CodeMirror editor was focused, which made the drag crawl. The committed
+    // height is written once, on release.
+    const paintHeight = () => {
+      raf = 0
+      const st = resizeRef.current
+      if (st) composerRef.current?.setHeight(st.h)
+    }
+    const onMove = (ev: Event) => {
+      const y = (ev as MouseEvent).clientY
+      if (!moved && Math.abs(y - clientY) < 3) return
       moved = true
-      // The first real movement leaves the collapsed state.
-      setCollapsedToDefault(false)
       const st = resizeRef.current
       if (!st) return
-      const next = st.startH - (ev.clientY - st.startY)
-      const h = Math.round(Math.min(maxBoxHeight(), Math.max(minEditorH, next)))
-      // The dragged height is kept in the ref, not read back from state:
-      // the last pointermove's setState may not have flushed yet when the
-      // pointer is released.
-      st.h = h
-      // A drag sets the user's own height and leaves the expanded preset.
-      // Not persisted here — the drag writes to storage once, when the
-      // pointer is released.
-      saveBox({ h, expanded: false }, false)
+      const next = st.startH - (y - st.startY)
+      st.h = Math.round(Math.min(maxBoxHeight(), Math.max(minEditorH, next)))
+      if (!raf) raf = requestAnimationFrame(paintHeight)
     }
     const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      if (raf) cancelAnimationFrame(raf)
+      // Listen for both families: WKWebView can starve one stream while a
+      // contenteditable is focused, and a focused editor is exactly when the
+      // drag must still keep up. No setPointerCapture here — it is not needed
+      // with window capture listeners, and capture on the moving handle
+      // interacted badly with the focused WebKit editor.
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('mousemove', onMove, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('mouseup', onUp, true)
+      window.removeEventListener('pointercancel', onUp, true)
+      window.removeEventListener('blur', onUp)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
-      // Persist the dragged height now that the drag is over.
       const st = resizeRef.current
-      if (moved && st) saveBox({ h: st.h, expanded: false })
+      resizeRef.current = null
+      if (moved && st) {
+        // A drag leaves the collapsed and expanded presets, then commits the
+        // final height in one render.
+        setCollapsedToDefault(false)
+        saveBox({ h: st.h, expanded: false })
+      }
+      if (hadEditorFocus) {
+        requestAnimationFrame(() => composerRef.current?.focus())
+      }
     }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    // Capture phase: runs before any handler on a focused editor can stop the
+    // event, so dragging the top border stays responsive while typing.
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('mousemove', onMove, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('mouseup', onUp, true)
+    window.addEventListener('pointercancel', onUp, true)
+    window.addEventListener('blur', onUp)
+  }
+  const onResizeDown = (e: React.PointerEvent | React.MouseEvent) => {
+    e.preventDefault()
+    // The editor may be focused while dragging. Keep this press from reaching
+    // the editor/global handlers.
+    e.stopPropagation()
+    startResize(e.clientY)
   }
 
   // The expand button toggles the tall preset; collapsing returns the box to
@@ -2072,10 +2112,12 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   const modelChip = loneTarget ? (
     // The model name and the context percentage sit flush (each control brings
     // its own padding); only the worker name keeps a gap before the model.
-    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto', overflow: 'hidden' }}>
+    <div data-w="chip" style={{ position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0, marginRight: 'auto', marginLeft: -8, overflow: 'hidden' }}>
       {/* No frame in single mode: the fixed target reads as a line of text.
           The worker name opens its detail overlay; the model name is the
-          provider/model/effort control. */}
+          provider/model/effort control. The -8px left offset cancels the
+          button's hover-band padding so the name stays flush with the editor
+          text column whether or not it is hovered. */}
       <span data-w="name" style={{ display: 'inline-flex', flexShrink: 0, minWidth: 0, marginRight: (!hideModel || (ctxPercent !== null && !hidePct)) ? 8 : 0 }}>
       <TextButton
         band
@@ -2284,7 +2326,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
       }}
       // flexShrink 0: a taller input box takes its room from the message
       // list above, never from the input itself.
-      style={{ padding: isMobile ? '0 12px' : '0 24px', background: colors.inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
+      style={{ padding: isMobile ? '0 12px' : '0 24px', background: inputBg, borderTop: '1px solid ' + colors.border, position: 'relative', flexShrink: 0, paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', ...(dragging ? { outline: '2px dashed ' + colors.accent, outlineOffset: -2 } : {}) }}
     >
       {/* Drag overlay: a full-area hint shown while files hover over the
           input, so dropping is discoverable. Sits above the text. */}
@@ -2298,7 +2340,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           or double-click to reset — the grip glyph is gone, the interaction
           stays. */}
       <div
-        onPointerDown={startResize}
+        onPointerDown={onResizeDown}
+        onMouseDown={onResizeDown}
         onDoubleClick={resetBoxHeight}
         title={t('talk.input.resize.tooltip')}
         style={{
@@ -2420,7 +2463,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           })()
         }}
         placeholder={t('talk.input.placeholder')}
-        height={boxH}
+        height={liveHeight}
         fontSize={editorFont}
         minHeight={editorDefaultH}
         maxHeight={editorMaxH}

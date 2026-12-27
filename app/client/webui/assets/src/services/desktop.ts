@@ -92,3 +92,22 @@ export async function readDesktopClipboardText(): Promise<string | null> {
     return null
   }
 }
+
+/**
+ * Play a notification tone rendered by the page (base64 WAV) through the
+ * desktop shell's native audio player. Returns false in a browser or when the
+ * shell is too old to expose the command, so the caller can fall back to Web
+ * Audio. The shell's own audio path is used because WKWebView's Web Audio
+ * session can stay silent (context running, nodes scheduled, no output) after
+ * a sleep or output-route change until the app is restarted.
+ */
+export async function playDesktopNotificationSound(wavBase64: string): Promise<boolean> {
+  const bridge = tauri()
+  if (!bridge?.invoke) return false
+  try {
+    await bridge.invoke('play_notification_sound', { data: wavBase64 })
+    return true
+  } catch {
+    return false
+  }
+}

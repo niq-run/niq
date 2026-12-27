@@ -15,7 +15,8 @@ import ThemeSchemeDrawer from '../components/theme/ThemeSchemeDrawer'
 import ThemeBackgroundDrawer from '../components/theme/ThemeBackgroundDrawer'
 import ThemeManagerDrawer from '../components/theme/ThemeManagerDrawer'
 import { contextMenuElementStyle } from '../hooks/useContextMenu'
-import { isEditableTarget, isMacOS, isMacPlatform } from '../shortcuts'
+import { isEditableTarget, isMacOS } from '../shortcuts'
+import { useMetaKey } from '../hooks/useMetaKey'
 import { isMacDesktopApp } from '../services/desktop'
 import { menuMoveDelta, menuScrollDelta, scrollMenuViewport } from '../keyboard/menuKeys'
 import { useFocusOwner } from '../keyboard/focus'
@@ -276,27 +277,11 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // The platform's "alternate" modifier held down (cmd on macOS, Ctrl
   // elsewhere — the same pair the badges' click handler accepts). On a hovered
   // selector row it swaps the trailing controls for a 查看详情 hint, and the
-  // click then opens the detail dialog instead of selecting / folding.
-  const [modDown, setModDown] = useState(false)
-  useEffect(() => {
-    // One modifier per platform: cmd on macOS, Ctrl elsewhere. Ctrl on a Mac
-    // is the right-click gesture, so it must not arm the hint there.
-    const modKey = isMacPlatform() ? 'Meta' : 'Control'
-    const set = (down: boolean) => (e: KeyboardEvent) => {
-      if (e.key === modKey) setModDown(down)
-    }
-    const onDown = set(true)
-    const onUp = set(false)
-    const onBlur = () => setModDown(false)
-    window.addEventListener('keydown', onDown)
-    window.addEventListener('keyup', onUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onDown)
-      window.removeEventListener('keyup', onUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [])
+  // click then opens the detail dialog instead of selecting / folding. The
+  // shared hook listens in the capture phase and clears on pointer/focus/blur,
+  // so a keyup swallowed while the composer is focused cannot leave the hint
+  // stuck until the app loses and regains focus.
+  const modDown = useMetaKey()
   // Driver for the localStorage-backed picker preferences (order), whose
   // writes live outside React. The tick forces a re-render after one changes.
   // Sleeping is not a preference: it suspends the worker over the bus, so the
@@ -669,10 +654,10 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     // (the first line already shows the id as the name, so the second line
     // makes the identifier explicit for reason workers and unnamed units).
     if (aux === 'id') return doubleLine || (w.label || '').trim() ? w.id : undefined
-    // While a worker is actively working, the activity pill already says so;
-    // in the single-line row the last-active age beside it is redundant. On
-    // the second line it keeps showing: the status lives on line one.
-    if (aux === 'active') return !doubleLine && isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
+    // Whenever an activity pill (工作中 / 压缩中 / 限流重试中 …) is shown it
+    // owns the status slot: the last-active age is redundant and gives way on
+    // both single- and double-line rows.
+    if (aux === 'active') return workerActivityLabel(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
   }
   const workerAuxText = (w: WorkerInfo): string | undefined =>
@@ -2254,13 +2239,24 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     const doubleLine = workerFilter.rowLayout !== 'single'
     const [auxLeft, auxRight] = doubleLine ? workerDoubleAux(w) : ['', '']
     const splitAux = (workerFilter.rowAuxAlign ?? 'ends') !== 'left'
+    // The trailing dots slot is width 0 when the row has meta content (or a
+    // status pill) and is not hovered. In a two-line row that empty flex item
+    // still gets the line's 6px gap, which pulled the right-hand auxiliary /
+    // status pill 6px shy of the second line's right edge. Collapse that gap
+    // when the slot has no width so both lines end on the same edge.
+    const hasStatus = !!workerActivityLabel(w)
+    const dotsShown = isMobile || (!hasStatus && rowLive(rowKey))
+    const trailingWidth = dotsShown
+      ? ROW_DOTS_BTN
+      : (workerHasMeta(w) || !!unreadWorkers?.has(w.id) ? 0 : 18)
+    const rowEndCollapsed = doubleLine && trailingWidth === 0
     const checkbox = workerSelectMode !== 'single' ? (
       <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: doubleLine ? 0 : 2 }} />
     ) : null
     const rowMain = view === 'talk' ? (
       <>
         {nameNode(w, isActive, hintKind !== null, rowKey, doubleLine)}
-        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg, rowEndCollapsed, !doubleLine)}
       </>
     ) : (
       <>
@@ -2281,7 +2277,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
             </span>
           ) : null}
         </span>
-        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg, rowEndCollapsed, !doubleLine)}
       </>
     )
     return (
@@ -2301,7 +2297,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         rowKey={rowKey}
         style={{
           ...workerRowStyle(rowKey, last, isActive),
-          ...(doubleLine ? { flexDirection: 'column', alignItems: 'stretch', gap: 4 } : null),
+          ...(doubleLine ? { flexDirection: 'column', alignItems: 'stretch', gap: 4, position: 'relative' } : null),
         }}
       >
         {doubleLine ? (
@@ -2320,7 +2316,34 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
                 }}
               >
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{auxLeft}</span>
-                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
+                {/* While the Cmd/Ctrl actions are shown they take over the
+                    right side vertically; the bottom-right auxiliary text is
+                    hidden outright instead of sitting under a fade mask. */}
+                {hintKind === null && (
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
+                )}
+              </span>
+            )}
+            {hintKind !== null && (
+              <span
+                data-worker-hint-overlay=""
+                style={{
+                  position: 'absolute', right: contentPadX, top: 0, bottom: 0, zIndex: 2,
+                  display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+                  color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute', right: 0, top: 0, bottom: 0, left: -28,
+                    background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+                    pointerEvents: 'none', zIndex: 0,
+                  }}
+                />
+                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {rowHintButtons(w, hintKind)}
+                </span>
               </span>
             )}
           </>
@@ -2384,16 +2407,112 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     )
   }
 
+  // The Cmd/Ctrl-held row actions, shared by the single-line inline hint and
+  // the double-line full-row overlay.
+  const rowHintButtons = (w: WorkerInfo, hint: RowHint) => {
+    if (hint === 'sides') {
+      // Short text actions rather than full sentences: the hint floats over
+      // the row's right end, and long labels would cover the whole name.
+      // View details sits to the left of the split-side choices. Plain text
+      // (no frame), accenting on hover so each reads as its own click.
+      return (
+        <>
+          {onOpenDetail && (
+            <span
+              role="button"
+              className="text-action"
+              title={t('badge.menu.detail')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenDetail(w.id)
+              }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t('badge.menu.detail')}
+            </span>
+          )}
+          {([0, 1] as const).map((pi) => (
+            <span
+              key={pi}
+              role="button"
+              className="text-action"
+              title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
+              onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
+            </span>
+          ))}
+        </>
+      )
+    }
+    if (hint === 'split') {
+      return (
+        <>
+          {onOpenDetail && (
+            <span
+              role="button"
+              className="text-action"
+              title={t('badge.menu.detail')}
+              onClick={(e) => {
+                e.stopPropagation()
+                onClearWorkerUnread?.(w.id)
+                onOpenDetail(w.id)
+              }}
+              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+            >
+              {t('badge.menu.detail')}
+            </span>
+          )}
+          <span
+            role="button"
+            className="text-action"
+            title={t('sidebar.openSplitHint')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClearWorkerUnread?.(w.id)
+              onOpenInSplit?.(w.id)
+            }}
+            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+          >
+            {t('sidebar.openSplitHint')}
+          </span>
+        </>
+      )
+    }
+    if (hint === 'detail') {
+      return (
+        <span
+          role="button"
+          className="text-action"
+          title={t('badge.menu.detail')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onClearWorkerUnread?.(w.id)
+            onOpenDetail?.(w.id)
+          }}
+          style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
+        >
+          {t('badge.menu.detail')}
+        </span>
+      )
+    }
+    return null
+  }
+
   // The row's right end in both modes: the hover dots (rowTrailing) and the
   // Cmd/Ctrl-held hint layered in the same slot. Switching between them
   // crossfades instead of snapping: the dots fade out while the hint fades in,
   // with no sideways movement. A gradient backdrop fades the underlying row
   // text out before the actions begin, so a long worker name never shows
-  // through between or behind the hint labels.
-  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string) => (
+  // through between or behind the hint labels. Double-line rows draw the
+  // hint as a full-row overlay instead (see selectorRowNode), so showHint is
+  // false there and only the dots fade/collapse here.
+  const rowEnd = (w: WorkerInfo, hint: RowHint, rowKey: string, hintBg: string, collapseGap = false, showHint = true) => (
     <span
       style={{
-        position: 'relative', flexShrink: 0, marginLeft: 'auto', height: 18,
+        position: 'relative', flexShrink: 0, marginLeft: collapseGap ? -6 : 'auto', height: 18,
         display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
       }}
     >
@@ -2407,120 +2526,43 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       >
         {rowTrailing(w, rowKey)}
       </span>
-      <span
-        aria-hidden={!hint}
-        style={{
-          position: 'absolute', right: 0, top: 0, height: 18,
-          display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
-          color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
-          opacity: hint ? 1 : 0,
-          transition: 'opacity 0.16s ease',
-          // The hint is the row's own action (detail / split) or its own
-          // actions (sides): let it take the pointer while shown so it can
-          // accent on hover; hidden, it must not sit over the dots.
-          pointerEvents: hint ? 'auto' : 'none',
-        }}
-      >
-        {hint && (
-          <span
-            aria-hidden="true"
-            style={{
-              position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
-              background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
-              pointerEvents: 'none', zIndex: 0,
-            }}
-          />
-        )}
-        <span style={{
-          // The hint text is a step smaller than the row label (13px vs 16px).
-          // Centring both line boxes left the smaller glyphs ~1px higher on
-          // the shared row; nudging them down 1px puts both on the same
-          // baseline, so the row's left name and right actions line up.
-          position: 'relative', top: 1, zIndex: 1,
-          display: 'inline-flex', alignItems: 'center', gap: 4,
-        }}>
-        {hint === 'sides' ? (
-          // Short text actions rather than full sentences: the hint floats over
-          // the row's right end, and long labels would cover the whole name.
-          // View details sits to the left of the split-side choices. Plain text
-          // (no frame), accenting on hover so each reads as its own click.
-          <>
-            {onOpenDetail && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('badge.menu.detail')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClearWorkerUnread?.(w.id)
-                  onOpenDetail(w.id)
-                }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('badge.menu.detail')}
-              </span>
-            )}
-            {([0, 1] as const).map((pi) => (
-              <span
-                key={pi}
-                role="button"
-                className="text-action"
-                title={t(pi === 0 ? 'badge.menu.openLeft' : 'badge.menu.openRight')}
-                onClick={(e) => { e.stopPropagation(); onOpenInPane?.(w.id, pi) }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t(pi === 0 ? 'sidebar.pane.left' : 'sidebar.pane.right')}
-              </span>
-            ))}
-          </>
-        ) : hint === 'split' ? (
-          <>
-            {onOpenDetail && (
-              <span
-                role="button"
-                className="text-action"
-                title={t('badge.menu.detail')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClearWorkerUnread?.(w.id)
-                  onOpenDetail(w.id)
-                }}
-                style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-              >
-                {t('badge.menu.detail')}
-              </span>
-            )}
+      {showHint && (
+        <span
+          aria-hidden={!hint}
+          style={{
+            position: 'absolute', right: 0, top: 0, height: 18,
+            display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
+            color: colors.textDim, fontSize: fontSizes.sm, userSelect: 'none',
+            opacity: hint ? 1 : 0,
+            transition: 'opacity 0.16s ease',
+            // The hint is the row's own action (detail / split) or its own
+            // actions (sides): let it take the pointer while shown so it can
+            // accent on hover; hidden, it must not sit over the dots.
+            pointerEvents: hint ? 'auto' : 'none',
+          }}
+        >
+          {hint && (
             <span
-              role="button"
-              className="text-action"
-              title={t('sidebar.openSplitHint')}
-              onClick={(e) => {
-                e.stopPropagation()
-                onClearWorkerUnread?.(w.id)
-                onOpenInSplit?.(w.id)
+              aria-hidden="true"
+              style={{
+                position: 'absolute', right: 0, top: -11, bottom: -11, left: -28,
+                background: `linear-gradient(to right, transparent 0, ${hintBg} 28px, ${hintBg} 100%)`,
+                pointerEvents: 'none', zIndex: 0,
               }}
-              style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-            >
-              {t('sidebar.openSplitHint')}
-            </span>
-          </>
-        ) : hint === 'detail' ? (
-          <span
-            role="button"
-            className="text-action"
-            title={t('badge.menu.detail')}
-            onClick={(e) => {
-              e.stopPropagation()
-              onClearWorkerUnread?.(w.id)
-              onOpenDetail?.(w.id)
-            }}
-            style={{ fontSize: fontSizes.sm, lineHeight: '18px', padding: '0 4px' }}
-          >
-            {t('badge.menu.detail')}
+            />
+          )}
+          <span style={{
+            // The hint text is a step smaller than the row label (13px vs 16px).
+            // Centring both line boxes left the smaller glyphs ~1px higher on
+            // the shared row; nudging them down 1px puts both on the same
+            // baseline, so the row's left name and right actions line up.
+            position: 'relative', top: 1, zIndex: 1,
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+          }}>
+          {rowHintButtons(w, hint)}
           </span>
-        ) : null}
         </span>
-      </span>
+      )}
     </span>
   )
 

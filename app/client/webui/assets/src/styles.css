@@ -261,6 +261,9 @@ html, body {
    clickable rows and collapsible blocks, which are containers, not buttons. */
 input, textarea, select { border-radius: 4px !important; }
 button { border-radius: 4px !important; }
+/* Pill switches are real <button> elements for direct click handling; opt out
+   of the global 4px button corners so the 18px-tall track stays a pill. */
+button.niq-switch { border-radius: 9px !important; }
 /* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
    use square corners, overriding the global button rounding. */
 .talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
@@ -566,6 +569,62 @@ input.context-window-slider::-moz-range-thumb {
   background: transparent;
   border: none;
   box-shadow: none;
+}
+
+/* ── Font-size slider ──
+   The same compact range control used beside the text-size presets: a thin
+   filled track with a round accent thumb. Colours arrive from the palette as
+   CSS variables so every theme gets the matching accent and track. */
+input.niq-font-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+input.niq-font-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--slider-accent) 0%, var(--slider-accent) var(--slider-fill), var(--slider-track) var(--slider-fill), var(--slider-track) 100%);
+}
+input.niq-font-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--slider-accent);
+  border: 2px solid var(--slider-thumb-ring);
+}
+input.niq-font-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--slider-accent);
+}
+input.niq-font-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--slider-track);
+}
+input.niq-font-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--slider-accent);
+}
+input.niq-font-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--slider-accent);
+  border: 2px solid var(--slider-thumb-ring);
+}
+input.niq-font-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--slider-accent);
 }
 
 /* ── Logo brand font ──

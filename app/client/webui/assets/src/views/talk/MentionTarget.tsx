@@ -12,6 +12,7 @@ import { useTheme, fontSizes } from '../../theme'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { chipNameStyle } from '../../components/talk/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
+import { useMetaKey } from '../../hooks/useMetaKey'
 import type { RowCtx } from './RowCtx'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
@@ -24,25 +25,8 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
   const [hover, setHover] = useState(false)
   // ⌘/Ctrl held down: while the pointer rests on the label, reveal the "@"
   // that marks the mention gesture (same affordance as the avatar badge).
-  // Tracked globally because the key usually goes down before the pointer
-  // arrives, or while it is already hovering.
-  const [modDown, setModDown] = useState(false)
-  useEffect(() => {
-    const set = (down: boolean) => (e: KeyboardEvent) => {
-      if (e.key === 'Meta' || e.key === 'Control') setModDown(down)
-    }
-    const onDown = set(true)
-    const onUp = set(false)
-    const onBlur = () => setModDown(false)
-    window.addEventListener('keydown', onDown)
-    window.addEventListener('keyup', onUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onDown)
-      window.removeEventListener('keyup', onUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [])
+  // Shared keyboard/pointer-aware state so a missed keyup cannot stick it on.
+  const modDown = useMetaKey()
   const { humanId, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, t } = ctx
   // Only a mentionable partner answers a click with a mention; the human and
   // non-partner ids (e.g. a workspace target) are labels only.
