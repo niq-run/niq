@@ -557,9 +557,14 @@ export default function App() {
       '--niq-md-border': colors.border,
       '--niq-md-table-head-bg': colors.bgLight,
       '--niq-md-table-even-bg': colors.detailBg,
+      // Text selection highlight follows the active scheme's sidebar accent
+      // (the same highlight the sidebar chrome uses); a translucent tint keeps
+      // the original text colour readable on both dark and light surfaces and
+      // updates live during theme preview.
+      '--niq-selection-bg': withAlphaColor(colors.sidebarAccent, dark ? 0.4 : 0.32),
     }
     for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value)
-  }, [colors])
+  }, [colors, dark])
 
   // Ask /api/context which surface the current URL is: the control plane's own
   // page answers "control", a project page (/p/<id>/) answers "project". The

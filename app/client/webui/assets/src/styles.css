@@ -1,5 +1,10 @@
 /* One shadow for every floating menu / dropdown / popover / tooltip card. */
 :root { --niq-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); --niq-drawer-shadow: -8px 0 24px rgba(0, 0, 0, 0.38); }
+
+/* Selected text uses the active scheme's accent as a translucent tint. The
+   colour is set on :root from the palette so it also covers portals (menus,
+   modals, pickers) rendered under document.body. */
+::selection { background: var(--niq-selection-bg, rgba(60, 120, 180, 0.35)); }
 /* ── Disable the mobile whole-page overscroll "rubber band" ──
    The app is a fixed full-height layout where only internal panes scroll. A
    swipe in a non-scrollable area (header, dead space) would otherwise fall

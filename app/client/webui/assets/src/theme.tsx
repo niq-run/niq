@@ -449,13 +449,12 @@ function hextechTextureCss(): string {
     repeating-linear-gradient(135deg, rgba(10, 200, 185, 0.018) 0 1px, transparent 1px 26px);
   background-size: auto, auto, 48px 48px, 48px 48px, 48px 48px, auto;
 }
-::selection { background: rgba(200, 170, 110, 0.34); color: #f0e6d2; }
 `
 }
 
 // Light Hextech texture: the same blueprint grid re-inked for a porcelain
 // canvas — pale Hextech-blue washes, soft gold construction lines and gold
-// node ticks. Selection stays dark-ink for contrast on the bright background.
+// node ticks.
 function hextechLightTextureCss(): string {
   return `
 /* Light Hextech blueprint texture: cool blue haze, gold grid and node ticks. */
@@ -474,7 +473,6 @@ function hextechLightTextureCss(): string {
     repeating-linear-gradient(135deg, rgba(31, 111, 178, 0.022) 0 1px, transparent 1px 26px);
   background-size: auto, auto, 48px 48px, 48px 48px, 48px 48px, auto;
 }
-::selection { background: rgba(31, 111, 178, 0.20); color: #12263a; }
 `
 }
 
@@ -500,7 +498,6 @@ function zaunTextureCss(): string {
     repeating-linear-gradient(135deg, rgba(196, 102, 255, 0.02) 0 1px, transparent 1px 24px);
   background-size: auto, auto, 56px 56px, 56px 56px, 56px 56px, auto;
 }
-::selection { background: rgba(95, 224, 138, 0.28); color: #eaf7ec; }
 `
 }
 
@@ -523,7 +520,6 @@ function piltoverTextureCss(): string {
     repeating-linear-gradient(135deg, rgba(127, 86, 20, 0.022) 0 1px, transparent 1px 26px);
   background-size: 48px 48px, 48px 48px, 48px 48px, auto;
 }
-::selection { background: rgba(31, 95, 168, 0.20); color: #1c2a3a; }
 `
 }
 
