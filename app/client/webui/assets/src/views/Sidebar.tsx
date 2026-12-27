@@ -24,7 +24,7 @@ import { updateWorkerMeta, suspendWorker, resumeWorker } from '../services/api'
 import type { NotifyPermission } from '../hooks/useApprovalNotifications'
 import { NOTIFICATION_TONE_GROUPS, type NotificationTone } from '../services/notificationSound'
 import { orderBySaved, moveWorkerOrder } from '../pinnedWorkers'
-import { loadWorkerFilter, saveWorkerFilter, loadSavedWorkerViews, saveSavedWorkerViews, resolveSavedWorkerViews, encodeSavedWorkerViews, defaultSavedWorkerViews, cloneWorkerFilter, workerViewsStoragePath, loadCollapsedWorkspaceGroups, saveCollapsedWorkspaceGroups, loadGroupOrder, saveGroupOrder, groupingTags, workerWorkspaceIds, WEBUI_TAG_PREFIX, workerFilterActive, type WorkerFilter, type WorkerSelectMode, type WorkerGrouping, type SavedWorkerView } from '../workerSelectorPrefs'
+import { WEBUI_TAG_PREFIX, cloneWorkerFilter, defaultSavedWorkerViews, encodeSavedWorkerViews, groupingTags, loadCollapsedWorkspaceGroups, loadGroupOrder, loadSavedWorkerViews, loadWorkerFilter, resolveSavedWorkerViews, saveCollapsedWorkspaceGroups, saveGroupOrder, saveSavedWorkerViews, saveWorkerFilter, workerFilterActive, workerViewsStoragePath, workerWorkspaceIds, type SavedWorkerView, type WorkerFilter, type WorkerGrouping, type WorkerRowAux, type WorkerSelectMode } from '../workerSelectorPrefs'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../services/projectStorage'
 import { readWebUIStorage, writeWebUIStorage } from '../services/webuiStorage'
 import CreateUnitDialog from './CreateUnitDialog'
@@ -659,14 +659,38 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     if (hr < 24) return t('time.hoursAgo', { n: hr })
     return t('time.daysAgo', { n: Math.floor(hr / 24) })
   }
-  const workerAuxText = (w: WorkerInfo): string | undefined => {
-    if (workerActivityHidesId(w)) return undefined
-    const aux = workerFilter.rowAux ?? 'none'
-    if (aux === 'id') return (w.label || '').trim() ? w.id : undefined
+  const workerAuxValue = (w: WorkerInfo, aux: WorkerRowAux, doubleLine = false): string | undefined => {
+    if (aux === 'none') return undefined
+    // In the single-line row the id steps aside when a longer activity pill
+    // takes the trailing slot; the double-line row has the whole second line
+    // for its auxiliaries, so it keeps them while the pill sits on line one.
+    if (!doubleLine && workerActivityHidesId(w)) return undefined
+    // On the second line the ID is useful even when the worker has no label
+    // (the first line already shows the id as the name, so the second line
+    // makes the identifier explicit for reason workers and unnamed units).
+    if (aux === 'id') return doubleLine || (w.label || '').trim() ? w.id : undefined
     // While a worker is actively working, the activity pill already says so;
-    // the last-active age beside it is redundant and makes a busy row crowd.
-    if (aux === 'active') return isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
+    // in the single-line row the last-active age beside it is redundant. On
+    // the second line it keeps showing: the status lives on line one.
+    if (aux === 'active') return !doubleLine && isWorkerWorking(w) ? undefined : formatLastActive(w.last_active_at)
     return undefined
+  }
+  const workerAuxText = (w: WorkerInfo): string | undefined =>
+    workerAuxValue(w, workerFilter.rowAux ?? 'none')
+  // Double-line rows put up to two auxiliary items on the second line, one
+  // flush left and one flush right. Missing values collapse to empty strings so
+  // a row with neither configured simply omits the second line.
+  const workerDoubleAux = (w: WorkerInfo): [string, string] => [
+    workerAuxValue(w, workerFilter.rowAuxLeft ?? 'id', true) ?? '',
+    workerAuxValue(w, workerFilter.rowAuxRight ?? 'active', true) ?? '',
+  ]
+  const workerHasMeta = (w: WorkerInfo): boolean => {
+    if (workerActivityLabel(w)) return true
+    if (workerFilter.rowLayout !== 'single') {
+      const [left, right] = workerDoubleAux(w)
+      return !!(left || right)
+    }
+    return !!workerAuxText(w)
   }
   const workerActivityTooltip = (w: WorkerInfo) => {
     const a = w.activity
@@ -683,7 +707,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   }
   // One row's name slot: the display name, or the inline rename input while
   // this worker is being renamed (Enter saves, Escape/blur cancels).
-  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false, rowKey = '') => {
+  const nameNode = (w: WorkerInfo, isActive: boolean, detailOnly = false, rowKey = '', doubleLine = false) => {
     if (renaming?.rowKey === rowKey) {
       return (
         <input
@@ -725,7 +749,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         name={label || w.id}
         rowHovered={hoverId === 'row:' + rowKey}
         hideMeta={detailOnly}
-        aux={workerAuxText(w)}
+        aux={doubleLine ? undefined : workerAuxText(w)}
         status={status}
         statusTitle={workerActivityTooltip(w)}
         statusNode={statusNode}
@@ -2148,6 +2172,9 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // workspace group header and the footer menu all draw the same three dots in
   // the same 24×24 hover band — the footprint of the worker header's "+".
   const DOTS_BTN = 24
+  // Worker-row dots sit on a 20px line box like the row label, so their hover
+  // square matches the text height (kept square) instead of standing taller.
+  const ROW_DOTS_BTN = 20
   const dotsGlyph = (
     <>
       {[0, 1, 2].map((i) => (
@@ -2194,7 +2221,7 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       className={rowMenu?.rowKey === rowKey ? 'btn-hover is-active' : 'btn-hover'}
       style={{
         flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        gap: 1.5, width: DOTS_BTN, height: DOTS_BTN, borderRadius: 4, cursor: 'pointer',
+        gap: 1.5, width: ROW_DOTS_BTN, height: ROW_DOTS_BTN, borderRadius: 4, cursor: 'pointer',
         color: colors.textDimmed,
       }}
     >
@@ -2224,6 +2251,39 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
       : isActive && workerSelectMode === 'single'
         ? colors.bg
         : colors.bgLight
+    const doubleLine = workerFilter.rowLayout !== 'single'
+    const [auxLeft, auxRight] = doubleLine ? workerDoubleAux(w) : ['', '']
+    const splitAux = (workerFilter.rowAuxAlign ?? 'ends') !== 'left'
+    const checkbox = workerSelectMode !== 'single' ? (
+      <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: doubleLine ? 0 : 2 }} />
+    ) : null
+    const rowMain = view === 'talk' ? (
+      <>
+        {nameNode(w, isActive, hintKind !== null, rowKey, doubleLine)}
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+      </>
+    ) : (
+      <>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
+            {nameNode(w, isActive, hintKind !== null, rowKey, doubleLine)}
+          </span>
+          {renaming?.rowKey !== rowKey && w.type ? (
+            <span
+              style={{
+                color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
+                opacity: showDetailHint ? 0 : 1,
+                transform: showDetailHint ? 'translateX(4px)' : 'none',
+                transition: 'opacity 0.16s ease, transform 0.18s ease',
+              }}
+            >
+              [{w.type}]
+            </span>
+          ) : null}
+        </span>
+        {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+      </>
+    )
     return (
       <ContextMenuSurface
         key={rowKey}
@@ -2239,36 +2299,35 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
         {...(allowDrag ? dragPropsFor(w.id, rowKey) : {})}
         rowId={w.id}
         rowKey={rowKey}
-        style={workerRowStyle(rowKey, last, isActive)}
+        style={{
+          ...workerRowStyle(rowKey, last, isActive),
+          ...(doubleLine ? { flexDirection: 'column', alignItems: 'stretch', gap: 4 } : null),
+        }}
       >
-        {workerSelectMode !== 'single' && (
-          <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: 2 }} />
-        )}
-        {view === 'talk' ? (
+        {doubleLine ? (
           <>
-            {nameNode(w, isActive, hintKind !== null, rowKey)}
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {checkbox}
+              {rowMain}
+            </span>
+            {(auxLeft || auxRight) && (
+              <span
+                data-worker-aux-row=""
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
+                  paddingLeft: checkbox ? checkSize + 6 : 0,
+                  color: colors.textDimmed, fontSize: fontSizes.xs, lineHeight: '16px',
+                }}
+              >
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{auxLeft}</span>
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: splitAux ? 'auto' : undefined, textAlign: splitAux ? 'right' : 'left' }}>{auxRight}</span>
+              </span>
+            )}
           </>
         ) : (
           <>
-            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12, flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, flex: '1 1 auto', minWidth: 0 }}>
-                {nameNode(w, isActive, hintKind !== null, rowKey)}
-              </span>
-              {renaming?.rowKey !== rowKey && w.type ? (
-                <span
-                  style={{
-                    color: colors.textDimmed, fontSize: fontSizes.sm, flexShrink: 0, whiteSpace: 'nowrap',
-                    opacity: showDetailHint ? 0 : 1,
-                    transform: showDetailHint ? 'translateX(4px)' : 'none',
-                    transition: 'opacity 0.16s ease, transform 0.18s ease',
-                  }}
-                >
-                  [{w.type}]
-                </span>
-              ) : null}
-            </span>
-            {renaming?.rowKey !== rowKey && rowEnd(w, hintKind, rowKey, hintBg)}
+            {checkbox}
+            {rowMain}
           </>
         )}
       </ContextMenuSurface>
@@ -2279,13 +2338,16 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
   // activity wording), the hidden slot collapses to zero and cancels the row
   // gap with a negative margin; on hover it expands to DOTS_BTN, pushing the
   // meta block left by 30px with a horizontal transition instead of jumping.
-  // Full DOTS_BTN height keeps the 24px button's rounded hover background
+  // Full ROW_DOTS_BTN height keeps the 20px button's rounded hover background
   // unclipped while the slot animates.
   const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    // Phones have no hover, so keep the row's menu dots visible/tappable there.
-    const live = rowLive(rowKey) || isMobile
-    const hasMeta = !!(workerActivityLabel(w) || workerAuxText(w))
+    // A live activity pill (工作中 / 压缩中 / 后台任务执行中 …) owns the trailing
+    // slot: hover must not swap it for the dots. Phones have no hover, so keep
+    // the row's menu dots visible/tappable there even with a status pill.
+    const hasStatus = !!workerActivityLabel(w)
+    const live = isMobile || (!hasStatus && rowLive(rowKey))
+    const hasMeta = workerHasMeta(w)
     const unread = !!unreadWorkers?.has(id)
     return (
       <span
@@ -2305,8 +2367,8 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
           aria-hidden={!live}
           style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            height: DOTS_BTN, flexShrink: 0, overflow: 'hidden',
-            width: live ? DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
+            height: ROW_DOTS_BTN, flexShrink: 0, overflow: 'hidden',
+            width: live ? ROW_DOTS_BTN : (hasMeta ? 0 : (unread ? 0 : 18)),
             marginLeft: live ? (unread ? 6 : 0) : (hasMeta && !unread ? -6 : 0),
             opacity: live ? 1 : 0,
             // Only the fade: the width change itself is what the meta block's
