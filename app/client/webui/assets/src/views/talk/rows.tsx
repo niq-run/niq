@@ -16,7 +16,7 @@ import ImageLightbox from '../../components/media/ImageLightbox'
 import {
   isToolResult, toolContent, toolSummary, toolSource, toolArgs,
   formatTime, splitSystemReminder, inputContent, getRoundMeta,
-  type UsageParts, type TurnUsage,
+  type UsageParts, type TurnUsage, type TurnInput,
 } from '../../components/talk/talk-utils'
 import UsageLabel from '../../components/talk/UsageLabel'
 import type { EventPayload } from '../../types'
@@ -177,8 +177,9 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   const { colors, t } = ctx
   // The rendered message body comes from the structured "content" array.
   const parsed = inputContent(evt)
-  // Which image the full-screen viewer is showing, if any.
-  const [zoom, setZoom] = useState<number | null>(null)
+  // Which image the full-screen viewer is showing, if any, plus the clicked
+  // thumbnail's rect so the viewer can zoom out of that exact frame.
+  const [zoom, setZoom] = useState<{ index: number; origin?: { left: number; top: number; width: number; height: number } } | null>(null)
   const { reminder, content } = splitSystemReminder(parsed.text)
   const rawMode = (evt.payload?.input_mode as string) || 'append'
   const modeKey = rawMode === 'interrupt' ? 'interrupt' : rawMode === 'schedule' ? 'schedule' : 'append'
@@ -282,7 +283,13 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
                     src={img.src}
                     alt={img.alt}
                     title={t('talk.image.open')}
-                    onClick={() => setZoom(i)}
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect()
+                      setZoom({
+                        index: i,
+                        origin: { left: r.left, top: r.top, width: r.width, height: r.height },
+                      })
+                    }}
                     style={{
                       height: THUMB_H, width: 'auto', maxWidth: 520, flexShrink: 0,
                       objectFit: 'cover', borderRadius: 4, border: '1px solid ' + colors.border,
@@ -300,7 +307,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
               </div>
             )}
             {zoom !== null && (
-              <ImageLightbox images={images} index={zoom} onClose={() => setZoom(null)} />
+              <ImageLightbox images={images} index={zoom.index} origin={zoom.origin} onClose={() => setZoom(null)} />
             )}
           </div>
         )}
@@ -518,7 +525,7 @@ function ThinkingRow({ evt, showBadge, ctx }: { evt: EventPayload; showBadge: bo
   )
 }
 
-function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; retryable?: boolean }) {
+function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage, turnInputs, turnInputCount, turnStartId, turnDefaultStartAt, turnDefaultStartId, turnDefaultStartType, onPickTurnStart, fetchOlderInputs, retryable }: { evt: EventPayload; showBadge: boolean; ctx: RowCtx; quote?: { text: string; workerId: string; evtId: string }; quotePending?: boolean; turnUsage?: TurnUsage; turnInputs?: TurnInput[]; turnInputCount?: number; turnStartId?: string; turnDefaultStartAt?: number; turnDefaultStartId?: string; turnDefaultStartType?: string; onPickTurnStart?: (responseId: string, startId: string) => void; fetchOlderInputs?: (beforeId: string) => Promise<TurnInput[]>; retryable?: boolean }) {
   // The quote is resolved by TalkRows against the full list; it is absent while
   // the trigger sits outside the loaded window.
   const ref = quote
@@ -564,6 +571,14 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
           return ctx.onQuickSend!(text)
         })}
         turnUsage={turnUsage}
+        turnInputs={turnInputs}
+        turnInputCount={turnInputCount}
+        turnStartId={turnStartId}
+        turnDefaultStartAt={turnDefaultStartAt}
+        turnDefaultStartId={turnDefaultStartId}
+        turnDefaultStartType={turnDefaultStartType}
+        onPickTurnStart={onPickTurnStart ? (startId) => onPickTurnStart(evt.id, startId) : undefined}
+        fetchOlderInputs={fetchOlderInputs}
         retryable={retryable}
         viewShown={ctx.viewShown}
       />
@@ -575,7 +590,21 @@ function ResponseRowInner({ evt, showBadge, ctx, quote, quotePending, turnUsage,
 // fresh objects every render, so comparing the references would re-render every
 // response row that carries a tally each time an unrelated event arrives.
 function turnSig(u?: TurnUsage): string {
-  return u ? `${u.rounds}|${u.input}|${u.cached}|${u.output}|${u.spent}|${u.elapsed}` : ''
+  return u
+    ? `${u.rounds}|${u.input}|${u.cached}|${u.output}|${u.spent}|${u.elapsed}|${u.startId}|${u.startAt}|${u.startType}`
+    : ''
+}
+// Earlier candidates are a prefix of the shared input list. New messages after
+// a response must not invalidate its memoized row, so compare only the prefix
+// that row can actually offer.
+function sameTurnInputsPrefix(a?: TurnInput[], b?: TurnInput[], count = 0): boolean {
+  if (a === b) return true
+  if (!a || !b || count <= 0 || a.length < count || b.length < count) return count <= 0
+  for (let i = 0; i < count; i++) {
+    if (a[i].id !== b[i].id || a[i].index !== b[i].index || a[i].timestamp !== b[i].timestamp ||
+        a[i].text !== b[i].text || a[i].hasAttachments !== b[i].hasAttachments) return false
+  }
+  return true
 }
 // allEvents is excluded from the comparison on purpose: a live delta changes the
 // events array reference but not any already-committed response's quoted input,
@@ -586,6 +615,14 @@ const ResponseRow = memo(ResponseRowInner, (prev, next) =>
   prev.quote?.evtId === next.quote?.evtId &&
   prev.quotePending === next.quotePending &&
   prev.retryable === next.retryable &&
+  prev.turnStartId === next.turnStartId &&
+  prev.turnInputCount === next.turnInputCount &&
+  prev.turnDefaultStartAt === next.turnDefaultStartAt &&
+  prev.turnDefaultStartId === next.turnDefaultStartId &&
+  prev.turnDefaultStartType === next.turnDefaultStartType &&
+  prev.onPickTurnStart === next.onPickTurnStart &&
+  prev.fetchOlderInputs === next.fetchOlderInputs &&
+  sameTurnInputsPrefix(prev.turnInputs, next.turnInputs, prev.turnInputCount ?? 0) &&
   turnSig(prev.turnUsage) === turnSig(next.turnUsage),
 )
 

@@ -360,6 +360,29 @@ func (w *WorkspaceWorker) registerExtensions() {
 	w.registerReadme()
 }
 
+func workspaceArgShape(args map[string]any) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		switch v := args[k].(type) {
+		case nil:
+			out = append(out, k+"=null")
+		case string:
+			out = append(out, fmt.Sprintf("%s=string(%d)", k, len(v)))
+		default:
+			out = append(out, fmt.Sprintf("%s=%T", k, v))
+		}
+	}
+	return out
+}
+
 // dispatchHandler serves a tool call through the registered handler map.
 // Two dispatch-time gates run before the handler: read-only mode rejects the
 // mutating tools (they stay registered and listening — the error says why),
@@ -386,6 +409,7 @@ func (w *WorkspaceWorker) dispatchHandler(ctx context.Context, tc baseworker.Too
 			w.requestApproval(ctx, tc, esc.Path)
 			return
 		}
+		log.Printf("[workspace %s] %s failed: %v (args=%d shape=%v)", w.ID(), tc.Name, err, len(tc.Args), workspaceArgShape(tc.Args))
 		w.ReplyFailed(tc.CallerID, tc.CallID, err.Error(), tc.TraceID)
 		return
 	}

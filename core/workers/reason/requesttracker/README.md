@@ -12,9 +12,11 @@ which keeps one tracker as worker state and rides it in snapshots.
 ## The shape — map, states, causes
 
 `RequestTracker` is a `sync.Mutex`-guarded `map[callID]*TrackedRequest`. A
-`TrackedRequest` records `CallID`, `Name`, `TargetID` (the worker it was sent to,
-kept for recall), a `RequestStatus`, and a `ParkCause` (meaningful only when
-parked). Status is deliberately narrow:
+`TrackedRequest` records `CallID`, `Name` (the model-facing tool name), `Event`
+(the capability event it was dispatched as — differs from `Name` for the
+generic `request` tool), `TargetID` (the worker it was sent to, kept for
+recall), a `RequestStatus`, and a `ParkCause` (meaningful only when parked).
+Status is deliberately narrow:
 
 | Status | Meaning |
 |---|---|
@@ -23,20 +25,25 @@ parked). Status is deliberately narrow:
 
 `PreemptCause` is the "why a wait stopped" vocabulary shared by parking and
 round scheduling: `PreemptCauseInput`, `PreemptCauseTimeout`, `PreemptCauseAbort`,
-`PreemptCauseRestart`, `PreemptCauseReminder`, `PreemptCauseNoDispatch`, and the
+`PreemptCauseRestart`, `PreemptCauseReminder`, `PreemptCauseNoDispatch`, the
 neutral fallback `PreemptCauseSuperseded` (kept distinct from `Input` so the
-model never wrongly believes the user typed).
+model never wrongly believes the user typed), and `PreemptCauseAsync` (not a
+preemption: a fire-and-forget task parked at dispatch time whose late result is
+still matched).
 
 ## Lifecycle
 
-`Add(targetID, toolCalls)` records tool-call blocks as `Pending`. `HandleResponse`
+`Add(targetID, toolCalls)` records tool-call blocks as `Pending`; `AddEvent(targetID,
+eventType, toolCalls)` also records the dispatched capability event. `HandleResponse`
 matches a result event by `evt.RequestId` against a `Pending` request, removes
 it, and returns it (the result event no longer self-describes the tool name, so
 the matched `Name` is the source). `ParkAll(cause)` flips every still-`Pending`
 request to `Parked` with the cause and returns them; already-resolved ones are
 gone. `ResolveLate` matches a result against a `Parked` request as a late result,
 removes it, and returns it for contextualized framing. `Resolved` reports whether
-nothing is still `Pending`.
+nothing is still `Pending`. `TrackedRequests` returns a stable, copied snapshot of
+every request still in the map (Pending and Parked) for observer status — this is
+how activity facts expose background `async` tasks after the round goes idle.
 
 ## Snapshot and restore
 
@@ -59,8 +66,10 @@ package.
 ```go
 rt := requesttracker.NewRequestTracker()
 rt.Add(targetID, toolCalls)                        // -> Pending
+rt.AddEvent(targetID, eventType, toolCalls)        // -> Pending + dispatched event
 if tr := rt.HandleResponse(evt); tr != nil { /* tr.Name, build message */ }
 rt.ParkAll(requesttracker.PreemptCauseTimeout)     // -> Parked
 late := rt.ResolveLate(evt)                        // late result on a parked call
 _ = rt.Resolved()
+snapshot := rt.TrackedRequests()                 // stable copy for observers
 ```

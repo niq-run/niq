@@ -4,7 +4,7 @@
 //	                      inserts a compact reference chip.
 //	':' or '/' in normal  the command line (vim's ':'): running a command --
 //	mode                  target / stop / view / mode / model / theme /
-//	                      brief / detail / help / vim -- or drilling in.
+//	                      style (brief | detail) / help / vim -- or drilling in.
 //
 // The list opens inline under the input; keep typing and it filters live, and
 // Tab or Enter commits the highlighted row.
@@ -42,8 +42,7 @@ func commandItems() []menuItem {
 		{label: "stop", value: "stop", note: "stop the current target"},
 		{label: "theme", value: "theme", note: "switch the terminal colour theme"},
 		{label: "usage", value: "usage", note: "context usage detail"},
-		{label: "brief", value: "brief", note: "fold process output (count; last block only while in flight)"},
-		{label: "detail", value: "detail", note: "show every process block"},
+		{label: "style", value: "style", note: "view style: brief / detail process output"},
 		{label: "help", value: "help", note: "keybindings"},
 		{label: "vim", value: "vim", note: "toggle insert / normal"},
 	}
@@ -246,6 +245,10 @@ func (c *chat) commandListFor(path []string, query string) []menuItem {
 		return out
 	}
 	switch path[0] {
+	case "style":
+		if len(path) == 1 {
+			return c.styleItems(q)
+		}
 	case "workers":
 		if len(path) == 1 {
 			return c.mentionWorkerItems(q)
@@ -390,6 +393,30 @@ func programRows(programs []contract.Program, q string) []menuItem {
 	return out
 }
 
+// styleItems is the view-style submenu (/style): brief folds process output,
+// detail shows every process block. The active mode is marked in its note.
+func (c *chat) styleItems(q string) []menuItem {
+	all := []menuItem{
+		{label: "brief", value: "brief", note: "fold process output (count; last block only while in flight)"},
+		{label: "detail", value: "detail", note: "show every process block"},
+	}
+	q = strings.ToLower(strings.TrimSpace(q))
+	out := make([]menuItem, 0, len(all))
+	for _, it := range all {
+		if q != "" && !strings.HasPrefix(it.label, q) {
+			continue
+		}
+		if (it.value == "brief") == c.brief {
+			it.note = "current · " + it.note
+		}
+		out = append(out, it)
+	}
+	if len(out) == 0 {
+		return []menuItem{noMatchItem()}
+	}
+	return out
+}
+
 // pathHasSelectable reports whether the next page has at least one real row for
 // the typed query; used to keep or clear the query when drilling into a branch.
 func (c *chat) pathHasSelectable(path []string, q string) bool {
@@ -457,8 +484,14 @@ func (c *chat) enterCommandPage(ctx context.Context, next []string, tok cmdToken
 	c.cmdPath = next
 	c.cmdCur = 0
 	c.ensureExperience(ctx, next)
-	if tok.query != "" && !c.pathHasSelectable(next, tok.query) && c.in != nil && !c.exMode {
-		c.in.replaceRange(tok.start, tok.end, []rune{'@'})
+	if tok.query != "" && !c.pathHasSelectable(next, tok.query) {
+		if c.exMode {
+			// The command line text was the page name (e.g. "style"); clear it
+			// so the next page lists unfiltered.
+			c.exText = ""
+		} else if c.in != nil {
+			c.in.replaceRange(tok.start, tok.end, []rune{'@'})
+		}
 	}
 }
 
@@ -561,6 +594,10 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 			c.enterCommandPage(ctx, []string{"workers"}, tok)
 			return
 		}
+		if sel.value == "style" {
+			c.enterCommandPage(ctx, []string{"style"}, tok)
+			return
+		}
 		// Root one-shot commands only run when the slash token is the whole
 		// draft; mid-sentence the menu already filters them out.
 		if !tok.whole {
@@ -595,12 +632,6 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 		case "vim":
 			c.normal = !c.normal
 			c.sel.clear()
-		case "brief":
-			c.brief = true
-			c.linesDirty = true
-		case "detail":
-			c.brief = false
-			c.linesDirty = true
 		}
 		// Running a command ends the command line, like vim's ':'.
 		c.exMode = false
@@ -608,6 +639,14 @@ func (c *chat) commitCommand(ctx context.Context, matches []menuItem, tok cmdTok
 		return
 	}
 	switch c.cmdPath[0] {
+	case "style":
+		c.brief = sel.value == "brief"
+		c.linesDirty = true
+		c.cmdPath = nil
+		c.cmdCur = 0
+		// Running a style choice ends the command line, like vim's ':'.
+		c.exMode = false
+		c.exText = ""
 	case "workers":
 		c.insertAtMention(strings.TrimPrefix(sel.value, "worker:"), tok)
 	case "skills":

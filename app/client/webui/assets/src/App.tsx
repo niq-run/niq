@@ -429,6 +429,39 @@ interface ComposerState {
 
 const emptyComposer = (): ComposerState => ({ text: '', targets: [], attachments: [], mentionTarget: '', sending: false })
 
+// Unsent composer text is cached per project so switching conversations/views
+// or refreshing the page does not lose a half-written message. Single-worker
+// conversations keep one draft per worker (mirroring the in-memory swap);
+// shared/multi and split panes keep their per-pane text. Only text is stored:
+// staged attachments can be large data URLs and stay session-local.
+const TALK_DRAFTS_KEY = 'niq-talk-drafts'
+interface SavedTalkDrafts {
+  byWorker: Record<string, string>
+  panes: [string, string]
+}
+function loadTalkDrafts(): SavedTalkDrafts {
+  const empty: SavedTalkDrafts = { byWorker: {}, panes: ['', ''] }
+  try {
+    const raw = getProjectStorage(TALK_DRAFTS_KEY)
+    if (!raw) return empty
+    const v = JSON.parse(raw) as Partial<SavedTalkDrafts>
+    const byWorker: Record<string, string> = {}
+    if (v.byWorker && typeof v.byWorker === 'object' && !Array.isArray(v.byWorker)) {
+      for (const [id, text] of Object.entries(v.byWorker)) {
+        if (id && typeof text === 'string' && text) byWorker[id] = text
+      }
+    }
+    const panes: [string, string] = Array.isArray(v.panes) && v.panes.length === 2 &&
+        typeof v.panes[0] === 'string' && typeof v.panes[1] === 'string'
+      ? [v.panes[0], v.panes[1]]
+      : ['', '']
+    return { byWorker, panes }
+  } catch { return empty }
+}
+function saveTalkDrafts(v: SavedTalkDrafts): void {
+  setProjectStorage(TALK_DRAFTS_KEY, JSON.stringify(v))
+}
+
 // Apply a pane permutation (see windowPermutation) to a two-pane state pair.
 function permutePair<T>(pair: readonly [T, T], perm: readonly number[]): [T, T] {
   const next: [T, T] = [pair[0], pair[1]]
@@ -524,9 +557,14 @@ export default function App() {
       '--niq-md-border': colors.border,
       '--niq-md-table-head-bg': colors.bgLight,
       '--niq-md-table-even-bg': colors.detailBg,
+      // Text selection highlight follows the active scheme's sidebar accent
+      // (the same highlight the sidebar chrome uses); a translucent tint keeps
+      // the original text colour readable on both dark and light surfaces and
+      // updates live during theme preview.
+      '--niq-selection-bg': withAlphaColor(colors.sidebarAccent, dark ? 0.4 : 0.32),
     }
     for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value)
-  }, [colors])
+  }, [colors, dark])
 
   // Ask /api/context which surface the current URL is: the control plane's own
   // page answers "control", a project page (/p/<id>/) answers "project". The
@@ -681,7 +719,12 @@ export default function App() {
   // One composer per pane (see ComposerState). The sidebar and @-mentions act on
   // the ACTIVE pane, so the aliases below follow it; each pane's TalkInput is
   // wired to its own entry explicitly.
-  const [composers, setComposers] = useState<[ComposerState, ComposerState]>(() => [emptyComposer(), emptyComposer()])
+  const [initialDrafts] = useState<SavedTalkDrafts>(loadTalkDrafts)
+  const draftsSaveProjectRef = useRef(projectBase)
+  const [composers, setComposers] = useState<[ComposerState, ComposerState]>(() => [
+    { ...emptyComposer(), text: initialDrafts.panes[0] },
+    { ...emptyComposer(), text: initialDrafts.panes[1] },
+  ])
   // The pane everything reads from: the active one while split, the only one
   // otherwise (leaving split with the right pane active falls back to the left).
   const pane: 0 | 1 = splitShown ? activePane : 0
@@ -926,24 +969,48 @@ export default function App() {
   // One draft per worker in single mode: switching conversations swaps the
   // composer's text, so a half-written message follows the worker it was meant
   // for (and comes back when you return). Multi mode keeps the one shared draft.
-  const talkDraftsRef = useRef<Record<string, string>>({})
+  const talkDraftsRef = useRef<Record<string, string>>(initialDrafts.byWorker)
   const draftOwnerRef = useRef('')
   useLayoutEffect(() => {
     // Split view has a composer per pane: each keeps its own text, so there is
     // nothing to swap between panes.
     if (splitShown) return
     if (workerSelectMode !== 'single') {
-      if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = input
+      if (draftOwnerRef.current) {
+        if (input) talkDraftsRef.current[draftOwnerRef.current] = input
+        else delete talkDraftsRef.current[draftOwnerRef.current]
+      }
       draftOwnerRef.current = ''
       return
     }
     const prev = draftOwnerRef.current
     const next = singleTalkWorker
-    if (prev === next) return
-    if (prev) talkDraftsRef.current[prev] = input
+    if (prev === next) {
+      // Same owner while typing (or right after a restore): keep its saved
+      // draft current before the persistence effect below runs.
+      if (next) {
+        if (input) talkDraftsRef.current[next] = input
+        else delete talkDraftsRef.current[next]
+      }
+      return
+    }
+    if (prev) {
+      if (input) talkDraftsRef.current[prev] = input
+      else delete talkDraftsRef.current[prev]
+    }
     draftOwnerRef.current = next
     setInput(next ? talkDraftsRef.current[next] ?? '' : '')
   }, [workerSelectMode, singleTalkWorker, input, split])
+  // Persist the draft cache after every edit / conversation switch / split move.
+  // The project guard keeps a project switch from writing the old project's
+  // drafts under the new project's storage scope.
+  useEffect(() => {
+    if (!projectBase || draftsSaveProjectRef.current !== projectBase) return
+    saveTalkDrafts({
+      byWorker: { ...talkDraftsRef.current },
+      panes: [composers[0].text, composers[1].text],
+    })
+  }, [composers[0].text, composers[1].text, splitShown, workerSelectMode, singleTalkWorker, input, projectBase])
   // Single mode shows one conversation at a time, but switching back should
   // land where you left. Up to MAX_OPEN_TALK_VIEWS worker views stay mounted
   // (hidden) with their own scroll position, open runs and full-screen reader,
@@ -1648,10 +1715,15 @@ export default function App() {
     setWorkerSelectMode(loadWorkerSelectMode())
     setTargetPromptPane(null)
     prevWorkingRef.current = null
-    setComposers([emptyComposer(), emptyComposer()])
+    const freshDrafts = loadTalkDrafts()
+    setComposers([
+      { ...emptyComposer(), text: freshDrafts.panes[0] },
+      { ...emptyComposer(), text: freshDrafts.panes[1] },
+    ])
+    draftsSaveProjectRef.current = projectBase
     setMentionTarget('')
     setOpenTalkViews([])
-    talkDraftsRef.current = {}
+    talkDraftsRef.current = freshDrafts.byWorker
     draftOwnerRef.current = ''
     autoSelectedRef.current = false
   }, [projectBase, isMobile])
@@ -1719,7 +1791,7 @@ export default function App() {
       setTargets(msgTargets)
       setInput('')
       // The draft was sent: do not bring it back when this worker is reselected.
-      if (draftOwnerRef.current) talkDraftsRef.current[draftOwnerRef.current] = ''
+      if (draftOwnerRef.current) delete talkDraftsRef.current[draftOwnerRef.current]
       setAttachments([])
       setSending(false)
     }).catch(() => {
@@ -2983,6 +3055,10 @@ export default function App() {
         open={sidebarOpen}
         onMention={handleMention}
         onOpenDetail={openWorkerDetail}
+        onOpenEvent={(evt) => {
+          if (isMobile) setSidebarOpen(false)
+          openEventDetail(evt)
+        }}
         onOpenInSplit={isMobile ? undefined : openWorkerInSplit}
         onOpenInPane={isMobile ? undefined : openWorkerInPane}
         splitShown={splitShown}
@@ -3379,7 +3455,7 @@ export default function App() {
         {/* Detail panel anchored to the page-level column, so it spans the full
             height including the view title — the same drawer the events list
             uses, reachable from the talk timeline's tool cards. */}
-        {detailEvt && (view === 'events' || view === 'talk') && (
+        {detailEvt && (
           isMobile ? (
             <MobileDetailPanel>
               <EventDetail evt={detailEvt} deliveries={deliveries} canGoBack={detailStack.length > 0} onBack={handleDetailBack} onFindPair={handleFindRequestPair} onTraceClick={handleTraceClick} onClose={() => { setSelectedEventId(null); setDetailEvt(null) }} />

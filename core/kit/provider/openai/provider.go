@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -640,11 +641,15 @@ func (p *Provider) toCompletionResponse(cr *chatCompletionResponse) *llm.Complet
 				// ingress anyway.
 				id = fmt.Sprintf("niq_fallback_%d", i)
 			}
+			args := tc.Function.Arguments
+			if strings.TrimSpace(args) == "" {
+				log.Printf("[openai] non-streaming tool call arguments empty: model=%s call=%s name=%s", p.model, id, tc.Function.Name)
+			}
 			msg.Content = append(msg.Content, llm.ContentBlock{
 				Type:          llm.ContentToolCall,
 				ToolCallID:    id,
 				ToolName:      tc.Function.Name,
-				ToolArguments: tc.Function.Arguments,
+				ToolArguments: args,
 			})
 		}
 
@@ -790,17 +795,19 @@ type chunkToolCall struct {
 }
 
 type chunkFnCall struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // inProgressCall accumulates a streaming tool call across chunks.
 type inProgressCall struct {
-	id       string
-	name     string
-	nameDone bool
-	argsBuf  strings.Builder
-	argsDone bool
+	id         string
+	name       string
+	nameDone   bool
+	argsBuf    strings.Builder
+	argChunks  int
+	sawNullArg bool
+	argsDone   bool
 }
 
 func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
@@ -879,9 +886,25 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 					pc.nameDone = true
 					es.Push(llm.EventToolCallStart{ToolName: tc.Function.Name})
 				}
-				if tc.Function.Arguments != "" {
-					pc.argsBuf.WriteString(tc.Function.Arguments)
-					es.Push(llm.EventToolCallDelta{Delta: tc.Function.Arguments})
+				if len(tc.Function.Arguments) > 0 {
+					rawArgs := strings.TrimSpace(string(tc.Function.Arguments))
+					if rawArgs == "null" {
+						// Some OpenAI-compatible gateways spell an empty argument stream as
+						// JSON null. Keep the old empty-string behaviour, but remember it
+						// so an empty tool call can be attributed at the end of the stream.
+						pc.sawNullArg = true
+					} else {
+						var delta string
+						if err := json.Unmarshal(tc.Function.Arguments, &delta); err != nil {
+							es.Abort(fmt.Errorf("openai: parse chunk: %w", err))
+							return
+						}
+						if delta != "" {
+							pc.argChunks++
+							pc.argsBuf.WriteString(delta)
+							es.Push(llm.EventToolCallDelta{Delta: delta})
+						}
+					}
 				}
 			}
 
@@ -951,11 +974,16 @@ func (p *Provider) readStream(body io.ReadCloser, es *llm.EventStream) {
 			id = fmt.Sprintf("niq_fallback_%d", idx)
 			pc.id = id
 		}
+		args := pc.argsBuf.String()
+		if strings.TrimSpace(args) == "" {
+			log.Printf("[openai] tool call arguments empty after stream: model=%s call=%s name=%s arg_chunks=%d saw_null=%v",
+				p.model, id, pc.name, pc.argChunks, pc.sawNullArg)
+		}
 		msg.Content = append(msg.Content, llm.ContentBlock{
 			Type:          llm.ContentToolCall,
 			ToolCallID:    id,
 			ToolName:      pc.name,
-			ToolArguments: pc.argsBuf.String(),
+			ToolArguments: args,
 		})
 	}
 	wireguard.NormalizeAssistantMessage(&msg, "niq_fallback_")

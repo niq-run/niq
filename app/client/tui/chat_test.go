@@ -219,12 +219,12 @@ func TestDockHasNoSurface(t *testing.T) {
 		in: newInput(), partners: []contract.Worker{{ID: "niq", Type: "reason", Online: true}},
 		target: "niq", vp: layout.Viewport{Follow: true}, seen: map[string]bool{},
 	}
-	c.lines = []string{"\x1b[38;2;226;232;240;48;2;37;65;49m$ read → workspace\x1b[0m"}
+	c.lines = []string{"\x1b[38;2;226;232;240;48;2;46;58;76m$ read → workspace\x1b[0m"}
 	c.render()
 	c.render() // second frame: the diff renderer only writes changed rows
 
 	out := buf.String()
-	if !strings.Contains(out, "48;2;37;65;49") {
+	if !strings.Contains(out, "48;2;46;58;76") {
 		t.Fatalf("the tool card lost its surface:\n%q", out)
 	}
 	// Exactly one surface in the frame: the card. The hint, the composer row and
@@ -402,15 +402,15 @@ func TestReplyInset(t *testing.T) {
 // at two rows with a click-to-expand hint. The reply event is folded into the card,
 // not drawn twice.
 func TestToolCallCard(t *testing.T) {
-	call := contract.Event{ID: "c1", Type: "read", WorkerID: "niq",
+	call := contract.Event{ID: "c1", Type: "lookup", WorkerID: "niq",
 		TargetWorkerID: "workspace", RequestID: "r1",
-		Payload: map[string]any{"path": "README.md"}}
+		Payload: map[string]any{"query": "README.md"}}
 	done := contract.Event{ID: "a1", Type: "request.completed", WorkerID: "workspace",
 		RequestID: "r1", Payload: map[string]any{"result": "alpha\nbeta\ngamma\ndelta"}}
 
 	lines := renderEvents([]contract.Event{call, done}, "", 60)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(lines[0], "read") || !strings.Contains(lines[0], "→ workspace") {
+	if !strings.Contains(lines[0], "lookup") || !strings.Contains(lines[0], "→ workspace") {
 		t.Fatalf("call line = %q", lines[0])
 	}
 	if strings.Contains(lines[0], "README.md") {

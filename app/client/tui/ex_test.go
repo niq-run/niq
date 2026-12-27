@@ -59,9 +59,9 @@ func TestSlashIsACharacterInInsertMode(t *testing.T) {
 // final reply lands the last block is folded away too, leaving only the count.
 func TestBriefModeFoldsProcess(t *testing.T) {
 	inFlight := []contract.Event{
-		{ID: "e1", Type: "bash", WorkerID: "ws", RequestID: "r1", Payload: map[string]any{"command": "echo one"}},
-		{ID: "e2", Type: "bash", WorkerID: "ws", RequestID: "r2", Payload: map[string]any{"command": "echo two"}},
-		{ID: "e3", Type: "bash", WorkerID: "ws", RequestID: "r3", Payload: map[string]any{"command": "echo three"}},
+		{ID: "e1", Type: "bash", WorkerID: "ws", TargetWorkerID: "workspace", RequestID: "r1", Payload: map[string]any{"command": "echo one"}},
+		{ID: "e2", Type: "bash", WorkerID: "ws", TargetWorkerID: "workspace", RequestID: "r2", Payload: map[string]any{"command": "echo two"}},
+		{ID: "e3", Type: "bash", WorkerID: "ws", TargetWorkerID: "workspace", RequestID: "r3", Payload: map[string]any{"command": "echo three"}},
 	}
 	answered := append(append([]contract.Event{}, inFlight...),
 		contract.Event{ID: "a1", Type: "reason.response", WorkerID: "niq", Payload: map[string]any{"content": []any{"done"}}},
@@ -76,6 +76,15 @@ func TestBriefModeFoldsProcess(t *testing.T) {
 	if !strings.Contains(joined, "3 process events") {
 		t.Fatalf("in-flight brief output carries no process count:\n%s", joined)
 	}
+	if strings.Contains(joined, "⋯") {
+		t.Fatalf("folded summary keeps the leading dots:\n%s", joined)
+	}
+	if !strings.Contains(joined, "bash") || !strings.Contains(joined, "workspace") {
+		t.Fatalf("folded summary lacks the event/target digest:\n%s", joined)
+	}
+	if strings.Contains(joined, "→") {
+		t.Fatalf("folded summary draws the sender arrow:\n%s", joined)
+	}
 	if strings.Count(joined, "echo") == 0 {
 		t.Fatalf("in-flight last process block was dropped:\n%s", joined)
 	}
@@ -87,6 +96,103 @@ func TestBriefModeFoldsProcess(t *testing.T) {
 	}
 	if strings.Contains(joined, "echo") {
 		t.Fatalf("answered run still shows its last process block:\n%s", joined)
+	}
+
+	// The folded summary sits on the tool surface like the cards it replaces,
+	// not as a bare line of text.
+	oldAnsi, oldTC := term.Ansi, term.Truecolor
+	term.Ansi, term.Truecolor = true, true
+	defer func() { term.Ansi, term.Truecolor = oldAnsi, oldTC }()
+	banded, _, _ := renderTranscriptState(answered, "", 60, "", "", nil, true)
+	found := false
+	for _, ln := range banded {
+		if !strings.Contains(stripANSI(ln), "3 process events") {
+			continue
+		}
+		found = true
+		if !strings.Contains(ln, "48;2;") {
+			t.Fatalf("folded summary is not banded: %q", ln)
+		}
+		if w := visibleWidth(ln); w != 60 {
+			t.Fatalf("folded summary width = %d, want 60: %q", w, ln)
+		}
+	}
+	if !found {
+		t.Fatalf("banded brief output lost its folded summary:\n%s", strings.Join(banded, "\n"))
+	}
+}
+
+// TestBriefSummaryCapsEventsAndWorkers pins the folded summary's digest: unique
+// event/tool names and target workers (not the sender) in order, each capped
+// with a "+N" remainder so the line stays compact.
+func TestBriefSummaryCapsEventsAndWorkers(t *testing.T) {
+	events := []contract.Event{
+		{ID: "e1", Type: "write", WorkerID: "niq", TargetWorkerID: "workspace", RequestID: "r1", Payload: map[string]any{"path": "a", "content": "x"}},
+		{ID: "e2", Type: "edit", WorkerID: "niq", TargetWorkerID: "workspace", RequestID: "r2", Payload: map[string]any{"path": "a", "edits": []any{map[string]any{"old_text": "x", "new_text": "y"}}}},
+		{ID: "e3", Type: "read", WorkerID: "niq", TargetWorkerID: "workspace", RequestID: "r3", Payload: map[string]any{"path": "a"}},
+		{ID: "e4", Type: "bash", WorkerID: "niq", TargetWorkerID: "workspace", RequestID: "r4", Payload: map[string]any{"command": "ls"}},
+		{ID: "e5", Type: "ls", WorkerID: "niq", TargetWorkerID: "host", RequestID: "r5", Payload: map[string]any{}},
+		{ID: "e6", Type: "grep", WorkerID: "niq", TargetWorkerID: "host", RequestID: "r6", Payload: map[string]any{"pattern": "x"}},
+		{ID: "a1", Type: "reason.response", WorkerID: "niq", Payload: map[string]any{"content": []any{"done"}}},
+	}
+	lines, _, _ := renderTranscriptState(events, "", 100, "", "", nil, true)
+	var summary string
+	for _, ln := range lines {
+		if p := stripANSI(ln); strings.Contains(p, "process events") {
+			summary = p
+			break
+		}
+	}
+	want := "6 process events · write, edit, read, bash +2 · workspace, host"
+	if !strings.Contains(summary, want) {
+		t.Fatalf("brief summary = %q, want %q", summary, want)
+	}
+	if strings.Contains(summary, "niq") || strings.Contains(summary, "→") {
+		t.Fatalf("brief summary should list target workers only: %q", summary)
+	}
+}
+
+// TestStyleCommandSubmenu pins that brief/detail left the root command menu for
+// a two-level "style" entry, with the active mode marked and choosing an option
+// applying it and closing the command line.
+func TestStyleCommandSubmenu(t *testing.T) {
+	for _, it := range commandItems() {
+		if it.value == "brief" || it.value == "detail" {
+			t.Fatalf("root command menu still lists %q", it.value)
+		}
+	}
+	if indexOfValue(commandItems(), "style") < 0 {
+		t.Fatal("root command menu has no style entry")
+	}
+
+	c := &chat{brief: false}
+	c.exMode = true
+	c.exText = "style"
+	root := c.commandList()
+	if len(root) != 1 || root[0].value != "style" {
+		t.Fatalf("root matches = %+v", root)
+	}
+	c.commitCommand(context.Background(), root, cmdToken{query: "style", whole: true})
+	if len(c.cmdPath) != 1 || c.cmdPath[0] != "style" {
+		t.Fatalf("style entry did not drill in: path=%v", c.cmdPath)
+	}
+	if c.exText != "" || !c.exMode {
+		t.Fatalf("after entering style page: exText=%q exMode=%v", c.exText, c.exMode)
+	}
+	opts := c.commandList()
+	if len(opts) != 2 || opts[0].value != "brief" || opts[1].value != "detail" {
+		t.Fatalf("style options = %+v", opts)
+	}
+	if !strings.Contains(opts[1].note, "current") {
+		t.Fatalf("active option not marked current: %+v", opts)
+	}
+	c.cmdCur = 0
+	c.commitCommand(context.Background(), opts, cmdToken{whole: true})
+	if !c.brief || c.exMode || c.exText != "" || c.cmdPath != nil {
+		t.Fatalf("brief choice: brief=%v exMode=%v exText=%q path=%v", c.brief, c.exMode, c.exText, c.cmdPath)
+	}
+	if !c.linesDirty {
+		t.Fatal("style choice did not dirty the transcript")
 	}
 }
 

@@ -31,6 +31,8 @@
 //	blocks.go    text → lines: wrapping, the inline/answer shapes, section rules
 //	render.go    event → block (what each event means, tool cards, filters) and
 //	             the transcript: ordering blocks into lines, gaps, surfaces
+//	workspace_render.go dedicated cards for the built-in workspace worker's
+//	             tools: write/edit/read/bash/ls/grep/find/readImg/skills/mount
 //	usage.go     the context-usage numbers a reason.response carries, formatted,
 //	             and the detail panel their click opens
 //	selection.go the mouse text selection over the transcript, mapping cell

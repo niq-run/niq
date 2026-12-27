@@ -27,6 +27,7 @@ package requesttracker
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -77,7 +78,8 @@ const (
 // arrives (or it is parked and later matched as a late result).
 type TrackedRequest struct {
 	CallID    string
-	Name      string
+	Name      string // model-facing tool name (e.g. request, run, bash)
+	Event     string // capability event the call was dispatched as (e.g. worker.retry)
 	TargetID  string // worker the invocation was sent to (used for recall)
 	Status    RequestStatus
 	ParkCause PreemptCause // meaningful when Status == RequestParked
@@ -119,8 +121,16 @@ func NewRequestTracker() *RequestTracker {
 // Add begins tracking tool calls as Pending requests.
 // targetID is the worker the calls were/will be addressed to (recorded for
 // recall). The caller is responsible for publishing the corresponding
-// invocation events to each target.
+// invocation events to each target. It records no dispatched event type;
+// use AddEvent when the capability event is known (production dispatch does).
 func (m *RequestTracker) Add(targetID string, toolCalls []llm.ContentBlock) {
+	m.AddEvent(targetID, "", toolCalls)
+}
+
+// AddEvent is Add plus the capability event type the calls were dispatched as
+// (Event). Name is the model-facing tool name and may differ from Event (the
+// generic request tool dispatches arbitrary events; run dispatches run).
+func (m *RequestTracker) AddEvent(targetID, eventType string, toolCalls []llm.ContentBlock) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -131,6 +141,7 @@ func (m *RequestTracker) Add(targetID string, toolCalls []llm.ContentBlock) {
 		m.pending[tc.ToolCallID] = &TrackedRequest{
 			CallID:   tc.ToolCallID,
 			Name:     tc.ToolName,
+			Event:    eventType,
 			TargetID: targetID,
 			Status:   RequestPending,
 			IssuedAt: time.Now(),
@@ -244,6 +255,7 @@ func (m *RequestTracker) ResolveLate(evt event.Event) *TrackedRequest {
 type trackedRequestState struct {
 	CallID    string        `json:"call_id"`
 	Name      string        `json:"name"`
+	Event     string        `json:"event,omitempty"`
 	TargetID  string        `json:"target_id"`
 	Status    RequestStatus `json:"status"`
 	ParkCause PreemptCause  `json:"park_cause,omitempty"`
@@ -270,6 +282,7 @@ func (m *RequestTracker) State() ([]byte, error) {
 		reqs = append(reqs, trackedRequestState{
 			CallID:    call.CallID,
 			Name:      call.Name,
+			Event:     call.Event,
 			TargetID:  call.TargetID,
 			Status:    call.Status,
 			ParkCause: call.ParkCause,
@@ -308,6 +321,7 @@ func (m *RequestTracker) Restore(state []byte) error {
 		m.pending[r.CallID] = &TrackedRequest{
 			CallID:    r.CallID,
 			Name:      r.Name,
+			Event:     r.Event,
 			TargetID:  r.TargetID,
 			Status:    r.Status,
 			ParkCause: r.ParkCause,
@@ -315,6 +329,28 @@ func (m *RequestTracker) Restore(state []byte) error {
 		}
 	}
 	return nil
+}
+
+// TrackedRequests returns a snapshot of every request still tracked (Pending
+// and Parked), ordered by IssuedAt then CallID for stable observer output.
+// Returned values are copies; callers may read or modify them freely.
+func (m *RequestTracker) TrackedRequests() []TrackedRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.pending) == 0 {
+		return nil
+	}
+	out := make([]TrackedRequest, 0, len(m.pending))
+	for _, call := range m.pending {
+		out = append(out, *call)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].IssuedAt.Equal(out[j].IssuedAt) {
+			return out[i].IssuedAt.Before(out[j].IssuedAt)
+		}
+		return out[i].CallID < out[j].CallID
+	})
+	return out
 }
 
 // PendingCount returns how many tracked requests are still being awaited

@@ -123,6 +123,59 @@ func TestRequestTrackerResolveLate(t *testing.T) {
 	}
 }
 
+// TestRequestTrackerTrackedRequests verifies the observer snapshot returns
+// every tracked call (Pending and Parked, including async), in stable order,
+// as copies, and drops calls as they resolve.
+func TestRequestTrackerTrackedRequests(t *testing.T) {
+	m := NewRequestTracker()
+	if got := m.TrackedRequests(); len(got) != 0 {
+		t.Fatalf("empty tracker snapshot = %+v, want empty", got)
+	}
+	m.AddEvent("workspace", "bash", []llm.ContentBlock{tcBlock("c1", "bash")})
+	m.AddEvent("workspace", "worker.retry", []llm.ContentBlock{tcBlock("c2", "request")})
+	m.Park("c2", PreemptCauseAsync)
+
+	got := m.TrackedRequests()
+	if len(got) != 2 {
+		t.Fatalf("snapshot len = %d, want 2", len(got))
+	}
+	byID := map[string]TrackedRequest{}
+	for _, r := range got {
+		byID[r.CallID] = r
+	}
+	if byID["c1"].Status != RequestPending || byID["c1"].Name != "bash" || byID["c1"].Event != "bash" {
+		t.Fatalf("c1 = %+v", byID["c1"])
+	}
+	if byID["c2"].Status != RequestParked || byID["c2"].ParkCause != PreemptCauseAsync ||
+		byID["c2"].Name != "request" || byID["c2"].Event != "worker.retry" {
+		t.Fatalf("c2 = %+v", byID["c2"])
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].IssuedAt.Before(got[i-1].IssuedAt) ||
+			(got[i].IssuedAt.Equal(got[i-1].IssuedAt) && got[i].CallID < got[i-1].CallID) {
+			t.Fatalf("snapshot order is not stable: %+v", got)
+		}
+	}
+
+	// Mutating returned values must not touch tracker state.
+	got[0].Status = RequestParked
+	got[0].Name = "mutated"
+	again := m.TrackedRequests()
+	for _, r := range again {
+		if r.Name == "mutated" {
+			t.Fatalf("snapshot mutation leaked into tracker: %+v", again)
+		}
+	}
+	if m.PendingCount() != 1 {
+		t.Fatalf("pending count after snapshot read = %d, want 1", m.PendingCount())
+	}
+
+	m.ResolveLate(resultEvent(event.TypeRequestCompleted, "c2"))
+	if got := m.TrackedRequests(); len(got) != 1 || got[0].CallID != "c1" {
+		t.Fatalf("snapshot after late result = %+v, want only c1", got)
+	}
+}
+
 // TestRequestTrackerResolvedEmpty verifies a fresh tracker is considered
 // resolved (no pending calls to await).
 func TestRequestTrackerResolvedEmpty(t *testing.T) {
@@ -158,8 +211,9 @@ func TestRequestTrackerStateEmpty(t *testing.T) {
 // (Pending via HandleResponse, Parked via ResolveLate).
 func TestRequestTrackerStateRoundTrip(t *testing.T) {
 	m := NewRequestTracker()
-	m.Add("workspace", []llm.ContentBlock{tcBlock("a", "bash"), tcBlock("b", "read")})
-	m.Add("timer", []llm.ContentBlock{tcBlock("c", "sleep")})
+	m.AddEvent("workspace", "bash", []llm.ContentBlock{tcBlock("a", "bash")})
+	m.AddEvent("workspace", "read", []llm.ContentBlock{tcBlock("b", "read")})
+	m.AddEvent("timer", "sleep", []llm.ContentBlock{tcBlock("c", "sleep")})
 	m.HandleResponse(resultEvent(event.TypeRequestCompleted, "a")) // a resolved, gone
 	m.ParkAll(PreemptCauseTimeout)                                 // b and c parked
 
@@ -176,13 +230,13 @@ func TestRequestTrackerStateRoundTrip(t *testing.T) {
 	// still match their results.
 	if tr := fresh.ResolveLate(resultEvent(event.TypeRequestFailed, "c")); tr == nil {
 		t.Fatal("restored parked call c should match a late result")
-	} else if tr.Name != "sleep" || tr.TargetID != "timer" || tr.ParkCause != PreemptCauseTimeout {
-		t.Fatalf("restored call c = %+v, want name sleep target timer cause timeout", tr)
+	} else if tr.Name != "sleep" || tr.Event != "sleep" || tr.TargetID != "timer" || tr.ParkCause != PreemptCauseTimeout {
+		t.Fatalf("restored call c = %+v, want name/event sleep target timer cause timeout", tr)
 	}
 	if tr := fresh.ResolveLate(resultEvent(event.TypeRequestCompleted, "b")); tr == nil {
 		t.Fatal("restored parked call b should match a late result")
-	} else if tr.Name != "read" || tr.TargetID != "workspace" || tr.ParkCause != PreemptCauseTimeout {
-		t.Fatalf("restored parked call b = %+v, want name read target workspace cause timeout", tr)
+	} else if tr.Name != "read" || tr.Event != "read" || tr.TargetID != "workspace" || tr.ParkCause != PreemptCauseTimeout {
+		t.Fatalf("restored parked call b = %+v, want name/event read target workspace cause timeout", tr)
 	}
 	if !fresh.Resolved() {
 		t.Fatal("all restored calls should be matched by now")

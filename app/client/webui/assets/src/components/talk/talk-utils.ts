@@ -710,6 +710,12 @@ export interface TurnUsage {
   // elapsed is the wall-clock seconds from the trigger that opened the turn to
   // its last completed round. Derived in the frontend from event timestamps.
   elapsed: number
+  // startAt/startId/startType identify the trigger the elapsed time and totals
+  // are measured from. A reader can override this in the UI with an earlier
+  // worker.input; the override carries that input's identity here too.
+  startAt: number
+  startId: string
+  startType: string
   // items is one entry per round, oldest first: the detail behind the totals.
   items: TurnRound[]
 }
@@ -769,6 +775,8 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   // middle of one (the trigger is older than the loaded window). Elapsed time is
   // measured from it to the turn's last completed round.
   let turnStart = 0
+  let turnStartId = ''
+  let turnStartType = ''
 
   // acc returns (creating) the accumulator for a worker. It is created on a
   // response too: a round publishes reason.response BEFORE its reason.end, so
@@ -777,7 +785,10 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   const acc = (wid: string) => {
     let u = turn.get(wid)
     if (!u) {
-      u = { rounds: 0, input: 0, cached: 0, output: 0, spent: 0, elapsed: 0, items: [], startedAt: turnStart }
+      u = {
+        rounds: 0, input: 0, cached: 0, output: 0, spent: 0, elapsed: 0,
+        startAt: 0, startId: '', startType: '', items: [], startedAt: turnStart,
+      }
       turn.set(wid, u)
     }
     return u
@@ -793,7 +804,9 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
         out[u.lastResponse] = {
           rounds: u.rounds, input: u.input, cached: u.cached, output: u.output, spent: u.spent,
           // The stamps are milliseconds; the chip reads in seconds.
-          elapsed: Math.max(0, end - start) / 1000, items: u.items,
+          elapsed: Math.max(0, end - start) / 1000,
+          startAt: start, startId: turnStartId, startType: turnStartType,
+          items: u.items,
         }
       }
     }
@@ -804,6 +817,8 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
     if (isTurnTrigger(evt.type)) {
       flush()
       turnStart = evt.timestamp
+      turnStartId = evt.id
+      turnStartType = evt.type
       continue
     }
     const wid = evt.worker_id
@@ -840,6 +855,144 @@ export function computeTurnUsage(events: EventPayload[]): Record<string, TurnUsa
   }
   flush()
   return out
+}
+
+// TurnInput is one earlier input message offered as an alternative timing
+// start for a response's "since this event" summary.
+export interface TurnInput {
+  id: string
+  // Index in the displayed event list at scan time (used only to scope options
+  // to messages before a response's default trigger).
+  index: number
+  timestamp: number
+  // One-line preview for the picker; empty for attachment-only inputs.
+  text: string
+  hasAttachments: boolean
+}
+
+export interface TurnInputScan {
+  inputs: TurnInput[]
+  // Number of inputs that precede the default trigger of each terminal
+  // response. Those are the earlier messages the picker can offer.
+  earlierCountByResponse: Record<string, number>
+}
+
+const turnInputPreviewCache = new WeakMap<EventPayload, { text: string; hasAttachments: boolean }>()
+
+function turnInputPreview(evt: EventPayload): { text: string; hasAttachments: boolean } {
+  const cached = turnInputPreviewCache.get(evt)
+  if (cached) return cached
+  const parsed = inputContent(evt)
+  const body = splitSystemReminder(parsed.text).content
+  const preview = { text: oneLine(body, 48), hasAttachments: parsed.attachments.length > 0 }
+  turnInputPreviewCache.set(evt, preview)
+  return preview
+}
+
+// buildTurnInputScan collects every visible worker.input in order and records,
+// for each response that can show a turn chip, how many inputs came before its
+// default trigger. One pass; previews are cached per event object so streaming
+// updates do not re-serialize every attachment or message body.
+export function buildTurnInputScan(events: EventPayload[]): TurnInputScan {
+  const inputs: TurnInput[] = []
+  const earlierCountByResponse: Record<string, number> = {}
+  let cutoff = 0
+  let hasTrigger = false
+  for (let i = 0; i < events.length; i++) {
+    const evt = events[i]
+    if (isTurnTrigger(evt.type)) {
+      hasTrigger = true
+      if (evt.type === 'worker.input') {
+        const preview = turnInputPreview(evt)
+        inputs.push({
+          id: evt.id,
+          index: i,
+          timestamp: evt.timestamp,
+          text: preview.text,
+          hasAttachments: preview.hasAttachments,
+        })
+        // The trigger itself is the current start, so earlier choices are the
+        // inputs before it (not including this one).
+        cutoff = inputs.length - 1
+      } else {
+        cutoff = inputs.length
+      }
+      continue
+    }
+    if (evt.type === 'reason.response') {
+      const round = getRoundMeta(evt)
+      if (!round || round.toolCalls === 0) {
+        earlierCountByResponse[evt.id] = hasTrigger ? cutoff : 0
+      }
+    }
+  }
+  return { inputs, earlierCountByResponse }
+}
+
+// computeTurnUsageFromInput recalculates a response's "since this event"
+// totals from an earlier worker.input instead of its default trigger. The
+// endpoint stays the same as the response's default turn (the round that closed
+// the turn, before the next trigger), so selecting an earlier message only
+// extends the start of the window; it never pulls in later turns.
+export function computeTurnUsageFromInput(events: EventPayload[], responseId: string, startId: string): TurnUsage | null {
+  let responseIdx = -1
+  let startIdx = -1
+  for (let i = 0; i < events.length; i++) {
+    if (events[i].id === responseId) responseIdx = i
+    if (events[i].id === startId) startIdx = i
+  }
+  if (responseIdx < 0 || startIdx < 0 || startIdx >= responseIdx) return null
+  const responseEvt = events[responseIdx]
+  const startEvt = events[startIdx]
+  if (responseEvt.type !== 'reason.response' || startEvt.type !== 'worker.input') return null
+  const roundMeta = getRoundMeta(responseEvt)
+  if (roundMeta && roundMeta.toolCalls !== 0) return null
+
+  let endIdx = events.length
+  for (let i = responseIdx + 1; i < events.length; i++) {
+    if (isTurnTrigger(events[i].type)) { endIdx = i; break }
+  }
+  const workerId = responseEvt.worker_id
+  const items: TurnRound[] = []
+  let input = 0
+  let cached = 0
+  let output = 0
+  let spent = 0
+  for (let i = startIdx + 1; i < endIdx; i++) {
+    const evt = events[i]
+    if (evt.type !== 'reason.end' || evt.worker_id !== workerId) continue
+    const usage = getUsageMeta(evt)
+    if (!usage) continue
+    const rSpent = Math.max(0, usage.input - usage.cacheRead) + usage.output
+    input += usage.input
+    cached += usage.cacheRead
+    output += usage.output
+    spent += rSpent
+    items.push({
+      id: evt.id,
+      at: evt.timestamp,
+      input: usage.input,
+      cached: usage.cacheRead,
+      output: usage.output,
+      spent: rSpent,
+      cachePercent: usage.input > 0 ? (usage.cacheRead / usage.input) * 100 : 0,
+      model: usage.model,
+    })
+  }
+  if (items.length === 0) return null
+  const lastAt = items[items.length - 1].at
+  return {
+    rounds: items.length,
+    input,
+    cached,
+    output,
+    spent,
+    elapsed: Math.max(0, lastAt - startEvt.timestamp) / 1000,
+    startAt: startEvt.timestamp,
+    startId: startEvt.id,
+    startType: startEvt.type,
+    items,
+  }
 }
 
 // The latest completed LLM round's usage per worker, read from the reason.end

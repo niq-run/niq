@@ -242,7 +242,11 @@ func mustHexShade(hex string) shade {
 	return s
 }
 
-var themeRegistry = []themeDef{defaultTheme, terminalTheme}
+var themeRegistry = func() []themeDef {
+	list := make([]themeDef, 0, 2+len(builtinThemes))
+	list = append(list, defaultTheme, terminalTheme)
+	return append(list, builtinThemes...)
+}()
 
 var activeTheme = defaultTheme
 

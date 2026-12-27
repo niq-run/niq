@@ -18,6 +18,9 @@ export interface DropdownOption<T extends string = string> {
   label?: ReactNode
   title?: string
   disabled?: boolean
+  // Center the label and omit the trailing check column (action rows such as
+  // "load more").
+  align?: 'left' | 'center'
 }
 
 export type DropdownOptionInput<T extends string = string> = T | DropdownOption<T>
@@ -55,6 +58,10 @@ interface DropdownProps<T extends string = string> {
   title?: string
   // Styling of the trigger box (size, background, border overrides).
   style?: CSSProperties
+  // Optional class on the trigger (e.g. btn-hover for a bare text button).
+  triggerClassName?: string
+  // Hide the trailing chevron when the caller supplies its own affordance.
+  hideChevron?: boolean
   // Styling of the wrapper that owns the trigger's footprint in the layout
   // (width, flex). Kept apart from `style` because a trigger with its own width
   // (a 280px field in a card) still needs the wrapper to shrink to it, and the
@@ -130,6 +137,8 @@ export default function Dropdown<T extends string = string>({
   disabled = false,
   title,
   style,
+  triggerClassName,
+  hideChevron = false,
   containerStyle,
   panelWidth,
   panelFitContent = false,
@@ -536,10 +545,13 @@ export default function Dropdown<T extends string = string>({
             {multiple && (
               <CheckBox active={on} size={13} />
             )}
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{
+              flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              textAlign: o.align === 'center' ? 'center' : undefined,
+            }}>
               {o.label ?? o.value}
             </span>
-            {!multiple && (
+            {!multiple && o.align !== 'center' && (
               <span style={{ width: 14, flexShrink: 0, textAlign: 'right', color: colors.accent, lineHeight: 1 }}>
                 {on ? '\u2713' : ''}
               </span>
@@ -564,6 +576,7 @@ export default function Dropdown<T extends string = string>({
     <div ref={wrapRef} data-dropdown-id={dropdownId} style={{ position: 'relative', width: '100%', ...containerStyle }}>
       <div
         ref={trigRef}
+        className={triggerClassName}
         role="button"
         tabIndex={disabled ? -1 : 0}
         aria-haspopup="listbox"
@@ -640,26 +653,28 @@ export default function Dropdown<T extends string = string>({
         {/* A drawn chevron, not a text triangle: the glyph's shape and baseline
             never match the line box. The SVG is symmetric about its own centre,
             so rotating it for the open state keeps it horizontally centred. */}
-        <svg
-          aria-hidden
-          width={8} height={8} viewBox="0 0 8 8"
-          style={{
-            flexShrink: 0,
-            display: 'block',
-            transform: open ? 'rotate(180deg)' : 'none',
-            transformOrigin: 'center',
-            transition: 'transform 0.12s',
-          }}
-        >
-          <path
-            d="M1.75 3 L4 5.25 L6.25 3"
-            fill="none"
-            stroke={colors.textDimmed}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        {!hideChevron && (
+          <svg
+            aria-hidden
+            width={8} height={8} viewBox="0 0 8 8"
+            style={{
+              flexShrink: 0,
+              display: 'block',
+              transform: open ? 'rotate(180deg)' : 'none',
+              transformOrigin: 'center',
+              transition: 'transform 0.12s',
+            }}
+          >
+            <path
+              d="M1.75 3 L4 5.25 L6.25 3"
+              fill="none"
+              stroke={colors.textDimmed}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
       </div>
       {panel}
     </div>

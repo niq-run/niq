@@ -34,13 +34,23 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }:
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, cursor: 'pointer', userSelect: 'none', padding: '4px 0' }}
     >
       <span style={{ color: colors.textMuted, fontSize: size }}>{label}</span>
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
         {action}
-        <span
+        {/* The switch itself owns the toggle: clicking the track must not rely
+            on the click bubbling to the row (a wrapper stopPropagation once made
+            the switch ignore clicks again). stopPropagation here keeps the
+            row's own onClick from flipping it a second time. */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={label}
+          onClick={(e) => { e.stopPropagation(); onToggle() }}
           style={{
             width: 32, height: 18, borderRadius: 9, display: 'inline-block',
-            background: track,
+            background: track, border: 'none', padding: 0, margin: 0,
             cursor: 'pointer', position: 'relative', transition: 'background 0.15s', flexShrink: 0,
+            appearance: 'none', WebkitAppearance: 'none',
           }}
         >
           <span
@@ -50,7 +60,7 @@ function ToggleRow({ label, on, onToggle, colors, size = fontSizes.sm, action }:
               position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.15s',
             }}
           />
-        </span>
+        </button>
       </span>
     </div>
   )

@@ -718,6 +718,11 @@ func (w *BaseReasonWorker) finishReasoning(ctx context.Context, traceID string, 
 			thinkingBlocks = append(thinkingBlocks, block)
 		}
 	}
+	// Record raw provider argument anomalies before NormalizeToolCalls turns
+	// empty/malformed arguments into "{}" for transcript replay.
+	for _, tc := range toolCalls {
+		logRawToolArgs(w, traceID, tc)
+	}
 
 	// The assistant entry stores only a name and argument JSON that are safe to
 	// replay. A missing name or malformed/non-object arguments would otherwise
@@ -1039,7 +1044,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		if isRequestCap(cap) {
 			reqArgs, err := helper.ParseToolArguments(tc.ToolArguments)
 			if err != nil {
-				w.failToolCall(tc, "request: bad arguments: "+err.Error())
+				log.Printf("[reason %s] request call %s has invalid arguments - not dispatched: %v (raw=%s)",
+					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			target, _ := reqArgs["target"].(string)
@@ -1054,8 +1061,9 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// The one gate is the collaboration scope: a reason peer outside the
 			// whitelist is not a valid target, however its id was learned.
 			if target == "" || eventType == "" {
-				log.Printf("[reason %s] request: missing target or event", w.ID())
-				w.failToolCall(tc, "request needs a non-empty target and event.")
+				log.Printf("[reason %s] request: missing target or event (call=%s raw=%s)",
+					w.ID(), tc.ToolCallID, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
 			if !w.MayAddress(target) {
@@ -1063,6 +1071,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 				w.failToolCall(tc, "request: "+target+" is outside this worker's collaboration scope.")
 				continue
 			}
+			logRequestNestedArgs(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)
 			// Async (fire-and-forget): the model chose not to wait for this call.
 			// Dispatch the invocation, but park it at once instead of tracking it
 			// as Pending — so a late result is still matched and framed, and the
@@ -1071,7 +1080,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// dispatched: with nothing to wait on, an async-only round schedules a
 			// follow-up round and the model proceeds with other work.
 			if async, _ := reqArgs["async"].(bool); async {
-				w.requestTracker.Add(target, []llm.ContentBlock{{
+				w.requestTracker.AddEvent(target, eventType, []llm.ContentBlock{{
 					Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 				}})
 				w.requestTracker.Park(tc.ToolCallID, requesttracker.PreemptCauseAsync)
@@ -1089,7 +1098,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			// Track the request call under its own id so the target's reply pairs
 			// with the model's request placeholder; the id is ALSO the RequestId
 			// we send, so no second placeholder is needed.
-			w.requestTracker.Add(target, []llm.ContentBlock{{
+			w.requestTracker.AddEvent(target, eventType, []llm.ContentBlock{{
 				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 			}})
 			// The timeout convention must not depend on whether the timer worker's
@@ -1116,10 +1125,13 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			}
 			args, err := helper.ParseToolArguments(tc.ToolArguments)
 			if err != nil {
-				w.failToolCall(tc, "run: bad arguments: "+err.Error())
+				log.Printf("[reason %s] run call %s has invalid arguments - not dispatched: %v (raw=%s)",
+					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
+				w.failToolCall(tc, "run: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 				continue
 			}
-			w.requestTracker.Add(provider, []llm.ContentBlock{{
+			logDispatchToolArgs(w, traceID, tc, string(programRunTool), provider, args, cap.Parameters)
+			w.requestTracker.AddEvent(provider, string(programRunTool), []llm.ContentBlock{{
 				Type: llm.ContentToolCall, ToolCallID: tc.ToolCallID, ToolName: tc.ToolName,
 			}})
 			w.invokeCapability(context.Background(), programRunTool, provider, args, tc.ToolCallID, traceID)
@@ -1128,11 +1140,17 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 		}
 		argsMap, err := helper.ParseToolArguments(tc.ToolArguments)
 		if err != nil {
-			log.Printf("[reason %s] tool %s has invalid arguments - not dispatched: %v", w.ID(), tc.ToolName, err)
-			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error())
+			log.Printf("[reason %s] tool %s call %s has invalid arguments - not dispatched: %v (raw=%s)",
+				w.ID(), tc.ToolName, tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
+			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
 			continue
 		}
-		w.requestTracker.Add(w.ID(), []llm.ContentBlock{tc})
+		logDispatchToolArgs(w, traceID, tc, string(cap.Event), w.ID(), argsMap, cap.Parameters)
+		if missing := missingRequiredKeys(cap.Parameters, argsMap); len(missing) > 0 {
+			w.failToolCall(tc, "Invalid arguments for tool '"+tc.ToolName+"': missing required argument(s) "+strings.Join(missing, ", ")+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+			continue
+		}
+		w.requestTracker.AddEvent(w.ID(), string(cap.Event), []llm.ContentBlock{tc})
 		w.invokeCapability(context.Background(), cap.Event, w.ID(), argsMap, tc.ToolCallID, traceID)
 		dispatched++
 	}
