@@ -961,14 +961,40 @@ fn dev_mode_for(app: &impl tauri::Manager<tauri::Wry>) -> bool {
         .unwrap_or(false)
 }
 
+/// Find a check item anywhere in the menu tree. `Menu::get` only looks at the
+/// top-level items, and the dev-mode check lives inside the View submenu, so
+/// using it here silently found nothing and left the checkmark stale (it
+/// looked inverted relative to the mode the window was actually showing).
+fn find_check_menu_item(menu: &Menu<tauri::Wry>, id: &str) -> Option<CheckMenuItem<tauri::Wry>> {
+    fn walk(
+        items: Vec<tauri::menu::MenuItemKind<tauri::Wry>>,
+        id: &str,
+    ) -> Option<CheckMenuItem<tauri::Wry>> {
+        for item in items {
+            match item {
+                tauri::menu::MenuItemKind::Check(check) if check.id().0.as_str() == id => {
+                    return Some(check);
+                }
+                tauri::menu::MenuItemKind::Submenu(sub) => {
+                    if let Ok(children) = sub.items() {
+                        if let Some(found) = walk(children, id) {
+                            return Some(found);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    walk(menu.items().ok()?, id)
+}
+
 /// Update the View menu's checkmark after a toggle or a focus change, without
 /// rebuilding the whole menu.
 fn sync_dev_menu(app: &AppHandle) {
     let Some(menu) = app.menu() else { return };
-    let Some(item) = menu.get("dev-mode") else {
-        return;
-    };
-    let Some(check) = item.as_check_menuitem() else {
+    let Some(check) = find_check_menu_item(&menu, "dev-mode") else {
         return;
     };
     if let Err(error) = check.set_checked(dev_mode_for(app)) {
