@@ -16,7 +16,7 @@ export const FONT_SCALE_STEP = 0.05
 export const FONT_SCALES: { value: number; label: StringKey }[] = [
   { value: 0.9, label: 'view.fontSize.small' },
   { value: 1, label: 'view.fontSize.standard' },
-  { value: 1.15, label: 'view.fontSize.large' },
+  { value: 1.25, label: 'view.fontSize.large' },
   { value: 1.5, label: 'view.fontSize.xlarge' },
 ]
 

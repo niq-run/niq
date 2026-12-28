@@ -104,7 +104,7 @@ export default async function run({ check, log }) {
       return { text: fontBtn ? fontBtn.textContent.trim() : null, fontSize: getComputedStyle(d.querySelector('.md-fullscreen')).fontSize }
     })()`)
     log('after preset:', JSON.stringify(after))
-    check(!!after.text && after.text.includes('115%'), 'choosing a preset updates the percentage readout', after.text)
+    check(!!after.text && after.text.includes('125%'), 'choosing the large preset updates the percentage readout (125%)', after.text)
     check(parseFloat(after.fontSize) > parseFloat(ctl.fontSize), 'choosing a larger preset grows the reading text', { before: ctl.fontSize, after: after.fontSize })
 
     // Escape closes the popover first, leaving the reader open.
