@@ -179,9 +179,13 @@ function FullscreenSizeControl({ colors, t }: { colors: any; t: (k: any) => stri
         title={t('view.fontSize.hint')}
         className="btn-hover"
         style={{
-          cursor: 'pointer', color: colors.textMuted, fontSize: fontSizes.sm,
-          padding: '0 6px', borderRadius: 4, userSelect: 'none', whiteSpace: 'nowrap',
+          cursor: 'pointer', color: colors.textDim, fontSize: fontSizes.sm,
+          // Same opaque chrome as the close button beside it: the controls sit
+          // over the scrolling reply, so plain text would vanish wherever a
+          // line of content passes underneath.
+          padding: '1px 8px', borderRadius: 0, userSelect: 'none', whiteSpace: 'nowrap',
           lineHeight: '20px', display: 'inline-flex', alignItems: 'center',
+          background: colors.bg, border: '1px solid ' + colors.border,
         }}
       >
         {t('view.fontSize')}

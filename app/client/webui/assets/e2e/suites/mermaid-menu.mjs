@@ -17,7 +17,9 @@ async function centerDiagram(page) {
       const el = [...document.querySelectorAll('[data-mermaid-export]')].pop()
       if (!el) return null
       const r = el.getBoundingClientRect()
-      if (r.top < 16 || r.bottom > innerHeight - 16) { el.scrollIntoView({ block: 'center' }); return { moved: true } }
+      // Keep clear of the mobile top bar and the sticky reply header at the
+      // top of the scroller, which would otherwise cover the button.
+      if (r.top < 110 || r.bottom > innerHeight - 24) { el.scrollIntoView({ block: 'center' }); return { moved: true } }
       return { moved: false, top: Math.round(r.top), bottom: Math.round(r.bottom) }
     })()`)
     await page.wait(300)

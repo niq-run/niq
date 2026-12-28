@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes, withAlphaColor } from '../../theme'
+import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
 import { fetchEventsByRequest } from '../../services/api'
 import type { EventPayload, TrackedTool, WorkerActivity } from '../../types'
@@ -35,9 +35,16 @@ interface PreviewState {
   error?: string
 }
 
+// The popover sizes to its content (up to a viewport-safe cap): short facts
+// stay compact, long tool names / descriptions get room instead of being
+// squeezed into a fixed column. `center` is the row's centre the panel is
+// aligned to once its measured width is known.
+const PANEL_MAX_WIDTH = 460
+const PANEL_MARGIN = 8
+
 interface PanelPos {
-  left: number
-  width: number
+  center: number
+  maxWidth: number
   top?: number
   bottom?: number
   maxHeight: number
@@ -164,10 +171,11 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
 // Hovering a tool item fetches that call's persisted events by call id and
 // shows a brief preview; clicking opens the event detail drawer.
 export default function ActivityStatusLabel({ workerId, workerName, workerType, label, activity, tools, onOpenEvent }: ActivityStatusLabelProps) {
-  const { dark, colors } = useTheme()
+  const { colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
+  const [left, setLeft] = useState<number | null>(null)
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const triggerRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -218,27 +226,55 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     if (!el) return
     // Anchor to the whole sidebar item row (not the small status pill), centre
     // horizontally on the row, and prefer downward expansion; flip above only
-    // when there is not enough room below.
+    // when there is not enough room below. The width itself is content-driven
+    // (see the measurement effect below); only the cap is fixed here.
     const row = el.closest('[data-row-key]') as HTMLElement | null
     const r = (row ?? el).getBoundingClientRect()
-    const margin = 8
     const gap = 6
-    const width = Math.min(380, window.innerWidth - margin * 2)
-    const centered = r.left + (r.width - width) / 2
-    const left = Math.max(margin, Math.min(centered, window.innerWidth - width - margin))
+    const center = r.left + r.width / 2
+    const maxWidth = Math.min(PANEL_MAX_WIDTH, window.innerWidth - PANEL_MARGIN * 2)
     const below = r.bottom + gap
-    const spaceBelow = window.innerHeight - below - margin
-    const spaceAbove = r.top - gap - margin
+    const spaceBelow = window.innerHeight - below - PANEL_MARGIN
+    const spaceAbove = r.top - gap - PANEL_MARGIN
     if (spaceBelow >= 140 || spaceBelow >= spaceAbove) {
-      setPos({ left, width, top: below, maxHeight: Math.max(80, spaceBelow) })
+      setPos({ center, maxWidth, top: below, maxHeight: Math.max(80, spaceBelow) })
     } else {
-      setPos({ left, width, bottom: window.innerHeight - r.top + gap, maxHeight: Math.max(80, spaceAbove) })
+      setPos({ center, maxWidth, bottom: window.innerHeight - r.top + gap, maxHeight: Math.max(80, spaceAbove) })
     }
   }, [])
 
   useLayoutEffect(() => {
     if (open) place()
   }, [open, place, tools.length])
+
+  // Clear the measured position whenever the popover closes, so the next open
+  // starts from a fresh measurement instead of a stale size/offset.
+  useEffect(() => {
+    if (open) return
+    setPos(null)
+    setLeft(null)
+    setPreview(null)
+  }, [open])
+
+  // Centre the content-sized panel on its row and keep it inside the viewport.
+  // Re-measured through a ResizeObserver so a content change (activity facts
+  // or tracked tools updating, a long description wrapping) re-centres it.
+  useLayoutEffect(() => {
+    if (!open || !pos) return
+    const el = panelRef.current
+    if (!el) return
+    const recenter = () => {
+      const w = el.getBoundingClientRect().width
+      const ideal = pos.center - w / 2
+      const next = Math.max(PANEL_MARGIN, Math.min(ideal, window.innerWidth - w - PANEL_MARGIN))
+      setLeft((prev) => (prev !== null && Math.abs(prev - next) < 0.5 ? prev : next))
+    }
+    recenter()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(recenter)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [open, pos])
 
   useEffect(() => {
     if (!open) return
@@ -337,14 +373,12 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   const asyncCount = visibleTools.filter(tool => tool.park_cause === 'async').length
   if (asyncCount > 0) details.push({ title: t('worker.activity.detail.async.title'), desc: t('worker.activity.detail.async', { n: asyncCount }) })
   const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
-  // Highlighted small-heading chip: the sidebar's accent tint, matching the
-  // colored event tags the tool rows below already use.
+  // Plain highlighted heading: accent colour, semibold, no chip chrome. The
+  // grid column is sized to the widest heading, so every heading stays left
+  // aligned while all explanations start on one vertical line.
   const detailTitleStyle: React.CSSProperties = {
-    display: 'inline-block', flexShrink: 0, padding: '0 5px',
-    borderRadius: 4, border: '1px solid ' + withAlphaColor(colors.sidebarAccent, dark ? 0.38 : 0.28),
-    background: withAlphaColor(colors.sidebarAccent, dark ? 0.16 : 0.10),
     color: colors.sidebarAccent, fontSize: fontSizes.xs, lineHeight: '16px',
-    fontWeight: 600, whiteSpace: 'nowrap',
+    fontWeight: 600, whiteSpace: 'nowrap', textAlign: 'left',
   }
 
   return (
@@ -392,8 +426,11 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
           onScroll={() => setPreview(null)}
           style={{
             position: 'fixed',
-            left: pos.left,
-            width: pos.width,
+            left: left ?? 0,
+            width: 'max-content',
+            maxWidth: pos.maxWidth,
+            // Hidden until the width is measured and the panel is centred.
+            visibility: left === null ? 'hidden' : 'visible',
             top: pos.top,
             bottom: pos.bottom,
             maxHeight: pos.maxHeight,
@@ -419,17 +456,20 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
             <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>{t('worker.activity.details')}</span>
           </div>
           {details.length > 0 && (
+            // Heading + explanation per row share one line; the heading column
+            // is sized to the widest heading so every explanation starts at the
+            // same x. A long explanation wraps in its own column.
             <div style={{
-              padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 5,
+              padding: '8px 10px', display: 'grid',
+              gridTemplateColumns: 'max-content minmax(0, 1fr)',
+              columnGap: 6, rowGap: 5, alignItems: 'baseline',
               borderBottom: visibleTools.length > 0 ? '1px solid ' + colors.borderLight : undefined,
             }}>
               {details.map((item, idx) => (
-                // Heading and explanation share one line; a long explanation
-                // wraps under itself beside the heading.
-                <div key={idx} data-activity-detail="" style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+                <Fragment key={idx}>
                   <span data-activity-detail-title="" style={detailTitleStyle}>{item.title}</span>
                   <span data-activity-detail-desc="" style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: '16px', minWidth: 0, wordBreak: 'break-word' }}>{item.desc}</span>
-                </div>
+                </Fragment>
               ))}
             </div>
           )}
