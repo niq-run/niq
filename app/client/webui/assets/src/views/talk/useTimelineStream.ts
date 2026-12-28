@@ -14,6 +14,7 @@ import { loadEventsBefore } from '../../services/api'
 import type { EventPayload } from '../../types'
 import { getRoundMeta } from '../../components/talk/talk-utils'
 import { isVisibleRow } from './timeline'
+import { createStreamFinalizer, isStreamDelta } from './streaming'
 
 // One history page, and the frame size older events are merged in. A single
 // 100-row commit spends ~100ms mounting rows and parsing markdown (a visible
@@ -149,10 +150,31 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
   // trim are one render and never flash an oversized list. The dropped events
   // are older history still in the store, so the "no older history" latch is
   // cleared to let the reader page them back.
+  //
+  // The window counts DURABLE events only. Stream deltas (thinking/text deltas
+  // and tool partials) never render as rows: counting them let a long in-flight
+  // reply push committed conversation history out of the window, even though
+  // the DOM it added was one live block. Deltas of a finalized phase are
+  // pruned when the terminal event lands (see the stream handler), so what is
+  // left in the list is the live tail's frames plus the durable window.
   const trimLive = useCallback((list: EventPayload[]): EventPayload[] => {
-    const { trimHigh, trimLow } = cfgRef.current
+    const { trimHigh, trimLow, key } = cfgRef.current
     if (!followingRef.current || list.length <= trimHigh) return list
-    let start = list.length - trimLow
+    // Only the talk view consumes deltas into live blocks; the events view
+    // renders every frame as its own table row, so there they count as durable.
+    const talk = key.startsWith('talk-')
+    const durableOf = (e: EventPayload) => !talk || !isStreamDelta(e)
+    let durable = 0
+    for (const e of list) if (durableOf(e)) durable++
+    if (durable <= trimHigh) return list
+    // Keep roughly trimLow durable events from the tail, then walk back to a
+    // visible row so a folded run is never cut in half.
+    let keep = 0
+    let start = list.length
+    while (start > 0 && keep < trimLow) {
+      start--
+      if (durableOf(list[start])) keep++
+    }
     while (start > 0 && !isVisibleRow(list[start])) start--
     if (start <= 0) return list
     markNoMore(false)
@@ -268,6 +290,17 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
       return !!evt.request_id && uiQueryIds.has(evt.request_id)
     }
 
+    // Talk stream: which stream phases have already published their terminal
+    // event. Once a trace's thinking phase has a reason.thinking, its
+    // thinking_delta frames can never be displayed again (computeStreamingTraces
+    // ignores deltas after the terminal); likewise reason.text_delta after
+    // reason.response, and request.progressed after a terminal request answer.
+    // Dropping those frames when the terminal lands keeps the timeline (and the
+    // per-render scans over it) proportional to durable events instead of
+    // session-lifetime delta traffic. Seeded from the current timeline so a
+    // kept-across-scope / reconnected subscription keeps the verdict.
+    const finalizer = createStreamFinalizer(talkStream ? eventsRef.current : [])
+
     const connect = () => {
       if (disposed) return
       const src = new EventSource(url)
@@ -332,6 +365,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         if (seenRef.current.has(evt.id)) return
         if (talkStream && isUiHousekeeping(evt)) return
         if (isWatchdogNoise(evt)) return
+        // Talk stream: a delta whose phase already finalized can never render;
+        // drop it on arrival and remember its id so redelivery stays ignored.
+        if (talkStream && finalizer.isDeadDelta(evt)) {
+          seenRef.current.add(evt.id)
+          return
+        }
         // In-order delivery is the common case: append without the full sort.
         // Only a genuinely out-of-order event falls back to mergeEvents.
         const before = eventsRef.current
@@ -347,6 +386,12 @@ export function useTimelineStream(cfg: TimelineStreamConfig): TimelineStream {
         } else {
           next = mergeEvents(before, [evt])
           seenRef.current = new Set(next.map((e) => e.id))
+        }
+        // A terminal event retires the deltas that built its live block: drop
+        // them from the same commit (no second render, no visual change — the
+        // terminal payload carries the committed content).
+        if (talkStream && finalizer.finalizeFrom(evt)) {
+          next = next.filter((e) => !finalizer.isDeadDelta(e))
         }
         const trimmed = trimLive(next)
         if (trimmed !== next) {

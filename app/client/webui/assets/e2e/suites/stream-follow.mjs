@@ -20,9 +20,11 @@ export default async function run({ check, log }) {
     const mk = eventFactory()
     const send = (id, type, extra = {}) => page.js(`window.__injectEvt(${JSON.stringify(mk(id, type, WORKER, extra))})`)
     const words = ['流式', '回归', '滚动', '保持', '不', '跳动', '未读', '提示', '稳定']
+    let streamed = ''
     const pushText = async (trace, i, count = 55) => {
       let chunk = ''
       for (let k = 0; k < count; k++) chunk += words[(i * 3 + k) % words.length]
+      streamed += chunk + '\n\n'
       await send('fl-d' + trace + '-' + i, 'reason.text_delta', { trace_id: trace, payload: { delta: chunk + '\n\n' } })
     }
     const snap = () => page.js(`(() => {
@@ -80,9 +82,13 @@ export default async function run({ check, log }) {
 
     // 3. Terminal response: a new visible tail. Still no yank; unread dot on;
     // the provisional live block is replaced by the committed response row.
+    // Like the real terminal event, its payload carries the full accumulated
+    // text, so swapping the live block for the committed row does not shrink
+    // the content below the scrolled-up viewport (which would clamp the
+    // scroll position to the bottom and legitimately re-enter follow mode).
     await send('fl-resp', 'reason.response', {
       trace_id: TRACE,
-      payload: { content: ['最终回复内容-流式回归测试'], meta: { duration_ms: 1234 } },
+      payload: { content: [streamed + '最终回复内容-流式回归测试'], meta: { duration_ms: 1234 } },
     })
     await page.wait(600)
     const tail = await snap()

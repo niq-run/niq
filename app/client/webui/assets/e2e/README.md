@@ -13,6 +13,8 @@ These suites protect the conversation stream's most fragile parts:
 | `stream-follow` | live deltas while scrolled up, unread dot on a new tail, live→committed response handoff, re-pinning after jump |
 | `stream-pin` | pinned-at-bottom follow holds gap ≈ 0 on every frame across a long streaming burst |
 | `stream-integrity` | duplicate ids ignored, out-of-order events merged by (timestamp, id), watchdog/delivery envelopes never rendered, live trace cleanup on finalize |
+| `stream-model` | pure streaming model (`views/talk/streaming.ts`): finalized delta pruning leaves live traces/partials unchanged, dead-on-arrival frames, finalizer transitions (requires the Vite dev server) |
+| `talk-window` | live-window trim: durable overflow past the cap trims while following (pinned, no auto history fetch), a long delta burst never pushes durable history out, late deltas after a terminal are dead, durable overflow still trims |
 | `talk-pagination` | near-top history prefetch with loading dots and anchor stability across chunks, one page per gesture (hold latch), fresh wheel gesture, strict cursors to exhaustion, audit of rendered blocks against loaded pages, manual “load earlier” on a fitted timeline |
 | `events-list` | events table paging: near-top prefetch, prepend anchor stability, one page per gesture |
 | `timeline-model` | pure timeline model (`views/talk/timeline.ts`): folding, live row placement, block-key stability, visible-row rules (requires the Vite dev server) |
