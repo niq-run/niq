@@ -1,6 +1,6 @@
 // Shared visual grammar for every inline placeholder chip (skill/program
-// reference, @-mention, pasted image) and the hover card that shows a chip's
-// details. The composer widgets build their DOM directly with these helpers,
+// reference, @-mention, pasted image/file) and the hover card that shows a
+// chip's details. The composer widgets build their DOM directly with these helpers,
 // while the transcript's React component reuses the same style objects, so
 // both surfaces stay pixel-identical.
 import type { CSSProperties } from 'react'
@@ -406,18 +406,25 @@ export function imageHoverContent(info: ImageChipInfo, t: Translate): HoverCardC
 }
 
 export interface FileChipInfo {
-  name: string
-  path: string
+  n?: number
+  raw?: string
+  name?: string
+  path?: string
   size?: number
 }
 
 export function fileHoverContent(info: FileChipInfo, t: Translate): HoverCardContent {
   const fields: HoverField[] = []
+  // An inline `[文件 #n]` chip is identified by its number, so its name sits
+  // in the fields (mirroring the image card); a staged chip has no number and
+  // keeps the filename as its header.
+  if (info.n && info.name) fields.push({ label: t('talk.chip.detail.file'), value: info.name })
   if (info.path) fields.push({ label: t('talk.chip.detail.path'), value: info.path })
   const size = formatBytes(info.size)
   if (size) fields.push({ label: t('talk.chip.detail.size'), value: size })
+  if (info.raw) fields.push({ label: t('talk.chip.detail.sentence'), value: info.raw })
   return {
-    header: { kind: t('talk.file.kind'), name: info.name },
+    header: { kind: t('talk.file.kind'), name: info.n ? `#${info.n}` : (info.name || t('talk.file.kind')) },
     fields,
   }
 }

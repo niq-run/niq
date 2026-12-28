@@ -432,10 +432,10 @@ export interface McpToolInfo {
 // these become blocks of the structured worker.input "content" array.
 export type StagedAttachment =
   // `n` is the reference number shown in the draft as an inline token and on
-  // the attachment chip, so a message with several pictures stays tellable
+  // the attachment chip, so a message with several attachments stays tellable
   // apart in the text.
   | { id: string; kind: 'image'; name: string; mime: string; data: string; size: number; n?: number }
-  | { id: string; kind: 'file'; name: string; path: string; size: number }
+  | { id: string; kind: 'file'; name: string; path: string; size: number; n?: number }
 
 // InputContent is one block of the structured worker.input "content" array —
 // the llm-like shape HIW sends instead of the legacy <attachment> text

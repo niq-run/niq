@@ -27,7 +27,8 @@ import { mentionsIn, leadingMentions, mergeTargets, mentionName, mentionSpelling
 import { showChipHover, hideChipHover, imageHoverContent, fileHoverContent } from './placeholderChipStyle'
 
 // Attachment limits: images ride inline as base64, files go through
-// /api/upload and only their path enters the input.
+// /api/upload and only their path enters the message content; the draft
+// carries an inline reference token for both.
 const MAX_ATTACHMENTS = 4
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 // Images above this edge length are downscaled before embedding — the
@@ -373,9 +374,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
   // Live drag state: the pointer position the drag started at and the box
   // height at that moment (the new height is derived from the pointer delta).
   const resizeRef = useRef<{ startY: number; startH: number; h: number } | null>(null)
-  // Highest image reference number handed out in this draft. Reset with the
-  // attachment list (a send clears both).
-  const imageSeqRef = useRef(0)
+  // Highest attachment reference number handed out in this draft. Images and
+  // files share the sequence so every staged chip has a unique #n, and both
+  // reset with the attachment list (a send clears both).
+  const attachSeqRef = useRef(0)
   // Running staged-attachment count (attachments.length is the prop, which
   // is stale inside an async addFiles loop — a folder drop must cap against
   // what's already committed, not the value at render time).
@@ -388,7 +390,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     lastPropCount.current = attachments.length
     stagedCountRef.current = attachments.length
     // A cleared list is a sent message: the next draft numbers from #1 again.
-    if (attachments.length === 0) imageSeqRef.current = 0
+    if (attachments.length === 0) attachSeqRef.current = 0
   }
 
   // Talk partners: workers that consume worker.input — reason, and niq bridges. These are the mentionable / targetable workers in the
@@ -482,13 +484,14 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     return { data: url2.split(',')[1] || '', mime: 'image/jpeg', bytes: Math.round((url2.length - url2.indexOf(',')) * 0.75) }
   }
 
-  // Next reference number for a staged image. The draft keeps a "[图片 #n]"
-  // token at the caret where the picture was pasted, and the chip above the box
-  // carries the same number, so several pictures stay tellable apart.
-  const nextImageNo = () => {
-    let max = imageSeqRef.current
-    for (const a of attachments) if (a.kind === 'image' && (a.n ?? 0) > max) max = a.n ?? 0
-    imageSeqRef.current = max + 1
+  // Next reference number for a staged attachment. The draft keeps a
+  // "[图片 #n]" / "[文件 #n]" token at the caret where it was pasted, and the
+  // chip above the box carries the same number, so several attachments stay
+  // tellable apart.
+  const nextAttachmentNo = () => {
+    let max = attachSeqRef.current
+    for (const a of attachments) if ((a.n ?? 0) > max) max = a.n ?? 0
+    attachSeqRef.current = max + 1
     return max + 1
   }
 
@@ -507,7 +510,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             setAttachNote(t('talk.attach.tooLarge'))
             continue
           }
-          const n = nextImageNo()
+          const n = nextAttachmentNo()
           stage({ id: crypto.randomUUID(), kind: 'image', name: f.name, mime, data, size: bytes, n })
           // Leave the reference where the caret was: the picture itself lives in
           // the chip, the token marks its place in the sentence.
@@ -519,7 +522,11 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         setUploading(n => n + 1)
         try {
           const res = await uploadFile(f)
-          stage({ id: crypto.randomUUID(), kind: 'file', name: res.name, path: res.path, size: res.size })
+          const n = nextAttachmentNo()
+          stage({ id: crypto.randomUUID(), kind: 'file', name: res.name, path: res.path, size: res.size, n })
+          // Leave the reference where the caret was, as for images: the file
+          // block carries the path, the token marks its place in the sentence.
+          composerRef.current?.insertText(t('talk.file.token', { n }) + ' ')
         } catch (e) {
           setAttachNote((e as Error)?.message || t('talk.attach.uploadFailed'))
         } finally {
@@ -533,10 +540,10 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     const gone = attachments.find(a => a.id === id)
     hideChipHover(undefined, true)
     onAttachmentsChange(prev => prev.filter(a => a.id !== id))
-    // Drop the draft's token with the chip, or the message would reference a
-    // picture it no longer carries.
-    if (gone?.kind === 'image' && gone.n) {
-      const token = t('talk.image.token', { n: gone.n })
+    // Drop the draft's token with the chip, or the message would reference an
+    // attachment it no longer carries.
+    if (gone?.n) {
+      const token = t(gone.kind === 'image' ? 'talk.image.token' : 'talk.file.token', { n: gone.n })
       if (input.includes(token)) {
         onInputChange(input.replace(token + ' ', '').replace(token, ''))
       }
@@ -1267,9 +1274,9 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     }
     // Backspace on an empty draft walks up into the staged attachments: the
     // chips sit above the editor, so once there is no text left the key goes on
-    // into them (newest first), instead of doing nothing. A staged image's own
-    // "[Image #n]" reference token does not count as text.
-    const attachmentTokens = attachments.map(a => a.kind === 'image' && a.n ? t('talk.image.token', { n: a.n }) : '')
+    // into them (newest first), instead of doing nothing. A staged
+    // attachment's own "[Image #n]" / "[File #n]" token does not count as text.
+    const attachmentTokens = attachments.map(a => a.n ? t(a.kind === 'image' ? 'talk.image.token' : 'talk.file.token', { n: a.n }) : '')
     const draftText = attachmentTokens.reduce((s, tok) => (tok ? s.split(tok).join('') : s), input).trim()
     if (e.key === 'Backspace' && !composing && draftText === '' && attachments.length > 0) {
       removeAttachment(attachments[attachments.length - 1].id)
@@ -2401,7 +2408,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               ) : (
                 <span>{'📄'}</span>
               )}
-              {a.kind === 'image' && a.n && (
+              {a.n && (
                 <span style={{ color: colors.accent, flexShrink: 0 }}>{'#' + a.n}</span>
               )}
               <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>

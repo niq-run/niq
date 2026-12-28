@@ -621,6 +621,7 @@ export const zh: Record<StringKey, string> = {
   'talk.image.open': '点击放大查看',
   'talk.image.token': '[图片 #{n}]',
   'talk.image.kind': '图片',
+  'talk.file.token': '[文件 #{n}]',
   'talk.attach.uploading': '上传中…',
   'talk.attach.tooMany': '最多 4 个附件',
   'talk.attach.tooLarge': '图片超过 5MB 限制',

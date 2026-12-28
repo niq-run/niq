@@ -624,6 +624,7 @@ export const en = {
   'talk.image.open': 'click to open',
   'talk.image.token': '[Image #{n}]',
   'talk.image.kind': 'Image',
+  'talk.file.token': '[File #{n}]',
   'talk.attach.uploading': 'Uploading…',
   'talk.attach.tooMany': 'At most 4 attachments',
   'talk.attach.tooLarge': 'Image exceeds the 5MB limit',

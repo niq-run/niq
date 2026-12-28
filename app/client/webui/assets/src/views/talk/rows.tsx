@@ -24,7 +24,7 @@ import WorkerBadge from './WorkerBadge'
 import MentionTarget from './MentionTarget'
 import type { RowCtx } from './RowCtx'
 import PlaceholderChip from '../../components/talk/PlaceholderChip'
-import { referenceHoverContent, imageHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
+import { referenceHoverContent, imageHoverContent, fileHoverContent, workerHoverContent } from '../../components/talk/placeholderChipStyle'
 import { parsePlaceholders, resolveReferenceInfo, type ReferenceInfo } from '../../services/references'
 
 // ── Row rendering ──
@@ -83,18 +83,20 @@ export function RowBadge({ ctx, workerId, showBadge, alignRight, extraPad = fals
 const THUMB_H = 140
 
 // The echoed user message carries the exact text that was sent: reference
-// sentences, mid-body @-mentions and pasted image tokens. Replace all of them
-// with the same placeholder chips the composer shows; plain messages keep the
-// markdown renderer.
+// sentences, mid-body @-mentions and pasted image/file tokens. Replace all of
+// them with the same placeholder chips the composer shows; plain messages keep
+// the markdown renderer.
 type TranscriptImage = { src: string; name?: string; size?: number }
+type TranscriptFile = { name?: string; path: string; size?: number }
 
-function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
+function InputMessageBody({ content, dark, colors, t, mentions, imageByNo, fileByNo }: {
   content: string
   dark: boolean
   colors: RowCtx['colors']
   t: RowCtx['t']
   mentions: RowCtx['mentionSpellings']
   imageByNo: Record<number, TranscriptImage>
+  fileByNo: Record<number, TranscriptFile>
 }) {
   const md = makeMdComponents(dark, colors)
   const parts = parsePlaceholders(content, mentions)
@@ -143,6 +145,26 @@ function InputMessageBody({ content, dark, colors, t, mentions, imageByNo }: {
                 src: img?.src,
                 name: img?.name,
                 size: img?.size,
+              }, t)}
+            />
+          )
+        }
+        if (p.type === 'file') {
+          const file = fileByNo[p.n]
+          return (
+            <PlaceholderChip
+              key={i}
+              kindLabel={t('talk.file.kind')}
+              name={`#${p.n}`}
+              dataKind="file"
+              sentence={p.raw}
+              colors={colors}
+              hover={() => fileHoverContent({
+                n: p.n,
+                raw: p.raw,
+                name: file?.name || file?.path,
+                path: file?.path,
+                size: file?.size,
               }, t)}
             />
           )
@@ -206,9 +228,21 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
   }
   tokenNos.sort((a, b) => a - b)
   tokenNos.forEach((n, i) => { if (images[i]) imageByNo[n] = images[i] })
-  const files = parsed.attachments
-    .filter((a) => a.kind !== 'image')
-    .map((a) => a.name || a.path)
+  const fileAttachments: TranscriptFile[] = parsed.attachments
+    .filter((a) => a.kind === 'file')
+    .map((a) => ({ name: a.name || a.path || '', path: a.path || '', size: a.size }))
+  const files = fileAttachments.map((a) => a.name || a.path)
+  // Match each "[文件 #N]" token to its staged file the same way images pair
+  // with their tokens: both sides are in staging order, ascending by #N.
+  const fileByNo: Record<number, TranscriptFile> = {}
+  const fileTokenNos: number[] = []
+  const fileTokenRe = /\[(?:文件|File) #(\d+)\]/g
+  for (let m: RegExpExecArray | null; (m = fileTokenRe.exec(content)) !== null;) {
+    const n = Number(m[1])
+    if (!fileTokenNos.includes(n)) fileTokenNos.push(n)
+  }
+  fileTokenNos.sort((a, b) => a - b)
+  fileTokenNos.forEach((n, i) => { if (fileAttachments[i]) fileByNo[n] = fileAttachments[i] })
   return (
     <div key={evt.id} data-evt-id={evt.id} data-align={alignRight ? 'right' : undefined} style={{ marginBottom: 6, ...rowBox(ctx, alignRight) }}>
       <RowBadge ctx={ctx} workerId={evt.worker_id} showBadge={showBadge} alignRight={alignRight} extraPad />
@@ -268,7 +302,7 @@ function InputRow({ evt, alignRight, showBadge, ctx }: { evt: EventPayload; alig
         </div>
         <div className="md-content">
           {reminder && <SystemReminderBlock reminder={reminder} />}
-          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} /> : null}
+          {content ? <InputMessageBody content={content} dark={ctx.dark} colors={colors} t={t} mentions={ctx.mentionSpellings} imageByNo={imageByNo} fileByNo={fileByNo} /> : null}
         </div>
         {parsed.attachments.length > 0 && (
           <div style={{ marginTop: 6 }}>
