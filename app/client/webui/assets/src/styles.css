@@ -247,9 +247,10 @@ html, body {
 .btn-send:hover { opacity: 0.75; }
 .btn-stop:hover { opacity: 0.75; }
 /* Split send + mode arrow: the left half keeps the send affordance while the
-   right segment is the mode dropdown; each keeps its own rounded outer corner. */
-.btn-send-split-main { border-radius: 4px 0 0 4px !important; }
-.btn-send-split-arrow { border-radius: 0 4px 4px 0 !important; }
+   right segment is the mode dropdown. The composer's controls are all sharp
+   (no rounded corners), matching the rest of the input box. */
+.btn-send-split-main { border-radius: 0 !important; }
+.btn-send-split-arrow { border-radius: 0 !important; }
 .btn-send-split-arrow:hover { opacity: 0.75; }
 
 /* ── Controls: one small radius ──
@@ -265,7 +266,8 @@ button { border-radius: 4px !important; }
    of the global 4px button corners so the 18px-tall track stays a pill. */
 button.niq-switch { border-radius: 9px !important; }
 /* Conversation content blocks/controls (tables, Mermaid, full-screen readers)
-   use square corners, overriding the global button rounding. */
+   and the composer's controls use square corners, overriding the global
+   button rounding. `[data-niq-sharp]` marks such a surface. */
 .talk-scroll button, [data-niq-sharp] button { border-radius: 0 !important; }
 /* A control that is a circle by design (the floating jump-to-bottom arrows):
    the global button rule above must not square it off. */
