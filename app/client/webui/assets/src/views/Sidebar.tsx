@@ -2246,9 +2246,13 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     // when the slot has no width so both lines end on the same edge.
     const hasStatus = !!workerActivityLabel(w)
     const dotsShown = isMobile || (!hasStatus && rowLive(rowKey))
+    // The live activity pill already says work is in flight; an unread
+    // completion dot beside it would contradict it (and is hidden in
+    // rowTrailing). Keep this width calculation in step with that rule.
+    const unreadShown = !!unreadWorkers?.has(w.id) && !hasStatus
     const trailingWidth = dotsShown
       ? ROW_DOTS_BTN
-      : (workerHasMeta(w) || !!unreadWorkers?.has(w.id) ? 0 : 18)
+      : (workerHasMeta(w) || unreadShown ? 0 : 18)
     const rowEndCollapsed = doubleLine && trailingWidth === 0
     const checkbox = workerSelectMode !== 'single' ? (
       <CheckBox active={isActive} accent={colors.sidebarAccent} border={colors.border} size={checkSize} style={{ marginTop: doubleLine ? 0 : 2 }} />
@@ -2371,7 +2375,11 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     const hasStatus = !!workerActivityLabel(w)
     const live = isMobile || (!hasStatus && rowLive(rowKey))
     const hasMeta = workerHasMeta(w)
-    const unread = !!unreadWorkers?.has(id)
+    // A live activity pill (工作中 / 压缩中 / 限流重试中 …) replaces the unread
+    // dot: the worker is evidently still working, so an "unread completion"
+    // marker next to the status would read as a contradiction. The unread
+    // state itself is kept and shows once the status pill clears.
+    const unread = !hasStatus && !!unreadWorkers?.has(id)
     return (
       <span
         style={{

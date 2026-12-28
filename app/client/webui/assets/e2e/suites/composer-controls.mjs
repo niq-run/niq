@@ -2,9 +2,9 @@
 // corners) — target chip, mention button, stop, the split send + mode arrow,
 // the expand chevron and any staged-attachment chips — unified with the
 // conversation's sharp content controls. Popup panels keep their own radius.
-import { openBrowserPage, openTalk, clickAt, pressEscape } from '../lib/harness.mjs'
+import { openBrowserPage, openTalk, clickAt, pressEscape, mouseMove } from '../lib/harness.mjs'
 
-export const meta = { name: 'composer-controls', description: 'composer controls are square (0px radius) across the inputbox action row and chevron' }
+export const meta = { name: 'composer-controls', description: 'composer controls are square; mode dropdown opens on arrow hover with an upward chevron' }
 
 export default async function run({ check, log }) {
   const page = await openBrowserPage({ width: 1440, height: 1000 })
@@ -56,6 +56,53 @@ export default async function run({ check, log }) {
     await pressEscape(page)
     await page.wait(200)
     check(!(await page.js(`!!document.querySelector('.picker-dropdown')`)), 'Escape closes the target picker')
+
+    // ── Mode dropdown: hover opens it above the arrow, and the chevron points
+    // up while expanded (back down when closed). ──
+    const arrow = await page.js(`(() => {
+      const b = document.querySelector('[data-picker-trigger="mode"]')
+      const r = b.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, expanded: b.getAttribute('aria-expanded'), transform: getComputedStyle(b.querySelector('svg')).transform }
+    })()`)
+    check(arrow.expanded === 'false' && arrow.transform === 'none', 'mode dropdown starts closed with the chevron pointing down', arrow)
+    await mouseMove(page, arrow.x, arrow.y)
+    await page.wait(350)
+    const hover = await page.js(`(() => {
+      const b = document.querySelector('[data-picker-trigger="mode"]')
+      const p = document.querySelector('.picker-dropdown')
+      const br = b.getBoundingClientRect()
+      const pr = p ? p.getBoundingClientRect() : null
+      return {
+        expanded: b.getAttribute('aria-expanded'), dropdown: !!p,
+        transform: getComputedStyle(b.querySelector('svg')).transform,
+        above: !!pr && pr.bottom <= br.top + 1,
+        rect: pr ? { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 } : null,
+      }
+    })()`)
+    log('hover mode arrow:', JSON.stringify(hover))
+    check(hover.expanded === 'true' && hover.dropdown, 'hovering the mode arrow expands the mode dropdown', hover)
+    check(hover.transform !== 'none', 'the chevron rotates to point up while the dropdown is expanded', hover.transform)
+    check(hover.above, 'the mode dropdown opens upward above the control (matching the up chevron)', hover.above)
+
+    await mouseMove(page, hover.rect.x, hover.rect.y)
+    await page.wait(300)
+    check(!!(await page.js(`!!document.querySelector('.picker-dropdown')`)), 'moving the pointer into the mode dropdown keeps it open')
+
+    await mouseMove(page, 600, 300)
+    await page.wait(450)
+    const left = await page.js(`(() => {
+      const b = document.querySelector('[data-picker-trigger="mode"]')
+      return { expanded: b.getAttribute('aria-expanded'), dropdown: !!document.querySelector('.picker-dropdown'), transform: getComputedStyle(b.querySelector('svg')).transform }
+    })()`)
+    check(left.expanded === 'false' && !left.dropdown && left.transform === 'none', 'leaving the arrow and dropdown closes it and restores the down chevron', left)
+
+    // Hover reopens; a click on the arrow while open still toggles it closed.
+    await mouseMove(page, arrow.x, arrow.y)
+    await page.wait(300)
+    check(!!(await page.js(`!!document.querySelector('.picker-dropdown')`)), 'hovering the arrow again reopens the mode dropdown')
+    await clickAt(page, arrow.x, arrow.y)
+    await page.wait(300)
+    check(!(await page.js(`!!document.querySelector('.picker-dropdown')`)), 'clicking the arrow while it is open closes the mode dropdown')
   } finally {
     await page.close()
   }

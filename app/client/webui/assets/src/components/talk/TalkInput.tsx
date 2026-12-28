@@ -322,6 +322,22 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
   const skillsVersion = useSkillsVersion()
   const programsVersion = useProgramsVersion()
   const [modeOpen, setModeOpen] = useState(false)
+  // Hover-to-open for the split send control's mode arrow (mouse only, like
+  // MenuButton): resting on the arrow opens the mode list, moving into the
+  // panel keeps it open, leaving both closes it after a short grace period.
+  // Touch keeps the click toggle.
+  const modeHoverClose = useRef(0)
+  const cancelModeHoverClose = useCallback(() => window.clearTimeout(modeHoverClose.current), [])
+  const scheduleModeHoverClose = useCallback(() => {
+    window.clearTimeout(modeHoverClose.current)
+    modeHoverClose.current = window.setTimeout(() => setModeOpen(false), 180)
+  }, [])
+  const openModeOnHover = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') return
+    window.clearTimeout(modeHoverClose.current)
+    setModeOpen(true)
+  }
+  useEffect(() => () => window.clearTimeout(modeHoverClose.current), [])
   // Narrow composer: the action row never wraps. As width runs out the
   // controls fold into the "More" menu one at a time in their right-to-left
   // visual order: Stop, then Mention, then the context readout, then the
@@ -2784,10 +2800,13 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
           />
           <button
             data-picker-trigger="mode"
+            onPointerEnter={openModeOnHover}
+            onMouseLeave={scheduleModeHoverClose}
             onClick={(e) => {
               e.stopPropagation()
               if (menuOpen) closeSlashMenu()
               setMoreOpen(false)
+              cancelModeHoverClose()
               setModeOpen(v => !v)
             }}
             title={currentModeHint || t('talk.input.mode.header')}
@@ -2810,20 +2829,29 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
               flexShrink: 0,
             }}
           >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            {/* The mode list opens upward above the composer, so the chevron
+                points up while expanded and returns down when closed. */}
+            <svg
+              width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"
+              style={{ transform: modeOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}
+            >
               <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
           {modeOpen && (
-            <div style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}>
+            <div
+              onMouseEnter={cancelModeHoverClose}
+              onMouseLeave={scheduleModeHoverClose}
+              style={{ position: 'absolute', right: 0, bottom: '100%', marginBottom: 4, zIndex: 100 }}
+            >
               <PickerDropdown
                 header={t('picker.header.mode')}
                 options={modeOptions}
                 selectedId={inputMode}
-                onSelect={(id) => { onModeChange(id); setModeOpen(false) }}
+                onSelect={(id) => { cancelModeHoverClose(); onModeChange(id); setModeOpen(false) }}
                 width={modePickerWidth}
                 fitContent
-                onDismiss={() => setModeOpen(false)}
+                onDismiss={() => { cancelModeHoverClose(); setModeOpen(false) }}
                 outsideIgnore={(target) => !!target.closest('[data-picker-trigger="mode"]')}
               />
             </div>

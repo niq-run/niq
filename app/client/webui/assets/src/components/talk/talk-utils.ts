@@ -883,6 +883,11 @@ export interface TurnInput {
   // One-line preview for the picker; empty for attachment-only inputs.
   text: string
   hasAttachments: boolean
+  // Full stored body (system reminders included) and sender, so the reply's
+  // quote block can show this message itself when it is picked as the turn's
+  // start instead of the default trigger.
+  fullText?: string
+  workerId?: string
 }
 
 export interface TurnInputScan {
@@ -892,14 +897,19 @@ export interface TurnInputScan {
   earlierCountByResponse: Record<string, number>
 }
 
-const turnInputPreviewCache = new WeakMap<EventPayload, { text: string; hasAttachments: boolean }>()
+const turnInputPreviewCache = new WeakMap<EventPayload, { text: string; hasAttachments: boolean; fullText: string; workerId: string }>()
 
-function turnInputPreview(evt: EventPayload): { text: string; hasAttachments: boolean } {
+function turnInputPreview(evt: EventPayload): { text: string; hasAttachments: boolean; fullText: string; workerId: string } {
   const cached = turnInputPreviewCache.get(evt)
   if (cached) return cached
   const parsed = inputContent(evt)
   const body = splitSystemReminder(parsed.text).content
-  const preview = { text: oneLine(body, 48), hasAttachments: parsed.attachments.length > 0 }
+  const preview = {
+    text: oneLine(body, 48),
+    hasAttachments: parsed.attachments.length > 0,
+    fullText: parsed.text,
+    workerId: evt.worker_id,
+  }
   turnInputPreviewCache.set(evt, preview)
   return preview
 }
@@ -925,6 +935,8 @@ export function buildTurnInputScan(events: EventPayload[]): TurnInputScan {
           timestamp: evt.timestamp,
           text: preview.text,
           hasAttachments: preview.hasAttachments,
+          fullText: preview.fullText,
+          workerId: preview.workerId,
         })
         // The trigger itself is the current start, so earlier choices are the
         // inputs before it (not including this one).

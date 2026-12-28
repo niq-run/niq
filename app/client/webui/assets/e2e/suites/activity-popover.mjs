@@ -48,6 +48,9 @@ export default async function run({ check, log }) {
             const j = await res.clone().json()
             if (Array.isArray(j)) {
               for (const w of j) if (w.id === ${JSON.stringify(WORKER)}) w.activity = window.__mockActivity
+              // A second, idle worker that is marked unread: its row must still
+              // show the unread dot, unlike the working row above.
+              if (!j.some(w => w.id === 'e2e-other')) j.push({ id: 'e2e-other', type: 'reason', label: 'E2E 其他', online: true })
               return new Response(JSON.stringify(j), { status: res.status, headers: { 'Content-Type': 'application/json' } })
             }
           } catch { /* keep the real response */ }
@@ -56,7 +59,7 @@ export default async function run({ check, log }) {
       }
     })()` })
 
-    await openTalk(page, { clear: true })
+    await openTalk(page, { clear: true, extra: { 'niq-unread-workers': JSON.stringify([WORKER, 'e2e-other']) } })
     await page.waitFor(`!!document.querySelector('[data-worker-activity-label]')`, 15000)
     await page.wait(400)
 
@@ -159,6 +162,22 @@ export default async function run({ check, log }) {
     await mouseMove(page, 1200, 500)
     await page.wait(450)
     check(!(await page.js(`!!document.querySelector('[data-popover="activity-status"]')`)), 'moving the pointer away closes the popover')
+
+    // A live activity pill replaces the unread completion dot; an idle worker
+    // that still carries unread state keeps its dot.
+    const dots = await page.js(`(() => ({
+      working: {
+        label: !!document.querySelector('[data-worker-row="${WORKER}"] [data-worker-activity-label]'),
+        unread: !!document.querySelector('[data-worker-row="${WORKER}"] [data-worker-unread]'),
+      },
+      other: {
+        label: !!document.querySelector('[data-worker-row="e2e-other"] [data-worker-activity-label]'),
+        unread: !!document.querySelector('[data-worker-row="e2e-other"] [data-worker-unread]'),
+      },
+    }))()`)
+    log('unread dots:', JSON.stringify(dots))
+    check(dots.working.label && !dots.working.unread, 'a worker showing a working/activity status pill hides its unread dot', dots.working)
+    check(dots.other.unread && !dots.other.label, 'an idle worker with unread state still shows the unread dot', dots.other)
   } finally {
     await page.close()
   }

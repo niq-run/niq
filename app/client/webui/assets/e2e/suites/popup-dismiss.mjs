@@ -18,6 +18,12 @@ async function clickEl(page, sel) {
   await clickAt(page, box.x, box.y)
 }
 
+// Activate a trigger without moving the pointer onto it. The mode arrow opens
+// on mouse hover too (composer-controls covers that), so a real mouse click
+// there would hover-open and then click-toggle closed; these checks exercise
+// the click/keyboard toggle and outside-dismiss paths directly.
+const activate = (page, sel) => page.js(`document.querySelector(${JSON.stringify(sel)}).click()`)
+
 const state = (page) => page.js(`(() => ({
   pickers: document.querySelectorAll('.picker-dropdown').length,
   backdrops: document.querySelectorAll('[data-popup-backdrop]').length,
@@ -91,24 +97,27 @@ async function testMobile({ check, log }) {
     await page.wait(200)
     check((await state(page)).pickers === 0, 'mobile: target trigger toggles its picker closed')
 
-    // 5. Mode picker: blank closes; trigger toggles closed.
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    // 5. Mode picker: blank closes; trigger toggles closed. Activate without
+    //    moving the pointer (mouse hover on the arrow opens it; see
+    //    composer-controls), so this exercises the tap/click toggle path.
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
     check((await state(page)).pickers === 1, 'mobile: mode picker opens')
     await clickBlank(page, 20, 140)
     await page.wait(150)
     check((await state(page)).pickers === 0, 'mobile: mode picker closes on blank click')
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
     check((await state(page)).pickers === 0, 'mobile: mode trigger toggles its picker closed')
 
-    // 6. With the mention backdrop open, a tap on the mode trigger hits the
-    //    backdrop (closing mention) instead of passing through to the trigger.
+    // 6. With the mention backdrop open, a touch tap on the mode trigger hits
+    //    the backdrop (closing mention) instead of passing through to the
+    //    trigger (and a touch pointer never hover-opens the mode list).
+    const modeTap = await page.js(`(() => { const b = document.querySelector('[data-picker-trigger="mode"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
     await openMention()
-    await clickEl(page, '[data-picker-trigger="mode"]')
-    await page.wait(200)
+    await tap(modeTap.x, modeTap.y)
     check((await state(page)).pickers === 0, 'mobile: mention backdrop swallows a tap on another trigger')
     await clickBlank(page, 20, 140)
     await page.wait(150)
@@ -167,26 +176,27 @@ async function testDesktop({ check, log }) {
     await page.wait(150)
     check((await state(page)).pickers === 0, 'desktop: target trigger toggles its picker closed')
 
-    // Mode picker.
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    // Mode picker (activated without pointer hover — the arrow also opens on
+    // hover, covered by composer-controls).
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
     check((await state(page)).pickers === 1, 'desktop: mode picker opens')
     await clickBlank(page, 1200, 300)
     await page.wait(150)
     check((await state(page)).pickers === 0, 'desktop: mode picker closes on blank click')
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(150)
     check((await state(page)).pickers === 0, 'desktop: mode trigger toggles its picker closed')
 
     // Switching triggers replaces the open picker.
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
     await clickEl(page, '[data-picker-trigger="mention"]')
     await page.wait(200)
     check((await state(page)).pickers === 1, 'desktop: mode -> mention leaves one picker open')
-    await clickEl(page, '[data-picker-trigger="mode"]')
+    await activate(page, '[data-picker-trigger="mode"]')
     await page.wait(200)
     check((await state(page)).pickers === 1, 'desktop: mention -> mode leaves one picker open')
     await clickBlank(page, 1200, 300)

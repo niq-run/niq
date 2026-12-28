@@ -798,11 +798,6 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const streamKey = evt.trace_id ? `${evt.trace_id}:${evt.type}` : undefined
   const round = getRoundMeta(evt)
   const lineColor = dark ? 'rgba(128,128,128,0.3)' : 'rgba(128,128,128,0.25)'
-  const quoted = quotedText ? splitSystemReminder(quotedText) : null
-  const quoteLine = quotedText
-    ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(quotedText, 200))
-    : t('response.quote.loading')
-  const quoteFull = quotedText ? (quoted && quoted.content ? quoted.content : quotedText) : ''
 
   // Older inputs are paged directly from history ten at a time by the picker;
   // they never enter the rendered timeline or its pagination state.
@@ -813,6 +808,26 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
   const [olderError, setOlderError] = useState(false)
   const canPickStart = !!turnUsage && !!onPickTurnStart && ((turnInputCount ?? 0) > 0 || !!fetchOlderInputs)
   const initialEarlier = turnInputs && (turnInputCount ?? 0) > 0 ? turnInputs.slice(0, turnInputCount).reverse() : []
+
+  // A picked timing start replaces the quoted message: when the reader picks
+  // another message via 切换消息, the quote box above shows that message (its
+  // sender and body) instead of the trace's default trigger. Choosing 自动
+  // clears turnStartId and falls back to the default trigger resolved above.
+  const pickedStart = turnStartId
+    ? (olderInputs.find(inp => inp.id === turnStartId) ?? turnInputs?.find(inp => inp.id === turnStartId))
+    : undefined
+  const pickedText = pickedStart
+    ? (pickedStart.fullText || (pickedStart.hasAttachments ? t('turn.start.attachmentOnly') : pickedStart.text))
+    : ''
+  const shownQuotedText = pickedStart && pickedText ? pickedText : quotedText
+  const shownQuotedWorker = pickedStart && pickedText ? (pickedStart.workerId || '') : quotedWorker
+  const shownQuotedEvtId = pickedStart && pickedText ? pickedStart.id : quotedEvtId
+
+  const quoted = shownQuotedText ? splitSystemReminder(shownQuotedText) : null
+  const quoteLine = shownQuotedText
+    ? (quoted && quoted.content ? oneLine(quoted.content, 200) : oneLine(shownQuotedText, 200))
+    : t('response.quote.loading')
+  const quoteFull = shownQuotedText ? (quoted && quoted.content ? quoted.content : shownQuotedText) : ''
   const loadOlder = () => {
     if (!fetchOlderInputs || olderLoadingRef.current || olderDone) return
     const anchor = olderInputs.length > 0
@@ -859,7 +874,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
     }
   }, [tipAt])
   const showQuoteTip = (e: React.MouseEvent<HTMLElement>) => {
-    if (!quotedText) return
+    if (!shownQuotedText) return
     window.clearTimeout(tipTimer.current)
     const r = e.currentTarget.getBoundingClientRect()
     const vw = window.innerWidth || 520
@@ -873,7 +888,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
     tipTimer.current = window.setTimeout(() => setTipAt(null), 160)
   }
 
-  if (!quotedText && !quotePending) {
+  if (!shownQuotedText && !quotePending) {
     return (
       <div style={{ marginBottom: 6 }}>
         {/* No quote (a timer- or peer-triggered turn): the totals still belong
@@ -894,18 +909,20 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
           Clicking the quote or "回到消息" jumps to the source message; the
           "切换消息" text button opens the native timing-start dropdown. */}
       <div
-        onClick={quotedEvtId && onQuoteClick ? () => onQuoteClick(quotedEvtId!) : undefined}
-        title={quotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
+        data-response-quote=""
+        data-quote-evt-id={shownQuotedEvtId || undefined}
+        onClick={shownQuotedEvtId && onQuoteClick ? () => onQuoteClick(shownQuotedEvtId!) : undefined}
+        title={shownQuotedEvtId && onQuoteClick ? t('response.jump.tooltip') : undefined}
         style={{
-          // The quoted input is a message too: one surface throughout.
+          // The quoted input is a message too: one surface throughout, and
+          // read as normal text (upright, not an italic quotation).
           background: contentInputBg,
           border: '1px solid ' + colors.border,
           padding: isMobile ? '8px 10px' : '8px 14px',
           fontSize: fontSizes.sm,
           lineHeight: 1.5,
           color: colors.textDim,
-          fontStyle: 'italic',
-          cursor: quotedEvtId && onQuoteClick ? 'pointer' : undefined,
+          cursor: shownQuotedEvtId && onQuoteClick ? 'pointer' : undefined,
           whiteSpace: isMobile ? 'normal' : 'nowrap',
           overflow: 'hidden',
         }}
@@ -917,9 +934,9 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
               onMouseLeave={hideQuoteTip}
               style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, minWidth: 0, flex: '0 1 auto' }}
             >
-              {quotedWorker && (
-                <span style={{ color: colors.accent, fontWeight: 'bold', flexShrink: 0, fontStyle: 'normal' }}>
-                  @{quotedWorker}
+              {shownQuotedWorker && (
+                <span style={{ color: colors.accent, fontWeight: 'bold', flexShrink: 0 }}>
+                  @{shownQuotedWorker}
                 </span>
               )}
               {/* The ellipsis must live on the text span itself: text-overflow does
@@ -948,13 +965,13 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
                   defaultStartType={turnDefaultStartType}
                   onPickStart={onPickTurnStart}
                 />
-                {quotedEvtId && onQuoteClick && (
+                {shownQuotedEvtId && onQuoteClick && (
                   <TextButton
                     size="xs"
                     tone="dim"
                     title={t('response.jump.tooltip')}
                     style={{ padding: '1px 6px' }}
-                    onClick={(e) => { e.stopPropagation(); onQuoteClick(quotedEvtId) }}
+                    onClick={(e) => { e.stopPropagation(); onQuoteClick(shownQuotedEvtId) }}
                   >
                     {t('turn.start.menuJump')}
                   </TextButton>
@@ -981,7 +998,7 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
       {/* Response card */}
       <ResponseCard text={text} timestamp={showTimestamp ? evt.timestamp : undefined} durationMs={showTimestamp ? round?.durationMs : undefined} ttftMs={round?.ttftMs} dark={dark} colors={colors} t={t} viewShown={viewShown} onScrollToTop={onScrollToTop} onQuickSend={onQuickSend} retryWorkerId={retryable ? evt.worker_id : undefined} failure={failed} streaming={streaming} streamKey={streamKey} stickyTop={stickyTop} />
 
-      {tipAt && quotedText && createPortal(
+      {tipAt && shownQuotedText && createPortal(
         <div
           onMouseEnter={() => window.clearTimeout(tipTimer.current)}
           onMouseLeave={hideQuoteTip}
@@ -997,8 +1014,8 @@ export default function ResponseBlock({ evt, quotedText, quotedWorker, quotedEvt
             fontStyle: 'normal', textAlign: 'left',
           }}
         >
-          {quotedWorker && (
-            <div style={{ color: colors.accent, fontWeight: 'bold', marginBottom: 4 }}>@{quotedWorker}</div>
+          {shownQuotedWorker && (
+            <div style={{ color: colors.accent, fontWeight: 'bold', marginBottom: 4 }}>@{shownQuotedWorker}</div>
           )}
           {quoteFull}
         </div>,

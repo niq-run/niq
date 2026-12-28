@@ -9,21 +9,24 @@ export const meta = { name: 'mermaid-menu', description: 'mermaid export/copy me
 const MENU = `(() => { const m = document.querySelector('[data-popup-menu]'); if (!m) return null; const r = m.getBoundingClientRect(); return { items: [...m.querySelectorAll('[data-popup-idx]')].map(e => e.textContent.trim()), left: r.left, right: r.right, top: r.top, bottom: r.bottom } })()`
 
 async function centerDiagram(page) {
-  // A pending history anchor or a diagram still rendering can push the
-  // element out of view right after scrollIntoView; retry until it settles
-  // fully inside the viewport.
-  for (let k = 0; k < 8; k++) {
+  // A pending history anchor, a diagram still rendering, or the mobile top bar
+  // / sticky reply header can leave the button outside the viewport or covered
+  // right after scrollIntoView. Retry until the button is actually the hit
+  // target at its own centre (not just "roughly in the viewport").
+  for (let k = 0; k < 10; k++) {
     const state = await page.js(`(() => {
       const el = [...document.querySelectorAll('[data-mermaid-export]')].pop()
       if (!el) return null
       const r = el.getBoundingClientRect()
-      // Keep clear of the mobile top bar and the sticky reply header at the
-      // top of the scroller, which would otherwise cover the button.
-      if (r.top < 110 || r.bottom > innerHeight - 24) { el.scrollIntoView({ block: 'center' }); return { moved: true } }
-      return { moved: false, top: Math.round(r.top), bottom: Math.round(r.bottom) }
+      const x = r.left + r.width / 2, y = r.top + r.height / 2
+      const inside = r.top >= 8 && r.bottom <= innerHeight - 8 && r.left >= 0 && r.right <= innerWidth
+      const hit = inside ? document.elementFromPoint(x, y) : null
+      const ok = !!hit && (hit === el || el.contains(hit) || hit.closest('[data-mermaid-export]') === el)
+      if (!ok) { el.scrollIntoView({ block: 'center' }); return { ok: false, top: Math.round(r.top), bottom: Math.round(r.bottom) } }
+      return { ok: true, top: Math.round(r.top), bottom: Math.round(r.bottom) }
     })()`)
     await page.wait(300)
-    if (state && !state.moved) return true
+    if (state && state.ok) return true
   }
   return false
 }

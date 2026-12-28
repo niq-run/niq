@@ -29,6 +29,9 @@ export async function openPage(url, opts = {}) {
   await send('Runtime.enable')
   await send('Network.enable')
   await send('Network.setCacheDisabled', { cacheDisabled: true })
+  // Make this tab the active one so requestAnimationFrame is not throttled by
+  // a previously opened tab holding visibility (frame-sampled suites rely on it).
+  try { await send('Page.bringToFront') } catch { /* older endpoints */ }
   if (opts.width && opts.height) {
     await send('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: 1, mobile: false })
   }
