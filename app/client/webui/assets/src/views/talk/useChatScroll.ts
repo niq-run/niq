@@ -281,6 +281,13 @@ export function useChatScroll({ relevantEvents, events, onLoadMore, hasOlder = t
       lastHeight = sc.scrollHeight
       lastClient = sc.clientHeight
       lastTail = pinnedTailRef.current
+      // A pending history anchor must also absorb layout changes that arrive
+      // outside a React commit — a lazily loaded code highlighter, diagram or
+      // image above the reader finishing after the page merged. The commit
+      // layout effect already ran for the page itself; without this the late
+      // growth above the anchor would shift the rows the reader is looking at.
+      const pendingAnchor = prependAnchorRef.current
+      if (pendingAnchor && !settleScrollAnchor(sc, pendingAnchor)) prependAnchorRef.current = null
       if (!prepended || !userMovedRef.current) pinIfFollowing()
     }
     raf = requestAnimationFrame(tick)

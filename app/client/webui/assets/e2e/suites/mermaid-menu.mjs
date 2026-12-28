@@ -2,17 +2,60 @@
 // export menu on desktop (moving into the menu keeps it open, moving away
 // closes it); on a touch screen tapping the button opens it and tapping the
 // backdrop closes it. Skips when the conversation has no Mermaid diagram.
-import { Skip, openBrowserPage, openTalk, mouseMove } from '../lib/harness.mjs'
+import { Skip, openBrowserPage, openTalk, mouseMove, talkSnap } from '../lib/harness.mjs'
 
 export const meta = { name: 'mermaid-menu', description: 'mermaid export/copy menu hover (desktop) and tap/backdrop (mobile)' }
 
 const MENU = `(() => { const m = document.querySelector('[data-popup-menu]'); if (!m) return null; const r = m.getBoundingClientRect(); return { items: [...m.querySelectorAll('[data-popup-idx]')].map(e => e.textContent.trim()), left: r.left, right: r.right, top: r.top, bottom: r.bottom } })()`
 
+async function centerDiagram(page) {
+  // A pending history anchor or a diagram still rendering can push the
+  // element out of view right after scrollIntoView; retry until it settles
+  // fully inside the viewport.
+  for (let k = 0; k < 8; k++) {
+    const state = await page.js(`(() => {
+      const el = [...document.querySelectorAll('[data-mermaid-export]')].pop()
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      if (r.top < 16 || r.bottom > innerHeight - 16) { el.scrollIntoView({ block: 'center' }); return { moved: true } }
+      return { moved: false, top: Math.round(r.top), bottom: Math.round(r.bottom) }
+    })()`)
+    await page.wait(300)
+    if (state && !state.moved) return true
+  }
+  return false
+}
+
 async function requireDiagram(page) {
-  const found = await page.js(`!![...document.querySelectorAll('[data-mermaid-export]')].length`)
-  if (!found) throw new Skip('conversation has no Mermaid diagram to export')
-  await page.js(`(() => { const el = [...document.querySelectorAll('[data-mermaid-export]')].pop(); el.scrollIntoView({ block: 'center' }) })()`)
-  await page.wait(400)
+  // The diagram may be older than the initially loaded window: page backwards
+  // with the top-of-list wheel (one page per gesture) until one shows up.
+  for (let i = 0; i < 6; i++) {
+    if (await page.js(`!![...document.querySelectorAll('[data-mermaid-export]')].length`)) {
+      await centerDiagram(page)
+      return
+    }
+    const before = await talkSnap(page)
+    if (!before || before.blocks === 0) break
+    const pt = await page.js(`(() => { const el = document.querySelector('.talk-scroll'); const r = el.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 200 } })()`)
+    await page.js(`(() => { const sc = document.querySelector('.talk-scroll'); sc.scrollTop = 0; sc.dispatchEvent(new Event('scroll', { bubbles: true })) })()`)
+    await mouseMove(page, pt.x, pt.y)
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX: 0, deltaY: -120 })
+    // Wait for the older page to merge (or give up quickly when the store is
+    // exhausted / nothing changed).
+    const end = Date.now() + 1800
+    let grew = false
+    while (Date.now() < end) {
+      await page.wait(150)
+      const now = await talkSnap(page)
+      if (now && (now.blocks > before.blocks || now.sh !== before.sh)) { grew = true; break }
+    }
+    if (!grew) break
+    await page.wait(350)
+  }
+  if (!(await page.js(`!![...document.querySelectorAll('[data-mermaid-export]')].length`))) {
+    throw new Skip('conversation has no Mermaid diagram within the loaded history window')
+  }
+  await centerDiagram(page)
 }
 
 async function testDesktop({ check, log }) {

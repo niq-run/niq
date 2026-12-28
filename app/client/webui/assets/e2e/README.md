@@ -19,6 +19,7 @@ These suites protect the conversation stream's most fragile parts:
 | `events-list` | events table paging: near-top prefetch, prepend anchor stability, one page per gesture |
 | `timeline-model` | pure timeline model (`views/talk/timeline.ts`): folding, live row placement, block-key stability, visible-row rules (requires the Vite dev server) |
 | `mermaid-menu` | Mermaid diagram 导出 / 复制 menu: hover opens on the whole button (desktop), tap/backdrop on mobile |
+| `activity-popover` | sidebar working-status hover popover: every activity fact has a highlighted small heading inline with its description on one line; tracked tools keep their colored tags |
 | `popup-dismiss` | composer pickers dismiss on outside click/tap, stay open on inside clicks, toggle from their trigger |
 | `quick-send` | full-screen reader's quick-send popover outside-click dismissal and trigger toggle |
 | `theme-preview` | Theme Manager preview toggle, switching, exit, and cleanup on close/edit |

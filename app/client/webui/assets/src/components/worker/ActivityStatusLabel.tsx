@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTheme, fontSizes } from '../../theme'
+import { useTheme, fontSizes, withAlphaColor } from '../../theme'
 import { useI18n } from '../../i18n'
 import { fetchEventsByRequest } from '../../services/api'
 import type { EventPayload, TrackedTool, WorkerActivity } from '../../types'
@@ -164,7 +164,7 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
 // Hovering a tool item fetches that call's persisted events by call id and
 // shows a brief preview; clicking opens the event detail drawer.
 export default function ActivityStatusLabel({ workerId, workerName, workerType, label, activity, tools, onOpenEvent }: ActivityStatusLabelProps) {
-  const { colors } = useTheme()
+  const { dark, colors } = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PanelPos | null>(null)
@@ -324,16 +324,28 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   // pending calls and background async tasks. Other parked causes are
   // preempted waits kept only for late-result matching.
   const visibleTools = tools.filter(tool => tool.status === 'pending' || tool.park_cause === 'async')
-  const details: string[] = []
-  if (activity.reasoning) details.push(t('worker.activity.detail.reasoning'))
-  if (activity.pending_tools > 0) details.push(t('worker.activity.detail.tools', { n: activity.pending_tools }))
-  if (activity.unhandled > 0) details.push(t('worker.activity.detail.unhandled', { n: activity.unhandled }))
-  if (activity.urgent > 0) details.push(t('worker.activity.detail.urgent', { n: activity.urgent }))
-  if (activity.compacting) details.push(t('worker.activity.detail.compacting'))
-  if (activity.rate_limit_pending) details.push(t('worker.activity.detail.rateLimit', { n: activity.rate_limit_remaining }))
+  // Each fact is a small highlighted heading followed by its explanation on the
+  // same line, so the popover can be scanned by heading instead of reading
+  // every sentence.
+  const details: { title: string; desc: string }[] = []
+  if (activity.reasoning) details.push({ title: t('worker.activity.detail.reasoning.title'), desc: t('worker.activity.detail.reasoning') })
+  if (activity.pending_tools > 0) details.push({ title: t('worker.activity.detail.tools.title'), desc: t('worker.activity.detail.tools', { n: activity.pending_tools }) })
+  if (activity.unhandled > 0) details.push({ title: t('worker.activity.detail.unhandled.title'), desc: t('worker.activity.detail.unhandled', { n: activity.unhandled }) })
+  if (activity.urgent > 0) details.push({ title: t('worker.activity.detail.urgent.title'), desc: t('worker.activity.detail.urgent', { n: activity.urgent }) })
+  if (activity.compacting) details.push({ title: t('worker.activity.detail.compacting.title'), desc: t('worker.activity.detail.compacting') })
+  if (activity.rate_limit_pending) details.push({ title: t('worker.activity.detail.rateLimit.title'), desc: t('worker.activity.detail.rateLimit', { n: activity.rate_limit_remaining }) })
   const asyncCount = visibleTools.filter(tool => tool.park_cause === 'async').length
-  if (asyncCount > 0) details.push(t('worker.activity.detail.async', { n: asyncCount }))
+  if (asyncCount > 0) details.push({ title: t('worker.activity.detail.async.title'), desc: t('worker.activity.detail.async', { n: asyncCount }) })
   const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+  // Highlighted small-heading chip: the sidebar's accent tint, matching the
+  // colored event tags the tool rows below already use.
+  const detailTitleStyle: React.CSSProperties = {
+    display: 'inline-block', flexShrink: 0, padding: '0 5px',
+    borderRadius: 4, border: '1px solid ' + withAlphaColor(colors.sidebarAccent, dark ? 0.38 : 0.28),
+    background: withAlphaColor(colors.sidebarAccent, dark ? 0.16 : 0.10),
+    color: colors.sidebarAccent, fontSize: fontSizes.xs, lineHeight: '16px',
+    fontWeight: 600, whiteSpace: 'nowrap',
+  }
 
   return (
     <>
@@ -408,13 +420,15 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
           </div>
           {details.length > 0 && (
             <div style={{
-              padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4,
+              padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 5,
               borderBottom: visibleTools.length > 0 ? '1px solid ' + colors.borderLight : undefined,
             }}>
               {details.map((item, idx) => (
-                <div key={idx} style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-                  <span style={{ width: 5, height: 5, borderRadius: '50%', background: colors.sidebarAccent, flexShrink: 0, transform: 'translateY(-1px)' }} />
-                  <span style={{ color: colors.text, fontSize: fontSizes.xs, lineHeight: '16px' }}>{item}</span>
+                // Heading and explanation share one line; a long explanation
+                // wraps under itself beside the heading.
+                <div key={idx} data-activity-detail="" style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+                  <span data-activity-detail-title="" style={detailTitleStyle}>{item.title}</span>
+                  <span data-activity-detail-desc="" style={{ color: colors.textDim, fontSize: fontSizes.xs, lineHeight: '16px', minWidth: 0, wordBreak: 'break-word' }}>{item.desc}</span>
                 </div>
               ))}
             </div>
