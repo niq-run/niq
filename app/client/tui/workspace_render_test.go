@@ -259,23 +259,30 @@ func TestWorkspaceBashSuccessAndTimeout(t *testing.T) {
 	}
 }
 
-// TestWorkspaceBashLongCommandWraps pins that a long command wraps onto
-// continuation rows under the info line instead of overflowing the card.
-func TestWorkspaceBashLongCommandWraps(t *testing.T) {
+// TestWorkspaceBashCommandCollapses pins the command preview cap: a command
+// that wraps past three rows folds behind a click-to-expand hint (and expands
+// on click), keeping the info line separate and wrapped rows within the width.
+func TestWorkspaceBashCommandCollapses(t *testing.T) {
 	cmd := "echo " + strings.Repeat("segment ", 15)
 	call := contract.Event{ID: "c1", Type: "bash", RequestID: "r1", Payload: map[string]any{"command": cmd}}
 	r := toolBlock(call, nil, 40)
 	if got := stripANSI(r.body[0]); !strings.Contains(got, "$ bash") || strings.Contains(got, "segment") {
 		t.Fatalf("info line leaked the command: %q", got)
 	}
-	if len(r.body) < 4 {
-		t.Fatalf("long command did not wrap: %v", r.body)
+	if len(r.body) != 6 { // header, blank, 3 command rows, fold hint
+		t.Fatalf("collapsed command rows = %d, want 6: %q", len(r.body), r.body)
 	}
 	if stripANSI(r.body[1]) != "" {
 		t.Fatalf("bash info and command are not separated by a blank row: %q", stripANSI(r.body[1]))
 	}
 	if got := stripANSI(r.body[2]); !strings.HasPrefix(got, "echo ") {
 		t.Fatalf("command first row = %q", got)
+	}
+	if got := stripANSI(r.body[5]); !strings.Contains(got, "click to expand") {
+		t.Fatalf("command fold hint = %q", got)
+	}
+	if !hasKind(r.toggles, "c") {
+		t.Fatalf("command preview recorded no toggle: %v", r.toggles)
 	}
 	for i := 2; i < len(r.body); i++ {
 		if w := displayWidth(r.body[i]); w > 40 {
@@ -284,6 +291,51 @@ func TestWorkspaceBashLongCommandWraps(t *testing.T) {
 		if got := stripANSI(r.body[i]); strings.HasPrefix(got, "$ ") {
 			t.Fatalf("command row %d still carries a prompt prefix: %q", i, got)
 		}
+	}
+
+	expanded := toolBlockState(call, nil, 40, map[string]bool{expandKey("c1", "c"): true})
+	joined := wsPlain(expanded)
+	if !strings.Contains(joined, "click to collapse") || len(expanded.body) <= len(r.body) {
+		t.Fatalf("expanded command incomplete:\n%s", joined)
+	}
+	for i, ln := range expanded.body {
+		if w := displayWidth(ln); w > 40 {
+			t.Fatalf("expanded command row %d width = %d > 40: %q", i, w, stripANSI(ln))
+		}
+	}
+}
+
+// TestWorkspaceBashHugeCommandCapsRows pins that a very large command (many
+// lines or one long line) still renders a bounded preview with the hidden line
+// count, never flooding the transcript.
+func TestWorkspaceBashHugeCommandCapsRows(t *testing.T) {
+	many := strings.TrimSpace(strings.Repeat("echo line\n", 50))
+	call := contract.Event{ID: "c1", Type: "bash", RequestID: "r1", Payload: map[string]any{"command": many}}
+	r := toolBlock(call, nil, 60)
+	if len(r.body) != 6 {
+		t.Fatalf("multi-line command rows = %d, want 6: %q", len(r.body), r.body)
+	}
+	got := wsPlain(r)
+	if !strings.Contains(got, "47 more lines · click to expand") {
+		t.Fatalf("multi-line command hint wrong:\n%s", got)
+	}
+	if n := strings.Count(got, "echo line"); n != 3 {
+		t.Fatalf("collapsed command shows %d command rows, want 3:\n%s", n, got)
+	}
+
+	oneLine := strings.Repeat("x", 1000)
+	call = contract.Event{ID: "c2", Type: "bash", RequestID: "r2", Payload: map[string]any{"command": oneLine}}
+	r = toolBlock(call, nil, 60)
+	if len(r.body) != 6 {
+		t.Fatalf("single-line huge command rows = %d, want 6", len(r.body))
+	}
+	for i, ln := range r.body {
+		if w := displayWidth(ln); w > 60 {
+			t.Fatalf("row %d width = %d > 60: %q", i, w, stripANSI(ln))
+		}
+	}
+	if got := wsPlain(r); strings.Contains(got, strings.Repeat("x", 200)) || !strings.Contains(got, "click to expand") {
+		t.Fatalf("huge single-line command leaked:\n%s", got)
 	}
 }
 

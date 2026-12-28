@@ -25,6 +25,7 @@ import (
 const (
 	wsWritePreview  = 3 // content lines of a write
 	wsReadPreview   = 3 // numbered content lines of a read
+	wsCmdPreview    = 3 // wrapped command rows of a bash call
 	wsOutputPreview = 3 // output rows of a bash call
 	wsEditPreview   = 6 // diff rows of an edit
 	wsListPreview   = 4 // listing rows (ls / grep / find / skills)
@@ -59,7 +60,7 @@ func workspaceToolBlock(ev contract.Event, ans *contract.Event, width int, expan
 		}
 		return readImgBlock(ev, ans, width), true
 	case "bash":
-		return bashBlock(ev, ans, width, expanded[expandKey(id, "o")]), true
+		return bashBlock(ev, ans, width, expanded[expandKey(id, "c")], expanded[expandKey(id, "o")]), true
 	case "ls":
 		return lsBlock(ev, ans, width, expanded[expandKey(id, "r")]), true
 	case "grep":
@@ -187,6 +188,34 @@ func wsWrapLines(lines []string, width int) []string {
 		out = append(out, wrapAll(ln, width)...)
 	}
 	return out
+}
+
+// wrapRowsLimited wraps source lines to width, returning at most limit rows
+// plus the total wrapped row count. It counts without retaining rows past the
+// limit, so a huge command (many lines or one very long line) stays cheap to
+// render while collapsed.
+func wrapRowsLimited(src []string, width, limit int) (shown []string, total int) {
+	for _, ln := range src {
+		ln = text.Sanitize(ln)
+		if strings.TrimSpace(ln) == "" {
+			total++
+			if len(shown) < limit {
+				shown = append(shown, "")
+			}
+			continue
+		}
+		rs := []rune(strings.TrimRight(ln, " \t"))
+		for len(rs) > 0 {
+			cut := breakAt(rs, width)
+			row := strings.TrimRight(string(rs[:cut]), " ")
+			total++
+			if len(shown) < limit {
+				shown = append(shown, row)
+			}
+			rs = trimLeadingSpaces(rs[cut:])
+		}
+	}
+	return shown, total
 }
 
 // wsStyleLines applies a single style to every non-empty row.
@@ -627,7 +656,7 @@ func bashRows(out bashOutput, width int) []string {
 // no prompt prefix so long commands read cleanly), then stdout and stderr sit
 // separated below, collapsed past a few rows. The failure tone is kept for an
 // actual call failure.
-func bashBlock(ev contract.Event, ans *contract.Event, width int, expanded bool) rendered {
+func bashBlock(ev contract.Event, ans *contract.Event, width int, cmdExpanded, outExpanded bool) rendered {
 	inner := wsInner(width)
 	cmd := text.StringField(ev.Payload, "command")
 	cwd := text.StringField(ev.Payload, "cwd")
@@ -655,20 +684,33 @@ func bashBlock(ev contract.Event, ans *contract.Event, width int, expanded bool)
 		}
 	}
 	body := []string{headerWithTime(head+callSpan(ev, ans), inner, ev.Timestamp)}
+	var toggles map[int]string
 	if src := splitLines(cmd); len(src) > 0 {
 		body = append(body, "")
-		body = append(body, wsStyleLines(wsWrapLines(src, inner), toolCall)...)
+		shown, total := wrapRowsLimited(src, inner, wsCmdPreview)
+		switch {
+		case total <= wsCmdPreview:
+			body = append(body, wsStyleLines(shown, toolCall)...)
+		case cmdExpanded:
+			// Only re-wrap everything when the reader explicitly expanded it.
+			body = append(body, wsStyleLines(wsWrapLines(src, inner), toolCall)...)
+			toggles = setToggle(toggles, len(body), "c")
+			body = append(body, dim("... click to collapse"))
+		default:
+			body = append(body, wsStyleLines(shown, toolCall)...)
+			toggles = setToggle(toggles, len(body), "c")
+			body = append(body, dim(moreLinesHint(total-len(shown))))
+		}
 	}
 
 	if ans != nil && ans.Type != "request.completed" {
 		body = wsReply(body, ans, width, toolReply, true)
-		return rendered{body: body, band: bandTool}
+		return rendered{body: body, band: bandTool, toggles: toggles}
 	}
-	var toggles map[int]string
 	if completed {
 		if rows := bashRows(parsed, inner); len(rows) > 0 {
 			body = append(body, "")
-			toggles = collapseRows(&body, rows, wsOutputPreview, "o", expanded, plain, toggles)
+			toggles = collapseRows(&body, rows, wsOutputPreview, "o", outExpanded, plain, toggles)
 		}
 	}
 	return rendered{body: body, band: bandTool, toggles: toggles}
