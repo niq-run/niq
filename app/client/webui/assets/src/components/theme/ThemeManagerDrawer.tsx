@@ -20,8 +20,13 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
   const {
     colors, schemes, activeScheme, hiddenSchemes, setSchemeHidden,
     editedSchemes, resetSchemeEdit, setSchemeOrder,
+    previewScheme, setPreviewScheme,
   } = useTheme()
   const { t } = useI18n()
+
+  // Clicking 预览 applies the scheme globally without confirming it; closing
+  // the drawer (or opening the editor) drops the temporary preview.
+  useEffect(() => () => setPreviewScheme(null), [setPreviewScheme])
 
   // Drag state, following the sidebar's worker list: the dragged row tracks the
   // pointer with a transform, the rows it displaces animate out of the way with
@@ -326,12 +331,31 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {schemeLabel(sc)}
                         </span>
-                        {activeScheme.id === sc.id && (
+                        {!previewScheme && activeScheme.id === sc.id && (
                           <span style={{ fontSize: fontSizes.xs, color: colors.accent, flexShrink: 0 }}>
                             {t('theme.manager.current')}
                           </span>
                         )}
                       </label>
+                      {(() => {
+                        const previewing = previewScheme?.id === sc.id
+                        return (
+                          <span
+                            role="button"
+                            data-action="preview"
+                            className="btn-hover"
+                            title={previewing ? t('theme.manager.previewActiveTitle') : t('theme.manager.previewTitle')}
+                            onClick={() => setPreviewScheme(previewing ? null : sc)}
+                            style={{
+                              flexShrink: 0, padding: '2px 5px', borderRadius: 4,
+                              fontSize: fontSizes.xs, cursor: 'pointer', userSelect: 'none',
+                              color: previewing ? colors.accent : colors.textMuted,
+                            }}
+                          >
+                            {previewing ? t('theme.manager.previewActive') : t('theme.manager.preview')}
+                          </span>
+                        )
+                      })()}
                       {edited && (
                         <span
                           role="button"
@@ -352,7 +376,7 @@ export default function ThemeManagerDrawer({ onClose, onEdit }: {
                         data-action="edit"
                         className="btn-hover"
                         title={t('theme.manager.editTitle')}
-                        onClick={() => onEdit(sc.id)}
+                        onClick={() => { setPreviewScheme(null); onEdit(sc.id) }}
                         style={{
                           flexShrink: 0, padding: '2px 5px', borderRadius: 4,
                           fontSize: fontSizes.xs, color: colors.textMuted, cursor: 'pointer', userSelect: 'none',
