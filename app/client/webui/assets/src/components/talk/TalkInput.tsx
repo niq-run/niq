@@ -2829,14 +2829,25 @@ function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbo
               flexShrink: 0,
             }}
           >
-            {/* The mode list opens upward above the composer, so the chevron
-                points up while expanded and returns down when closed. */}
-            <svg
-              width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"
-              style={{ transform: modeOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}
-            >
-              <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {/* The mode list opens upward above the composer: the resting
+                chevron points up, and flips down while the list is expanded.
+                The two glyphs cross-fade (no rotation animation). */}
+            <span aria-hidden="true" style={{ position: 'relative', width: 10, height: 10, display: 'inline-block', flexShrink: 0 }}>
+              <svg
+                data-mode-chevron="up"
+                width="10" height="10" viewBox="0 0 10 10" fill="none"
+                style={{ position: 'absolute', inset: 0, opacity: modeOpen ? 0 : 1, transition: 'opacity 0.14s ease' }}
+              >
+                <path d="M2 6.25 5 3.25l3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <svg
+                data-mode-chevron="down"
+                width="10" height="10" viewBox="0 0 10 10" fill="none"
+                style={{ position: 'absolute', inset: 0, opacity: modeOpen ? 1 : 0, transition: 'opacity 0.14s ease' }}
+              >
+                <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
           </button>
           {modeOpen && (
             <div

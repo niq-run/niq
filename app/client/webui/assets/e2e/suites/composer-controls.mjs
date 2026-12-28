@@ -57,14 +57,26 @@ export default async function run({ check, log }) {
     await page.wait(200)
     check(!(await page.js(`!!document.querySelector('.picker-dropdown')`)), 'Escape closes the target picker')
 
-    // ── Mode dropdown: hover opens it above the arrow, and the chevron points
-    // up while expanded (back down when closed). ──
-    const arrow = await page.js(`(() => {
+    // ── Mode dropdown: hover opens it above the arrow. Resting chevron points
+    // up (toward where the list opens) and flips down while expanded via an
+    // opacity cross-fade — no rotation animation. ──
+    const chevron = () => page.js(`(() => {
       const b = document.querySelector('[data-picker-trigger="mode"]')
-      const r = b.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, expanded: b.getAttribute('aria-expanded'), transform: getComputedStyle(b.querySelector('svg')).transform }
+      const up = b.querySelector('[data-mode-chevron="up"]')
+      const down = b.querySelector('[data-mode-chevron="down"]')
+      const cu = getComputedStyle(up), cd = getComputedStyle(down)
+      return {
+        expanded: b.getAttribute('aria-expanded'),
+        up: Number(cu.opacity), down: Number(cd.opacity),
+        rotated: cu.transform !== 'none' || cd.transform !== 'none',
+        transitions: cu.transitionProperty + '|' + cd.transitionProperty,
+      }
     })()`)
-    check(arrow.expanded === 'false' && arrow.transform === 'none', 'mode dropdown starts closed with the chevron pointing down', arrow)
+    const arrow = await page.js(`(() => { const b = document.querySelector('[data-picker-trigger="mode"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+    const c0 = await chevron()
+    check(c0.expanded === 'false' && c0.up >= 0.99 && c0.down <= 0.01, 'mode dropdown starts closed with the chevron pointing up (the list opens upward)', c0)
+    check(!c0.rotated && !c0.transitions.includes('transform'), 'the chevron is never rotated (cross-fade only)', c0)
+
     await mouseMove(page, arrow.x, arrow.y)
     await page.wait(350)
     const hover = await page.js(`(() => {
@@ -73,16 +85,17 @@ export default async function run({ check, log }) {
       const br = b.getBoundingClientRect()
       const pr = p ? p.getBoundingClientRect() : null
       return {
-        expanded: b.getAttribute('aria-expanded'), dropdown: !!p,
-        transform: getComputedStyle(b.querySelector('svg')).transform,
+        dropdown: !!p,
         above: !!pr && pr.bottom <= br.top + 1,
         rect: pr ? { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 } : null,
       }
     })()`)
-    log('hover mode arrow:', JSON.stringify(hover))
-    check(hover.expanded === 'true' && hover.dropdown, 'hovering the mode arrow expands the mode dropdown', hover)
-    check(hover.transform !== 'none', 'the chevron rotates to point up while the dropdown is expanded', hover.transform)
-    check(hover.above, 'the mode dropdown opens upward above the control (matching the up chevron)', hover.above)
+    const c1 = await chevron()
+    log('hover mode arrow:', JSON.stringify({ hover, chevron: c1 }))
+    check(hover.dropdown && c1.expanded === 'true', 'hovering the mode arrow expands the mode dropdown', { hover, c1 })
+    check(c1.up <= 0.01 && c1.down >= 0.99, 'the expanded chevron is flipped to point down', c1)
+    check(!c1.rotated && !c1.transitions.includes('transform') && c1.transitions.includes('opacity'), 'the flip is an opacity cross-fade, not a rotation animation', c1)
+    check(hover.above, 'the mode dropdown opens upward above the control', hover.above)
 
     await mouseMove(page, hover.rect.x, hover.rect.y)
     await page.wait(300)
@@ -90,11 +103,9 @@ export default async function run({ check, log }) {
 
     await mouseMove(page, 600, 300)
     await page.wait(450)
-    const left = await page.js(`(() => {
-      const b = document.querySelector('[data-picker-trigger="mode"]')
-      return { expanded: b.getAttribute('aria-expanded'), dropdown: !!document.querySelector('.picker-dropdown'), transform: getComputedStyle(b.querySelector('svg')).transform }
-    })()`)
-    check(left.expanded === 'false' && !left.dropdown && left.transform === 'none', 'leaving the arrow and dropdown closes it and restores the down chevron', left)
+    const left = await page.js(`(() => ({ expanded: document.querySelector('[data-picker-trigger="mode"]').getAttribute('aria-expanded'), dropdown: !!document.querySelector('.picker-dropdown') }))()`)
+    const c2 = await chevron()
+    check(left.expanded === 'false' && !left.dropdown && c2.up >= 0.99 && c2.down <= 0.01, 'leaving the arrow and dropdown closes it and restores the upward chevron', { left, c2 })
 
     // Hover reopens; a click on the arrow while open still toggles it closed.
     await mouseMove(page, arrow.x, arrow.y)
