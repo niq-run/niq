@@ -46,6 +46,10 @@ export interface CascadePickerProps {
   initialQuery?: string
   onSelect: (item: CascadeOption, ctx: CascadeSelectContext) => void
   onClose: () => void
+  // Click on blank space outside the picker. Defaults to onClose; callers can
+  // use a plain close (without returning focus to the composer) so a touch on
+  // the backdrop does not pop the keyboard back up.
+  onDismiss?: () => void
   // Backspace on an empty root query. When omitted the picker closes.
   onBackspaceAtRoot?: () => void
   // Clickable header/breadcrumb; receives the current path and a setter that
@@ -102,6 +106,7 @@ export default function CascadePicker({
   initialQuery,
   onSelect,
   onClose,
+  onDismiss,
   onBackspaceAtRoot,
   renderHeader,
   renderDetail,
@@ -669,6 +674,10 @@ export default function CascadePicker({
           onSearchKeyDown={(e) => { if (handleKey(e)) e.preventDefault() }}
           searchPlaceholder={searchPlaceholder}
           emptyMessage={emptyMessage}
+          onDismiss={onDismiss ?? onClose}
+          // The wrapper owns the main panel, the side levels and the mobile
+          // backdrop; the mention trigger is excluded so its own toggle runs.
+          outsideIgnore={(target) => !!wrapRef.current?.contains(target) || !!target.closest('[data-picker-trigger="mention"]')}
         />
       </div>
       {placedSide.map((pos, cardIdx) => {

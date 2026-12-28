@@ -3,11 +3,13 @@
 //   - split: primary action + hairline + arrow that opens the menu
 //   - single: labelled button with a trailing chevron
 //   - icon: square icon button
-// Split/single menus open on hover only when the pointer is over their
-// dropdown arrow (or the whole icon trigger); hovering the primary label does
-// not open the menu. Clicks still toggle for touch/keyboard users; menus are
-// right-aligned to the trigger with square corners, and only one is open.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+// Single menus open on hover anywhere over the button (the Mermaid export/copy
+// control); split menus open on hover only over their dropdown arrow, so
+// hovering the primary action does not cover it with a menu. Icon menus open on
+// hover over the icon. Only mouse hover opens a menu: touch taps toggle via
+// click (touch pointerenter would otherwise open and close in one tap). Menus
+// are right-aligned to the trigger with square corners, and only one is open.
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { fontSizes, type Palette } from '../../theme'
 import PopupMenu, { type PopupMenuItem } from '../ui/PopupMenu'
 import { pushEscape } from '../ui/escapeStack'
@@ -67,6 +69,9 @@ export default function MenuButton({
     activeMenu = { owner: ownerRef.current, close: closeRef.current }
   }, [disabled])
 
+  const hoverOpen = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') openMenu()
+  }
   const keepOpen = () => { if (open) window.clearTimeout(closeTimerRef.current) }
   const scheduleClose = () => {
     window.clearTimeout(closeTimerRef.current)
@@ -126,7 +131,7 @@ export default function MenuButton({
             {...dataAttr(menuDataAttr)}
             aria-haspopup="menu"
             aria-expanded={open}
-            onMouseEnter={openMenu}
+            onPointerEnter={hoverOpen}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -151,7 +156,7 @@ export default function MenuButton({
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={disabled}
-          onMouseEnter={variant === 'icon' ? openMenu : undefined}
+          onPointerEnter={variant === 'icon' || variant === 'single' ? hoverOpen : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
@@ -177,7 +182,6 @@ export default function MenuButton({
               {label}
               <span
                 aria-hidden="true"
-                onMouseEnter={openMenu}
                 style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
               >
                 {icon ?? CHEVRON}

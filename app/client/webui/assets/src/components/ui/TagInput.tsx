@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
+import { useRef, useState } from 'react'
+import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
+import { useAnchoredPanel } from '../../hooks/useAnchoredPanel'
+import SuggestPanel from './SuggestPanel'
 
 interface TagInputProps {
   value: string[]
@@ -21,10 +22,8 @@ export default function TagInput({ value, onChange, suggestions = [], placeholde
   const { t } = useI18n()
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; maxHeight: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
 
   const commit = (raw?: string) => {
     const tag = (raw ?? draft).trim()
@@ -41,50 +40,12 @@ export default function TagInput({ value, onChange, suggestions = [], placeholde
   const q = draft.trim().toLowerCase()
   const shown = q ? unused.filter((s) => s.toLowerCase().includes(q)) : unused
 
-  const updatePos = () => {
-    const r = wrapRef.current?.getBoundingClientRect()
-    if (!r) return
-    const gap = 4
-    const spaceBelow = window.innerHeight - r.bottom - 8
-    const spaceAbove = r.top - 8
-    const up = spaceBelow < 120 && spaceAbove > spaceBelow
-    setPos({
-      left: r.left,
-      width: r.width,
-      maxHeight: Math.min(220, Math.max(80, up ? spaceAbove : spaceBelow)),
-      ...(up ? { bottom: window.innerHeight - r.top + gap } : { top: r.bottom + gap }),
-    })
-  }
-
-  useLayoutEffect(() => {
-    if (!open) return
-    updatePos()
-    const onScroll = () => updatePos()
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onScroll)
-    return () => {
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onScroll)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node
-      if (wrapRef.current?.contains(target) || panelRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown, true)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown, true)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+  const { panelRef, pos } = useAnchoredPanel({
+    open,
+    anchorRef: wrapRef,
+    onOutsidePress: () => setOpen(false),
+    onEscape: () => setOpen(false),
+  })
 
   // The panel exists only when there is something to pick; typing a query that
   // matches nothing simply hides it and Enter still adds the typed tag.
@@ -152,41 +113,13 @@ export default function TagInput({ value, onChange, suggestions = [], placeholde
           }}
         />
       </div>
-      {panelVisible && createPortal(
-        <div
-          ref={panelRef}
-          onMouseDown={(e) => e.preventDefault()}
-          style={{
-            position: 'fixed',
-            left: pos.left,
-            width: pos.width,
-            ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }),
-            maxHeight: pos.maxHeight,
-            overflowY: 'auto',
-            zIndex: 460,
-            background: colors.overlayBg,
-            border: '1px solid ' + colors.border,
-            borderRadius: POPUP_RADIUS,
-            boxShadow: 'var(--niq-popup-shadow)',
-            padding: '4px 0',
-          }}
-        >
-          {shown.map((tag) => (
-            <div
-              key={tag}
-              className="btn-hover"
-              onClick={() => { commit(tag); setDraft(''); setOpen(true); inputRef.current?.focus() }}
-              style={{
-                cursor: 'pointer', userSelect: 'none',
-                padding: '6px 10px', fontSize: fontSizes.sm, color: colors.text,
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}
-            >
-              {tag}
-            </div>
-          ))}
-        </div>,
-        document.body,
+      {panelVisible && (
+        <SuggestPanel
+          panelRef={panelRef}
+          pos={pos}
+          options={shown}
+          onPick={(tag) => { commit(tag); setDraft(''); setOpen(true); inputRef.current?.focus() }}
+        />
       )}
     </div>
   )

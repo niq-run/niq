@@ -23,7 +23,8 @@ import type { MathResolver, Mounted, Zoom } from 'pele'
 import { fontSizes, useTheme, type Palette } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
-import { copyPlainText, copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
+import { copyText } from '../../services/clipboard'
+import { copySvgAsPng, downloadDiagramHtml, downloadDiagramPng, downloadDiagramSvg } from './diagramExport'
 import { useMetaKey } from '../../hooks/useMetaKey'
 import { getProjectStorage, setProjectStorage, useProjectScope } from '../../services/projectStorage'
 import { FullscreenMode, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement } from './fullscreen'
@@ -509,7 +510,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     setActionState({ action, state: 'working' })
     try {
       if (action === 'copy-source') {
-        await copyPlainText(code)
+        await copyText(code)
       } else {
         const fontFamily = getComputedStyle(document.body).fontFamily || 'sans-serif'
         const options = {
@@ -548,7 +549,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
       '```',
     ].join('\n')
     try {
-      await copyPlainText(report)
+      await copyText(report)
       setErrorCopyState('done')
     } catch {
       setErrorCopyState('error')

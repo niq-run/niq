@@ -8,6 +8,7 @@ import SelectDropdown from '../ui/SelectDropdown'
 import SegmentedControl from '../ui/SegmentedControl'
 import TextButton from '../ui/TextButton'
 import { createProject, discoverModels, fetchProviders, fetchTemplates, updateProviders } from '../../services/api'
+import { copyText } from '../../services/clipboard'
 
 // Where the agent-to-agent migration note lives. The text the user copies
 // points here; the document itself (where each agent keeps its config, where
@@ -210,7 +211,7 @@ export default function Onboarding({ onFinish, embedded = false, onOpenProviders
   const guideText = t('onboarding.agentGuide.text', { url: AGENT_GUIDE_URL })
   const copyGuide = async () => {
     try {
-      await navigator.clipboard.writeText(guideText)
+      await copyText(guideText)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     } catch { /* clipboard unavailable: the text stays selectable */ }

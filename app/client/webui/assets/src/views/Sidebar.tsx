@@ -2375,16 +2375,29 @@ export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelec
     return (
       <span
         style={{
-          flexShrink: 0, height: 18,
+          position: 'relative', flexShrink: 0, height: 18,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end',
         }}
       >
         {unread && (
-          <span
-            className="worker-unread-dot"
-            data-worker-unread=""
-            title={t('sidebar.unread')}
-          />
+          <>
+            {/* In-flow spacer reserves the dot's 6px. The dot itself is
+                positioned from the row's right edge so it glides left as the
+                dots slot expands, without animating the slot's layout width
+                (which would make the meta block chase a moving target). */}
+            <span aria-hidden="true" style={{ width: 6, height: 6, flexShrink: 0 }} />
+            <span
+              className="worker-unread-dot"
+              data-worker-unread=""
+              title={t('sidebar.unread')}
+              style={{
+                position: 'absolute', top: '50%',
+                right: live ? 26 : 0,
+                transform: 'translateY(-50%)',
+                transition: 'right 0.18s ease',
+              }}
+            />
+          </>
         )}
         <span
           aria-hidden={!live}

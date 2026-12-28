@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
+import { copyText } from '../services/clipboard'
+import { downloadBlob } from '../services/download'
 import { createWorker, busURL, fetchPrograms, fetchProgramDetail, fetchProviders } from '../services/api'
 import { isReasonFamilyType, type CreateWorkerResult, type ProgramInfo, type ProviderOption, type WorkerInfo } from '../types'
 import PermissionPanel from '../components/security/PermissionPanel'
@@ -405,7 +407,7 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
 
   const copyConfig = async () => {
     try {
-      await navigator.clipboard.writeText(activeConfig())
+      await copyText(activeConfig())
       setCopied(true)
       setNote('')
     } catch {
@@ -417,21 +419,12 @@ export default function CreateWorkerDialog({ open, onClose, onCreated, busHost, 
   // being previewed: that is the file a machine can drop in or merge.
   const downloadConfig = () => {
     const id = result?.id || 'worker'
-    const blob = new Blob([interfaceConfig()], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `niq-interface-${id}.json`
-    a.style.display = 'none'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadBlob(`niq-interface-${id}.json`, new Blob([interfaceConfig()], { type: 'application/json' }))
   }
 
   const copyCredential = async () => {
     try {
-      await navigator.clipboard.writeText(result?.credential ?? '')
+      await copyText(result?.credential ?? '')
       setCopied(true)
       setNote('')
     } catch {

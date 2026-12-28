@@ -6,6 +6,7 @@ import { scrollMenuRow } from '../../keyboard/menuKeys'
 import { useMenuNavigation } from '../../keyboard/useMenuNavigation'
 import MenuSearchInput from './MenuSearchInput'
 import MenuListScroller from './MenuListScroller'
+import { useDismissOnOutside } from '../../hooks/useDismissOnOutside'
 
 export interface PickerOption {
   id: string
@@ -76,6 +77,14 @@ interface PickerDropdownProps {
   // The caller draws its own side panel (next-level preview / details) next
   // to the list, so the built-in pointer-inert hint card stays out of the way.
   hideHint?: boolean
+  // Keep the popup dismissible from outside: a click on the mobile backdrop or
+  // on blank space anywhere dismisses through this callback (capture phase, so
+  // a page-level stopPropagation cannot swallow it). Callers pass a plain close
+  // rather than a close-and-focus so an outside tap doesn't steal focus.
+  onDismiss?: () => void
+  // Extra DOM treated as inside the picker for outside-click dismissal, e.g. a
+  // cascade picker's side panels and the control that opened the picker.
+  outsideIgnore?: (target: Element) => boolean
 }
 
 // Reusable option dropdown (used for the talk target picker, the @mention
@@ -104,6 +113,8 @@ export default function PickerDropdown({
   fitContent,
   emptyMessage,
   hideHint,
+  onDismiss,
+  outsideIgnore,
 }: PickerDropdownProps) {
   const { colors } = useTheme()
   const isMobile = useIsMobile()
@@ -113,6 +124,11 @@ export default function PickerDropdown({
   const hasSearch = searchable && keyboardDriven
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  useDismissOnOutside(
+    !!onDismiss,
+    () => onDismiss?.(),
+    (target) => !!panelRef.current?.contains(target) || !!outsideIgnore?.(target),
+  )
   // Where the floating hint goes: beside the ACTIVE row. Hover moves the
   // active row too, so one position serves both the mouse and Ctrl+N/P -- the
   // keyboard needs the details just as much as the pointer does.
@@ -267,9 +283,16 @@ export default function PickerDropdown({
 
   return (
     <>
-      {/* Backdrop: tapping it closes the dialog (the callers close via their
-          global window click handler, which this click bubbles to). */}
-      {isMobile && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90 }} />}
+      {/* Backdrop: blank space that dismisses the picker. The outside-click
+          hook marks it for dismissal in the capture phase, so a wrapper that
+          stops click propagation cannot keep the dialog stuck open. */}
+      {isMobile && (
+        <div
+          data-popup-backdrop=""
+          onClick={() => onDismiss?.()}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90 }}
+        />
+      )}
       <div
         className="picker-dropdown"
         ref={panelRef}

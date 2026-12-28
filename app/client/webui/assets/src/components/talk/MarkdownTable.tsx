@@ -12,7 +12,7 @@ import { pushEscape } from '../ui/escapeStack'
 import MenuButton from './MenuButton'
 import FullscreenCorner from './FullscreenCorner'
 import { fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, type FullscreenMode } from './fullscreen'
-import { copyPlainText } from './diagramExport'
+import { copyText } from '../../services/clipboard'
 import { copyTableAsPng } from './tableExport'
 import { isMacDesktopApp } from '../../services/desktop'
 
@@ -180,7 +180,7 @@ async function writeTableClipboard(html: string, text: string): Promise<void> {
       return
     } catch { /* fall back to plain text below */ }
   }
-  await copyPlainText(text)
+  await copyText(text)
 }
 
 export default function MarkdownTable({ children }: { children?: ReactNode }) {

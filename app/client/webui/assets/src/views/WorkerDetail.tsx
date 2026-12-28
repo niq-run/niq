@@ -16,6 +16,7 @@ import DetailRow from '../components/ui/DetailRow'
 import Modal from '../components/ui/Modal'
 import CollapsibleCode from '../components/ui/CollapsibleCode'
 import TagInput from '../components/ui/TagInput'
+import { copyText } from '../services/clipboard'
 import { makeMdComponents } from '../components/talk/MarkdownComponents'
 import { PublishAllowRows, SubscribeAllowRows, type PublishRow, type SubscribeRow } from '../components/security/AllowEditors'
 import { buttonStyles, Field, TextInput, TextArea, SelectInput } from '../components/ui/Form'
@@ -254,7 +255,7 @@ export default function WorkerDetail({ worker, allWorkers, watch, watchResolved 
 
   const copyRemoteConfig = async () => {
     try {
-      await navigator.clipboard.writeText(remoteConfig())
+      await copyText(remoteConfig())
       setConfigNote(t('workers.create.copied'))
     } catch {
       setConfigNote(t('workers.create.copyFailed'))

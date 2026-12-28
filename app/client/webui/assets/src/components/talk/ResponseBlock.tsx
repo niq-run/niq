@@ -16,6 +16,7 @@ import Modal from '../ui/Modal'
 import type { UsageAnchor } from './ContextUsagePanel'
 import StreamingText from './StreamingText'
 import { FullscreenLayerContext, fullscreenClickMode, fullscreenShortcutMode, useFullscreenPlacement, usePaneIndex, type FullscreenMode } from './fullscreen'
+import { copyText } from '../../services/clipboard'
 import { isMacDesktopApp } from '../../services/desktop'
 import type { EventPayload } from '../../types'
 
@@ -128,23 +129,6 @@ function TurnChip({ turnUsage, colors, t }: {
       )}
     </>
   )
-}
-
-// copyText writes to the clipboard, falling back to a hidden textarea when the
-// async Clipboard API is unavailable (e.g. a non-secure context).
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-  }
 }
 
 // FullscreenSizeControl is the reader's text-size control, tucked into the
@@ -468,7 +452,7 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   const copy = async (what: string) => {
-    await copyText(what)
+    try { await copyText(what) } catch { /* clipboard unavailable; still show feedback */ }
     setCopied(true)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 1500)

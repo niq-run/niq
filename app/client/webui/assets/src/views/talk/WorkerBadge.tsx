@@ -6,11 +6,11 @@ import { useI18n } from '../../i18n'
 import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import { useMetaKey } from '../../hooks/useMetaKey'
+import { isMacPlatform } from '../../shortcuts'
 import type { WorkerDetailTab } from '../../types'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
 // says which one this platform actually accepts.
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 export default function WorkerBadge({ id, show, humanId, isReason, isPartner, onMention, onOpenDetail, onAddFilter, onFocusWorker, displayName, small, alignRight }: {
   id: string
@@ -55,7 +55,7 @@ export default function WorkerBadge({ id, show, humanId, isReason, isPartner, on
   // and mention with the modifier held. The small footer marker drops it below
   // itself; the big speaker badge opens it to its right. The modifier is cmd on
   // macOS and Ctrl elsewhere, matching the click handler (metaKey/ctrlKey).
-  const modLabel = IS_MAC ? 'cmd' : 'Ctrl'
+  const modLabel = isMacPlatform() ? 'cmd' : 'Ctrl'
   const tip = onOpenDetail && mentionable ? t('talk.badge.tip.detailMention', { mod: modLabel })
     : onOpenDetail ? t('talk.badge.tip.detail')
     : mentionable ? t('talk.badge.tip.mention', { mod: modLabel }) : ''

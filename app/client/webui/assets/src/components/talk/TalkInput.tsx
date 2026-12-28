@@ -870,10 +870,13 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     setPickerAnchor({ left: r.left, top: r.top, bottom: r.bottom, above: true })
   }
 
-  const closePickerAndFocus = () => {
+  const closePicker = () => {
     setPickerOpen(false)
     setPickerQuery('')
     setMentionIndex(0)
+  }
+  const closePickerAndFocus = () => {
+    closePicker()
     requestAnimationFrame(() => composerRef.current?.focus())
   }
 
@@ -2234,6 +2237,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     <div style={{ position: 'relative', display: 'flex', minWidth: 0, ...(isMobile ? { flexShrink: 1 } : { marginRight: 'auto' }) }}>
         <span
           data-w="chip"
+          data-picker-trigger="target"
           onClick={(e) => {
             e.stopPropagation()
             // The chip shows the whole recipient set, so the picker edits that
@@ -2515,6 +2519,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
               onSearchValueChange={(v) => { setPickerQuery(v); setMentionIndex(0) }}
               onSearchKeyDown={(e) => { if (handlePickerKey(e)) e.preventDefault() }}
               searchPlaceholder={t('workerPicker.search')}
+              onDismiss={closePicker}
+              outsideIgnore={(target) => !!target.closest('[data-picker-trigger="target"]')}
             />
           </div>
         )}
@@ -2529,6 +2535,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             isSelected={(it) => checkedTargets.includes(it.id)}
             onSelect={handleCascadeSelect}
             onClose={closePickerAndFocus}
+            onDismiss={closePicker}
             onBackspaceAtRoot={handlePickerRootBackspace}
             searchPlaceholder={t('workerPicker.search')}
             // The root is just the four reference categories (attach / skills /
@@ -2584,10 +2591,17 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
         {!hideMention && (
         <span
           data-w="mention"
+          data-picker-trigger="mention"
           className="btn-hover"
           onClick={(e) => {
             e.stopPropagation()
             if (menuOpen) closeSlashMenu()
+            // The button toggles its own picker; opening another kind of
+            // picker (target) switches to the mention list.
+            if (pickerOpen && pickerFor === 'text') {
+              closePicker()
+              return
+            }
             setPickerFor('text')
             setPickerInitialQuery('')
             setPickerKey(k => k + 1)
@@ -2686,6 +2700,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                   onBack={menuCanGoBack ? menuBack : undefined}
                   backLabel={t('talk.skill.back')}
                   onClose={closeSlashMenuAndFocus}
+                  onDismiss={closeSlashMenu}
                   onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
                   width={320}
                 />
@@ -2761,6 +2776,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
             style={{ width: 1, flexShrink: 0, alignSelf: 'stretch', background: colors.border }}
           />
           <button
+            data-picker-trigger="mode"
             onClick={(e) => {
               e.stopPropagation()
               if (menuOpen) closeSlashMenu()
@@ -2800,6 +2816,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
                 onSelect={(id) => { onModeChange(id); setModeOpen(false) }}
                 width={modePickerWidth}
                 fitContent
+                onDismiss={() => setModeOpen(false)}
+                outsideIgnore={(target) => !!target.closest('[data-picker-trigger="mode"]')}
               />
             </div>
           )}
@@ -2820,6 +2838,7 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
           onBack={menuCanGoBack ? menuBack : undefined}
           backLabel={t('talk.skill.back')}
           onClose={closeSlashMenuAndFocus}
+          onDismiss={closeSlashMenu}
           onEmptyBackspace={dismissSlashMenuOnEmptyBackspace}
           width={320}
           anchor={slashAnchor}

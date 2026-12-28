@@ -7,6 +7,7 @@ import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import { pushEscape } from '../ui/escapeStack'
 import TextButton from '../ui/TextButton'
+import { useDismissOnOutside } from '../../hooks/useDismissOnOutside'
 
 // The quick box shares the pane composer's draft: its text is the same value
 // the main input edits and the same one persisted by the app's draft cache, so
@@ -33,7 +34,13 @@ export default function QuickSend({ onSend, status, position = 'fixed' }: {
   const setText = sharedDraft ? sharedDraft.setText : setLocalText
   const [sending, setSending] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
+  const floatRef = useRef<HTMLDivElement>(null)
   const canSend = text.trim().length > 0 && !sending
+
+  // Tapping or clicking blank space (the reader behind the box) dismisses the
+  // floating message box. The trigger is inside floatRef, so its own click
+  // still toggles; the box's controls and textarea are inside too.
+  useDismissOnOutside(open, () => setOpen(false), (target) => !!floatRef.current?.contains(target))
 
   // Opening focuses the box, and Escape closes it FIRST: the reader pushed its
   // own handler on mount, this one sits above it while the box is open.
@@ -74,7 +81,7 @@ export default function QuickSend({ onSend, status, position = 'fixed' }: {
   }
 
   return (
-    <div style={{
+    <div ref={floatRef} style={{
       position, right: 18, bottom: 18, zIndex: 602,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8,
       width: open ? 'min(460px, calc(100% - 36px))' : undefined,

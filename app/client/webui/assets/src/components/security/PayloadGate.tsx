@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { useTheme, fontSizes } from '../../theme'
 import { useI18n } from '../../i18n'
+import { copyText } from '../../services/clipboard'
+import { downloadBlob } from '../../services/download'
 
 // payloadInlineLimit is the largest payload rendered inline. Past it the payload
 // is rendered only on demand: a request.completed provider.list snapshot carries
@@ -42,35 +44,14 @@ export default function PayloadGate({ json, children }: PayloadGateProps) {
   const huge = json.length > payloadPlainLimit
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(json)
-    } catch {
-      // Clipboard API unavailable (non-secure context); fall back to a hidden
-      // textarea so the affordance still works.
-      const ta = document.createElement('textarea')
-      ta.value = json
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      document.execCommand('copy')
-      document.body.removeChild(ta)
-    }
+    try { await copyText(json) } catch { /* clipboard unavailable; still show feedback */ }
     setCopied(true)
     window.clearTimeout(copyTimer.current)
     copyTimer.current = window.setTimeout(() => setCopied(false), 1500)
   }
 
   const download = () => {
-    const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'payload-' + Date.now() + '.json'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    downloadBlob('payload-' + Date.now() + '.json', new Blob([json], { type: 'application/json' }))
   }
 
   const actionStyle: React.CSSProperties = {

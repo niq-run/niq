@@ -13,11 +13,11 @@ import WorkerBadgeMenu from '../../components/worker/WorkerBadgeMenu'
 import { chipNameStyle } from '../../components/talk/placeholderChipStyle'
 import { useContextMenu, contextMenuElementStyle } from '../../hooks/useContextMenu'
 import { useMetaKey } from '../../hooks/useMetaKey'
+import { isMacPlatform } from '../../shortcuts'
 import type { RowCtx } from './RowCtx'
 
 // The mention gesture uses cmd on macOS and Ctrl on Windows/Linux; the hint
 // says which one this platform actually accepts (same as WorkerBadge).
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 export default function MentionTarget({ id, ctx, arrow = true, bold = false }: { id: string; ctx: RowCtx; arrow?: boolean; bold?: boolean }) {
   const { colors } = useTheme()
@@ -38,7 +38,7 @@ export default function MentionTarget({ id, ctx, arrow = true, bold = false }: {
   const contextMenu = useContextMenu((pos) => { if (hasMenu) setMenu(pos) })
   // Hover hint below the label: details on click, mention with the modifier
   // held. Same wording/visual language as WorkerBadge's small tip.
-  const modLabel = IS_MAC ? 'cmd' : 'Ctrl'
+  const modLabel = isMacPlatform() ? 'cmd' : 'Ctrl'
   const tip = onOpenDetail && mentionable ? t('talk.badge.tip.detailMention', { mod: modLabel })
     : onOpenDetail ? t('talk.badge.tip.detail')
     : mentionable ? t('talk.badge.tip.mention', { mod: modLabel }) : ''

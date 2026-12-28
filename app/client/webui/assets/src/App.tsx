@@ -906,7 +906,7 @@ export default function App() {
   // per platform, matching the other cmd/Ctrl gestures in the UI.
   useEffect(() => {
     if (!isDesktopShell()) return
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+    const mac = isMacPlatform()
     const onKey = (e: KeyboardEvent) => {
       if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return
       // On macOS a Ctrl chord must fall through even if Cmd is also held.
