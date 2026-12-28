@@ -245,7 +245,7 @@ function SwapDivider({ onSwap, colors, label, x }: { onSwap: () => void; colors:
   )
 }
 
-export default function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
+function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, filterWorkers, onToggleFilterWorker, workers, talkWorkers, onToggleWorker, onSelectOnlyWorker, onSelectOnlyFilterWorker, unreadWorkers, onClearWorkerUnread, onClearTalkWorkers, onClearFilterWorkers, mode, project, onOpenResources, fromProject, onReturnToProject, panel, onSelectPanel, archived, isMobile, open, onNavigate, onHideSidebar, onWidthChange, onResizingChange, collapsed = false, pendingApprovals = 0, notifyPermission = 'unsupported', notifyOn = false, onToggleNotify, notifySound = true, onSetNotifySound, notifyTone = 'chime', onSetNotifyTone, onMention, onOpenDetail, onOpenEvent, onOpenInSplit, onOpenInPane, splitShown = false, onRefreshWorkers, onKeyboardFocusWorker }: SidebarProps) {
   const {
     dark, mode: themeMode, setMode: setThemeMode, colors,
     schemes, hiddenSchemes, selectedByGroup, activeScheme, previewScheme, setPreviewScheme, confirmScheme, background,
@@ -4195,3 +4195,9 @@ const WorkerRowHead = memo(function WorkerRowHead({ name, rowHovered = true, hid
     </span>
   )
 })
+
+// The sidebar does not depend on the conversation's live events: every prop
+// App hands it is a state value or a stable callback, so memoizing it keeps
+// streaming deltas (which re-render App's timeline state) from re-rendering
+// the whole worker list on every chunk.
+export default memo(Sidebar)

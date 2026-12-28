@@ -466,6 +466,30 @@ function permutePair<T>(pair: readonly [T, T], perm: readonly number[]): [T, T] 
   return next
 }
 
+// latestRoundUsages rebuilds its map on every timeline event, but the value
+// only changes when some worker completes a round. Keep the previous object
+// when nothing moved so the memoized composer (roundUsages prop) is not
+// re-rendered by every streamed delta or unrelated event.
+function useStableRoundUsages(events: EventPayload[]): ReturnType<typeof latestRoundUsages> {
+  const ref = useRef<ReturnType<typeof latestRoundUsages>>({})
+  return useMemo(() => {
+    const next = latestRoundUsages(events)
+    const prev = ref.current
+    const keys = Object.keys(next)
+    let same = keys.length === Object.keys(prev).length
+    if (same) {
+      for (const k of keys) {
+        const a = prev[k]
+        const b = next[k]
+        if (!a || a.at !== b.at || JSON.stringify(a.usage) !== JSON.stringify(b.usage)) { same = false; break }
+      }
+    }
+    if (same) return prev
+    ref.current = next
+    return next
+  }, [events])
+}
+
 export default function App() {
   const { dark, mode: themeMode, setMode: setThemeMode, colors, background, activeScheme, schemes, hiddenSchemes, selectedByGroup, confirmScheme, setPreviewScheme } = useTheme()
   const { t } = useI18n()
@@ -864,7 +888,7 @@ export default function App() {
   const [sidebarEntering, setSidebarEntering] = useState(false)
   const sidebarCloseTimer = useRef(0)
   const sidebarEnterFrame = useRef(0)
-  const setSidebarHidden = (v: boolean) => {
+  const setSidebarHidden = useCallback((v: boolean) => {
     const wasHidden = sidebarHidden
     setSidebarHiddenState(v)
     setProjectStorage('niq-sidebar-hidden', v ? '1' : '0')
@@ -891,7 +915,7 @@ export default function App() {
         sidebarEnterFrame.current = requestAnimationFrame(() => setSidebarEntering(false))
       })
     }
-  }
+  }, [sidebarHidden, sidebarClosing])
   useEffect(() => () => {
     window.clearTimeout(sidebarCloseTimer.current)
     cancelAnimationFrame(sidebarEnterFrame.current)
@@ -1189,11 +1213,13 @@ export default function App() {
   // URL (?panel=<tab>), so the address always says which surface is showing and
   // reload / back behave like pages. Leaving the panels drops the parameter
   // again.
-  const selectPanel = (next: Panel) => {
+  // Stable so the memoized Sidebar is not invalidated by a fresh callback on
+  // every App render (App re-renders on each live timeline event).
+  const selectPanel = useCallback((next: Panel) => {
     setBackToTalk(false)
     setPanel(next)
     pushLocation(next, null)
-  }
+  }, [])
 
   const projectName = context.project
   // Where the control page came from, if any: carried in ?from= by the footer
@@ -1495,8 +1521,8 @@ export default function App() {
   // Each pane's latest completed round per worker, from its own timeline's
   // reason.end events: the composer's context readout follows these as they
   // land (tool-call rounds included), without refetching context.status.
-  const leftRoundUsages = useMemo(() => latestRoundUsages(leftStream.events), [leftStream.events])
-  const rightRoundUsages = useMemo(() => latestRoundUsages(rightStream.events), [rightStream.events])
+  const leftRoundUsages = useStableRoundUsages(leftStream.events)
+  const rightRoundUsages = useStableRoundUsages(rightStream.events)
   // What the non-pane-specific code reads: the pane the reader is in.
   const activeStream = view === 'talk' && splitShown && activePane === 1 ? rightStream : leftStream
   const events = activeStream.events
@@ -2422,6 +2448,14 @@ export default function App() {
   const handleSidebarFocusWorker = useCallback((id: string | null) => {
     sidebarFocusWorkerRef.current = id
   }, [])
+  // Stable handlers for the memoized Sidebar: inline arrows here would be new
+  // on every live timeline render and re-render the worker list per chunk.
+  const openSidebarEvent = useCallback((evt: EventPayload) => {
+    if (isMobile) setSidebarOpen(false)
+    openEventDetail(evt)
+  }, [isMobile, openEventDetail])
+  const closeSidebar = useCallback(() => setSidebarOpen(false), [])
+  const hideSidebar = useCallback(() => setSidebarHidden(true), [])
   const sidebarFocusable = !isMobile && !sidebarHidden && !panel
   useEffect(() => {
     if (!sidebarFocusable && focusOwner === 'sidebar') {
@@ -2461,6 +2495,28 @@ export default function App() {
     focusPane(pi)
     selectView('talk')
   }, [split, openWorkerInSplit, focusPane, selectView])
+  // Per-pane composer wiring, kept stable across live timeline events so the
+  // memoized TalkInput skips re-rendering when only the conversation stream
+  // advanced. Only selection/roster changes rebuild it (the reason-worker pick
+  // and the prompt choices are derived from the pane's selected workers).
+  const composerApi = useMemo(() => ([0, 1] as const).map((pi) => {
+    const paneWorkers = pi === 0 ? leftWorkers : rightWorkers
+    const reasonId = () => {
+      for (const id of paneWorkers) {
+        const w = workers.find((x) => x.id === id)
+        if (w && isTalkPartnerType(w.type)) return id
+      }
+      return ''
+    }
+    return {
+      onInputChange: (v: string) => setPaneInput(pi, v),
+      onModeChange: (m: string) => setModeFor(reasonId(), m),
+      onTargetsChange: (next: string[]) => patchComposer(pi, { targets: next }),
+      onAttachmentsChange: (a: StagedAttachment[] | ((prev: StagedAttachment[]) => StagedAttachment[])) => setPaneAttachments(pi, a),
+      onFocus: () => focusPane(pi),
+      promptChoices: [...paneWorkers].filter(isPartnerId),
+    }
+  }), [leftWorkers, rightWorkers, workers, isPartnerId, focusPane, patchComposer, setPaneInput, setPaneAttachments])
   // Right-click / Cmd+click on the jump-to-bottom arrow: open the current
   // pane's worker view in split (or the other pane when already split) at the
   // newest messages, while keeping a single view's scrolled-up reading place
@@ -2854,26 +2910,26 @@ export default function App() {
       talkPartner={''}
       input={composers[pi].text}
       inputMode={inputModes[paneReasonId(pi)] || DEFAULT_INPUT_MODE}
-      onInputChange={(v) => setPaneInput(pi, v)}
+      onInputChange={composerApi[pi].onInputChange}
       onSend={sendMessage}
       onAbort={handleAbort}
-      onModeChange={(m) => setModeFor(paneReasonId(pi), m)}
+      onModeChange={composerApi[pi].onModeChange}
       workers={workers}
       archived={archived}
       mentionKey={composerFocus.pane === pi ? composerFocus.seq : 0}
       targets={composers[pi].targets}
-      onTargetsChange={(next) => patchComposer(pi, { targets: next })}
+      onTargetsChange={composerApi[pi].onTargetsChange}
       promptTarget={targetPromptPane === pi}
       onTargetPrompt={resolveTargetPrompt}
       // The prompt asks inside the current view: offer its workers (all of
       // them when the view is "all").
-      promptChoices={[...workersOfPane(pi)].filter(isPartnerId)}
+      promptChoices={composerApi[pi].promptChoices}
       isMobile={isMobile}
       singleSelect={workerSelectMode === 'single' && workersOfPane(pi).size > 0}
       fixedWorker={workerSelectMode === 'single' && workersOfPane(pi).size === 1 ? [...workersOfPane(pi)][0] : undefined}
       attachments={composers[pi].attachments}
-      onAttachmentsChange={(a) => setPaneAttachments(pi, a)}
-      onFocus={() => focusPane(pi)}
+      onAttachmentsChange={composerApi[pi].onAttachmentsChange}
+      onFocus={composerApi[pi].onFocus}
       contentWidth={talkColumnMax(paneViewSettings[pi])}
       onOpenDetail={openWorkerDetail}
       roundUsages={pi === 1 ? rightRoundUsages : leftRoundUsages}
@@ -3054,16 +3110,13 @@ export default function App() {
         open={sidebarOpen}
         onMention={handleMention}
         onOpenDetail={openWorkerDetail}
-        onOpenEvent={(evt) => {
-          if (isMobile) setSidebarOpen(false)
-          openEventDetail(evt)
-        }}
+        onOpenEvent={openSidebarEvent}
         onOpenInSplit={isMobile ? undefined : openWorkerInSplit}
         onOpenInPane={isMobile ? undefined : openWorkerInPane}
         splitShown={splitShown}
         onRefreshWorkers={refreshWorkers}
-        onNavigate={() => setSidebarOpen(false)}
-        onHideSidebar={() => setSidebarHidden(true)}
+        onNavigate={closeSidebar}
+        onHideSidebar={hideSidebar}
         onWidthChange={setSidebarWidthPx}
         onResizingChange={setSidebarResizing}
         collapsed={sidebarClosing || sidebarEntering}
@@ -3427,7 +3480,7 @@ export default function App() {
                   </thead>
                   <tbody>
                     {events.map((evt) => (
-                      <EventRow key={evt.id} evt={evt} selected={evt.id === selectedEventId} onSelect={() => selectEvent(evt.id)} onOpenWorker={handleSelectWorker} deliveries={deliveries} workerTypes={workerTypes} isMobile={isMobile} />
+                      <EventRow key={evt.id} evt={evt} selected={evt.id === selectedEventId} onSelect={selectEvent} onOpenWorker={handleSelectWorker} deliveries={deliveries} workerTypes={workerTypes} isMobile={isMobile} />
                     ))}
                   </tbody>
                 </table>

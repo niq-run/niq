@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react'
+import { memo, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react'
 import { useTheme, fontSizes, POPUP_RADIUS } from '../../theme'
 import { useI18n } from '../../i18n'
 import PickerDropdown, { type PickerOption } from '../ui/PickerDropdown'
@@ -251,7 +251,7 @@ interface TalkInputProps {
   onRefreshWorkers?: () => void
 }
 
-export default function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
+function TalkInput({ talkPartner, input, inputMode, onInputChange, onSend, onAbort, onModeChange, workers, archived, mentionKey, targets, onTargetsChange, isMobile, attachments, onAttachmentsChange, onFocus, contentWidth, singleSelect = false, fixedWorker, onOpenDetail, roundUsages, promptTarget = false, onTargetPrompt, promptChoices, onRefreshWorkers }: TalkInputProps) {
   const { colors, inputBg } = useTheme()
   const { t } = useI18n()
   const composerRef = useRef<MarkdownComposerHandle>(null)
@@ -2862,3 +2862,8 @@ export default function TalkInput({ talkPartner, input, inputMode, onInputChange
     </div>
   )
 }
+// The composer has no dependency on the conversation's live events: App hands
+// it state values and stable callbacks (and round usage that only changes when
+// a round completes), so memoizing it keeps streamed deltas from re-rendering
+// the whole editor and its pickers on every chunk.
+export default memo(TalkInput)

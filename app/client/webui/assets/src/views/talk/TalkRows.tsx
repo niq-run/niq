@@ -2,7 +2,7 @@
 // right-alignment rule, the trailing run markers, and the per-event-type
 // dispatch to the row components. TalkView hands it the scoped events plus the
 // resolved per-request lookups; this module turns them into the row list.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { fontSizes } from '../../theme'
 import {
   isToolEvent, isToolInvocation, isToolResult, toolCallId,
@@ -104,7 +104,11 @@ function isRightAligned(evt: EventPayload, ctx: RowCtx, talkWorkers: Set<string>
 // ended on a reason.response carrying usage. Reuses WorkerBadge so the marker
 // has the same click (details), ⌘-click (mention) and right-click (menu)
 // affordances as the top badge.
-function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
+// Memoized like the rows: TalkRows re-renders on every live event, but a
+// trailer only changes when its own usage (now a cached, stable object) or the
+// shared ctx changes. Without this, every streamed delta re-rendered each
+// trailing marker and re-measured its usage label on a canvas.
+const TrailMarker = memo(function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: UsageParts; ctx: RowCtx }) {
   const { humanId, isReason, isPartner, onMention, onOpenDetail, onFocusWorker, displayName, columnMax, isMobile, centered } = ctx
   // The usage label shares this row with the badge. Measure what is left for
   // it (row width minus badge minus the row gap) so a narrow pane folds it
@@ -153,7 +157,7 @@ function TrailMarker({ workerId, usage, ctx }: { workerId: string; usage?: Usage
       </span>
     </div>
   )
-}
+})
 
 // ProcessGroup is the folded stand-in for a run: one chip naming what was
 // folded, expandable in place. Because a run is one speaker on one side, the

@@ -671,9 +671,22 @@ export interface UsageParts {
 // getUsageParts renders the context usage of a response as i18n-localized text
 // split into the two sides of a vertical separator (window/percent | in/out).
 // Returns empty parts when the response carries no usage.
+// Events are immutable once they reach the client, so the display parts of one
+// event never change for a given translator (`t` is stable per language). The
+// cache keeps the returned object's identity stable across renders: rows and
+// trailers receive it as a prop, and a fresh object on every live event would
+// defeat their memo comparison and re-render every tool card / usage label.
+const usagePartsCache = new WeakMap<EventPayload, { t: unknown; parts: UsageParts }>()
+
 export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<string, string | number>) => string): UsageParts {
+  const hit = usagePartsCache.get(evt)
+  if (hit && hit.t === t) return hit.parts
   const m = getUsageMeta(evt)
-  if (!m) return { left: '', right: '' }
+  if (!m) {
+    const parts: UsageParts = { left: '', right: '' }
+    usagePartsCache.set(evt, { t, parts })
+    return parts
+  }
   // One line under the reply: which model answered, how full its window is,
   // and how much of the prompt the cache served. The token halves and the
   // window size live in the panel the line opens.
@@ -682,7 +695,9 @@ export function getUsageParts(evt: EventPayload, t: (key: any, vars?: Record<str
     m.contextWindow > 0 ? formatPercent(m.contextPercent) + '%' : '',
     m.cacheReported ? t('talk.usage.cacheRate', { pct: formatPercent(m.cacheHitPercent) }) : '',
   ].filter(Boolean).join(' \u00b7 ')
-  return { left, right: '', meta: m }
+  const parts: UsageParts = { left, right: '', meta: m }
+  usagePartsCache.set(evt, { t, parts })
+  return parts
 }
 
 // ── Usage since one event (the trigger → its LLM calls) ──
@@ -1034,14 +1049,19 @@ export function latestRoundUsages(events: EventPayload[]): Record<string, RoundU
 
 const pad2 = (n: number) => String(n).padStart(2, "0")
 
+// One formatter for the whole page: toLocaleTimeString re-resolves locale,
+// calendar and time zone (building a fresh Intl.DateTimeFormat) on every call,
+// and rows call formatTime on each of their renders while a reply streams.
+const clockFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+})
+
 // The clock alone, in the reader's own time zone.
 function clock(d: Date): string {
-  return d.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  })
+  return clockFormatter.format(d)
 }
 
 // Full timestamp for the event detail panel and for hover titles. Timestamps

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { useTheme, fontSizes } from '../theme'
 import { useI18n } from '../i18n'
 import { type EventPayload } from '../types'
@@ -6,14 +7,19 @@ import { getTypeColor, summaryText, formatTime } from '../components/talk/talk-u
 interface EventRowProps {
   evt: EventPayload;
   selected: boolean;
-  onSelect: () => void;
+  // Receives the row's event id so the parent can hand the same stable
+  // callback to every row (a per-row arrow would defeat the memo below).
+  onSelect: (id: string) => void;
   onOpenWorker: (id: string) => void;
   deliveries: Record<string, string[]>;
   workerTypes: Record<string, string>;
   isMobile: boolean;
 }
 
-export default function EventRow({
+// Memoized: the events list can hold hundreds of rows, and App re-renders on
+// every live stream event. Without this, each delta re-rendered (and
+// re-summarized) every row in the table.
+function EventRow({
   evt,
   selected,
   onSelect,
@@ -72,7 +78,7 @@ export default function EventRow({
   return (
     <tr
       data-evt-id={evt.id}
-      onClick={onSelect}
+      onClick={() => onSelect(evt.id)}
       className={"event-row" + (selected ? " selected" : "")}
       style={{ cursor: "pointer", userSelect: "none" }}
     >
@@ -98,3 +104,5 @@ export default function EventRow({
     </tr>
   )
 }
+
+export default memo(EventRow)
