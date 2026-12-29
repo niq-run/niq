@@ -5,6 +5,7 @@ import EventDetail from './views/EventDetail'
 import TalkView from './views/TalkView'
 import WorkersView from './views/WorkersView'
 import WorkerDetail from './views/WorkerDetail'
+import WorkspaceView from './views/workspace/WorkspaceView'
 import FilePreviewView from './views/FilePreviewView'
 import EmptyPaneView from './views/EmptyPaneView'
 import Modal from './components/ui/Modal'
@@ -3378,7 +3379,18 @@ export default function App() {
             overflow: 'hidden', background: colors.panelBg,
           }}
         >
-          {worker && (
+          {worker && worker.type === 'workspace' && (
+            <WorkspaceView
+              key={worker.id}
+              worker={worker}
+              paneIndex={pi}
+              focused={splitShown && activePane === pi && focusOwner === pi}
+              nav={paneNavFor(pi)}
+              viewSwitch={paneViewSwitchFor(pi)}
+              onClose={() => closePaneDetail(pi)}
+            />
+          )}
+          {worker && worker.type !== 'workspace' && (
             <WorkerDetail
               key={worker.id + ':' + (detail.tab ?? 'info')}
               initialTab={detail.tab}
