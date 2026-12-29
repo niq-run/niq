@@ -35,22 +35,36 @@ interface PreviewState {
   error?: string
 }
 
+interface ToolEventState {
+  loading: boolean
+  event?: EventPayload
+  error?: string
+}
+
 // The popover sizes to its content (up to a viewport-safe cap): short facts
 // stay compact, long tool names / descriptions get room instead of being
-// squeezed into a fixed column. `center` is the row's centre the panel is
-// aligned to once its measured width is known.
+// squeezed into a fixed column. On a wide layout it opens just outside the
+// sidebar's right edge, aligned to the row, so it never covers neighbouring
+// worker rows; only when there is not enough room to the right does it fall
+// back to the centred-above/below placement. `center` is the row's centre for
+// that fallback once the measured width is known; `fixedLeft` is the
+// right-side anchor.
 const PANEL_MAX_WIDTH = 460
 const PANEL_MARGIN = 8
+const PANEL_RIGHT_MIN = 220
 // Keep the panel mounted while its fade/slide-out runs; matches the CSS
 // transition duration below (see .activity-status-popover).
-const POPOVER_EXIT_MS = 140
+const POPOVER_EXIT_MS = 210
 
 interface PanelPos {
-  center: number
+  center?: number
+  fixedLeft?: number
   maxWidth: number
   top?: number
   bottom?: number
   maxHeight: number
+  shiftX: number
+  shiftY: number
 }
 
 function isReplyType(type: string): boolean {
@@ -78,9 +92,20 @@ function briefEventText(evt: EventPayload): string {
   return raw.slice(0, 320).trimEnd() + '…'
 }
 
+// One-line payload opening for a tracked tool row: enough to recognise what
+// was sent without turning the row into a full JSON dump. Hovering the row
+// opens the fuller event preview card, and clicking opens the detail drawer.
+function inlineEventPayload(evt: EventPayload): string {
+  const raw = (toolContent(evt, false) || summaryText(evt) || '').trim()
+  if (!raw) return ''
+  const oneLine = raw.replace(/\s+/g, ' ')
+  if (oneLine.length <= 160) return oneLine
+  return oneLine.slice(0, 160).trimEnd() + '…'
+}
+
 // EventPreviewCard is the lightweight hover card for one async task item: it
-// shows the matched invocation event's type, endpoints, time, request id and a
-// short content preview. The full payload lives in the event detail drawer.
+// shows the matched invocation event's type, endpoints, time and a short
+// content preview. The full payload lives in the event detail drawer.
 function EventPreviewCard({ preview }: { preview: PreviewState }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -102,14 +127,13 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
   }, [preview])
 
   const evt = preview.event
-  const typeName = evt?.type || preview.tool.event || preview.tool.name
-  const typeColor = getTypeColor(typeName, colors)
+  const typeName = evt?.type || preview.tool.event || (preview.tool.name && preview.tool.name !== 'request' ? preview.tool.name : '')
+  const typeColor = getTypeColor(typeName || '', colors)
   const tag: React.CSSProperties = {
     display: 'inline-block', flexShrink: 0, padding: '0 6px', borderRadius: 4,
     fontSize: fontSizes.xs, lineHeight: '16px', color: typeColor,
     background: typeColor + '1f', border: '1px solid ' + typeColor + '55', whiteSpace: 'nowrap',
   }
-  const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
 
   return (
     <div
@@ -133,7 +157,7 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-        <span style={tag}>{typeName}</span>
+        {typeName && <span style={tag}>{typeName}</span>}
         {evt && (
           <span style={{ color: colors.textDim, fontSize: fontSizes.xs, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {evt.worker_id}{evt.target_worker_id ? ' → ' + evt.target_worker_id : ''}
@@ -148,13 +172,8 @@ function EventPreviewCard({ preview }: { preview: PreviewState }) {
         <div style={{ marginTop: 6, color: colors.textDim }}>{t('worker.async.empty')}</div>
       ) : (
         <>
-          <div style={{ marginTop: 6, display: 'flex', gap: 8, color: colors.textDimmed, fontSize: fontSizes.xs, minWidth: 0 }}>
-            <span style={{ flexShrink: 0 }}>{formatDateTime(evt.timestamp)}</span>
-            {evt.request_id && (
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono }}>
-                id {evt.request_id}
-              </span>
-            )}
+          <div style={{ marginTop: 6, color: colors.textDimmed, fontSize: fontSizes.xs }}>
+            {formatDateTime(evt.timestamp)}
           </div>
           {briefEventText(evt) && (
             <div style={{ marginTop: 6, color: colors.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 110, overflow: 'hidden' }}>
@@ -185,7 +204,14 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
   const [pos, setPos] = useState<PanelPos | null>(null)
   const [left, setLeft] = useState<number | null>(null)
   const [preview, setPreview] = useState<PreviewState | null>(null)
+  const [toolEvents, setToolEvents] = useState<Record<string, ToolEventState>>({})
+  // Only outstanding work is worth listing in the detail popover: awaited
+  // pending calls and background async tasks. Other parked causes are
+  // preempted waits kept only for late-result matching.
+  const visibleTools = tools.filter(tool => tool.status === 'pending' || tool.park_cause === 'async')
+  const visibleToolKey = visibleTools.map(tool => `${tool.call_id}:${tool.event ?? ''}:${tool.name}`).join('|')
   const triggerRef = useRef<HTMLSpanElement>(null)
+  const rowRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const closeTimer = useRef<number | null>(null)
   const exitTimer = useRef<number | null>(null)
@@ -213,6 +239,24 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     if (exitTimer.current != null) window.clearTimeout(exitTimer.current)
   }, [cancelClose])
 
+  // Trigger on the whole worker row rather than the small status pill: moving
+  // the pointer anywhere over the row opens the overview, and the panel sits
+  // outside the sidebar so it never blocks neighbouring rows.
+  useEffect(() => {
+    const row = triggerRef.current?.closest('[data-row-key]') as HTMLElement | null
+    rowRef.current = row
+    if (!row) return
+    const enter = () => { cancelClose(); setOpen(true) }
+    const leave = () => scheduleClose()
+    row.addEventListener('mouseenter', enter)
+    row.addEventListener('mouseleave', leave)
+    return () => {
+      row.removeEventListener('mouseenter', enter)
+      row.removeEventListener('mouseleave', leave)
+      if (rowRef.current === row) rowRef.current = null
+    }
+  }, [cancelClose, scheduleClose, workerId])
+
   const loadEvents = useCallback((callID: string): Promise<EventPayload[]> => {
     const cached = cacheRef.current.get(callID)
     if (cached) return Promise.resolve(cached)
@@ -233,25 +277,92 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     return req
   }, [])
 
+  // Load the invocation event for every listed tool as soon as the popover
+  // opens, so each row can show the real event type and a payload opening
+  // instead of the generic "request" tool name. The same cache feeds the
+  // hover preview card, so hovering is instant after this.
+  useEffect(() => {
+    if (!open || !present) return
+    let cancelled = false
+    for (const tool of visibleTools) {
+      const callID = tool.call_id
+      if (!callID) continue
+      const cached = cacheRef.current.get(callID)
+      if (cached) {
+        const event = pickPrimaryEvent(cached, tool, workerId)
+        setToolEvents(cur => {
+          const prev = cur[callID]
+          if (prev && !prev.loading && !prev.error && prev.event === event) return cur
+          return { ...cur, [callID]: { loading: false, event } }
+        })
+        continue
+      }
+      setToolEvents(cur => (cur[callID]?.loading ? cur : { ...cur, [callID]: { loading: true } }))
+      void loadEvents(callID).then(
+        events => {
+          if (cancelled) return
+          setToolEvents(cur => ({
+            ...cur,
+            [callID]: { loading: false, event: pickPrimaryEvent(events, tool, workerId) },
+          }))
+        },
+        err => {
+          if (cancelled) return
+          setToolEvents(cur => ({
+            ...cur,
+            [callID]: { loading: false, error: err instanceof Error ? err.message : String(err) },
+          }))
+        },
+      )
+    }
+    return () => { cancelled = true }
+    // visibleToolKey captures the listed calls; visibleTools itself is recreated each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, present, visibleToolKey, workerId, loadEvents])
+
   const place = useCallback(() => {
     const el = triggerRef.current
     if (!el) return
-    // Anchor to the whole sidebar item row (not the small status pill), centre
-    // horizontally on the row, and prefer downward expansion; flip above only
-    // when there is not enough room below. The width itself is content-driven
-    // (see the measurement effect below); only the cap is fixed here.
+    // Anchor to the whole sidebar item row (not the small status pill). Prefer
+    // opening to the right of the sidebar so the panel stays clear of the
+    // worker rows above and below; narrow/mobile layouts fall back to the
+    // original centred placement below or above the row.
     const row = el.closest('[data-row-key]') as HTMLElement | null
     const r = (row ?? el).getBoundingClientRect()
-    const gap = 6
+    const sidebar = el.closest('[data-sidebar-root]') as HTMLElement | null
+    const anchorRight = Math.max(r.right, sidebar?.getBoundingClientRect().right ?? r.right)
+    const gap = 8
+    const availRight = window.innerWidth - (anchorRight + gap) - PANEL_MARGIN
+    if (availRight >= PANEL_RIGHT_MIN) {
+      const spaceBelow = window.innerHeight - r.top - PANEL_MARGIN
+      const spaceAbove = r.bottom - PANEL_MARGIN
+      const below = spaceBelow >= 160 || spaceBelow >= spaceAbove
+      // Align the panel's top border with the row's top edge, not a few
+      // pixels above it.
+      const top = below ? Math.max(PANEL_MARGIN, r.top) : undefined
+      const bottom = below ? undefined : Math.max(PANEL_MARGIN, window.innerHeight - r.bottom + 4)
+      const left = anchorRight + gap
+      setPos({
+        fixedLeft: left,
+        maxWidth: Math.min(PANEL_MAX_WIDTH, availRight),
+        top, bottom,
+        maxHeight: Math.max(80, below ? spaceBelow : spaceAbove),
+        shiftX: 10,
+        shiftY: 0,
+      })
+      setLeft(left)
+      return
+    }
     const center = r.left + r.width / 2
     const maxWidth = Math.min(PANEL_MAX_WIDTH, window.innerWidth - PANEL_MARGIN * 2)
     const below = r.bottom + gap
     const spaceBelow = window.innerHeight - below - PANEL_MARGIN
     const spaceAbove = r.top - gap - PANEL_MARGIN
+    setLeft(null)
     if (spaceBelow >= 140 || spaceBelow >= spaceAbove) {
-      setPos({ center, maxWidth, top: below, maxHeight: Math.max(80, spaceBelow) })
+      setPos({ center, maxWidth, top: below, maxHeight: Math.max(80, spaceBelow), shiftX: 0, shiftY: -6 })
     } else {
-      setPos({ center, maxWidth, bottom: window.innerHeight - r.top + gap, maxHeight: Math.max(80, spaceAbove) })
+      setPos({ center, maxWidth, bottom: window.innerHeight - r.top + gap, maxHeight: Math.max(80, spaceAbove), shiftX: 0, shiftY: 6 })
     }
   }, [])
 
@@ -284,25 +395,27 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     }, POPOVER_EXIT_MS)
   }, [open, present])
 
-  // Enter transition: wait one frame after the panel is mounted and centred
-  // so the closed state (opacity 0, slight offset toward the row) is painted
-  // before switching to the open state.
+  // Open the measured panel on the next frame. The CSS keyframe on the open
+  // state starts from the faded/offset pose, so the entrance plays even when
+  // the browser skips painting the closed frame after mounting.
   useEffect(() => {
     if (!open || !present || !pos || left === null) return
     const raf = requestAnimationFrame(() => setShown(true))
     return () => cancelAnimationFrame(raf)
   }, [open, present, pos, left])
 
-  // Centre the content-sized panel on its row and keep it inside the viewport.
-  // Re-measured through a ResizeObserver so a content change (activity facts
-  // or tracked tools updating, a long description wrapping) re-centres it.
+  // Centre the content-sized panel on its row and keep it inside the viewport
+  // in the narrow fallback mode. Re-measured through a ResizeObserver so a
+  // content change (activity facts or tracked tools updating, a long
+  // description wrapping) re-centres it. The right-side placement has a fixed
+  // left anchor and needs no centring pass.
   useLayoutEffect(() => {
-    if (!open || !pos) return
+    if (!open || !pos || pos.fixedLeft !== undefined) return
     const el = panelRef.current
     if (!el) return
     const recenter = () => {
       const w = el.getBoundingClientRect().width
-      const ideal = pos.center - w / 2
+      const ideal = (pos.center ?? 0) - w / 2
       const next = Math.max(PANEL_MARGIN, Math.min(ideal, window.innerWidth - w - PANEL_MARGIN))
       setLeft((prev) => (prev !== null && Math.abs(prev - next) < 0.5 ? prev : next))
     }
@@ -328,7 +441,11 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     if (!open) return
     const onDown = (e: MouseEvent) => {
       const node = e.target as Node
-      if (triggerRef.current?.contains(node) || panelRef.current?.contains(node)) return
+      if (
+        triggerRef.current?.contains(node)
+        || rowRef.current?.contains(node)
+        || panelRef.current?.contains(node)
+      ) return
       setOpen(false)
       setPreview(null)
     }
@@ -393,10 +510,6 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
   }
 
-  // Only outstanding work is worth listing in the detail popover: awaited
-  // pending calls and background async tasks. Other parked causes are
-  // preempted waits kept only for late-result matching.
-  const visibleTools = tools.filter(tool => tool.status === 'pending' || tool.park_cause === 'async')
   // Each fact is a small highlighted heading followed by its explanation on the
   // same line, so the popover can be scanned by heading instead of reading
   // every sentence.
@@ -429,9 +542,6 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
         title=""
         aria-label={label}
         aria-expanded={open}
-        onMouseEnter={() => { cancelClose(); setOpen(true) }}
-        onMouseLeave={scheduleClose}
-        onClick={(e) => { e.stopPropagation(); cancelClose(); setOpen(true) }}
         onFocus={() => { cancelClose(); setOpen(true) }}
         onBlur={scheduleClose}
         onKeyDown={(e) => {
@@ -479,10 +589,11 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
             border: '1px solid ' + colors.border,
             borderRadius: 6,
             boxShadow: 'var(--niq-popup-shadow)',
-            // An opening below the row rises from slightly closer to it; an
-            // opening above slides from slightly below. The CSS class animates
-            // opacity + transform toward this resting state.
-            '--activity-popover-shift': pos.top !== undefined ? '-4px' : '4px',
+            // Right-side panels glide in from the right; the narrow fallback
+            // keeps its vertical offset. The CSS class animates opacity +
+            // transform toward this resting state.
+            '--activity-popover-shift-x': `${pos.shiftX}px`,
+            '--activity-popover-shift-y': `${pos.shiftY}px`,
           } as React.CSSProperties}
         >
           <div style={{ padding: '8px 10px', borderBottom: '1px solid ' + colors.borderLight, display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
@@ -516,14 +627,15 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
               ))}
             </div>
           )}
-          {visibleTools.length > 0 && (
-            <>
-              <div style={{ padding: '6px 10px 4px', color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                {t('worker.activity.trackedTools', { n: visibleTools.length })}
-              </div>
-              {visibleTools.map((tool, idx) => {
-            const evtName = tool.event || tool.name
-            const tagColor = getTypeColor(evtName, colors)
+          {visibleTools.length > 0 && visibleTools.map((tool, idx) => {
+            const info = tool.call_id ? toolEvents[tool.call_id] : undefined
+            const evt = info?.event
+            // Prefer the persisted invocation's real type. Fall back to the
+            // tracker's event, and only then to a meaningful non-generic tool
+            // name (the generic "request" wrapper says nothing to a reader).
+            const evtName = evt?.type || tool.event || (tool.name && tool.name !== 'request' ? tool.name : '')
+            const tagColor = getTypeColor(evtName || tool.name || '', colors)
+            const payloadPreview = evt ? inlineEventPayload(evt) : ''
             return (
               <div
                 key={tool.call_id || idx}
@@ -551,15 +663,19 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-                  <span style={{
-                    display: 'inline-block', flexShrink: 0, padding: '0 5px', borderRadius: 4,
-                    fontSize: fontSizes.xs, lineHeight: '16px', color: tagColor,
-                    background: tagColor + '1f', border: '1px solid ' + tagColor + '55', whiteSpace: 'nowrap',
-                  }}>
-                    {evtName}
-                  </span>
-                  {tool.name && tool.name !== evtName && (
-                    <span style={{ color: colors.textDim, fontSize: fontSizes.xs, flexShrink: 0 }}>{tool.name}</span>
+                  {evtName && (
+                    <span style={{
+                      display: 'inline-block', flexShrink: 0, padding: '0 5px', borderRadius: 4,
+                      fontSize: fontSizes.xs, lineHeight: '16px', color: tagColor,
+                      background: tagColor + '1f', border: '1px solid ' + tagColor + '55', whiteSpace: 'nowrap',
+                    }}>
+                      {evtName}
+                    </span>
+                  )}
+                  {tool.target_id && (
+                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.textDim, fontSize: fontSizes.xs }}>
+                      {tool.target_id}
+                    </span>
                   )}
                   {tool.issued_at ? (
                     <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
@@ -567,9 +683,20 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
                     </span>
                   ) : null}
                 </div>
-                <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, color: colors.textDimmed, fontSize: fontSizes.xs }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono }}>
-                    {tool.call_id}{tool.target_id ? ' → ' + tool.target_id : ''}
+                <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, fontSize: fontSizes.xs }}>
+                  <span
+                    title={payloadPreview || undefined}
+                    style={{
+                      flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      color: info?.error ? colors.toolFailed : colors.textDimmed,
+                      fontFamily: payloadPreview ? mono : undefined,
+                    }}
+                  >
+                    {info?.loading
+                      ? t('worker.async.loading')
+                      : info?.error
+                        ? t('worker.async.error')
+                        : payloadPreview || (evt ? '' : t('worker.async.empty'))}
                   </span>
                   <span style={{ marginLeft: 'auto', flexShrink: 0, color: colors.textDimmed }}>
                     {tool.park_cause === 'async' ? t('worker.activity.tool.async') : t('worker.activity.tool.pending')}
@@ -578,13 +705,6 @@ export default function ActivityStatusLabel({ workerId, workerName, workerType, 
               </div>
             )
           })}
-            </>
-          )}
-          {visibleTools.length > 0 && (
-            <div style={{ padding: '6px 10px', borderTop: '1px solid ' + colors.borderLight, color: colors.textDimmed, fontSize: fontSizes.xs }}>
-              {t('worker.activity.toolHint')}
-            </div>
-          )}
         </div>,
         document.body,
       )}

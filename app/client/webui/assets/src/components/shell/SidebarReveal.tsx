@@ -8,9 +8,8 @@ import { useI18n } from '../../i18n'
 // the shared button from it, so no page has to remember to pass it down.
 export interface SidebarRevealState {
   hidden: boolean
-  // True while the panel is visually folded/folding (including the short
-  // mount delay before it starts sliding back in), so chrome that moves with
-  // the sidebar starts and finishes on the same frame as the slide.
+  // True while the panel is folded/folding, so chrome that moves with the
+  // sidebar starts and finishes on the same frame as the slide.
   folded: boolean
   show: () => void
 }

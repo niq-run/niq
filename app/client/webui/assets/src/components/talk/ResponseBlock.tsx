@@ -445,10 +445,21 @@ function ResponseCard({ text, timestamp, dark, colors, t, durationMs, ttftMs, vi
       {/* Footer: only the streaming / completion metadata remains; the reply's
           reading actions live in the sticky header above. Marked so the card's
           shift-click gesture leaves these controls alone. */}
-      <div data-response-footer="" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+      <div data-response-footer="" style={{ display: 'flex', alignItems: streaming ? 'center' : 'baseline', justifyContent: streaming ? 'flex-start' : 'flex-end', gap: 8, marginTop: 8 }}>
         {streaming ? (
-          <span style={{ fontSize: fontSizes.xs, color: colors.textDimmed, whiteSpace: 'nowrap', fontStyle: 'italic' }}>
-            {'\u25cf streaming'}
+          <span
+            role="status"
+            aria-label={t('response.label')}
+            data-streaming-dots=""
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 4, height: 12,
+              '--niq-stream-dot-dim': colors.textDimmed,
+              '--niq-stream-dot-hi': colors.accent,
+            } as CSSProperties}
+          >
+            <span className="niq-stream-dot" />
+            <span className="niq-stream-dot" />
+            <span className="niq-stream-dot" />
           </span>
         ) : timestamp !== undefined || durationMs ? (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>

@@ -12,10 +12,12 @@ import { isMacOS } from './shortcuts'
 // (fields, buttons, switches) stay at 4.
 export const POPUP_RADIUS = 8
 
-// One timing/easing for the sidebar slide, the persistent toggle and the
-// header title reflow so all three start and finish on the same frame.
-export const SIDEBAR_SLIDE_MS = 220
-export const SIDEBAR_SLIDE_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)'
+// One timing/easing for the sidebar slide, its synced fade, the persistent
+// toggle and the header title reflow so all of them start and finish on the
+// same frame. 320ms gives the panel time to glide and fade without feeling
+// slow; the emphasized ease-out starts moving on the click and settles gently.
+export const SIDEBAR_SLIDE_MS = 320
+export const SIDEBAR_SLIDE_EASE = 'cubic-bezier(0.2, 0, 0, 1)'
 
 export const VIEW_HEADER_HEIGHT = 56
 // macOS desktop uses a compact header (half height) so it can sit under the

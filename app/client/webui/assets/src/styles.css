@@ -167,6 +167,17 @@ html, body {
   text-underline-offset: 2px;
 }
 
+/* Workspace group header title: a fine, dense dotted underline that stays
+   continuous under descenders. */
+.workspace-group-title {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+  text-decoration-color: currentColor;
+}
+
 /* Workspace branch copy pill: like the avatar badge, a dotted underline on
    hover signals the click-to-copy affordance. Target the inline label itself:
    WebKit does not propagate text-decoration from a flex container. */
@@ -381,6 +392,27 @@ button.btn-round { border-radius: 50% !important; }
 @media (prefers-reduced-motion: reduce) {
   .niq-loading-dot { animation-duration: 2.4s; }
 }
+
+/* ── Streaming reply dots ──
+   Three dots at the reply's bottom-left whose background colour sweeps from
+   left to right: each dot is staggered, cycling between a muted and the
+   theme accent colour. */
+@keyframes niq-stream-dot {
+  0%, 100% { background-color: var(--niq-stream-dot-dim, #888); }
+  35% { background-color: var(--niq-stream-dot-hi, #4a8); }
+}
+.niq-stream-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: var(--niq-stream-dot-dim, #888);
+  animation: niq-stream-dot 1.05s ease-in-out infinite;
+}
+.niq-stream-dot:nth-child(2) { animation-delay: 0.14s; }
+.niq-stream-dot:nth-child(3) { animation-delay: 0.28s; }
+@media (prefers-reduced-motion: reduce) {
+  .niq-stream-dot { animation-duration: 2.4s; }
+}
 /* Worker activity: a short themed pill marker at the right edge of the row
    (rate limit / compacting / working). It never shrinks or clips — the name on
    the left truncates first when a row is tight. */
@@ -554,23 +586,37 @@ button.btn-round { border-radius: 50% !important; }
 /* ── Sidebar activity popover ──
    Fades and slides slightly out of the sidebar row on hover; the panel stays
    mounted for the exit transition and is removed once it has faded out.
-   Only opacity + transform are animated. Reduced-motion users get it instantly. */
+   Enter is a keyframe animation, not a closed->open transition: the portal
+   mounts and is measured right before opening, and the browser may skip
+   painting the closed frame, which would make a transition snap open. A
+   keyframe always plays from the faded/offset pose on the first open paint.
+   Reduced-motion users get it instantly. */
 .activity-status-popover {
   opacity: 0;
-  transform: translateY(var(--activity-popover-shift, -4px));
-  transition: opacity 110ms ease-in, transform 110ms ease-in;
+  transform: translate(var(--activity-popover-shift-x, 10px), var(--activity-popover-shift-y, 0px));
+  transition: opacity 180ms cubic-bezier(0.4, 0, 0.2, 1), transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
   will-change: opacity, transform;
+}
+@keyframes niq-activity-popover-in {
+  from { opacity: 0; transform: translate(var(--activity-popover-shift-x, 10px), var(--activity-popover-shift-y, 0px)); }
+  to { opacity: 1; transform: translate(0, 0); }
 }
 .activity-status-popover[data-state="open"] {
   opacity: 1;
   transform: translateY(0);
+  /* `backwards` only fills the first frame. `both`/`forwards` would keep
+     holding opacity 1 after the animation ends, which overrides the closed
+     state and cuts off the exit transition. */
+  animation: niq-activity-popover-in 190ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   transition: opacity 140ms ease-out, transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .activity-status-popover[data-state="closed"] {
   pointer-events: none;
+  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .activity-status-popover { transition: none; }
+  .activity-status-popover[data-state="open"] { animation: none; }
 }
 
 /* ── Context-window slider ──

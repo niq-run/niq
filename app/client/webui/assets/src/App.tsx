@@ -111,11 +111,6 @@ function loadInputModes(): Record<string, string> {
 // on the wire because the worker detail derives its watch contract from it.
 const TALK_EXCLUDE = ['reason.thinking_delta', 'reason.text_delta', 'request.progressed']
 
-// How long the desktop sidebar takes to slide shut. Matches the width
-// transition on its root (see Sidebar's rootStyle); the panel stays mounted for
-// this long and is then dropped.
-const SIDEBAR_COLLAPSE_MS = SIDEBAR_SLIDE_MS
-
 // Thresholds for the talk/events list trim. Rather than trimming to a tiny
 // window on every event (which made the pinned bottom visibly bounce as rows
 // were removed/re-added), we let the live list grow up to TRIM_HIGH while the
@@ -1112,48 +1107,15 @@ export default function App() {
   const [sidebarHidden, setSidebarHiddenState] = useState<boolean>(loadSidebarHidden)
   const [sidebarWidthPx, setSidebarWidthPx] = useState(258)
   const [sidebarResizing, setSidebarResizing] = useState(false)
-  // Collapsing and revealing are slides, not mounts: the panel is pulled out of
-  // the flex row by its own width (negative margin) and dropped once it is
-  // off-screen. Revealing mounts it displaced, then releases it on the next
-  // painted frame so the same transition plays inward. Reversing mid-flight
-  // just cancels the pending step and lets the slide run back from where it is.
-  // Nothing about the panel's own geometry changes, so its content never
-  // reflows and the composer-alignment measurement stays valid throughout.
-  const [sidebarClosing, setSidebarClosing] = useState(false)
-  const [sidebarEntering, setSidebarEntering] = useState(false)
-  const sidebarCloseTimer = useRef(0)
-  const sidebarEnterFrame = useRef(0)
+  // Collapsing and revealing are pure slides: the sidebar stays mounted and is
+  // pulled out of the flex row by its own width (negative margin), so there is
+  // no mount/unmount cost, no enter-frame delay, and reversing mid-flight lets
+  // the CSS transition run back from its current position. Its content keeps
+  // its width throughout, so nothing rewraps and the composer-alignment
+  // measurement stays valid.
   const setSidebarHidden = useCallback((v: boolean) => {
-    const wasHidden = sidebarHidden
     setSidebarHiddenState(v)
     setProjectStorage('niq-sidebar-hidden', v ? '1' : '0')
-    window.clearTimeout(sidebarCloseTimer.current)
-    cancelAnimationFrame(sidebarEnterFrame.current)
-    if (v) {
-      if (wasHidden) return
-      // Mounted and visible: let the slide finish, then unmount.
-      setSidebarEntering(false)
-      setSidebarClosing(true)
-      sidebarCloseTimer.current = window.setTimeout(() => setSidebarClosing(false), SIDEBAR_COLLAPSE_MS)
-      return
-    }
-    if (sidebarClosing) {
-      // Reversed while collapsing: the element is still mounted, so dropping
-      // the flag slides it back in from where it is.
-      setSidebarClosing(false)
-      return
-    }
-    if (wasHidden) {
-      // Fresh mount: start displaced, then release on the next painted frame.
-      setSidebarEntering(true)
-      sidebarEnterFrame.current = requestAnimationFrame(() => {
-        sidebarEnterFrame.current = requestAnimationFrame(() => setSidebarEntering(false))
-      })
-    }
-  }, [sidebarHidden, sidebarClosing])
-  useEffect(() => () => {
-    window.clearTimeout(sidebarCloseTimer.current)
-    cancelAnimationFrame(sidebarEnterFrame.current)
   }, [])
   // ⌘B on macOS (Ctrl+B elsewhere) folds the sidebar away and back -- the same
   // toggle the header button and the edge chevron drive. Only in the desktop
@@ -1177,7 +1139,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [sidebarHidden, sidebarClosing])
+  }, [sidebarHidden, setSidebarHidden])
   // Talk view settings (moved from TalkView's header to the sidebar), persisted
   // to localStorage so they survive reloads / new sessions. One copy per pane:
   // the two conversations of a split do not share a font size or a column
@@ -3491,9 +3453,9 @@ export default function App() {
   }, [backToTalk, mode, panel, view, selectView, t])
   const sidebarReveal = useMemo(() => ({
     hidden: !isMobile && sidebarHidden,
-    folded: !isMobile && (sidebarHidden || sidebarClosing || sidebarEntering),
+    folded: !isMobile && sidebarHidden,
     show: () => setSidebarHidden(false),
-  }), [isMobile, sidebarHidden, sidebarClosing, sidebarEntering])
+  }), [isMobile, sidebarHidden, setSidebarHidden])
   return (
     <FilePreviewOpenContext.Provider value={openFilePreview}>
     <ViewBackContext.Provider value={viewBack}>
@@ -3520,7 +3482,6 @@ export default function App() {
         ['--niq-accent' as string]: colors.accent,
       } as React.CSSProperties}
     >
-      {isMobile || !sidebarHidden || sidebarClosing ? (
       <Sidebar
         key={'sidebar:' + projectBase}
         view={view}
@@ -3573,10 +3534,9 @@ export default function App() {
         onHideSidebar={hideSidebar}
         onWidthChange={setSidebarWidthPx}
         onResizingChange={setSidebarResizing}
-        collapsed={sidebarClosing || sidebarEntering}
+        collapsed={!isMobile && sidebarHidden}
         onKeyboardFocusWorker={handleSidebarFocusWorker}
       />
-      ) : null}
 
       <div
         style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}
@@ -3997,20 +3957,19 @@ export default function App() {
         <div
           data-sidebar-toggle-layer=""
           style={{
-            position: 'absolute', top: 0,
-            // Match the sidebar's own visible state: while it is entering
-            // (the two-frame mount delay) the toggle stays put and starts
-            // its move on the same frame as the sidebar's margin transition.
+            position: 'absolute', top: 0, left: 0,
             // In the macOS desktop shell the native traffic lights sit at the
-            // window's top-left, so the folded toggle starts after them.
-            left: (sidebarHidden || sidebarClosing || sidebarEntering)
+            // window's top-left, so the folded toggle starts after them. Move
+            // the layer with transform (compositor-friendly) on the same
+            // timing as the sidebar's margin transition.
+            transform: `translateX(${sidebarHidden
               ? (isMacDesktopApp() ? 90 : 10)
-              : Math.max(0, sidebarWidthPx - 47),
+              : Math.max(0, sidebarWidthPx - 47)}px)`,
             height: viewHeaderHeight(),
             display: 'flex', alignItems: 'center', zIndex: 40,
             transition: sidebarResizing
               ? 'none'
-              : `left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`,
+              : `transform ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}`,
           }}
         >
           <SidebarRevealButton

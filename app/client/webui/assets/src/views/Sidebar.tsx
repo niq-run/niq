@@ -836,6 +836,25 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   const [createUnit, setCreateUnit] = useState<{ workspace?: string } | null>(null)
   // The general creator, opened on the workspace kind from the "+" menu.
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false)
+  // The desktop sidebar stays mounted while folded so revealing it needs no
+  // remount. Drop transient popovers/drawers when it folds, matching what the
+  // old unmount did: otherwise portaled menus would stay over the main view or
+  // reappear when the rail returns.
+  useEffect(() => {
+    if (isMobile || !collapsed) return
+    setFooterMenuOpen(false)
+    setSchemeMenuOpen(false)
+    setThemeOptionsOpen(false)
+    setToneMenuOpen(false)
+    setSchemeQuery('')
+    setThemeDrawer(null)
+    setViewMenuAnchor(null)
+    setUnitMenu(null)
+    setCreateUnit(null)
+    setShowCreateWorkspace(false)
+    setRowMenu(null)
+    setRenaming(null)
+  }, [collapsed, isMobile])
   // Folded groups in the selector's grouped view (workspace, tag, catch-all).
   // Persisted with the other selector preferences, so the fold survives a reload.
   const [collapsedWorkspaceGroups, setCollapsedWorkspaceGroups] = useState<Set<string>>(loadCollapsedWorkspaceGroups)
@@ -1868,9 +1887,13 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     // (negative margin) instead of shrinking it: the content keeps its width,
     // so nothing rewraps, no child reflows and the column vacates the flex row
     // exactly. Width itself is never animated — a width drag stays 1:1 with the
-    // pointer.
+    // pointer. The opacity rides the same timing so the panel fades as it
+    // moves instead of staying fully solid until it clears the edge. The panel
+    // stays mounted while folded so there is no remount hitch on reveal;
+    // inert/pointer-events keep the off-screen rail out of focus and input.
     marginLeft: collapsed ? -sidebarWidth : 0,
-    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
+    opacity: collapsed ? 0 : 1,
+    transition: `margin-left ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, opacity ${SIDEBAR_SLIDE_MS}ms ${SIDEBAR_SLIDE_EASE}, ` + glowTransition,
     pointerEvents: collapsed ? 'none' : undefined,
     padding: '0 16px 16px',
     display: 'flex',
@@ -2362,7 +2385,10 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
     // status pill 6px shy of the second line's right edge. Collapse that gap
     // when the slot has no width so both lines end on the same edge.
     const hasStatus = !!workerActivityLabel(w)
-    const dotsShown = isMobile || (!hasStatus && rowLive(rowKey))
+    // Hovering any part of the row (not just the status pill) opens its
+    // activity overview to the right of the sidebar, so the row menu dots
+    // keep their normal hover reveal even while a status pill is shown.
+    const dotsShown = isMobile || rowLive(rowKey)
     // The live activity pill already says work is in flight; an unread
     // completion dot beside it would contradict it (and is hidden in
     // rowTrailing). Keep this width calculation in step with that rule.
@@ -2486,11 +2512,12 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
   // unclipped while the slot animates.
   const rowTrailing = (w: WorkerInfo, rowKey: string) => {
     const id = w.id
-    // A live activity pill (工作中 / 压缩中 / 后台任务执行中 …) owns the trailing
-    // slot: hover must not swap it for the dots. Phones have no hover, so keep
-    // the row's menu dots visible/tappable there even with a status pill.
+    // Hovering the row reveals the dots alongside any live activity pill:
+    // the pill's overview now triggers from anywhere on the row and opens to
+    // the right of the sidebar, so the pill no longer owns the trailing slot.
+    // Phones have no hover, so the dots stay visible/tappable there.
     const hasStatus = !!workerActivityLabel(w)
-    const live = isMobile || (!hasStatus && rowLive(rowKey))
+    const live = isMobile || rowLive(rowKey)
     const hasMeta = workerHasMeta(w)
     // A live activity pill (工作中 / 压缩中 / 限流重试中 …) replaces the unread
     // dot: the worker is evidently still working, so an "unread completion"
@@ -2773,7 +2800,7 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           userSelect: 'none', minWidth: 0, cursor: 'pointer',
         }}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{g.label}</span>
+        <span className="workspace-group-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontWeight: 600 }}>{g.label}</span>
         {(g.branch || g.subBranches?.length) && (
           <span
             role="button"
@@ -3106,7 +3133,12 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 29 }}
         />
       )}
-      <div data-sidebar-root="" style={rootStyle}>
+      <div
+        data-sidebar-root=""
+        style={rootStyle}
+        inert={!isMobile && collapsed ? true : undefined}
+        aria-hidden={!isMobile && collapsed ? true : undefined}
+      >
       {/* Desktop only: the right-edge strip resizes the sidebar (drag; the grip
           is invisible). Hiding the sidebar lives in the header toggle. */}
       {!isMobile && (

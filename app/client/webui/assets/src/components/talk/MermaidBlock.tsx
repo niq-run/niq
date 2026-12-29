@@ -723,6 +723,7 @@ export default function MermaidBlock({ code, dark, colors }: MermaidBlockProps) 
     <>
       <div
         data-block=""
+        data-niq-sharp=""
         style={{
           margin: '10px 0', padding: 8,
           border: '1px solid ' + colors.border, borderRadius: 0,
