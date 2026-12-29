@@ -200,6 +200,8 @@ func requestArguments(reqArgs map[string]any) (map[string]any, string, bool) {
 	return args, "", true
 }
 
+const requestToolShapeHint = `Expected shape: {"target":"<worker id>","event":"<capability event>","arguments":{...}} with arguments as a JSON object.`
+
 // rawToolArgsForResult renders the model's raw argument text for an error
 // tool_result. The assistant transcript stores the wire-safe normalized copy
 // (often "{}"), so the result is where the model/user can still see exactly

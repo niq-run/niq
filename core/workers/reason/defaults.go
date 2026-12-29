@@ -71,13 +71,21 @@ func registerDefaultExtensions(w *BaseReasonWorker, compactDirective string) {
 		// reached).
 		Internal:    true,
 		Response:    baseworker.ObjectSchema(map[string]any{"result": map[string]any{"type": "string", "description": "the target capability's reply text — its shape is whatever that capability declares as its response"}}),
-		Description: "Invoke a capability on another worker without it being a listed tool: provide target (worker id), event (the capability event type, as shown by the target's worker.discover), and arguments. The call awaits the worker's request.completed and returns its result. Set async=true for a long-running task: the call is dispatched but not awaited — it is parked immediately (reason: chose async) and you proceed with other work; its result arrives later as a separate message. Not limited to capabilities discovered by this worker — the target may serve events that were never announced here (e.g. a peer reason worker's worker.readme).",
-		Parameters: obj(map[string]any{
-			"target":    map[string]any{"type": "string", "description": "Target worker ID"},
-			"event":     map[string]any{"type": "string", "description": "Capability event type on the target worker"},
-			"arguments": map[string]any{"type": "object", "description": "Capability arguments"},
-			"async":     map[string]any{"type": "boolean", "description": "If true, dispatch the call but do not wait for its result (fire-and-forget) — use it for long-running tasks; the result arrives later as a separate message. Default false: wait for the result."},
-		}),
+		Description: "Invoke a capability on another worker without it being a listed tool. Always pass one flat JSON object with the required fields target, event, and arguments: {\"target\": \"<worker id>\", \"event\": \"<capability event>\", \"arguments\": {<capability payload>}}. arguments must be a JSON object literal — never a JSON-encoded string, array, null, or wrapped under another key such as request/params. Use {} when the capability takes no arguments. The call awaits the worker's request.completed and returns its result. Set async=true for a long-running task: the call is dispatched but not awaited — it is parked immediately (reason: chose async) and you proceed with other work; its result arrives later as a separate message. Not limited to capabilities discovered by this worker — the target may serve events that were never announced here (e.g. a peer reason worker's worker.readme).",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target": map[string]any{"type": "string", "description": "Target worker id (for example niq-project or workspace), not an event name."},
+				"event":  map[string]any{"type": "string", "description": "Exact capability event type on the target worker (for example bash, read, run, or worker.readme)."},
+				"arguments": map[string]any{
+					"type":        "object",
+					"description": "JSON object passed as the target event payload (for example {\"command\": \"pwd\"} for bash). Must be an object literal, never a string, array, or null; do not wrap it under request/params. Use {} when the capability takes no arguments.",
+				},
+				"async": map[string]any{"type": "boolean", "description": "If true, dispatch the call but do not wait for its result (fire-and-forget) — use it for long-running tasks; the result arrives later as a separate message. Default false: wait for the result."},
+			},
+			"required":             []any{"target", "event", "arguments"},
+			"additionalProperties": false,
+		},
 	}, func(evt event.Event) {
 		// Defensive: handleToolCalls pre-expands request into a real peer call,
 		// so this should not be dispatched. If it somehow is, fail loudly rather

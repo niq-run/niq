@@ -1046,7 +1046,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if err != nil {
 				log.Printf("[reason %s] request call %s has invalid arguments - not dispatched: %v (raw=%s)",
 					w.ID(), tc.ToolCallID, err, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+				w.failToolCall(tc, "request: bad arguments: "+err.Error()+"\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
 			target, _ := reqArgs["target"].(string)
@@ -1059,7 +1059,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if target == "" || eventType == "" {
 				log.Printf("[reason %s] request: missing target or event (call=%s raw=%s)",
 					w.ID(), tc.ToolCallID, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+				w.failToolCall(tc, "request needs a non-empty target and event.\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
 			if !w.MayAddress(target) {
@@ -1071,7 +1071,7 @@ func (w *BaseReasonWorker) handleToolCalls(ctx context.Context, toolCalls []llm.
 			if !ok {
 				log.Printf("[reason %s] request call %s has invalid arguments structure: %s (raw=%s)",
 					w.ID(), tc.ToolCallID, argIssue, previewToolArgs(tc.ToolArguments))
-				w.failToolCall(tc, "request: "+argIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments))
+				w.failToolCall(tc, "request: "+argIssue+".\nRaw arguments: "+rawToolArgsForResult(tc.ToolArguments)+"\n"+requestToolShapeHint)
 				continue
 			}
 			logRequestNestedArgs(w, traceID, tc.ToolCallID, target, eventType, args, tc.ToolArguments)

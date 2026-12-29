@@ -184,6 +184,53 @@ func TestPresenceAndContractSplit(t *testing.T) {
 	}
 }
 
+// TestRequestToolSchemaShape verifies the request tool advertises the flat
+// target/event/arguments object contract explicitly, so models see the JSON
+// object requirement and cannot mistake request/params for valid wrappers.
+func TestRequestToolSchemaShape(t *testing.T) {
+	w := NewWorker(Config{ID: "w1", Bus: newMockChannel()})
+	var req *llm.ToolDef
+	for _, d := range w.LLMToolDefs() {
+		if d.Name == "request" {
+			d := d
+			req = &d
+			break
+		}
+	}
+	if req == nil {
+		t.Fatal("request tool definition missing")
+	}
+	if !strings.Contains(req.Description, "flat JSON object") || !strings.Contains(req.Description, "never a JSON-encoded string") {
+		t.Fatalf("request description does not state the shape constraint: %q", req.Description)
+	}
+	if got, _ := req.Parameters["additionalProperties"].(bool); got {
+		t.Fatalf("request schema should forbid additionalProperties: %#v", req.Parameters)
+	}
+	required, _ := req.Parameters["required"].([]any)
+	want := map[string]bool{"target": false, "event": false, "arguments": false}
+	for _, r := range required {
+		if name, ok := r.(string); ok {
+			if _, exists := want[name]; exists {
+				want[name] = true
+			}
+		}
+	}
+	for name, seen := range want {
+		if !seen {
+			t.Fatalf("request schema required missing %q: %#v", name, req.Parameters["required"])
+		}
+	}
+	props, _ := req.Parameters["properties"].(map[string]any)
+	args, _ := props["arguments"].(map[string]any)
+	if args["type"] != "object" {
+		t.Fatalf("arguments schema type = %v, want object", args["type"])
+	}
+	desc, _ := args["description"].(string)
+	if !strings.Contains(desc, "never a string") || !strings.Contains(desc, "request/params") {
+		t.Fatalf("arguments description missing shape warning: %q", desc)
+	}
+}
+
 // TestDefaultToolsDeclareResponse verifies the reason toolkit's own generated
 // tools describe their reply as well: the model sees them every round, and a
 // PTC script can reach them through request, so an undeclared reply there would
