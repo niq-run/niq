@@ -189,9 +189,9 @@ func describeState(ev contract.Event, width int, expanded map[string]bool) (rend
 		return rendered{body: body, chat: true, band: bandUser}, true
 	case "reason.response":
 		// The answer: a speaker rule opens the section at the left edge, a blank row
-		// sets the body off from it, and the body follows as rendered markdown, inset
-		// to match the banded cards so prose and their text share a left edge. The
-		// round's context occupancy trails it as a dim footer, like the WebUI's.
+		// sets the body off from it, and the body follows as rendered markdown flush
+		// left, aligned with the rule. The round's context occupancy trails it as a
+		// dim footer, like the WebUI's.
 		label := workerLabel(ev.WorkerID)
 		r := rendered{
 			header:    sectionRule(label, width, ev.Timestamp),
@@ -852,9 +852,9 @@ func runResult(ev contract.Event) string {
 	return strings.Join(parts, "\n")
 }
 
-// replyInset is the worker's-answer indent: one cell of left margin, matching the
-// inset the banded cards use, so prose lines up with the text inside them.
-const replyInset = 1
+// replyInset is the worker's-answer left margin: zero, so prose starts flush
+// left under its speaker rule rather than indented like the banded cards.
+const replyInset = 0
 
 // thinkingBlock renders a reasoning trace in its default collapsed state.
 func thinkingBlock(text string, width int) rendered {

@@ -1,6 +1,6 @@
 // Layout: how one block's text becomes terminal lines — wrapping, the inline
-// (human message) shape, the answer shape with its inset, and the cell helpers
-// the wrapping is built on.
+// (human message) shape, the answer shape, and the cell helpers the wrapping is
+// built on.
 package tui
 
 import (
@@ -230,8 +230,7 @@ func wrapMax(text string, width, maxLines int) []string {
 // sectionRule opens a speaker's block with a rule carrying the name flush left:
 // `niq ·········`. The line is a run of dots, which reads as a section break
 // rather than a border, and dim so it does not compete with the answer. It is
-// built at the full width and not indented, so it starts at the left edge; the
-// body below keeps its one-cell inset.
+// built at the full width and not indented, so it starts at the left edge.
 func sectionRule(name string, width int, ts int64) string {
 	if width <= 0 {
 		return ""

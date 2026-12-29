@@ -184,7 +184,7 @@ picker, `⌃C`/`⌃Q` quit the conversation.
   its tags, `readImg` summarizes MIME type and size rather than dumping base64,
   and `skills`/`mount.*` render their structured replies as lists.
   A worker's answer is unbanded: a dotted rule with its name at the left edge, a
-  blank row, then prose inset by one cell so it lines up with the cards' text.
+  blank row, then prose flush left aligned with the rule.
   Thinking is grey with no surface, at most five content rows: it streams from
   `reason.thinking_delta` and past five rows keeps the first two and the newest
   three with a click-to-expand fold hint between them; expanding shows the whole

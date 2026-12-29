@@ -362,9 +362,8 @@ func TestWarnRowsAreBanded(t *testing.T) {
 	}
 }
 
-// TestReplyInset checks a worker's answer is unbanded, its rule starts at the left
-// edge, its body is indented like the text in the banded cards, and a blank row
-// separates the two.
+// TestReplyInset checks a worker's answer is unbanded, its rule and body both
+// start flush left, and a blank row separates the two.
 func TestReplyInset(t *testing.T) {
 	oldAnsi, oldTC := term.Ansi, term.Truecolor
 	defer func() { term.Ansi, term.Truecolor = oldAnsi, oldTC }()
@@ -389,7 +388,7 @@ func TestReplyInset(t *testing.T) {
 		case ruled && strings.TrimSpace(plain) == "":
 			blank = true
 		case strings.Contains(plain, "answer"):
-			body = strings.HasPrefix(plain, " answer")
+			body = strings.HasPrefix(plain, "answer")
 		}
 	}
 	if !ruled || !blank || !body {
