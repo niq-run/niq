@@ -1722,9 +1722,12 @@ export const en = {
   'emptyPane.hint': 'Pick a view below, or click a worker in the sidebar while this pane is focused.',
   'emptyPane.talk': 'Talk view',
   'emptyPane.files': 'File preview',
+  'emptyPane.filesShort': 'Files',
   'emptyPane.detail': 'Workspace',
   'emptyPane.detailPick': 'Choose a workspace',
   'emptyPane.noWorkers': 'No workspaces available',
+  'talk.awaiting.title': 'Choose a worker',
+  'talk.awaiting.hint': 'Select a worker in the sidebar to start the conversation.',
   // ── Workspace view ──
   'workspaceView.title': 'Workspace',
   'workspaceView.refresh': 'Refresh',

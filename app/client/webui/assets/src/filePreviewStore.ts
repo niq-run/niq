@@ -184,3 +184,18 @@ export function closeFilePreviewTab(id: string): void {
   if (activeId === id) activeId = (tabs[Math.min(index, tabs.length - 1)] ?? tabs[0])?.id ?? null
   emit({ tabs, activeId })
 }
+
+/** Move one tab before/after another, keeping the active tab focused and the
+ *  new order persisted. */
+export function reorderFilePreviewTab(sourceId: string, targetId: string, side: 'before' | 'after'): void {
+  if (sourceId === targetId) return
+  const source = state.tabs.find((tab) => tab.id === sourceId)
+  const target = state.tabs.find((tab) => tab.id === targetId)
+  if (!source || !target) return
+  const tabs = state.tabs.filter((tab) => tab.id !== sourceId)
+  const targetIndex = tabs.findIndex((tab) => tab.id === targetId)
+  if (targetIndex < 0) return
+  tabs.splice(side === 'before' ? targetIndex : targetIndex + 1, 0, source)
+  if (tabs.every((tab, i) => tab.id === state.tabs[i]?.id)) return
+  emit({ ...state, tabs })
+}

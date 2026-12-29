@@ -121,6 +121,9 @@ interface TalkViewProps {
   paneNav?: ReactNode
   // View-switch menu shown when the header title is clicked.
   viewSwitch?: PaneViewSwitch
+  // Fresh talk view waiting for the sidebar worker selector instead of
+  // showing any conversation (never copies another pane's selection).
+  awaitingWorker?: boolean
   // Reports the sticky follow-to-bottom switch state (true = pinned/following)
   // whenever it changes, so App can e.g. only trim the event cache while the
   // live tail is being followed.
@@ -146,7 +149,7 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
   const { dark, colors, contentBg, contentInputBg } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -708,7 +711,13 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
       // split, the two headers are then telling the panes apart.
       title={(
         <PaneViewTitle current="talk" viewSwitch={viewSwitch} accent={split && active && focusOwner === paneIndex}>
-          <TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active && focusOwner === paneIndex} />
+          {awaitingWorker ? (
+            <span style={{ color: split && active && focusOwner === paneIndex ? colors.accent : undefined }}>
+              {t('emptyPane.talk')}
+            </span>
+          ) : (
+            <TalkTitle ids={[...talkWorkers]} labels={workerLabels} accent={split && active && focusOwner === paneIndex} />
+          )}
         </PaneViewTitle>
       )}
       after={<>{paneNav}{approvalPill}</>}
@@ -788,6 +797,23 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
   return (
     <>
       {header}
+      {awaitingWorker ? (
+        <div
+          data-talk-awaiting-worker=""
+          style={{
+            flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+            alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: fontSizes.lg, fontWeight: 600, color: colors.text }}>
+            {t('talk.awaiting.title')}
+          </div>
+          <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, maxWidth: 360, lineHeight: 1.6 }}>
+            {t('talk.awaiting.hint')}
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Relative wrapper hosts the floating scroll-to-bottom button just
           above the input box (the input is the next sibling in App's column). */}
       <div ref={scopeBoxRef} style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}>
@@ -970,6 +996,8 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           items={[{ label: t('talk.blankMenu.hide'), onSelect: hideContent }]}
           onClose={() => setBlankMenu(null)}
         />
+      )}
+      </>
       )}
     </>
   )

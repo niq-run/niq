@@ -295,14 +295,14 @@ const SINGLE_WIDTH_KEY = 'niq-talk-single-width'
 // live in per-pane slices and are dropped when the pane leaves talk.
 interface PaneDetail { workerId: string; tab?: WorkerDetailTab }
 type PaneContent =
-  | { kind: 'talk' }
+  | { kind: 'talk'; awaiting?: boolean }
   | { kind: 'files' }
   | { kind: 'empty' }
   | ({ kind: 'detail' } & PaneDetail)
 // Persisted per-pane content is the same union, with the talk selection carried
 // inside the talk branch. Older payloads stored bare worker id arrays.
 type SavedPane =
-  | { kind: 'talk'; workers: string[] }
+  | { kind: 'talk'; workers: string[]; awaiting?: boolean }
   | { kind: 'files' }
   | { kind: 'empty' }
   | ({ kind: 'detail' } & PaneDetail)
@@ -327,7 +327,7 @@ function normalizeSavedPane(v: unknown): SavedPane {
     return { kind: 'talk', workers: v.filter((x): x is string => typeof x === 'string') }
   }
   if (v && typeof v === 'object') {
-    const raw = v as { kind?: unknown; workers?: unknown }
+    const raw = v as { kind?: unknown; workers?: unknown; awaiting?: unknown }
     if (raw.kind === 'files') return { kind: 'files' }
     if (raw.kind === 'empty') return { kind: 'empty' }
     if (raw.kind === 'detail') {
@@ -335,7 +335,11 @@ function normalizeSavedPane(v: unknown): SavedPane {
       if (detail) return { kind: 'detail', ...detail }
     }
     if (Array.isArray(raw.workers)) {
-      return { kind: 'talk', workers: raw.workers.filter((x): x is string => typeof x === 'string') }
+      return {
+        kind: 'talk',
+        workers: raw.workers.filter((x): x is string => typeof x === 'string'),
+        ...(raw.awaiting === true ? { awaiting: true } : {}),
+      }
     }
   }
   return { kind: 'talk', workers: [] }
@@ -343,7 +347,7 @@ function normalizeSavedPane(v: unknown): SavedPane {
 function paneContentFromSaved(p: SavedPane): PaneContent {
   if (p.kind === 'detail') return { kind: 'detail', workerId: p.workerId, ...(p.tab ? { tab: p.tab } : {}) }
   if (p.kind === 'files' || p.kind === 'empty') return { kind: p.kind }
-  return { kind: 'talk' }
+  return p.awaiting ? { kind: 'talk', awaiting: true } : { kind: 'talk' }
 }
 function talkWorkersFromSaved(p: SavedPane): string[] {
   return p.kind === 'talk' ? p.workers : []
@@ -351,7 +355,7 @@ function talkWorkersFromSaved(p: SavedPane): string[] {
 function savedPaneFor(content: PaneContent, workers: Set<string>): SavedPane {
   if (content.kind === 'detail') return { kind: 'detail', workerId: content.workerId, ...(content.tab ? { tab: content.tab } : {}) }
   if (content.kind === 'files' || content.kind === 'empty') return { kind: content.kind }
-  return { kind: 'talk', workers: [...workers] }
+  return { kind: 'talk', workers: [...workers], ...(content.awaiting ? { awaiting: true } : {}) }
 }
 // The share of the row the left pane takes. Clamped the same way the divider
 // drag clamps it, so a stored or picked ratio can never starve a pane.
@@ -1022,7 +1026,13 @@ export default function App() {
     // sidebar selector keeps working the same way it did before empty panes.
     setPaneContents(prev => {
       const cur = prev[pi]
-      if (cur.kind === 'talk' || cur.kind === 'detail') return prev
+      if (cur.kind === 'talk') {
+        // Selecting a worker (or any non-empty selection) fulfils the awaiting
+        // prompt; a clear-to-empty leaves the prompt in place.
+        if (!cur.awaiting || next.size === 0) return prev
+        return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
+      }
+      if (cur.kind === 'detail') return prev
       return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
     })
   }, [])
@@ -1030,8 +1040,11 @@ export default function App() {
     setPaneContents(prev => {
       const cur = prev[pi]
       if (next.kind === 'talk') {
-        if (cur.kind === 'talk') return prev
-        return pi === 0 ? [{ kind: 'talk' }, prev[1]] : [prev[0], { kind: 'talk' }]
+        const nextAwaiting = !!next.awaiting
+        const curAwaiting = cur.kind === 'talk' && !!cur.awaiting
+        if (cur.kind === 'talk' && curAwaiting === nextAwaiting) return prev
+        const talk: PaneContent = nextAwaiting ? { kind: 'talk', awaiting: true } : { kind: 'talk' }
+        return pi === 0 ? [talk, prev[1]] : [prev[0], talk]
       }
       if (next.kind === 'detail' && cur.kind === 'detail' && cur.workerId === next.workerId && cur.tab === next.tab) return prev
       if (next.kind === 'files' && cur.kind === 'files') return prev
@@ -2869,16 +2882,18 @@ export default function App() {
     focusPane(target)
   }, [isMobile, split, activePaneIndex, paneContents, enterSplit, focusPane, selectView, setPaneContent])
   const chooseEmptyTalk = useCallback((pi: 0 | 1) => {
-    // Choosing talk in the placeholder carries the other pane's conversation
-    // when it is a talk view (the old split-button result); otherwise it opens
-    // the all-conversations talk view.
-    const other: 0 | 1 = pi === 0 ? 1 : 0
-    if (paneContents[other]?.kind === 'talk') {
-      if (pi === 0) setLeftWorkers(new Set(rightWorkers))
-      else setRightWorkers(new Set(leftWorkers))
-    }
-    setPaneContent(pi, { kind: 'talk' })
-  }, [paneContents, leftWorkers, rightWorkers, setPaneContent])
+    // Choosing the talk view from the placeholder or the view switcher never
+    // copies another pane's conversation: it opens an awaiting prompt telling
+    // the reader to pick a worker in the sidebar.
+    setPaneContent(pi, { kind: 'talk', awaiting: true })
+    if (pi === 0) setLeftWorkers(new Set())
+    else setRightWorkers(new Set())
+    setComposers(prev => {
+      const empty = emptyComposer()
+      return pi === 0 ? [empty, prev[1]] : [prev[0], empty]
+    })
+    setTargetPromptPane(prev => (prev === pi ? null : prev))
+  }, [setPaneContent])
   const chooseEmptyFiles = useCallback((pi: 0 | 1) => {
     setPaneContent(pi, { kind: 'files' })
   }, [setPaneContent])
@@ -3285,6 +3300,8 @@ export default function App() {
   // This pane's own copy of the view settings: what the header popover edits
   // and the timeline renders with, independent of the other pane.
   const paneVS = paneViewSettings[pi]
+  const paneContent = paneContents[pi]
+  const awaitingWorker = paneContent.kind === 'talk' && paneContent.awaiting === true
   return (
     <div
       key={key}
@@ -3354,6 +3371,7 @@ export default function App() {
         paneIndex={pi}
         paneNav={paneNavFor(pi)}
         viewSwitch={paneViewSwitchFor(pi)}
+        awaitingWorker={awaitingWorker}
         loading={(stream.initialLoading && streamEnabled) || !contextLoaded}
         scopeSeq={stream.scopeSeq}
       />
@@ -3683,12 +3701,12 @@ export default function App() {
                   {
                     key: 'pane-0',
                     content: renderPane(0),
-                    footer: paneContents[0].kind === 'talk' ? composerFor(0) : undefined,
+                    footer: paneContents[0].kind === 'talk' && !paneContents[0].awaiting ? composerFor(0) : undefined,
                   },
                   {
                     key: 'pane-1',
                     content: renderPane(1),
-                    footer: paneContents[1].kind === 'talk' ? composerFor(1) : undefined,
+                    footer: paneContents[1].kind === 'talk' && !paneContents[1].awaiting ? composerFor(1) : undefined,
                   },
                 ]}
                 activeIndex={activePane}
@@ -3723,7 +3741,7 @@ export default function App() {
                         return talkPane(id || 'all', scoped, shown, shown, 0)
                       })}
                     </div>
-                    {composerFor(pane)}
+                    {paneContents[0].kind === 'talk' && !paneContents[0].awaiting ? composerFor(pane) : null}
                   </>
                 ) : renderPane(0)}
               </>

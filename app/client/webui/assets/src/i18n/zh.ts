@@ -1708,9 +1708,12 @@ export const zh: Record<StringKey, string> = {
   'emptyPane.hint': '选择下面的视图，或聚焦此分屏后点击左侧的工作单元。',
   'emptyPane.talk': '对话视图',
   'emptyPane.files': '文件预览',
+  'emptyPane.filesShort': '文件',
   'emptyPane.detail': '工作区',
   'emptyPane.detailPick': '选择工作区',
   'emptyPane.noWorkers': '没有可用的工作区',
+  'talk.awaiting.title': '选择工作单元',
+  'talk.awaiting.hint': '请从左侧边栏选择一个工作单元开始对话。',
   // ── 工作区视图 ──
   'workspaceView.title': '工作区',
   'workspaceView.refresh': '刷新',

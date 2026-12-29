@@ -18,7 +18,7 @@ import { makeMdComponents, filePreviewUrlTransform } from '../components/talk/Ma
 import { FilePreviewOpenContext } from '../components/talk/filePreviewContext'
 import remarkFilePaths from '../components/talk/remarkFilePaths'
 import {
-  closeFilePreviewTab, filePreviewTabTitle, newFilePreviewTab, openFilePreviewTab,
+  closeFilePreviewTab, filePreviewTabTitle, newFilePreviewTab, openFilePreviewTab, reorderFilePreviewTab,
   setActiveFilePreviewTab, setFilePreviewRenderType, useFilePreviewState, type FilePreviewTab,
 } from '../filePreviewStore'
 import {
@@ -83,6 +83,9 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
   const [fullscreen, setFullscreen] = useState(false)
   const [mdFullWidth, setMdFullWidth] = useState<number>(loadMdFullscreenWidth)
+  const [dragTabId, setDragTabId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null)
+  const tabScrollRef = useRef<HTMLDivElement>(null)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
 
@@ -109,6 +112,29 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       setFullscreen(false)
     }
   }, [fullscreen, active?.id, active?.url, active?.renderType, activeLoaded?.status])
+
+  // Vertical wheels over an overflowing tab strip scroll it sideways. The
+  // listener is non-passive so the wheel can be consumed by the strip.
+  useEffect(() => {
+    const el = tabScrollRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY === 0) return
+      if (el.scrollWidth <= el.clientWidth) return
+      const before = el.scrollLeft
+      el.scrollLeft += e.deltaY
+      if (el.scrollLeft !== before) e.preventDefault()
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // Keep the active tab visible after opening/switching tabs in a long strip.
+  useEffect(() => {
+    if (!activeId) return
+    const el = tabScrollRef.current?.querySelector<HTMLElement>(`[data-file-preview-tab="${CSS.escape(activeId)}"]`)
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeId, tabs.length])
 
   // Each tab gets a fresh address draft/error; switching away from a blank tab
   // must not carry its half-typed path into the next one.
@@ -351,43 +377,85 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
         role="tablist"
         style={{
           display: 'flex', alignItems: 'stretch', gap: 2, flexShrink: 0,
-          padding: '0 8px', borderBottom: '1px solid ' + colors.border, background: colors.bg,
+          padding: '0 8px 0 0', borderBottom: '1px solid ' + colors.border, background: colors.bg,
         }}
       >
         <div
-          className="tab-scroll"
+          ref={tabScrollRef}
           style={{
             display: 'flex', alignItems: 'stretch', gap: 2, minWidth: 0,
             flex: '0 1 auto', overflowX: 'auto', overflowY: 'hidden',
+            scrollbarWidth: 'thin', overscrollBehaviorX: 'contain',
           }}
         >
           {tabs.map((tab) => {
             const on = tab.id === active?.id
             const label = filePreviewTabTitle(tab) || t('filePreview.tab.new')
+            const dragging = dragTabId === tab.id
+            const drop = dropTarget?.id === tab.id ? dropTarget.side : null
             return (
               <div
                 key={tab.id}
                 role="tab"
                 aria-selected={on}
+                data-file-preview-tab={tab.id}
                 title={tab.url || label}
+                draggable
                 onClick={() => setActiveFilePreviewTab(tab.id)}
+                onDragStart={(e) => {
+                  if ((e.target as Element | null)?.closest?.('[data-tab-close]')) {
+                    e.preventDefault()
+                    return
+                  }
+                  setDragTabId(tab.id)
+                  e.dataTransfer.effectAllowed = 'move'
+                  try { e.dataTransfer.setData('text/plain', tab.id) } catch { /* some webviews restrict dataTransfer */ }
+                }}
+                onDragEnd={() => { setDragTabId(null); setDropTarget(null) }}
+                onDragOver={(e) => {
+                  if (!dragTabId || dragTabId === tab.id) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const side: 'before' | 'after' = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+                  if (dropTarget?.id !== tab.id || dropTarget.side !== side) setDropTarget({ id: tab.id, side })
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node)) return
+                  setDropTarget((prev) => (prev?.id === tab.id ? null : prev))
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  if (dragTabId && dragTabId !== tab.id) {
+                    reorderFilePreviewTab(dragTabId, tab.id, dropTarget?.id === tab.id ? dropTarget.side : 'before')
+                  }
+                  setDragTabId(null)
+                  setDropTarget(null)
+                }}
                 className="btn-hover"
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: 220,
-                  flexShrink: 0, padding: '8px 10px', cursor: 'pointer', userSelect: 'none',
+                  flexShrink: 0, padding: '8px 10px', cursor: 'grab', userSelect: 'none',
+                  opacity: dragging ? 0.45 : 1,
                   color: on ? colors.text : colors.textDim,
                   borderBottom: '2px solid ' + (on ? colors.accent : 'transparent'),
+                  boxShadow: drop === 'before'
+                    ? `inset 2px 0 0 ${colors.accent}`
+                    : drop === 'after'
+                      ? `inset -2px 0 0 ${colors.accent}`
+                      : undefined,
                   marginBottom: -1, fontSize: fontSizes.sm, lineHeight: '18px',
                   borderTopLeftRadius: 4, borderTopRightRadius: 4,
                 }}
               >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, pointerEvents: 'none' }}>
                   {label}
                 </span>
                 <span
                   role="button"
                   aria-label={t('filePreview.tab.close')}
                   title={t('filePreview.tab.close')}
+                  data-tab-close=""
                   className="btn-hover"
                   onClick={(e) => { e.stopPropagation(); closeFilePreviewTab(tab.id) }}
                   style={{

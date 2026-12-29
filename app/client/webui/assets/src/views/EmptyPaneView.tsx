@@ -44,19 +44,20 @@ export default function EmptyPaneView({ paneIndex, workers, onChooseTalk, onChoo
       <div style={{ fontSize: fontSizes.md, fontWeight: 600 }}>{t('emptyPane.title')}</div>
       <div style={{ fontSize: fontSizes.sm, color: colors.textDimmed, maxWidth: 360 }}>{t('emptyPane.hint')}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 4 }}>
-        <span role="button" className="btn-hover" onClick={onChooseTalk} style={optionStyle}>
-          {t('emptyPane.talk')}
-        </span>
-        <span role="button" className="btn-hover" onClick={onChooseFiles} style={optionStyle}>
-          {t('emptyPane.files')}
-        </span>
         <span
           role="button"
+          data-empty-choice="workspace"
           className={(pickingWorker ? 'btn-hover is-active' : 'btn-hover')}
           onClick={() => setPickingWorker((v) => !v)}
           style={optionStyle}
         >
           {t('emptyPane.detail')}
+        </span>
+        <span role="button" data-empty-choice="files" className="btn-hover" onClick={onChooseFiles} style={optionStyle}>
+          {t('emptyPane.filesShort')}
+        </span>
+        <span role="button" data-empty-choice="talk" className="btn-hover" onClick={onChooseTalk} style={optionStyle}>
+          {t('emptyPane.talk')}
         </span>
       </div>
       {pickingWorker && (
