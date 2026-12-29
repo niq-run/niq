@@ -3,11 +3,13 @@
 // and each tab renders its content as plain text, Markdown, or HTML. Sources
 // can be file:// (client machine) or workspace:// (workspace worker `read`).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import ViewHeader from '../components/shell/ViewHeader'
 import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import LoadingDots from '../components/ui/LoadingDots'
+import { pushEscape } from '../components/ui/escapeStack'
 import { CONTROL_H, TextInput, controlButtonStyles } from '../components/ui/Form'
 import FontSizePopover from '../components/theme/FontSizePopover'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN } from '../components/theme/FontSizeChoices'
@@ -68,8 +70,12 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
   const [nonces, setNonces] = useState<Record<string, number>>({})
   const [loaded, setLoaded] = useState<Record<string, LoadedFile>>({})
   const [mdFontScale, setMdFontScale] = useState<number>(loadMdFontScale)
+  const [fullscreen, setFullscreen] = useState(false)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
+
+  const activeNonce = active?.url ? (nonces[active.id] ?? 0) : 0
+  const activeLoaded = active?.url ? loaded[active.id] : undefined
 
   useEffect(() => {
     try {
@@ -77,8 +83,19 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
     } catch { /* storage unavailable: in-memory scale still works */ }
   }, [mdFontScale])
 
-  const activeNonce = active?.url ? (nonces[active.id] ?? 0) : 0
-  const activeLoaded = active?.url ? loaded[active.id] : undefined
+  useEffect(() => {
+    if (!fullscreen) return
+    return pushEscape(() => setFullscreen(false))
+  }, [fullscreen])
+
+  // Leaving the Markdown view (or its file becoming unavailable) exits the
+  // full-screen reader instead of stranding it over another tab.
+  useEffect(() => {
+    if (!fullscreen) return
+    if (!active || !active.url || active.renderType !== 'markdown' || activeLoaded?.status !== 'ready') {
+      setFullscreen(false)
+    }
+  }, [fullscreen, active?.id, active?.url, active?.renderType, activeLoaded?.status])
 
   // Each tab gets a fresh address draft/error; switching away from a blank tab
   // must not carry its half-typed path into the next one.
@@ -276,6 +293,11 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
     )
   }
 
+  const fullscreenContent = fullscreen && active && active.url && active.renderType === 'markdown'
+    && activeLoaded?.status === 'ready'
+    ? activeLoaded.content ?? ''
+    : null
+
   return (
     <div
       data-file-preview=""
@@ -401,6 +423,19 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
           >
             {active.url}
           </span>
+          {active.renderType === 'markdown' && activeLoaded?.status === 'ready' && (
+            <span
+              role="button"
+              className="text-action"
+              aria-label={t('filePreview.fullscreen')}
+              title={t('filePreview.fullscreen')}
+              data-file-preview-fullscreen=""
+              onClick={() => setFullscreen(true)}
+              style={{ flexShrink: 0, fontSize: fontSizes.xs }}
+            >
+              {t('filePreview.fullscreen')}
+            </span>
+          )}
           {active.renderType === 'markdown' && (
             <FontSizePopover value={mdFontScale} onChange={setMdFontScale} />
           )}
@@ -435,6 +470,71 @@ export default function FilePreviewView({ paneIndex, onClose, nav, focused = fal
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', position: 'relative', background: colors.bg }}>
         {active && active.url ? renderContent(active, activeLoaded) : renderAddressPrompt()}
       </div>
+
+      {fullscreenContent !== null && active && createPortal(
+        <div
+          data-file-preview-fullscreen-layer=""
+          role="dialog"
+          aria-modal="true"
+          className="fade-in"
+          style={{
+            position: 'fixed', inset: 0, zIndex: 600, background: colors.bg, color: colors.text,
+            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          }}
+        >
+          <div style={{
+            flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, height: 46, boxSizing: 'border-box',
+            padding: '0 16px', borderBottom: '1px solid ' + colors.border, background: colors.bg,
+          }}>
+            <span
+              title={active.url}
+              style={{
+                flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                fontSize: fontSizes.sm, color: colors.textMuted,
+              }}
+            >
+              {filePreviewTabTitle(active) || t('filePreview.title')}
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <FontSizePopover value={mdFontScale} onChange={setMdFontScale} zIndex={700} />
+              <span
+                role="button"
+                className="btn-hover"
+                aria-label={t('filePreview.fullscreen.exit')}
+                title={t('filePreview.fullscreen.exit')}
+                data-file-preview-fullscreen-exit=""
+                onClick={() => setFullscreen(false)}
+                style={{
+                  cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center',
+                  height: 24, padding: '0 8px', borderRadius: 4, color: colors.textMuted,
+                  fontSize: fontSizes.xs, whiteSpace: 'nowrap',
+                }}
+              >
+                {t('filePreview.fullscreen.exit')}
+              </span>
+            </span>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '34px 32px 96px' }}>
+              <div
+                data-file-preview-fullscreen-content=""
+                className="md-content md-fullscreen"
+                style={{
+                  width: '100%', maxWidth: 900, color: colors.text,
+                  fontSize: Math.round(fontSizes.md * mdFontScale), lineHeight: 1.75,
+                }}
+              >
+                <FilePreviewOpenContext.Provider value={openFromPreview}>
+                  <Markdown remarkPlugins={[remarkGfm, remarkFilePaths]} urlTransform={filePreviewUrlTransform} components={makeMdComponents(dark, colors)}>
+                    {fullscreenContent}
+                  </Markdown>
+                </FilePreviewOpenContext.Provider>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

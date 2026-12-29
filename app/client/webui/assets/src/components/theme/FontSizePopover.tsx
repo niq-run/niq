@@ -7,10 +7,12 @@ import { fontSizes, POPUP_RADIUS, useTheme } from '../../theme'
 import { useI18n } from '../../i18n'
 import FontSizeChoices from './FontSizeChoices'
 import TextButton from '../ui/TextButton'
+import { pushEscape } from '../ui/escapeStack'
 
-export default function FontSizePopover({ value, onChange }: {
+export default function FontSizePopover({ value, onChange, zIndex = 400 }: {
   value: number
   onChange: (n: number) => void
+  zIndex?: number
 }) {
   const { colors } = useTheme()
   const { t } = useI18n()
@@ -47,15 +49,16 @@ export default function FontSizePopover({ value, onChange }: {
       if (ref.current?.contains(target) || panelRef.current?.contains(target)) return
       setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     const onResize = () => setOpen(false)
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
     window.addEventListener('resize', onResize)
+    // Push on the shared Escape stack so a popover opened inside a fullscreen
+    // reader closes first, leaving the reader up.
+    const popEscape = pushEscape(() => setOpen(false))
     return () => {
       document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onResize)
+      popEscape()
     }
   }, [open])
 
@@ -87,7 +90,7 @@ export default function FontSizePopover({ value, onChange }: {
           style={{
             position: 'fixed', top: anchor.top, left: 0,
             transform: `translateX(calc(${anchor.cx}px - 50% + ${shift}px))`,
-            zIndex: 400, width: 'max-content', minWidth: 220, maxWidth: 'calc(100vw - 16px)',
+            zIndex, width: 'max-content', minWidth: 220, maxWidth: 'calc(100vw - 16px)',
             padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8,
             background: colors.overlayBg, border: '1px solid ' + colors.border,
             borderRadius: POPUP_RADIUS, boxShadow: 'var(--niq-popup-shadow)',

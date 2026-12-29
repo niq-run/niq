@@ -1715,6 +1715,8 @@ export const en = {
   'filePreview.error': 'Failed to read file: {error}',
   'filePreview.menu.open': 'File preview',
   'filePreview.fontSize.hint': 'Pick a preset or drag the slider to resize Markdown preview text',
+  'filePreview.fullscreen': 'Full screen',
+  'filePreview.fullscreen.exit': 'Exit full screen',
   // ── Empty pane placeholder ──
   'emptyPane.title': 'Choose what to show here',
   'emptyPane.hint': 'Pick a view below, or click a worker in the sidebar while this pane is focused.',
