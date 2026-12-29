@@ -12,25 +12,29 @@ import (
 	"github.com/niq-run/niq/app/cluster/pkg/config"
 	svcagent "github.com/niq-run/niq/app/cluster/service/agent"
 	svcbusgateway "github.com/niq-run/niq/app/cluster/service/bus-gateway"
+	svcbusidentity "github.com/niq-run/niq/app/cluster/service/bus-identity"
 	svcconsole "github.com/niq-run/niq/app/cluster/service/console"
 	svceventrouter "github.com/niq-run/niq/app/cluster/service/event-router"
 	svceventsapi "github.com/niq-run/niq/app/cluster/service/events-api"
+	svcmanifest "github.com/niq-run/niq/app/cluster/service/manifest"
 	svcreaper "github.com/niq-run/niq/app/cluster/service/reaper"
-	svcworkercontrol "github.com/niq-run/niq/app/cluster/service/worker-control"
+	svcworkerdirectory "github.com/niq-run/niq/app/cluster/service/worker-directory"
 	svcworkerruntime "github.com/niq-run/niq/app/cluster/service/worker-runtime"
 )
 
 type runner func(context.Context, config.Config) error
 
 var runners = map[string]runner{
-	"agent":          svcagent.Run,
-	"bus-gateway":    svcbusgateway.Run,
-	"console":        svcconsole.Run,
-	"event-router":   svceventrouter.Run,
-	"events-api":     svceventsapi.Run,
-	"reaper":         svcreaper.Run,
-	"worker-control": svcworkercontrol.Run,
-	"worker-runtime": svcworkerruntime.Run,
+	"agent":            svcagent.Run,
+	"bus-gateway":      svcbusgateway.Run,
+	"bus-identity":     svcbusidentity.Run,
+	"console":          svcconsole.Run,
+	"event-router":     svceventrouter.Run,
+	"events-api":       svceventsapi.Run,
+	"manifest":         svcmanifest.Run,
+	"reaper":           svcreaper.Run,
+	"worker-directory": svcworkerdirectory.Run,
+	"worker-runtime":   svcworkerruntime.Run,
 }
 
 func main() {
@@ -55,5 +59,5 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: cluster <service>")
-	fmt.Fprintln(os.Stderr, "services: agent, bus-gateway, console, event-router, events-api, reaper, worker-control, worker-runtime")
+	fmt.Fprintln(os.Stderr, "services: agent, bus-gateway, bus-identity, console, event-router, events-api, manifest, reaper, worker-directory, worker-runtime")
 }

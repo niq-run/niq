@@ -26,10 +26,16 @@ spec:
               value: ":{{ .port }}"
             - name: NIQ_CLUSTER_PROVIDER
               value: {{ $.Values.provider | quote }}
-            - name: NIQ_CLUSTER_WORKER_CONTROL_ADDR
-              value: {{ $.Values.peers.workerControl | quote }}
+            - name: NIQ_CLUSTER_WORKER_DIRECTORY_ADDR
+              value: {{ $.Values.peers.workerDirectory | quote }}
             - name: NIQ_CLUSTER_WORKER_RUNTIME_ADDRS
               value: {{ $.Values.peers.workerRuntime | quote }}
+            - name: NIQ_CLUSTER_MANIFEST_ADDR
+              value: {{ $.Values.peers.manifest | quote }}
+            - name: NIQ_CLUSTER_BUS_IDENTITY_ADDR
+              value: {{ $.Values.peers.busIdentity | quote }}
+            - name: NIQ_CLUSTER_RUNTIME_ENDPOINT
+              value: "{{ .name }}:{{ .port }}"
             - name: NIQ_CLUSTER_EVENT_ROUTER_ADDR
               value: {{ $.Values.peers.eventRouter | quote }}
             - name: NIQ_CLUSTER_ROCKETMQ_ENDPOINT

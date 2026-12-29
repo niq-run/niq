@@ -1,8 +1,10 @@
 provider: memory
 
 peers:
-  workerControl: "worker-control:8080"
+  workerDirectory: "worker-directory:8080"
   workerRuntime: "worker-runtime:8080"
+  manifest: "manifest:8080"
+  busIdentity: "bus-identity:8080"
   eventRouter: "event-router:8080"
 
 image:
@@ -21,9 +23,17 @@ services:
     replicas: 2
     http: true
     port: 8080
-  - name: worker-control
+  - name: manifest
     replicas: 2
-    http: false
+    http: true
+    port: 8080
+  - name: bus-identity
+    replicas: 2
+    http: true
+    port: 8080
+  - name: worker-directory
+    replicas: 2
+    http: true
     port: 8080
   - name: reaper
     replicas: 2
@@ -31,7 +41,7 @@ services:
     port: 8080
   - name: worker-runtime
     replicas: 3
-    http: false
+    http: true
     port: 8080
   - name: event-router
     replicas: 2
