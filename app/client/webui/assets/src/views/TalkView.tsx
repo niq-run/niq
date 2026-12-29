@@ -1,6 +1,6 @@
 import { useMemo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ViewHeader from '../components/shell/ViewHeader'
-import PaneViewTitle, { type PaneViewSwitch } from '../components/shell/PaneViewTitle'
+import PaneViewTitle, { type PaneViewKind, type PaneViewSwitch } from '../components/shell/PaneViewTitle'
 import ViewSettingsControl from '../components/theme/ViewSettingsControl'
 import TalkTitle from '../components/talk/TalkTitle'
 import ApprovalPopover from '../components/worker/ApprovalPopover'
@@ -84,6 +84,9 @@ interface TalkViewProps {
   // the toggle; App lays the panes out and routes the controls to the active one.
   split?: boolean
   onToggleSplit?: () => void
+  // Right-clicking the split button in the single view opens a menu that
+  // creates the new split with a chosen pane view straight away.
+  onSplitWithView?: (kind: PaneViewKind, workspaceId?: string) => void
   // Mobile changes bubble widths and the tool title layout; desktop keeps the
   // original look.
   isMobile: boolean
@@ -149,7 +152,9 @@ interface TalkViewProps {
   scopeSeq?: number
 }
 
-export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
+export default function TalkView({ events, talkWorkers, onTraceClick, onShowEvent, onLoadMore, hasOlder = true, onMention, onOpenDetail, onAddFilter, onFocusWorker, deliveries, humanId = USER_WORKER_ID, workerTypes = {}, workerLabels, workers = [], thinkingExpanded, collapseEvents, streamingMode, responseOnly, viewSettings, onToggleViewSetting, onFontScale, onTalkWidth, onFullscreenFontScale, onFullscreenWidth, isMobile, onDecide, scrollToBottomSignal, pinToLatestSignal, restoreScroll, onOpenInSplit, onFollowChange, workingWorkers, pendingApprovals = [], onOpenApproval, onOpenApprovals, fetchOlder, fetchTrigger, split, onToggleSplit, onSplitWithView, onQuickSend, hideSidebarReveal = false, active = true, visible = true, paneIndex = 0, paneNav, viewSwitch, awaitingWorker = false, loading = false, scopeSeq = 0 }: TalkViewProps) {
+  const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null)
+  const [splitPickingWorkspace, setSplitPickingWorkspace] = useState(false)
   const { dark, colors, contentBg, contentInputBg } = useTheme()
   const { t } = useI18n()
   const { owner: focusOwner } = useFocusOwner()
@@ -758,6 +763,14 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
             <span
               className="btn-hover"
               onClick={onToggleSplit}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (split || !onSplitWithView) return
+                const r = e.currentTarget.getBoundingClientRect()
+                setSplitPickingWorkspace(false)
+                setSplitMenu(prev => (prev ? null : { x: r.left + r.width / 2, y: r.bottom }))
+              }}
               title={split ? t('talk.unsplit') : t('talk.split')}
               // The close mark sits beside the jump arrows, so it takes a
               // smaller glyph: an X reads heavier than a chevron at the same
@@ -995,6 +1008,34 @@ export default function TalkView({ events, talkWorkers, onTraceClick, onShowEven
           zIndex={810}
           items={[{ label: t('talk.blankMenu.hide'), onSelect: hideContent }]}
           onClose={() => setBlankMenu(null)}
+        />
+      )}
+      {splitMenu && onSplitWithView && (
+        <PopupMenu
+          x={splitMenu.x}
+          y={splitMenu.y}
+          heading={splitPickingWorkspace ? t('emptyPane.detailPick') : t('talk.split.viewTitle')}
+          items={splitPickingWorkspace
+            ? (() => {
+                const spaces = workers
+                  .filter(w => w.type === 'workspace')
+                  .slice()
+                  .sort((a, b) => (a.label || a.id).localeCompare(b.label || b.id))
+                return spaces.length === 0
+                  ? [{ label: t('emptyPane.noWorkers'), disabled: true }]
+                  : spaces.map(w => ({
+                      label: w.label || w.id,
+                      value: w.label ? w.id : undefined,
+                      title: w.id,
+                      onSelect: () => onSplitWithView('detail', w.id),
+                    }))
+              })()
+            : [
+                { label: t('emptyPane.detail'), keepOpen: true, onSelect: () => setSplitPickingWorkspace(true) },
+                { label: t('emptyPane.filesShort'), onSelect: () => onSplitWithView('files') },
+                { label: t('emptyPane.talk'), onSelect: () => onSplitWithView('talk') },
+              ]}
+          onClose={() => { setSplitMenu(null); setSplitPickingWorkspace(false) }}
         />
       )}
       </>

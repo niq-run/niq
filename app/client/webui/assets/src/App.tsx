@@ -18,7 +18,7 @@ import McpView from './views/McpView'
 import ViewHeader from './components/shell/ViewHeader'
 import SidebarRevealButton, { SidebarRevealContext } from './components/shell/SidebarReveal'
 import PaneNavButtons from './components/shell/PaneNavButtons'
-import type { PaneViewSwitch } from './components/shell/PaneViewTitle'
+import type { PaneViewKind, PaneViewSwitch } from './components/shell/PaneViewTitle'
 import ViewBackButton, { ViewBackContext } from './components/shell/ViewBack'
 import ViewSettingsControl from './components/theme/ViewSettingsControl'
 import { FONT_SCALE_MIN, FONT_SCALE_MAX } from './components/theme/FontSizeChoices'
@@ -2863,6 +2863,23 @@ export default function App() {
     clearWorkerUnread(id)
     setPaneDetail(pi, { workerId: id })
   }, [clearWorkerUnread, setPaneDetail])
+  // Right-click on the header's split button picks the new split's view in one
+  // step instead of opening the empty chooser first.
+  const openNewSplitWithView = useCallback((kind: PaneViewKind, workspaceId?: string) => {
+    if (isMobile || split) return
+    enterSplit()
+    selectView('talk')
+    focusPane(1)
+    if (kind === 'talk') {
+      chooseEmptyTalk(1)
+      return
+    }
+    if (kind === 'files') {
+      setPaneContent(1, { kind: 'files' })
+      return
+    }
+    if (workspaceId) chooseEmptyDetail(1, workspaceId)
+  }, [isMobile, split, enterSplit, selectView, focusPane, chooseEmptyTalk, setPaneContent, chooseEmptyDetail])
   // While the active pane shows a detail, clicking a sidebar worker swaps that
   // detail to the clicked worker instead of mutating a hidden talk selection.
   const selectActiveDetailWorker = useCallback((id: string) => {
@@ -3315,6 +3332,7 @@ export default function App() {
         onOpenApprovals={openAllApprovals}
         split={split && !isMobile}
         onToggleSplit={toggleSplit}
+        onSplitWithView={openNewSplitWithView}
         onOpenInSplit={isMobile ? undefined : () => openViewInSplit(pi)}
         restoreScroll={pi === 0 ? leftScrollRestore : undefined}
         pinToLatestSignal={pinToLatestSignals[pi]}
@@ -3418,6 +3436,7 @@ export default function App() {
           onChooseTalk={() => chooseEmptyTalk(pi)}
           onChooseFiles={() => chooseEmptyFiles(pi)}
           onChooseDetail={(id) => chooseEmptyDetail(pi, id)}
+          onClose={() => closePaneDetail(pi)}
         />
       </div>
     </PaneIndexContext.Provider>

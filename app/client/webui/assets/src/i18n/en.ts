@@ -1724,7 +1724,9 @@ export const en = {
   'emptyPane.detail': 'Workspace',
   'emptyPane.detailPick': 'Choose a workspace',
   'emptyPane.noWorkers': 'No workspaces available',
+  'emptyPane.close': 'Close split pane',
   'talk.awaiting.title': 'Choose a worker',
+  'talk.split.viewTitle': 'Choose new split view',
   'talk.awaiting.hint': 'Select a worker in the sidebar to start the conversation.',
   // ── Workspace view ──
   'workspaceView.title': 'Workspace',

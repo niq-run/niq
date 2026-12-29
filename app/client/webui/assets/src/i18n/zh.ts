@@ -1710,7 +1710,9 @@ export const zh: Record<StringKey, string> = {
   'emptyPane.detail': '工作区',
   'emptyPane.detailPick': '选择工作区',
   'emptyPane.noWorkers': '没有可用的工作区',
+  'emptyPane.close': '关闭分屏',
   'talk.awaiting.title': '选择工作单元',
+  'talk.split.viewTitle': '选择新分屏视图',
   'talk.awaiting.hint': '请从左侧边栏选择一个工作单元开始对话。',
   // ── 工作区视图 ──
   'workspaceView.title': '工作区',
