@@ -96,11 +96,11 @@ export default function WorkspaceDirectories({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 4 }}>
                 <span
                   title={mount}
                   style={{
-                    flex: '0 1 auto', minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: 1.5,
+                    flex: '0 1 auto', minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: '20px',
                     color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}
                 >
@@ -109,14 +109,15 @@ export default function WorkspaceDirectories({
                 {mount === primary && (
                   <span style={{
                     flexShrink: 0, color: colors.accent, fontSize: fontSizes.xs,
-                    lineHeight: 1.5, whiteSpace: 'nowrap',
+                    lineHeight: '20px', whiteSpace: 'nowrap',
                   }}>
                     {t('workspaceView.mounts.primary')}
                   </span>
                 )}
                 {selfRepo && (
                   <span style={{
-                    flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
+                    alignSelf: 'center', flexShrink: 0, marginLeft: 4,
+                    display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
                   }}>
                     <span
                       title={selfRepo.branch}
