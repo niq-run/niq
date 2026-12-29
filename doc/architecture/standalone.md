@@ -1,28 +1,30 @@
-# Standalone 架构
+# Standalone architecture
 
-> 状态：as-built（2026-12-30）。对应 `app/standalone/`。
+**English** · [简体中文](standalone.zh-CN.md)
+
+> Status: as-built (2026-12-30). Covers `app/standalone/`.
 >
-> 本文描述单机部署形态如何装配 core 契约与机制；core 共享部分见 [core.md](core.md)，
-> distributed 形态见 [distributed.md](distributed.md)。
+> This document describes how the single-machine deployment form assembles core contracts and mechanisms.
+> Shared core parts are in [core.md](core.md); the distributed form is in [distributed.md](distributed.md).
 
 ---
 
-## 1. 定位
+## 1. Role
 
-standalone 是 niq 的单机部署形态：
+Standalone is niq's single-machine deployment form:
 
-- 一个项目实例一个进程；
-- 同一个进程里可以运行多个 in-process worker，也可以管理本地 OS 子进程或外部 worker；
-- 本地 JSON / 磁盘文件保存 manifest、identity、worker 状态与事件；
-- WebUI / CLI 通过本地 HTTP API 与项目实例交互；
-- 所有 worker 仍只通过总线协议协作，部署形态只负责装配和生命周期。
+- one project instance per process;
+- each process can run multiple in-process workers and manage local OS child processes or external workers;
+- local JSON/disk files store manifests, identities, worker state, and events;
+- WebUI/CLI interact with a project instance through the local HTTP API;
+- all workers still collaborate only through the bus protocol; the form only handles assembly and lifecycle.
 
 ---
 
-## 2. 总体架构图
+## 2. Overall architecture
 
-下图以当前 standalone 为中心。**绿色**是部署无关的 core 共享层；**蓝色**是 standalone 专用装配；
-**灰色**是外部参与者/进程与本地存储。
+The diagram centers on the current standalone form. **Green** is the deployment-agnostic core shared layer;
+**blue** is standalone-specific assembly; **grey** is external participants/processes and local storage.
 
 ```mermaid
 flowchart TB
@@ -31,16 +33,16 @@ flowchart TB
   classDef external fill:#f3f4f6,stroke:#6b7280,color:#374151
   classDef storage fill:#fff7e6,stroke:#b45309,color:#78350f
 
-  subgraph EXT["外部 / 宿主边界"]
-    human["用户 · CLI · WebUI<br/>HTTP / SSE"]
-    third["三方 / unmanaged worker"]
-    child["managed-process 子进程<br/>npx / codex / pi ..."]
-    llm["LLM Provider"]
+  subgraph EXT["External / host boundary"]
+    human["User · CLI · WebUI<br/>HTTP / SSE"]
+    third["Third-party / unmanaged worker"]
+    child["managed-process child<br/>npx / codex / pi ..."]
+    llm["LLM provider"]
   end
 
-  subgraph SA["Standalone 装配与本地控制面"]
+  subgraph SA["Standalone assembly and local control plane"]
     api["api.Server<br/>/api/input · /api/workers · SSE"]
-    assembly["project.runAssembly<br/>组合根"]
+    assembly["project.runAssembly<br/>composition root"]
     cp["ControlPlane"]
     local["localState<br/>locks · protected · builtins · ephemeral"]
     mctl["manifestController<br/>ManifestController"]
@@ -51,17 +53,17 @@ flowchart TB
     creds["credentials.Store"]
   end
 
-  subgraph CORE["core 共享层（deployment-agnostic）"]
-    contracts["core/itfs<br/>worker · bus · event 契约"]
-    mailbox["core/runtime/mailbox<br/>有界 FIFO · 窗口=1 · Ack · 过期过滤"]
+  subgraph CORE["core shared layer (deployment-agnostic)"]
+    contracts["core/itfs<br/>worker · bus · event contracts"]
+    mailbox["core/runtime/mailbox<br/>bounded FIFO · window=1 · Ack · expiry filtering"]
     baseworker["core/kit/baseworker<br/>BaseWorker · Inbox"]
     workers["core/workers/*<br/>host · directory · history · timer · program<br/>reason · workspace · mcp · niq · credential · user"]
-    lifecycle["core/runtime/lifecycle<br/>通用本地实例管理"]
+    lifecycle["core/runtime/lifecycle<br/>shared local instance management"]
     eventbus["core/runtime/eventbus<br/>Engine · IdentityTable · TokenSigner"]
     transport["core/runtime/transport<br/>inprocess · httptrans"]
   end
 
-  disk[("项目磁盘<br/>workers.json · identities.json<br/>state · events.db")]
+  disk[("Project disk<br/>workers.json · identities.json<br/>state · events.db")]
 
   human -->|"HTTP / SSE"| api
   api -->|"publish worker.input<br/>(user worker)"| eventbus
@@ -92,12 +94,12 @@ flowchart TB
   child --> transport
   third --> transport
 
-  eventbus <-->|"路由 / 投递"| transport
+  eventbus <-->|"route / deliver"| transport
   transport <-->|"WorkerSideChannel"| mailbox
   mailbox -->|"Delivery{Event,Seq}"| baseworker
   baseworker -->|"Ack(seq) + handler"| workers
   workers -->|"Send / Broadcast"| transport
-  workers -->|"LLM / 工具调用"| llm
+  workers -->|"LLM / tool calls"| llm
 
   mailbox -.->|"ConfigPatcher.PatchConfig<br/>{subscribe: ...}"| contracts
   contracts -.-> mctl
@@ -114,174 +116,175 @@ flowchart TB
 
 ---
 
-## 3. 装配层
+## 3. Assembly layer
 
-### 3.1 进程入口与项目实例
+### 3.1 Process entry and project instance
 
-- `app/publish/cmd` 是 CLI 薄入口，`cli.Main` 分发用户命令和私有子命令 `__project-run`。
-- `launcher` 负责按项目 `project.json` 的持久端口启动/停止项目进程，不维护父子关系表；
-  通过端口探测判断实例是否运行。
-- 一个项目实例进程内运行 `runAssembly`（`app/standalone/project/run.go`）：
-  1. 打开项目 secret、identity store、manifest store、event store、state store；
-  2. 创建本地 `busidentity.Controller` 并投影 durable identity；
-  3. 创建 `eventbus.Engine` 与 transport（inprocess listener + 可选 HTTP bus）；
-  4. 创建 `ControlPlane` 与本地 controller；
-  5. 注册 builtin 类型与 direct builtins；
-  6. 恢复 active manifest 的 worker、挂载 app-hosted user/credential worker；
-  7. 按配置启动 HTTP bus 与 WebUI API server。
+- `app/publish/cmd` is the thin CLI entry; `cli.Main` dispatches user commands and the private `__project-run` child command.
+- `launcher` starts/stops project processes using the durable port in each project's `project.json`; it keeps no parent/child tracking table and probes the port to decide whether an instance is running.
+- Each project instance process runs `runAssembly` (`app/standalone/project/run.go`):
+  1. open the project secret, identity store, manifest store, event store, and state store;
+  2. create the local `busidentity.Controller` and project durable identities;
+  3. create `eventbus.Engine` and transports (in-process listener plus optional HTTP bus);
+  4. create `ControlPlane` and local controllers;
+  5. register built-in types and direct builtins;
+  6. recover workers for active manifests and mount app-hosted user/credential workers;
+  7. start the HTTP bus and WebUI API server according to configuration.
 
-### 3.2 ControlPlane 与本地控制器
+### 3.2 ControlPlane and local controllers
 
 ```text
 ControlPlane
- ├── localState（共享依赖与低层状态）
+ ├── localState（shared dependencies and low-level state）
  ├── manifestCtl  *manifestController   → coreworker.ManifestController
  └── lifecycleCtl *lifecycleController  → coreworker.LifecycleController
 ```
 
-- `localState`：持有 manager / supervisor / manifest store / identity table / bus control /
-  token signer / engine / secrets / log，以及 per-worker 锁、protected 集合、
-  builtin 名册、ephemeral 标记和底层 helper。
-- `manifestController`：实现声明面 `Get/List/Create/Update/Archive/Delete/Protected`。
-  - `Create` 只写 manifest（ephemeral 例外：不写 manifest，只注册临时身份/凭据）；
-  - `Update` 做 metadata/params 校验，并校验 `Subscribe ⊆ SubscribeAllow`；
-  - `Archive` 只改归档集合，并在归档时清理 live runtime 投影。
-- `lifecycleController`：实现运行面 `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`，
-  按 placement 分发到 instance manager、process supervisor 或外部 worker 语义。
-- 两者只共享 `localState` 的依赖和低层状态，不存在 `workerHostBackend` 式的统一 facade。
+- `localState`: holds manager / supervisor / manifest store / identity table / bus control /
+  token signer / engine / secrets / log, plus per-worker locks, protected set,
+  built-in roster, ephemeral markers, and low-level helpers.
+- `manifestController`: implements the declaration plane `Get/List/Create/Update/Archive/Delete/Protected`.
+  - `Create` only writes a manifest (except ephemeral: no manifest is written; only a temporary identity/credential is registered);
+  - `Update` validates metadata/params and checks `Subscribe ⊆ SubscribeAllow`;
+  - `Archive` only changes archive membership and clears the live runtime projection on archive.
+- `lifecycleController`: implements the runtime plane `EnsureActive/Deactivate/Suspend/Resume/Restart/Checkpoint/Destroy`,
+  dispatching by placement to the instance manager, process supervisor, or external-worker semantics.
+- The two controllers share only `localState` dependencies and low-level state; there is no `workerHostBackend`-style unified facade.
 
-### 3.3 Identity 与凭据
+### 3.3 Identity and credentials
 
-- `busidentity.Controller` 实现 `corebus.IdentityController`：
-  - durable identity 与私有 credential 一起落在 `identity.Store`（`identities.json`）；
-  - 每次变更先持久化，再投影到运行时 `eventbus.IdentityTable`；
-  - `lookup` 返回不含 credential 的公开 `Identity`；
-  - ephemeral worker 的 credential 只保存在内存中，`worker.gone` 时吊销清理。
-- `TokenSigner` 使用项目 root secret 为 managed-process / unmanaged / ephemeral worker 签发 token。
-- `RefreshIdentity` 用于代码声明的 builtin（host/directory/user/credential 等），
-  普通声明 worker 走 `EnsureIdentity`，保留用户在 identity store 中的 ACL 编辑。
+- `busidentity.Controller` implements `corebus.IdentityController`:
+  - durable identity and private credentials live together in `identity.Store` (`identities.json`);
+  - every change is persisted first, then projected into the runtime `eventbus.IdentityTable`;
+  - `lookup` returns a public `Identity` without credentials;
+  - ephemeral worker credentials live only in memory and are revoked/cleaned on `worker.gone`.
+- `TokenSigner` uses the project root secret to issue tokens for managed-process / unmanaged / ephemeral workers.
+- `RefreshIdentity` is used for code-declared builtins (host/directory/user/credential, etc.);
+  ordinary declared workers go through `EnsureIdentity`, preserving user ACL edits in the identity store.
 
 ---
 
-## 4. Worker 类型与 placement
+## 4. Worker types and placement
 
-### 4.1 类型注册与构建
+### 4.1 Type registry and construction
 
-- `builtin.Registry` 是类型表：每个类型注册 builder、参数契约与校验函数。
-- `BuildContext` 把装配依赖交给 builder：
+- `builtin.Registry` is the type table: each type registers a builder, parameter contract, and validation function.
+- `BuildContext` gives assembly dependencies to builders:
   - `Bus corebus.IdentityController`
   - `Manifest coreworker.ManifestController`
   - `Lifecycle coreworker.LifecycleController`
   - `Manager *lifecycle.Controller`
-  - provider binding、程序目录、event store、凭证与 secret store、状态快照读取等。
-- `builtin.inject` 在构建后统一注入公共能力：credentials、activity hook、durable hook、
-  以及 **MailboxOpener**（真实 `core/runtime/mailbox` 工厂）。
-- `builtin.NewConfigPatcher` 把 worker 的 flat patch 映射为 `WorkerPatch`：
-  - `label` / `tags` / `description` → 声明字段
-  - `subscribe` → `WorkerPatch.Subscribe`（随后经 `ManifestController.Update` 做 ACL 校验）
-  - 其他 key → `Params` merge
+  - provider binding, program directory, event store, credential and secret stores, state snapshot reader, etc.
+- `builtin.inject` injects common capabilities after construction: credentials, activity hook, durable hook,
+  and the **MailboxOpener** (the real `core/runtime/mailbox` factory).
+- `builtin.NewConfigPatcher` maps a worker's flat patch to `WorkerPatch`:
+  - `label` / `tags` / `description` → declaration fields
+  - `subscribe` → `WorkerPatch.Subscribe` (then ACL-validated through `ManifestController.Update`)
+  - other keys → `Params` merge
 
 ### 4.2 Placement
 
-| Placement | 运行位置 | 生命周期 | 说明 |
+| Placement | Where it runs | Lifecycle | Notes |
 |---|---|---|---|
-| `in-process` | 当前项目进程 | `core/runtime/lifecycle.Controller` + mailbox | 由类型 builder 构建；可 snapshot/suspend/resume/restart |
-| `managed-process` | 本地 OS 子进程 | `worker/process.Supervisor` | 由 `command/cwd/params` 启动；token 每次启动临时签发，不持久化 |
-| `unmanaged-process` | 外部进程/服务 | 仅声明 identity + 凭据 | 第三方自己拨入 HTTP bus；ephemeral 为一次性临时 worker |
+| `in-process` | current project process | `core/runtime/lifecycle.Controller` + mailbox | Built by the type builder; supports snapshot/suspend/resume/restart |
+| `managed-process` | local OS child process | `worker/process.Supervisor` | Started from `command/cwd/params`; a fresh token is issued per start and never persisted |
+| `unmanaged-process` | external process/service | Declaration identity + credential only | Third parties dial into the HTTP bus themselves; ephemeral is a one-off temporary worker |
 
-这三种 placement 由 standalone 的 `lifecycleController` 统一分发；
-core worker 并不感知 placement。
+All three placements are dispatched by standalone's `lifecycleController`;
+core workers are unaware of placement.
 
-### 4.3 启动与收件链路
+### 4.3 Startup and receive path
 
-1. `EnsureActive` 查 manifest，按 placement 启动：
-   - in-process：`lifecycle.Manager` 调用 `Builder` 得到 `SpawnSpec`，connect 创建 channel，build 创建 worker，Start；
-   - managed/unmanaged：provision 身份与凭据，起子进程或等待外部连接。
-2. worker 的 `Start` 通过 `BaseWorker.OpenInbox(ctx)` 建立本次 activation 的 mailbox：
-   - `builtin` 注入的 `MailboxOpener` 创建 `core/runtime/mailbox`；
-   - mailbox 包装同一条 `WorkerSideChannel` 的接收侧；
-   - worker 的 handler 完成后再 `Ack(seq)`，窗口为 1。
-3. worker 发出的事件经 `WorkerSideChannel` → `eventbus.Engine` 路由/ACL 检查 →
-   各目标 worker 的 mailbox。
-4. `PatchConfig` / `Subscribe` 通过 `ConfigPatcher` 回到 `ManifestController.Update`，
-   由控制面统一校验、持久化；失败不影响 worker 本地已成功状态。
+1. `EnsureActive` reads the manifest and starts according to placement:
+   - in-process: `lifecycle.Manager` calls `Builder` to get a `SpawnSpec`, connects to create a channel, builds the worker, and starts it;
+   - managed/unmanaged: provision identity and credential, then start a child process or wait for an external connection.
+2. The worker's `Start` establishes the mailbox for this activation through `BaseWorker.OpenInbox(ctx)`:
+   - the `MailboxOpener` injected by `builtin` creates a `core/runtime/mailbox`;
+   - the mailbox wraps the receive side of the same `WorkerSideChannel`;
+   - the worker calls `Ack(seq)` after its handler completes, with window size 1.
+3. Events emitted by a worker go through `WorkerSideChannel` → `eventbus.Engine` routing/ACL checks →
+   the target worker's mailbox.
+4. `PatchConfig` / `Subscribe` goes back through `ConfigPatcher` to `ManifestController.Update`,
+   so the control plane validates and persists uniformly; a failure does not change the worker's locally successful state.
 
-### 4.4 Direct builtins 与 app-hosted worker
+### 4.4 Direct builtins and app-hosted workers
 
-- direct builtins（host/directory/history/timer/program）由装配代码注入，不写 manifest、
-  不暴露 spawn 参数；其 identity/ACL 在代码中声明，启动时刷新。
-- app-hosted worker：
-  - `credential`：直接加入总线，处理 secret/credential 事件；
-  - `user`：代表 WebUI/CLI 的人类声音，接收 `worker.input` 等；
-  - 生命周期由 assembly 直接管理，`ControlPlane` 只把它们登记为 read-only/protected builtin。
+- Direct builtins (host/directory/history/timer/program) are injected by assembly code, do not write manifests,
+  and do not expose spawn parameters; their identity/ACL is declared in code and refreshed at startup.
+- App-hosted workers:
+  - `credential`: joins the bus directly and handles secret/credential events;
+  - `user`: represents the human voice of WebUI/CLI and receives `worker.input`, etc.;
+  - their lifecycle is managed directly by the assembly; `ControlPlane` only registers them as read-only/protected builtins.
 
 ---
 
-## 5. 本地存储与目录
+## 5. Local storage and directories
 
-项目实例的所有状态在项目目录（`~/.niq/projects/<id>/`）：
+All state for a project instance lives in the project directory (`~/.niq/projects/<id>/`):
 
-| 文件/目录 | 所有者 | 内容 |
+| File/directory | Owner | Contents |
 |---|---|---|
-| `project.json` | project/store | 项目 id、持久端口等 |
-| `workers.json` / `workers.archived.json` | manifest store | 活跃/归档 worker 声明 |
-| `identities.json` | identity store | durable identity + 私有 credential（含旧版迁移） |
-| `workers/<id>/...` | state store | worker 快照与状态记录 |
-| `events.db`（可选） | event store | 事件历史；未配置时用内存 |
-| `root_secret` | signer | 本地 token 签名根密钥 |
-| `logs/` | logging | 项目运行日志 |
+| `project.json` | project/store | Project id, durable port, etc. |
+| `workers.json` / `workers.archived.json` | manifest store | Active/archived worker declarations |
+| `identities.json` | identity store | Durable identity + private credentials (including legacy migration) |
+| `workers/<id>/...` | state store | Worker snapshots and state records |
+| `events.db` (optional) | event store | Event history; in-memory when not configured |
+| `root_secret` | signer | Local token-signing root key |
+| `logs/` | logging | Project runtime logs |
 
-`store` 负责路径与布局，`migrate` 负责旧版 schema/字段迁移；core 不感知这些路径。
-
----
-
-## 6. API、WebUI 与 gateway
-
-- `api.Server`（`app/standalone/project/api`）提供本项目 WebUI/API：
-  - `/api/input` 走 user worker 发布 `worker.input`；
-  - `/api/workers` 读取 manifest/lifecycle 视图；
-  - `/api/events/...` 读事件；
-  - `/api/workers/{id}/...` 走 host worker/生命周期控制；
-  - SSE `/api/stream` 推送实时事件。
-- gateway（`app/standalone/gateway`）是单机控制平面：管理项目列表、网关认证、代理到各项目端口的 WebUI/API、WebUI 静态资源。
-- CLI/TUI/WebUI 都通过 gateway 提供的 HTTP contract 连接，不直接依赖项目内部包。
+`store` owns paths and layout; `migrate` owns legacy schema/field migration; core knows none of these paths.
 
 ---
 
-## 7. 并发、恢复与失败边界
+## 6. API, WebUI, and gateway
 
-- **按 worker id 串行化**：manifest 和 lifecycle 操作共享 per-id 锁，避免 create/destroy/archive 竞态。
-- **快照与恢复**：in-process worker 的 `Snapshot/Restore` 由 `core/runtime/lifecycle` 管理；
-  `SnapshotAll` 在关闭时落盘；lazy-restore worker 首次需要时才加载快照。
-- **进程恢复**：`managed-process` 由 supervisor 按 backoff 重启；
-  `unmanaged-process` 断线由 `worker.gone` 清理 runtime 投影，ephemeral 凭据同时吊销。
-- **失败隔离**：worker 离线/调用失败只体现为请求失败或 `worker.gone`，不影响其他 worker。
-- **mailbox 背压**：每个 activation 独立的队列把慢 worker 与总线隔离；
-  队列满时丢弃新事件，请求会收到 `request.rejected`，避免内存无限增长。
+- `api.Server` (`app/standalone/project/api`) serves this project's WebUI/API:
+  - `/api/input` publishes `worker.input` through the user worker;
+  - `/api/workers` reads the manifest/lifecycle view;
+  - `/api/events/...` reads events;
+  - `/api/workers/{id}/...` goes through the host worker/lifecycle control;
+  - SSE `/api/stream` pushes live events.
+- Gateway (`app/standalone/gateway`) is the single-machine control plane: project list, gateway auth,
+  proxying to each project port's WebUI/API, and WebUI static assets.
+- CLI/TUI/WebUI all connect through the HTTP contract exposed by the gateway and do not depend directly on project internal packages.
 
 ---
 
-## 8. 扩展点
+## 7. Concurrency, recovery, and failure boundaries
 
-| 扩展点 | 实现位置 | 作用 |
+- **Serialized per worker id**: manifest and lifecycle operations share per-id locks to avoid create/destroy/archive races.
+- **Snapshot and restore**: in-process worker `Snapshot/Restore` is managed by `core/runtime/lifecycle`;
+  `SnapshotAll` persists on shutdown; lazy-restore workers load snapshots only on first need.
+- **Process recovery**: `managed-process` restarts with backoff under the supervisor;
+  for `unmanaged-process`, `worker.gone` clears the runtime projection, and ephemeral credentials are revoked at the same time.
+- **Failure isolation**: worker offline or call failure only appears as a failed request or `worker.gone` and does not affect other workers.
+- **Mailbox backpressure**: the per-activation queue isolates slow workers from the bus;
+  when full, new events are dropped and requests receive `request.rejected`, preventing unbounded memory growth.
+
+---
+
+## 8. Extension points
+
+| Extension point | Implementation | Purpose |
 |---|---|---|
-| `ManifestStore` | `store`/测试内存实现 | 声明持久化 |
-| `lifecycle.WorkerStore` | `store.State` | 运行状态/快照 |
-| `corebus.IdentityController` | `busidentity.Controller` | 身份、ACL、凭据 |
-| `coreworker.ConfigPatcher` | `builtin.NewConfigPatcher` | worker 自改声明 |
-| `baseworker.MailboxOpener` | `builtin.MailboxOpener` | 注入真实 mailbox |
-| `coreworker.Directory` | standalone 直接用本地状态/名册；distributed 用 HTTP 目录 | 位置/激活 |
-| `process.Supervisor` | `worker/process` | managed-process 生命周期 |
+| `ManifestStore` | `store` / in-memory test implementation | Declaration persistence |
+| `lifecycle.WorkerStore` | `store.State` | Runtime state/snapshots |
+| `corebus.IdentityController` | `busidentity.Controller` | Identity, ACL, credentials |
+| `coreworker.ConfigPatcher` | `builtin.NewConfigPatcher` | Worker self-service declaration update |
+| `baseworker.MailboxOpener` | `builtin.MailboxOpener` | Inject the real mailbox |
+| `coreworker.Directory` | Standalone uses local state/roster directly; distributed uses an HTTP directory | Location/activation |
+| `process.Supervisor` | `worker/process` | managed-process lifecycle |
 
 ---
 
-## 9. 与 distributed 的边界
+## 9. Boundary with distributed
 
-standalone 与 distributed 共享 `core/`：契约、mailbox、baseworker、worker 实现、eventbus、transport。
-不同之处只在装配：
+Standalone and distributed share `core/`: contracts, mailbox, baseworker, worker implementations, eventbus, and transport.
+They differ only in assembly:
 
-- standalone 用本地 `manifestController` / `lifecycleController` / `busidentity.Controller` 与磁盘 store；
-- distributed 用 manifest 服务、bus-identity 服务、worker-directory、worker-runtime，
-  通过分布式 `LifecycleController` 适配器组合 owner lease 与远端 runtime 激活。
+- standalone uses local `manifestController` / `lifecycleController` / `busidentity.Controller` and disk stores;
+- distributed uses manifest service, bus-identity service, worker-directory, and worker-runtime,
+  composing owner leases and remote runtime activation through the distributed `LifecycleController` adapter.
 
-任何 core 机制的变化都应先确认不泄漏部署假设；任何 standalone 特有逻辑留在 `app/standalone`。
+Any change to a core mechanism should first confirm it does not leak deployment assumptions;
+any standalone-specific logic stays in `app/standalone`.

@@ -25,7 +25,7 @@ Worker，等等。每一个都围绕自己的关注点监听并处理事件，�
 自身进程或语言的限制：把文件系统放到另一台机器上，或者推理在这边、“手”在那边，都不需要
 任何额外机制——这本就是“协作即扩展”的自然结果。
 
-文档：[安装与 CLI](install-and-cli.zh-CN.md) · [构建与测试](build-and-test.zh-CN.md) · [目录结构](directory-layout.zh-CN.md) · [架构说明](../architecture/README.md)
+文档：[安装与 CLI](install-and-cli.zh-CN.md) · [构建与测试](build-and-test.zh-CN.md) · [目录结构](directory-layout.zh-CN.md) · [架构说明](../architecture/README.zh-CN.md)
 
 <!-- 用绝对 CDN 地址而不是相对路径：GitHub 会把相对路径的图片指向
      raw.githubusercontent.com，部分网络访问不到；绝对地址会经 camo 代理。 -->

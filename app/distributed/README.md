@@ -5,7 +5,7 @@ are in place; the mailbox-backed runtime, worker-directory and distributed
 LifecycleController path are implemented in a first version while storage and
 broker adapters remain skeleton work.
 
-- Architecture: [../../doc/architecture/distributed.md](../../doc/architecture/distributed.md)
+- Architecture: [English](../../doc/architecture/distributed.md) · [简体中文](../../doc/architecture/distributed.zh-CN.md)
 - Build: `go build ./app/distributed/...`
 - Run one service: `go run ./app/distributed/cmd/distributed <service>`
 

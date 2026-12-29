@@ -1,11 +1,13 @@
-# 架构文档
+# Architecture docs
 
-这里放**与部署形态无关的核心架构**以及各部署形态的架构说明。
+**English** · [简体中文](README.zh-CN.md)
 
-- [core.md](core.md) —— 不依赖部署形态的 core 架构：契约、零件、运行时机制与 worker 实现。
-- [standalone.md](standalone.md) —— standalone 单机部署形态：装配、本地控制器、进程模型、身份与运行链路。
-- [distributed.md](distributed.md) —— distributed 部署形态：服务边界、worker-directory、worker-runtime、mailbox 激活链路与骨架状态。
+This directory holds **deployment-agnostic core architecture** and architecture notes for each deployment form.
 
-约定：任何影响组件边界、依赖方向、启动/收件/生命周期机制或部署形态装配的改动，都同步更新本目录下对应文档（含架构图）。
+- [core.md](core.md) — deployment-agnostic core architecture: contracts, parts, runtime mechanisms, and worker implementations.
+- [standalone.md](standalone.md) — standalone single-machine form: assembly, local controllers, process model, identity, and runtime path.
+- [distributed.md](distributed.md) — distributed form: service boundaries, worker-directory, worker-runtime, mailbox activation path, and skeleton status.
 
-帮助/使用文档在 [../help/](../help/)。
+Convention: any change that affects component boundaries, dependency direction, startup/inbox/lifecycle mechanics, or deployment-form assembly must update the matching document here (including diagrams).
+
+Help/usage docs live in [../help/](../help/).
