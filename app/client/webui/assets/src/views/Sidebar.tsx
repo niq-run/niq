@@ -3993,6 +3993,15 @@ function Sidebar({ view, setView, workerSelectMode, onWorkerSelectModeChange, fi
           y={unitMenu.y}
           items={unitMenu.workspace ? [
             ...(onOpenDetail ? [{ label: t('badge.menu.detail'), onSelect: () => onOpenDetail(unitMenu.workspace!) }] : []),
+            ...(!splitShown && onOpenDetailInSplit
+              ? [{ label: t('badge.menu.openSplit'), onSelect: () => onOpenDetailInSplit(unitMenu.workspace!) }]
+              : []),
+            ...(splitShown && onOpenDetailInPane
+              ? [
+                  { label: t('badge.menu.openLeft'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 0) },
+                  { label: t('badge.menu.openRight'), onSelect: () => onOpenDetailInPane(unitMenu.workspace!, 1) },
+                ]
+              : []),
             {
               label: t('sidebar.createMenu.unit'),
               // The dialog opens with this workspace group's worker ticked.
