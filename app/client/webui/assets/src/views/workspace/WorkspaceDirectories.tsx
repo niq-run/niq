@@ -82,6 +82,10 @@ export default function WorkspaceDirectories({
       ) : mounts.map((mount, i) => {
         const mountRepos = repos.filter((repo) => repo.mount === mount)
         const removing = busy === 'remove' && busyPath === mount
+        // A mount that is itself the git repository (no child repos) shows its
+        // branch and diff counts inline beside the directory path, instead of
+        // leaving an empty left column on a second line.
+        const selfRepo = mountRepos.length === 1 && mountRepos[0].path === mount ? mountRepos[0] : null
         return (
           <div
             key={mount}
@@ -92,11 +96,11 @@ export default function WorkspaceDirectories({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 4 }}>
+              <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span
                   title={mount}
                   style={{
-                    minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: 1.5,
+                    flex: '0 1 auto', minWidth: 0, fontFamily: MONO, fontSize: fontSizes.sm, lineHeight: 1.5,
                     color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}
                 >
@@ -108,6 +112,35 @@ export default function WorkspaceDirectories({
                     lineHeight: 1.5, whiteSpace: 'nowrap',
                   }}>
                     {t('workspaceView.mounts.primary')}
+                  </span>
+                )}
+                {selfRepo && (
+                  <span style={{
+                    flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
+                  }}>
+                    <span
+                      title={selfRepo.branch}
+                      style={{
+                        maxWidth: 160, boxSizing: 'border-box', padding: '1px 7px', borderRadius: 4,
+                        border: '1px solid ' + colors.accentBorder, background: colors.accentBg,
+                        color: colors.accent, fontFamily: MONO, fontSize: fontSizes.xs,
+                        lineHeight: '16px', textAlign: 'left', whiteSpace: 'nowrap',
+                        overflow: 'hidden', textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {selfRepo.branch || '—'}
+                    </span>
+                    <span style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      fontFamily: MONO, fontSize: fontSizes.xs, lineHeight: '16px',
+                    }}>
+                      <span style={{ color: selfRepo.additions > 0 ? colors.toolCompleted : colors.textDimmed }}>
+                        +{selfRepo.additions}
+                      </span>
+                      <span style={{ color: selfRepo.deletions > 0 ? colors.toolFailed : colors.textDimmed }}>
+                        -{selfRepo.deletions}
+                      </span>
+                    </span>
                   </span>
                 )}
               </span>
@@ -130,7 +163,7 @@ export default function WorkspaceDirectories({
               </span>
             </div>
 
-            {mountRepos.length === 0 ? (
+            {!selfRepo && mountRepos.length === 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 5, minWidth: 0 }}>
                 <span
                   title={t('workspaceView.mounts.nonGit')}
@@ -142,7 +175,8 @@ export default function WorkspaceDirectories({
                   {t('workspaceView.mounts.nonGit')}
                 </span>
               </div>
-            ) : mountRepos.map((repo) => {
+            )}
+            {!selfRepo && mountRepos.map((repo) => {
               const showPath = repo.path !== mount
               return (
                 <div
