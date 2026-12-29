@@ -108,10 +108,8 @@ export default function WorkspaceDirectories({
                 </span>
                 {mount === primary && (
                   <span style={{
-                    flexShrink: 0, color: colors.textDimmed, fontSize: fontSizes.xs,
+                    flexShrink: 0, color: colors.accent, fontSize: fontSizes.xs,
                     lineHeight: 1.5, whiteSpace: 'nowrap',
-                    textDecoration: 'underline', textDecorationStyle: 'dotted',
-                    textDecorationThickness: '1px', textUnderlineOffset: '2px',
                   }}>
                     {t('workspaceView.mounts.primary')}
                   </span>
